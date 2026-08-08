@@ -10,3 +10,7 @@ SECTIONS {
         KEEP(*(.monad_zkvm_commit))
     }
 } INSERT AFTER .rodata;
+
+/* zkvm/core/zisk_alloc.hpp rounds the heap position up to 16 without checking
+   it against the heap end, which is sound only if the end is a multiple of 16. */
+ASSERT((_heap_top & 15) == 0, "the heap end must be a multiple of 16")

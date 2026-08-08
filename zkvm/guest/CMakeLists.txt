@@ -86,6 +86,18 @@ if(DEFINED MONAD_ZKVM_GUEST_TARGET)
         " -finline-functions"
         " -funroll-loops")
 
+    # The guest's allocation functions advance a global heap position, and the
+    # same code is inlined into callers (zkvm/core/zisk_alloc.hpp). By default
+    # GCC assumes that calls to operator new, malloc, calloc and aligned_alloc
+    # neither read nor write globals, so it could carry the position in a
+    # register across such a call and hand out the same address twice. Make
+    # GCC treat them as ordinary calls.
+    set(_monad_zkvm_alloc_flags
+        " -fno-builtin-malloc -fno-builtin-calloc -fno-builtin-aligned_alloc")
+    string(APPEND CMAKE_C_FLAGS "${_monad_zkvm_alloc_flags}")
+    string(APPEND CMAKE_CXX_FLAGS
+        "${_monad_zkvm_alloc_flags} -fno-assume-sane-operators-new-delete")
+
     set(_guest_target "monad-zkvm-guest-${MONAD_ZKVM_GUEST_TARGET}")
 
     if(MONAD_ZKVM_GUEST_TARGET STREQUAL "zisk")

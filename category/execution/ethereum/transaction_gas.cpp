@@ -17,6 +17,7 @@
 #include <category/core/checked_math.hpp>
 #include <category/core/config.hpp>
 #include <category/core/int.hpp>
+#include <category/execution/ethereum/calldata_tokens.hpp>
 #include <category/execution/ethereum/chain/blob_schedule.hpp>
 #include <category/execution/ethereum/core/block.hpp>
 #include <category/execution/ethereum/core/transaction.hpp>
@@ -27,7 +28,6 @@
 
 #include <algorithm>
 #include <cstdint>
-#include <iterator>
 #include <utility>
 
 MONAD_NAMESPACE_BEGIN
@@ -97,12 +97,7 @@ constexpr uint64_t g_extra_cost_init(Transaction const &tx) noexcept
 
 std::pair<uint64_t, uint64_t> tokens_in_calldata(Transaction const &tx) noexcept
 {
-    auto const zeros = static_cast<uint64_t>(std::count_if(
-        std::cbegin(tx.data), std::cend(tx.data), [](unsigned char c) {
-            return c == 0x00;
-        }));
-    auto const nonzeros = tx.data.size() - zeros;
-    return {zeros, nonzeros};
+    return detail::count_calldata_tokens(tx);
 }
 
 // YP, Eqn. 60, first summation

@@ -166,6 +166,7 @@ add_library(
   "ethereum/trace/rlp/call_frame_rlp.cpp"
   "ethereum/trace/rlp/call_frame_rlp.hpp"
   "ethereum/trace/tracer_config.h"
+  "ethereum/calldata_tokens.hpp"
   "ethereum/transaction_gas.cpp"
   "ethereum/transaction_gas.hpp"
   "ethereum/tx_context.cpp"

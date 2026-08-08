@@ -16,7 +16,7 @@
 // Minimal C library functions for bare-metal zkVM.
 // The zkVM environment uses a bump allocator — free is a no-op.
 
-#include <zkvm/core/libc.hpp>
+#include <zkvm/core/zisk_alloc.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -27,10 +27,7 @@ extern "C"
 
 void *malloc(std::size_t size)
 {
-    if (size == 0) {
-        return nullptr;
-    }
-    return sys_alloc_aligned(size, 16);
+    return zisk_alloc(size);
 }
 
 void free(void *ptr)
@@ -60,7 +57,7 @@ void *aligned_alloc(std::size_t alignment, std::size_t size)
     if (size % alignment != 0) {
         return nullptr;
     }
-    return sys_alloc_aligned(size, alignment);
+    return zisk_alloc_aligned(size, alignment);
 }
 
 } // extern "C"

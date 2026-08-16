@@ -59,7 +59,8 @@ void process_transaction(Transaction const &txn, nlohmann::json const &expected)
             std::nullopt,
             1,
             default_blob_schedule<traits>(),
-            ExecutionMode{});
+            ExecutionMode{},
+            tokens_in_calldata(txn));
         result.has_error()) {
         EXPECT_TRUE(expected.contains("exception"));
     }
@@ -76,7 +77,7 @@ void process_transaction(Transaction const &txn, nlohmann::json const &expected)
 
             // check gas
             EXPECT_EQ(
-                intrinsic_gas<traits>(txn),
+                intrinsic_gas<traits>(txn, tokens_in_calldata(txn)),
                 integer_from_json<uint64_t>(expected.at("intrinsicGas")));
         }
     }

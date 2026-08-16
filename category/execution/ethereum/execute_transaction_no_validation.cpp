@@ -83,6 +83,7 @@ ExecuteTransactionNoValidation<traits>::ExecuteTransactionNoValidation(
     , sender_{sender}
     , authorities_{authorities}
     , header_{header}
+    , calldata_tokens_{tokens_in_calldata(tx)}
 {
 }
 
@@ -198,7 +199,8 @@ vm::Message ExecuteTransactionNoValidation<traits>::to_message(
         .kind = to_address.first,
         .flags = 0,
         .depth = 0,
-        .gas = static_cast<int64_t>(tx_.gas_limit - intrinsic_gas<traits>(tx_)),
+        .gas = static_cast<int64_t>(
+            tx_.gas_limit - intrinsic_gas<traits>(tx_, calldata_tokens_)),
         .recipient = to_address.second,
         .sender = sender_,
         .input_data = tx_.data.data(),

@@ -29,14 +29,21 @@ MONAD_NAMESPACE_BEGIN
 struct Transaction;
 struct BlockHeader;
 
+// Calldata byte counts shared by intrinsic and floor gas calculations.
+struct CalldataTokens
+{
+    uint64_t zeros;
+    uint64_t nonzeros;
+};
+
+CalldataTokens tokens_in_calldata(Transaction const &) noexcept;
+
+// Both calculations reuse calldata byte counts supplied by the caller.
 template <Traits traits>
-uint64_t g_data(Transaction const &) noexcept;
+uint64_t intrinsic_gas(Transaction const &, CalldataTokens) noexcept;
 
 template <Traits traits>
-uint64_t intrinsic_gas(Transaction const &) noexcept;
-
-template <Traits traits>
-uint64_t floor_data_gas(Transaction const &) noexcept;
+uint64_t floor_data_gas(Transaction const &, CalldataTokens) noexcept;
 
 template <Traits traits>
 uint256_t

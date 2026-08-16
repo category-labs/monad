@@ -35,13 +35,18 @@ TYPED_TEST(TraitsTest, intrinsic_gas)
     {
         Transaction const t{};
         EXPECT_EQ(
-            intrinsic_gas<typename TestFixture::Trait>(t), 21'000 + 32'000);
+            intrinsic_gas<typename TestFixture::Trait>(
+                t, tokens_in_calldata(t)),
+            21'000 + 32'000);
     }
 
     {
         Transaction t{};
         t.to = 0xf8636377b7a998b51a3cf2bd711b870b3ab0ad56_address;
-        EXPECT_EQ(intrinsic_gas<typename TestFixture::Trait>(t), 21'000);
+        EXPECT_EQ(
+            intrinsic_gas<typename TestFixture::Trait>(
+                t, tokens_in_calldata(t)),
+            21'000);
     }
 
     static constexpr auto zero_token_cost = 4;
@@ -57,12 +62,14 @@ TYPED_TEST(TraitsTest, intrinsic_gas)
 
         t.data.push_back(0x00);
         EXPECT_EQ(
-            intrinsic_gas<typename TestFixture::Trait>(t),
+            intrinsic_gas<typename TestFixture::Trait>(
+                t, tokens_in_calldata(t)),
             21'000 + 32'000 + zero_token_cost + extra_cost_per_evm_word);
 
         t.data.push_back(0xff);
         EXPECT_EQ(
-            intrinsic_gas<typename TestFixture::Trait>(t),
+            intrinsic_gas<typename TestFixture::Trait>(
+                t, tokens_in_calldata(t)),
             21'000 + 32'000 + zero_token_cost + non_zero_token_cost +
                 extra_cost_per_evm_word);
     }
@@ -77,7 +84,8 @@ TYPED_TEST(TraitsTest, intrinsic_gas)
         Transaction const t{.data = data};
 
         EXPECT_EQ(
-            intrinsic_gas<typename TestFixture::Trait>(t),
+            intrinsic_gas<typename TestFixture::Trait>(
+                t, tokens_in_calldata(t)),
             21'000 + 32'000 + non_zero_token_cost * 127 + zero_token_cost +
                 4 * extra_cost_per_evm_word);
     }
@@ -88,12 +96,14 @@ TYPED_TEST(TraitsTest, intrinsic_gas)
 
         t.data.push_back(0x00);
         EXPECT_EQ(
-            intrinsic_gas<typename TestFixture::Trait>(t),
+            intrinsic_gas<typename TestFixture::Trait>(
+                t, tokens_in_calldata(t)),
             21'000 + zero_token_cost);
 
         t.data.push_back(0xff);
         EXPECT_EQ(
-            intrinsic_gas<typename TestFixture::Trait>(t),
+            intrinsic_gas<typename TestFixture::Trait>(
+                t, tokens_in_calldata(t)),
             21'000 + zero_token_cost + non_zero_token_cost);
     }
 
@@ -117,7 +127,8 @@ TYPED_TEST(TraitsTest, intrinsic_gas)
             0x0000000000000000000000000000000000000000000000000000000000000003_bytes32};
         t.access_list.push_back({*t.to, {key1, key2}});
         EXPECT_EQ(
-            intrinsic_gas<typename TestFixture::Trait>(t),
+            intrinsic_gas<typename TestFixture::Trait>(
+                t, tokens_in_calldata(t)),
             21'000 + cost_per_access_list_address +
                 2 * cost_per_access_list_key +
                 cost_per_access_list_data_address +
@@ -126,7 +137,8 @@ TYPED_TEST(TraitsTest, intrinsic_gas)
         t.data.push_back(0x00);
         t.data.push_back(0xff);
         EXPECT_EQ(
-            intrinsic_gas<typename TestFixture::Trait>(t),
+            intrinsic_gas<typename TestFixture::Trait>(
+                t, tokens_in_calldata(t)),
             21'000 + cost_per_access_list_address +
                 2 * cost_per_access_list_key +
                 cost_per_access_list_data_address +
@@ -154,7 +166,8 @@ TYPED_TEST(TraitsTest, floor_data_gas)
         t.data.push_back(0x00);
         t.data.push_back(0xff);
         EXPECT_EQ(
-            floor_data_gas<typename TestFixture::Trait>(t),
+            floor_data_gas<typename TestFixture::Trait>(
+                t, tokens_in_calldata(t)),
             21'000 + zero_floor_token_cost + non_zero_floor_token_cost);
     }
 
@@ -170,7 +183,8 @@ TYPED_TEST(TraitsTest, floor_data_gas)
         t.data.push_back(0x00);
         t.data.push_back(0xff);
         EXPECT_EQ(
-            floor_data_gas<typename TestFixture::Trait>(t),
+            floor_data_gas<typename TestFixture::Trait>(
+                t, tokens_in_calldata(t)),
             21'000 + zero_floor_token_cost + non_zero_floor_token_cost +
                 cost_per_access_list_data_address +
                 2 * cost_per_access_list_data_key);

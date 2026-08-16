@@ -167,7 +167,8 @@ void execute_block_prologue(State &state, BlockHeader const &header)
 template <Traits traits>
 Receipt execute_final(
     State &state, Transaction const &tx, Address const &sender,
-    BlockHeader const &header, vm::Result const &result)
+    BlockHeader const &header, CalldataTokens const tokens,
+    vm::Result const &result)
 {
     static_assert(traits::evm_rev() >= EvmRevision::SpuriousDragon);
 
@@ -186,7 +187,7 @@ Receipt execute_final(
     auto gas_used = tx.gas_limit - gas_refund;
 
     if constexpr (traits::eip_7623_active()) {
-        auto const floor_gas = floor_data_gas<traits>(tx);
+        auto const floor_gas = floor_data_gas<traits>(tx, tokens);
         if (gas_used < floor_gas) {
             auto const delta = floor_gas - gas_used;
             state.subtract_from_balance(sender, gas_cost * delta);
@@ -219,13 +220,17 @@ Result<Receipt> execute_transaction(
     BlockHeader const &header, BlockHashBuffer const &block_hash_buffer,
     ChainContext<traits> const &chain_ctx, State &state)
 {
+    ExecuteTransactionNoValidation<traits> execute{
+        chain, tx, sender, authorities, header};
+
     BOOST_OUTCOME_TRY(static_validate_transaction<traits>(
         tx,
         header.base_fee_per_gas,
         header.excess_blob_gas,
         chain.get_chain_id(),
         chain.get_blob_schedule(header.timestamp),
-        chain_ctx.mode));
+        chain_ctx.mode,
+        execute.calldata_tokens()));
 
     NoopCallTracer call_tracer{};
     trace::StateTracer state_tracer{};
@@ -256,10 +261,9 @@ Result<Receipt> execute_transaction(
         i,
         chain_ctx};
 
-    ExecuteTransactionNoValidation<traits> execute{
-        chain, tx, sender, authorities, header};
     auto const result = execute(state, host);
-    return execute_final<traits>(state, tx, sender, header, result);
+    return execute_final<traits>(
+        state, tx, sender, header, execute.calldata_tokens(), result);
 }
 
 void process_withdrawal(

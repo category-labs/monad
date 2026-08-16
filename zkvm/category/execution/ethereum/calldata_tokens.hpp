@@ -17,19 +17,18 @@
 
 #include <category/core/config.hpp>
 #include <category/execution/ethereum/core/transaction.hpp>
+#include <category/execution/ethereum/transaction_gas.hpp>
 
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
-#include <utility>
 
 // Guest shadow of category/execution/ethereum/calldata_tokens.hpp.
 MONAD_NAMESPACE_BEGIN
 
 namespace detail
 {
-    inline std::pair<uint64_t, uint64_t>
-    count_calldata_tokens(Transaction const &tx) noexcept
+    inline CalldataTokens count_calldata_tokens(Transaction const &tx) noexcept
     {
         auto const *cursor = tx.data.data();
         size_t remaining_bytes = tx.data.size();
@@ -55,7 +54,7 @@ namespace detail
             zeros += (*cursor == 0x00);
         }
         auto const nonzeros = tx.data.size() - zeros;
-        return {zeros, nonzeros};
+        return CalldataTokens{zeros, nonzeros};
     }
 }
 

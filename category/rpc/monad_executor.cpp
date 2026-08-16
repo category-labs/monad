@@ -260,7 +260,8 @@ namespace
             header.base_fee_per_gas,
             header.excess_blob_gas,
             chain.get_chain_id(),
-            chain.get_blob_schedule(header.timestamp)));
+            chain.get_blob_schedule(header.timestamp),
+            tokens_in_calldata(enriched_txn)));
 
         // Recover the authorities only after static validation, which bounds
         // the length of the authorization list by the gas limit.

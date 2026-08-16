@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #include <category/core/byte_string.hpp>
+#include <category/core/int.hpp>
 #include <category/execution/ethereum/rlp/encode2.hpp>
 
 #include <gtest/gtest.h>
@@ -34,6 +35,25 @@ TEST(Rlp, ToBigEndianCompacted)
     EXPECT_EQ(bytes_1, monad::byte_string({0x04, 0x00}));
     EXPECT_EQ(bytes_1, bytes_2);
     EXPECT_EQ(bytes_2, bytes_3);
+}
+
+TEST(Rlp, ToBigEndianCompactedUint256)
+{
+    std::array<uint256_t, 8> const values{
+        uint256_t{0},
+        uint256_t{1} << 63,
+        uint256_t{1} << 64,
+        uint256_t{1} << 127,
+        uint256_t{1} << 128,
+        uint256_t{1} << 191,
+        uint256_t{1} << 192,
+        (uint256_t{1} << 200) | uint256_t{1}};
+    for (auto const &value : values) {
+        // Explicit template arguments select the original generic encoder.
+        EXPECT_EQ(to_big_compact(value), to_big_compact<uint256_t>(value));
+    }
+    uint256_t const maximum = ~uint256_t{0};
+    EXPECT_EQ(to_big_compact(maximum), to_big_compact<uint256_t>(maximum));
 }
 
 TEST(Rlp, EncodeString)

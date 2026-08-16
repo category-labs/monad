@@ -22,6 +22,7 @@
 #include <category/core/rlp/encode.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <concepts>
 #include <cstddef>
 
@@ -44,6 +45,31 @@ inline byte_string to_big_compact(unsigned_integral auto n)
     n = bswap(n);
     return byte_string(
         zeroless_view({reinterpret_cast<unsigned char *>(&n), sizeof(n)}));
+}
+
+// Count leading zero bytes directly instead of scanning them.
+inline byte_string to_big_compact(uint64_t const value)
+{
+    uint64_t const big_endian = bswap(value);
+    unsigned const zero_bytes =
+        static_cast<unsigned>(std::countl_zero(value)) >> 3;
+    return byte_string{byte_string_view{
+        reinterpret_cast<unsigned char const *>(&big_endian) + zero_bytes,
+        8u - zero_bytes}};
+}
+
+// Byte-swap only the significant words, then keep the significant bytes.
+inline byte_string to_big_compact(uint256_t const &value)
+{
+    size_t const size = count_significant_bytes(value);
+    if (size == 0) {
+        return {}; // RLP of zero is the empty string
+    }
+    unsigned char big_endian[sizeof(uint256_t)];
+    for (size_t i = 0; i < (size + 7) / 8; ++i) {
+        store_be(big_endian + sizeof(big_endian) - 8 * (i + 1), value[i]);
+    }
+    return byte_string{big_endian + sizeof(big_endian) - size, size};
 }
 
 // Size the result up front and write it through the span encoders of

@@ -96,7 +96,8 @@ TYPED_TEST(TraitsTest, validate_enough_gas)
             std::nullopt,
             1,
             default_blob_schedule<typename TestFixture::Trait>(),
-            live_execution);
+            live_execution,
+            tokens_in_calldata(t));
 
     ASSERT_TRUE(result.has_error());
     EXPECT_EQ(result.error(), TransactionError::IntrinsicGasGreaterThanLimit);
@@ -120,7 +121,8 @@ TYPED_TEST(TraitsTest, validate_floor_gas)
             std::nullopt,
             1,
             default_blob_schedule<typename TestFixture::Trait>(),
-            live_execution);
+            live_execution,
+            tokens_in_calldata(t));
 
     if constexpr (TestFixture::Trait::eip_7623_active()) {
         ASSERT_TRUE(result.has_error());
@@ -307,7 +309,8 @@ TYPED_TEST(InMemoryStateTraitsTest, successful_validation)
             std::nullopt,
             1,
             default_blob_schedule<typename TestFixture::Trait>(),
-            live_execution);
+            live_execution,
+            tokens_in_calldata(tx));
     EXPECT_TRUE(result1.has_value());
 
     trace::StateTracer noop_state_tracer = std::monostate{};
@@ -336,7 +339,8 @@ TYPED_TEST(TraitsTest, invalid_signature)
             std::nullopt,
             1,
             default_blob_schedule<typename TestFixture::Trait>(),
-            live_execution);
+            live_execution,
+            tokens_in_calldata(t));
     ASSERT_TRUE(result.has_error());
     EXPECT_EQ(result.error(), TransactionError::InvalidSignature);
 }
@@ -360,7 +364,8 @@ TYPED_TEST(TraitsTest, simulation_skips_signature_check)
             std::nullopt,
             1,
             default_blob_schedule<typename TestFixture::Trait>(),
-            mode);
+            mode,
+            tokens_in_calldata(t));
     };
 
     auto const live = validate(live_execution);
@@ -393,7 +398,8 @@ TYPED_TEST(TraitsTest, simulation_checks_chain_id)
                 std::nullopt,
                 1,
                 default_blob_schedule<typename TestFixture::Trait>(),
-                monad::test::SimulationTestAccess::make(strict));
+                monad::test::SimulationTestAccess::make(strict),
+                tokens_in_calldata(t));
         ASSERT_TRUE(result.has_error()) << "strict_validation=" << strict;
         EXPECT_EQ(result.error(), TransactionError::WrongChainId)
             << "strict_validation=" << strict;
@@ -417,7 +423,8 @@ TYPED_TEST(TraitsTest, max_fee_less_than_base)
             std::nullopt,
             1,
             default_blob_schedule<typename TestFixture::Trait>(),
-            live_execution);
+            live_execution,
+            tokens_in_calldata(t));
     ASSERT_TRUE(result.has_error());
     EXPECT_EQ(result.error(), TransactionError::MaxFeeLessThanBase);
 }
@@ -439,7 +446,8 @@ TYPED_TEST(TraitsTest, priority_fee_greater_than_max)
             std::nullopt,
             1,
             default_blob_schedule<typename TestFixture::Trait>(),
-            live_execution);
+            live_execution,
+            tokens_in_calldata(t));
     ASSERT_TRUE(result.has_error());
     EXPECT_EQ(result.error(), TransactionError::PriorityFeeGreaterThanMax);
 }
@@ -486,7 +494,9 @@ TYPED_TEST(TraitsTest, init_code_exceed_limit)
             std::nullopt,
             1,
             default_blob_schedule<typename TestFixture::Trait>(),
-            live_execution);
+            live_execution,
+            tokens_in_calldata(t));
+    // init codesize validation since EIP-3860
     if constexpr (TestFixture::Trait::eip_3860_active()) {
         ASSERT_TRUE(result.has_error());
         EXPECT_EQ(result.error(), TransactionError::InitCodeLimitExceeded);

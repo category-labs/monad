@@ -17,11 +17,11 @@
 
 #include <category/core/config.hpp>
 #include <category/execution/ethereum/core/transaction.hpp>
+#include <category/execution/ethereum/transaction_gas.hpp>
 
 #include <algorithm>
 #include <cstdint>
 #include <iterator>
-#include <utility>
 
 // The guest's shadow of this header, zkvm/category/execution/ethereum/
 // calldata_tokens.hpp, counts whole words with Zbb's orc.b.
@@ -29,15 +29,14 @@ MONAD_NAMESPACE_BEGIN
 
 namespace detail
 {
-    inline std::pair<uint64_t, uint64_t>
-    count_calldata_tokens(Transaction const &tx) noexcept
+    inline CalldataTokens count_calldata_tokens(Transaction const &tx) noexcept
     {
         auto const zeros = static_cast<uint64_t>(std::count_if(
             std::cbegin(tx.data), std::cend(tx.data), [](unsigned char c) {
                 return c == 0x00;
             }));
         auto const nonzeros = tx.data.size() - zeros;
-        return {zeros, nonzeros};
+        return CalldataTokens{zeros, nonzeros};
     }
 }
 

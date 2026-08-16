@@ -251,7 +251,8 @@ namespace
             header.excess_blob_gas,
             chain.get_chain_id(),
             chain.get_blob_schedule(header.timestamp),
-            execution_mode));
+            execution_mode,
+            tokens_in_calldata(txn)));
 
         // Recover the authorities only after static validation, which bounds
         // the length of the authorization list by the gas limit.

@@ -145,8 +145,10 @@ Receipt ExecuteTransaction<traits>::execute_final(
 
     auto gas_used = tx_.gas_limit - gas_refund;
 
+    // EIP-7623
     if constexpr (traits::eip_7623_active()) {
-        auto const floor_gas = floor_data_gas<traits>(tx_);
+        auto const floor_gas =
+            floor_data_gas_counted<traits>(tx_, calldata_tokens_);
         if (gas_used < floor_gas) {
             auto const delta = floor_gas - gas_used;
             state.subtract_from_balance(sender_, gas_cost * delta);
@@ -200,7 +202,8 @@ Result<Receipt> ExecuteTransaction<traits>::operator()()
             header_.excess_blob_gas,
             chain_.get_chain_id(),
             chain_.get_blob_schedule(header_.timestamp),
-            chain_ctx_.mode);
+            chain_ctx_.mode,
+            calldata_tokens_);
         if (validation_result.has_error()) {
             prev_.wait();
             return std::move(validation_result).as_failure();

@@ -112,8 +112,12 @@ AccountState &State::current_account_state(Address const &address)
     bool created = false;
     if (MONAD_UNLIKELY(it == current_.end())) {
         // original
-        auto const &account_state = original_account_state(address);
-        it = current_.try_emplace(address, account_state).first;
+        auto &account_state = original_account_state(address);
+        // Only account_ is populated in the original's AccountState base.
+        // Construct empty containers directly; original slots stay in
+        // prestate_storage_ and remain accessible through original_state_.
+        it = current_.try_emplace(address, account_state.account_).first;
+        it->second.original_state_ = &account_state;
         created = true;
         // Record creation separately from dirty tracking.
         journal_created(address);
@@ -564,9 +568,8 @@ bytes32_t State::get_storage(Address const &address, bytes32_t const &key)
         if (auto const *const it2 = storage.find(key); it2) {
             return *it2;
         }
-        auto const it2 = original_.find(address);
-        MONAD_ASSERT(it2 != original_.end());
-        auto &original_account_state = it2->second;
+        MONAD_ASSERT(account_state.original_state_ != nullptr);
+        auto &original_account_state = *account_state.original_state_;
         auto const &original_account = original_account_state.account_;
         if (!original_account.has_value() ||
             account.value().incarnation !=
@@ -669,7 +672,8 @@ StorageStatus State::set_storage(
     MONAD_ASSERT(account_state.account_);
     // original
     {
-        auto &orig_account_state = original_account_state(address);
+        MONAD_ASSERT(account_state.original_state_ != nullptr);
+        auto &orig_account_state = *account_state.original_state_;
         auto &storage = orig_account_state.prestate_storage_;
         if (auto const *const it = storage.find(key); it) {
             original_value = *it;

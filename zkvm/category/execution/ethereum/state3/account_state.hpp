@@ -94,6 +94,13 @@ public:
     AccountState &operator=(AccountState &&) noexcept = default;
     AccountState &operator=(AccountState const &) = default;
 
+    // The guest's current accounts have no version stack: the account is its
+    // own most recent version, as monad/reserve_balance.cpp reads it.
+    AccountState const &recent() const
+    {
+        return *this;
+    }
+
     [[nodiscard]] bool has_account() const
     {
         return account_.has_value();

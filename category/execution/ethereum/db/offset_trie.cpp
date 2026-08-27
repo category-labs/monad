@@ -20,6 +20,7 @@
 #include <category/core/byte_string.hpp>
 #include <category/core/bytes.hpp>
 #include <category/core/cases.hpp>
+#include <category/core/int.hpp>
 #include <category/core/nibble.h>
 #include <category/core/rlp/encode.hpp>
 #include <category/execution/ethereum/core/account.hpp>
@@ -454,16 +455,16 @@ namespace
     // Append a path as nodes store it: a 1-byte nibble count then
     // ceil(nlen/2) packed nibbles, left-aligned (nibble 0 in the high
     // nibble of the first byte) — exactly what path_view reads back.
-    void append_path(byte_string &b, NibblesView const path)
+    void append_path(byte_string &buffer, NibblesView const path)
     {
-        unsigned const nlen = path.nibble_size();
-        MONAD_ASSERT(nlen <= MAX_PATH_NIBBLES);
-        b.push_back(static_cast<unsigned char>(nlen));
-        size_t const start = b.size();
-        b.resize(start + (nlen + 1) / 2, 0);
-        for (unsigned i = 0; i < nlen; ++i) {
-            set_nibble(b.data() + start, i, path.get(i));
-        }
+        unsigned const nibble_count = path.nibble_size();
+        MONAD_ASSERT(nibble_count <= MAX_PATH_NIBBLES);
+        buffer.push_back(static_cast<unsigned char>(nibble_count));
+        size_t const output_offset = buffer.size();
+        buffer.resize(output_offset + (nibble_count + 1) / 2);
+        // Whole bytes, or two nibbles per byte when the path starts in a low
+        // nibble; an odd count leaves the last low nibble zero.
+        copy_nibbles(buffer.data() + output_offset, 0, path);
     }
 
     unsigned common_prefix_length(NibblesView const a, NibblesView const b)

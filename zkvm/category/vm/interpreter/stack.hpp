@@ -81,6 +81,13 @@ namespace monad::vm::interpreter
 {
     using enum runtime::StatusCode;
 
+    // stack_top + (-delta), for the fused handlers.
+    constexpr StackTop
+    operator-(StackTop const stack_top, std::ptrdiff_t const delta)
+    {
+        return stack_top + (-delta);
+    }
+
     template <uint8_t Instr, Traits traits>
     [[gnu::always_inline]] inline void check_requirements(
         runtime::Context &ctx, Intercode const &,

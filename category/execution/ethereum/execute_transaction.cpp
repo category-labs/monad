@@ -362,7 +362,13 @@ Result<vm::Result> ExecuteTransaction<traits>::execute_impl2(State &state)
         chain_ctx_,
         trace_transfers_};
 
-    return ExecuteTransactionNoValidation<traits>::operator()(state, host);
+    auto result =
+        ExecuteTransactionNoValidation<traits>::operator()(state, host);
+
+    MONAD_ASSERT_THROW(
+        result.status_code != CallStatus::Timeout, "transaction timeout");
+
+    return result;
 }
 
 template <Traits traits>

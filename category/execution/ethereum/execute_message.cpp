@@ -282,7 +282,9 @@ vm::Result execute_create_message(
             state, contract_address, std::move(result));
     }
 
-    if (msg.depth == 0) {
+    // Keep the Timeout status: the reserve balance check must not overwrite
+    // it. The frame's state is rejected below either way.
+    if (msg.depth == 0 && result.status_code != CallStatus::Timeout) {
         if (revert_transaction<traits>(
                 msg.sender,
                 host->tx_,
@@ -342,7 +344,9 @@ vm::Result execute_call_message(
         result = state.vm().execute<traits>(*host, &msg, hash, code);
     }
 
-    if (msg.depth == 0) {
+    // Keep the Timeout status: the reserve balance check must not overwrite
+    // it. The frame's state is rejected below either way.
+    if (msg.depth == 0 && result.status_code != CallStatus::Timeout) {
         if (revert_transaction<traits>(
                 msg.sender,
                 host->tx_,

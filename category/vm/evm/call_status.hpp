@@ -41,7 +41,9 @@ enum class CallStatus : int
 
     InternalError = -1,
     Rejected = -2,
-    OutOfMemory = -3
+    OutOfMemory = -3,
+    // Execution was aborted because the host's execution deadline passed.
+    Timeout = -4
 };
 
 MONAD_NAMESPACE_END

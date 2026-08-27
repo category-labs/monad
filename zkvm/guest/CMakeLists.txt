@@ -92,6 +92,12 @@ if(DEFINED MONAD_ZKVM_GUEST_TARGET)
     # precompiles directly (e.g. zkvm/category/crypto/keccak.h).
     if(MONAD_ZKVM_GUEST_TARGET STREQUAL "zisk")
         add_compile_definitions(MONAD_ZKVM_ZISK)
+        # Cache Keccak-f states using an executor-supplied index.
+        # Uses 100 MiB of .bss; OFF removes the table and lookup path.
+        option(MONAD_ZKVM_KECCAKF_MEMO "memoise Keccak-f via the ZisK executor index" ON)
+        if(NOT MONAD_ZKVM_KECCAKF_MEMO)
+            add_compile_definitions(MONAD_ZKVM_KECCAKF_MEMO=0)
+        endif()
 
         # Lower eligible block memory operations, including struct copies,
         # directly to ZisK DMA. Requires Zicsr and the patched GCC.

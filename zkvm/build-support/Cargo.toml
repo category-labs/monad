@@ -13,3 +13,4 @@ path = "src/lib.rs"
 [dependencies]
 cc = "1"
 cmake = "0.1"
+shlex = "1"

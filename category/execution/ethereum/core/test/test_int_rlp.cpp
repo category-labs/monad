@@ -76,6 +76,32 @@ TEST(Rlp_Number, EncodeUnsignedSpan)
     check_type.template operator()<uint256_t>();
 }
 
+TEST(Rlp_Number, AppendUnsigned)
+{
+    // append_unsigned matches encode_unsigned and keeps what `out` held.
+    auto const check = [](uint256_t const &value) {
+        byte_string const prefix{0xaa, 0xbb};
+        byte_string out = prefix;
+        append_unsigned(out, value);
+        EXPECT_EQ(out, prefix + encode_unsigned(value));
+    };
+    for (unsigned const value : {0u, 1u, 127u, 128u, 255u, 256u}) {
+        check(uint256_t{value});
+    }
+    for (unsigned byte = 1; byte <= sizeof(uint256_t); ++byte) {
+        // Smallest values with `byte` significant bytes, and the largest.
+        uint256_t const low = uint256_t{1} << (8 * (byte - 1));
+        check(low);
+        check(low | 1);
+        check(low | 0x80);
+        check(byte == sizeof(uint256_t) ? ~uint256_t{0} : (low << 8) - 1);
+    }
+    // Zero bytes inside and below the highest nonzero word.
+    check(uint256_t{0x80} << 64);
+    check((uint256_t{1} << 192) | 0x7f);
+    check((uint256_t{0xff} << 128) | (uint256_t{1} << 64));
+}
+
 TEST(Rlp_Number, DecodeUnsigned)
 {
     {

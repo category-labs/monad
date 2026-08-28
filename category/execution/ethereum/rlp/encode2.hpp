@@ -47,29 +47,41 @@ inline byte_string to_big_compact(unsigned_integral auto n)
         zeroless_view({reinterpret_cast<unsigned char *>(&n), sizeof(n)}));
 }
 
+// Big-endian bytes of `value` without leading zeros, written into `buffer`.
 // Count leading zero bytes directly instead of scanning them.
-inline byte_string to_big_compact(uint64_t const value)
+inline byte_string_view big_compact_view(
+    uint64_t const value, unsigned char (&buffer)[sizeof(uint64_t)])
 {
-    uint64_t const big_endian = bswap(value);
+    store_be(buffer, value);
     unsigned const zero_bytes =
         static_cast<unsigned>(std::countl_zero(value)) >> 3;
-    return byte_string{byte_string_view{
-        reinterpret_cast<unsigned char const *>(&big_endian) + zero_bytes,
-        8u - zero_bytes}};
+    return {buffer + zero_bytes, sizeof(buffer) - zero_bytes};
 }
 
 // Byte-swap only the significant words, then keep the significant bytes.
-inline byte_string to_big_compact(uint256_t const &value)
+inline byte_string_view big_compact_view(
+    uint256_t const &value, unsigned char (&buffer)[sizeof(uint256_t)])
 {
     size_t const size = count_significant_bytes(value);
     if (size == 0) {
         return {}; // RLP of zero is the empty string
     }
-    unsigned char big_endian[sizeof(uint256_t)];
     for (size_t i = 0; i < (size + 7) / 8; ++i) {
-        store_be(big_endian + sizeof(big_endian) - 8 * (i + 1), value[i]);
+        store_be(buffer + sizeof(buffer) - 8 * (i + 1), value[i]);
     }
-    return byte_string{big_endian + sizeof(big_endian) - size, size};
+    return {buffer + sizeof(buffer) - size, size};
+}
+
+inline byte_string to_big_compact(uint64_t const value)
+{
+    unsigned char buffer[sizeof(uint64_t)];
+    return byte_string{big_compact_view(value, buffer)};
+}
+
+inline byte_string to_big_compact(uint256_t const &value)
+{
+    unsigned char buffer[sizeof(uint256_t)];
+    return byte_string{big_compact_view(value, buffer)};
 }
 
 // Size the result up front and write it through the span encoders of

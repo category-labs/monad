@@ -37,7 +37,7 @@ using namespace monad::rlp;
 TEST(Rlp_Number, EncodeUnsignedSpan)
 {
     auto const check = []<unsigned_integral T>(T const value) {
-        auto const expected = encode_unsigned(value);
+        auto const expected = encode_string2(to_big_compact<T>(value));
         byte_string buffer(expected.size() + 1, 0xaa);
         auto const remaining =
             encode_unsigned(std::span{buffer}.first(expected.size()), value);
@@ -74,6 +74,32 @@ TEST(Rlp_Number, EncodeUnsignedSpan)
     check_type.template operator()<uint64_t>();
     check_type.template operator()<uint128_t>();
     check_type.template operator()<uint256_t>();
+}
+
+TEST(Rlp_Number, AppendUnsigned)
+{
+    auto const check = [](uint256_t const &value) {
+        byte_string const prefix{0xaa, 0xbb};
+        byte_string out = prefix;
+        append_unsigned(out, value);
+        EXPECT_EQ(
+            out, prefix + encode_string2(to_big_compact<uint256_t>(value)));
+    };
+    for (unsigned const value : {0u, 1u, 127u, 128u, 255u, 256u}) {
+        check(uint256_t{value});
+    }
+    for (unsigned byte = 1; byte <= sizeof(uint256_t); ++byte) {
+        // Smallest values with `byte` significant bytes, and the largest.
+        uint256_t const low = uint256_t{1} << (8 * (byte - 1));
+        check(low);
+        check(low | 1);
+        check(low | 0x80);
+        check(byte == sizeof(uint256_t) ? ~uint256_t{0} : (low << 8) - 1);
+    }
+    // Zero bytes inside and below the highest nonzero word.
+    check(uint256_t{0x80} << 64);
+    check((uint256_t{1} << 192) | 0x7f);
+    check((uint256_t{0xff} << 128) | (uint256_t{1} << 64));
 }
 
 TEST(Rlp_Number, DecodeUnsigned)

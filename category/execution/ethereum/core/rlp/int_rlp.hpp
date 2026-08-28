@@ -15,6 +15,7 @@
 
 #pragma once
 
+#include <category/core/assert.h>
 #include <category/core/byte_string.hpp>
 #include <category/core/int.hpp>
 #include <category/core/likely.h>
@@ -28,7 +29,9 @@
 #include <boost/outcome/try.hpp>
 
 #include <bit>
+#include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <span>
 
 MONAD_RLP_NAMESPACE_BEGIN
@@ -48,15 +51,27 @@ encode_unsigned(std::span<unsigned char> dest, unsigned_integral auto const &n)
         dest, zeroless_view({as_bytes(big_endian), sizeof(big_endian)}));
 }
 
-// Count leading zero bytes directly instead of scanning them.
 inline std::span<unsigned char>
 encode_unsigned(std::span<unsigned char> dest, uint64_t const value)
 {
-    uint64_t const big_endian = bswap(value);
-    unsigned const zero_bytes =
-        static_cast<unsigned>(std::countl_zero(value)) >> 3;
-    return encode_string(
-        dest, {as_bytes(big_endian) + zero_bytes, 8u - zero_bytes});
+    unsigned char buffer[sizeof(uint64_t)];
+    return encode_string(dest, big_compact_view(value, buffer));
+}
+
+// Append the integer directly, without allocating a temporary RLP string.
+inline void append_unsigned(byte_string &out, uint256_t const &value)
+{
+    alignas(8) unsigned char buffer[uint256_t::num_bytes];
+    byte_string_view const bytes = big_compact_view(value, buffer);
+    size_t const at = out.size();
+    out.resize_and_overwrite(
+        at + encoded_string_size(bytes),
+        [at, bytes](unsigned char *const data, size_t const size) {
+            unsigned char *cursor = data + at;
+            append_string2(cursor, bytes);
+            MONAD_DEBUG_ASSERT(cursor == data + size);
+            return size;
+        });
 }
 
 template <unsigned_integral T>

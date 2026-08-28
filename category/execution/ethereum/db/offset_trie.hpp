@@ -669,7 +669,33 @@ class OffsetTrie
 {
     byte_string_view blob_;
     ankerl::unordered_dense::map<NodeId, byte_string, NodeIdHash> overlay_{};
-    ankerl::unordered_dense::map<NodeId, bytes32_t, NodeIdHash> hashes_{};
+
+    // Keep invalidated entries allocated; recomputation replaces their hash.
+    struct NodeCacheEntry
+    {
+        bytes32_t hash;
+        bool hash_valid;
+    };
+
+    ankerl::unordered_dense::map<NodeId, NodeCacheEntry, NodeIdHash> hashes_{};
+
+    // Return a valid cached hash, or nullptr. Inserting into the map may
+    // invalidate the returned pointer.
+    [[nodiscard]] bytes32_t const *cached_hash(NodeId const id) const
+    {
+        auto const it = hashes_.find(id);
+        return (it != hashes_.end() && it->second.hash_valid) ? &it->second.hash
+                                                              : nullptr;
+    }
+
+    // Invalidate without erasing.
+    void invalidate_hash(NodeId const id)
+    {
+        if (auto const it = hashes_.find(id); it != hashes_.end()) {
+            it->second.hash_valid = false;
+        }
+    }
+
     NodeId next_id_{OVERLAY_BASE}; // fresh-id counter (>= OVERLAY_BASE)
 public:
     // Wrap the read-only node blob, structurally validate it, and prime the
@@ -749,7 +775,7 @@ public:
 
     // keccak of the (current) trie rooted at `id`; NULL_ID -> NULL_ROOT.
     // Serves the account root and the storage sub-root an account leaf spans.
-    // Consults hashes_; recomputes + caches a missing id.
+    // Consults hashes_; recomputes + caches a missing or invalidated id.
     //
     // `id` must be a trie root. Unlike the priming pass this caches whatever
     // it is given, and child_ref consults hashes_ before deciding whether to
@@ -796,9 +822,8 @@ private:
                     return encode_rlp(d.hash_rlp(), dest);
                 },
                 [&](auto) {
-                    if (auto const it = hashes_.find(id); it != hashes_.end()) {
-                        bytes32_t const &hash = it->second;
-                        return encode_rlp(hash, dest);
+                    if (auto const *const hit = cached_hash(id)) {
+                        return encode_rlp(*hit, dest);
                     }
                     return child_ref_compute<priming_pass>(id, node, dest);
                 }});
@@ -828,7 +853,7 @@ private:
 
     // Commit `node` bytes to the overlay under `id`, returning `id`. If
     // `id == NULL_ID` a fresh overlay id is allocated; otherwise the node's
-    // bytes are replaced (shadowing the blob) and its stale hash dropped.
+    // bytes are replaced (shadowing the blob) and its cached hash invalidated.
     // This is the single allocation/rewrite point behind every put_*.
     NodeId put_node(NodeId id, byte_string node);
 

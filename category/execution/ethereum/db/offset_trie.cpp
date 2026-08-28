@@ -27,7 +27,6 @@
 #include <category/execution/ethereum/core/account.hpp>
 #include <category/execution/ethereum/core/rlp/bytes_rlp.hpp>
 #include <category/execution/ethereum/core/rlp/int_rlp.hpp>
-#include <category/execution/ethereum/rlp/encode2.hpp>
 #include <category/mpt/config.hpp>
 #include <category/mpt/merkle/compact_encode.hpp>
 #include <category/mpt/nibbles_view.hpp>
@@ -597,8 +596,8 @@ void append_acct(
     // appends below may reallocate, so hold slot by index
     size_t const len_index = out.size();
     out.push_back(0);
-    out.append(rlp::encode_unsigned(acct.nonce));
-    out.append(rlp::encode_unsigned(acct.balance));
+    rlp::append_unsigned(out, uint256_t{acct.nonce});
+    rlp::append_unsigned(out, acct.balance);
     size_t const len = out.size() - len_index - 1;
     MONAD_DEBUG_ASSERT(len >= 2 && len <= MAX_NONCE_BALANCE_RLP_LEN);
     out[len_index] = static_cast<unsigned char>(len);

@@ -45,44 +45,54 @@ inline byte_string to_big_compact(unsigned_integral auto n)
         zeroless_view({reinterpret_cast<unsigned char *>(&n), sizeof(n)}));
 }
 
+// Big-endian bytes of `value` without leading zeros, written into `buffer`.
 // Count leading zero bytes directly instead of scanning them.
-inline byte_string to_big_compact(uint64_t const value)
+inline byte_string_view big_compact_view(
+    uint64_t const value, unsigned char (&buffer)[sizeof(uint64_t)])
 {
     uint64_t const big_endian = bswap(value);
+    std::memcpy(buffer, &big_endian, sizeof(big_endian));
     unsigned const zero_bytes =
         static_cast<unsigned>(std::countl_zero(value)) >> 3;
-    return byte_string{byte_string_view{
-        reinterpret_cast<unsigned char const *>(&big_endian) + zero_bytes,
-        8u - zero_bytes}};
+    return {buffer + zero_bytes, sizeof(uint64_t) - zero_bytes};
 }
 
 // Skip zero high words and count the top word's leading zero bytes.
 // Only significant words need byte-swapping.
-inline byte_string to_big_compact(uint256_t const &value)
+inline byte_string_view big_compact_view(
+    uint256_t const &value, unsigned char (&buffer)[uint256_t::num_bytes])
 {
     size_t word_count = uint256_t::num_words;
     while (word_count != 0 && value[word_count - 1] == 0) {
         --word_count;
     }
     if (word_count == 0) {
-        return byte_string{}; // RLP of zero is the empty string
+        return {}; // RLP of zero is the empty string
     }
     unsigned const top_word_bytes =
         8u -
         static_cast<unsigned>(std::countl_zero(value[word_count - 1]) >> 3);
     size_t const byte_count = (word_count - 1) * 8 + top_word_bytes;
-
-    // Store significant words in big-endian order, then trim leading zeros.
-    alignas(8) unsigned char big_endian_bytes[uint256_t::num_bytes];
     for (size_t i = 0; i < word_count; ++i) {
         uint64_t const swapped_word = bswap(value[i]);
         std::memcpy(
-            big_endian_bytes + (word_count - 1 - i) * 8,
+            buffer + (word_count - 1 - i) * 8,
             &swapped_word,
             sizeof(swapped_word));
     }
-    return byte_string{byte_string_view{
-        big_endian_bytes + (word_count * 8 - byte_count), byte_count}};
+    return {buffer + (word_count * 8 - byte_count), byte_count};
+}
+
+inline byte_string to_big_compact(uint64_t const value)
+{
+    unsigned char buffer[sizeof(uint64_t)];
+    return byte_string{big_compact_view(value, buffer)};
+}
+
+inline byte_string to_big_compact(uint256_t const &value)
+{
+    alignas(8) unsigned char buffer[uint256_t::num_bytes];
+    return byte_string{big_compact_view(value, buffer)};
 }
 
 // Size helpers and cursor-based writers avoid temporary nested encodings.

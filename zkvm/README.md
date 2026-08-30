@@ -190,3 +190,12 @@ python3 ../guest/test/run_calldata_tokens_zisk_test.py \
 The runner requires a completion marker, zero failures and the expected
 comparison count for each of three input seeds. This mode is mutually
 exclusive with `MONAD_ZKVM_UINT256_SELFTEST`.
+
+## Checking sequential merges
+
+The guest merges each transaction before starting the next. Debug builds
+assert `BlockState::can_merge` before merging. To retain that diagnostic in
+Release builds, set `MONAD_ZKVM_CHECK_SEQUENTIAL_MERGE=ON` when building
+with Cargo, or pass `-DMONAD_ZKVM_CHECK_SEQUENTIAL_MERGE=ON` to CMake.
+The option defaults to OFF; enabling it asserts on a mismatch, without
+adding waits or retries or replacing the witness entry point.

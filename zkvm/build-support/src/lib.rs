@@ -81,7 +81,10 @@ impl Backend {
                 }
                 // Passed only when set, so that ordinary builds keep their
                 // build directory.
-                for option in ZISK_TEST_OPTIONS {
+                for option in ZISK_TEST_OPTIONS
+                    .into_iter()
+                    .chain(ZISK_DIAGNOSTIC_OPTIONS)
+                {
                     println!("cargo:rerun-if-env-changed={option}");
                     if let Ok(value) = env::var(option) {
                         defines.push((option.into(), value));
@@ -180,6 +183,9 @@ const ZISK_TEST_OPTIONS: [&str; 2] = [
     "MONAD_ZKVM_UINT256_SELFTEST",
     "MONAD_ZKVM_CALLDATA_SELFTEST",
 ];
+
+/// Diagnostic checks that leave the witness entry point unchanged.
+const ZISK_DIAGNOSTIC_OPTIONS: [&str; 1] = ["MONAD_ZKVM_CHECK_SEQUENTIAL_MERGE"];
 
 /// Environment variables cmake-rs reads for the guest build.
 const CMAKE_ENV: [&str; 3] = ["CMAKE", "CMAKE_GENERATOR", "CMAKE_PREFIX_PATH"];

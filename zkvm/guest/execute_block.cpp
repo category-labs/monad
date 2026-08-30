@@ -50,6 +50,7 @@
 #include <category/vm/evm/revision.hpp>
 #include <category/vm/evm/traits.hpp>
 #include <category/vm/vm.hpp>
+#include <zkvm/guest/sequential_execute_transaction.hpp>
 
 #include <boost/fiber/future/promise.hpp>
 #include <boost/outcome/success_failure.hpp>
@@ -210,10 +211,14 @@ Result<bytes32_t> execute_block_zkvm(
                 block.header.gas_limit - block_gas_used)) {
             return BlockError::InvalidGasLimit;
         }
+        // The constructor requires prev; this path never waits on it.
         boost::fibers::promise<void> prev_promise{};
         auto prev = prev_promise.get_future();
         prev_promise.set_value();
-        ExecuteTransaction<traits> exec{
+        // Merge each transaction before starting the next: no concurrent
+        // writer can invalidate its reads. Cache fills preserve matching
+        // original/current values.
+        zkvm::SequentialExecuteTransaction<traits> exec{
             chain,
             i,
             block.transactions[i],
@@ -228,7 +233,7 @@ Result<bytes32_t> execute_block_zkvm(
             state_tracer,
             chain_ctx,
             /*exec_recorder=*/nullptr};
-        BOOST_OUTCOME_TRY(auto receipt, exec());
+        BOOST_OUTCOME_TRY(auto receipt, exec.execute_sequentially());
         block_gas_used += receipt.gas_used;
         receipts.push_back(std::move(receipt));
     }

@@ -74,6 +74,7 @@ public:
 template <Traits traits>
 class ExecuteTransaction : public ExecuteTransactionNoValidation<traits>
 {
+protected:
     using ExecuteTransactionNoValidation<traits>::chain_;
     using ExecuteTransactionNoValidation<traits>::tx_;
     using ExecuteTransactionNoValidation<traits>::sender_;
@@ -82,16 +83,27 @@ class ExecuteTransaction : public ExecuteTransactionNoValidation<traits>
     using ExecuteTransactionNoValidation<traits>::calldata_tokens_;
 
     uint64_t i_;
+
+private:
     ChainContext<traits> const &chain_ctx_;
     BlockHashBuffer const &block_hash_buffer_;
+
+protected:
     BlockState &block_state_;
+
+private:
     BlockMetrics &block_metrics_;
     boost::fibers::future<void> &prev_;
+
+protected:
     CallTracerBase &call_tracer_;
     trace::StateTracer &state_tracer_;
+
+private:
     ExecutionEventRecorder *exec_recorder_;
     bool trace_transfers_;
 
+protected:
     Result<vm::Result> execute_impl2(State &);
     Receipt execute_final(State &, vm::Result const &);
 

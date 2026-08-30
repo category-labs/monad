@@ -100,6 +100,9 @@ if(DEFINED MONAD_ZKVM_GUEST_TARGET)
 
     set(_guest_target "monad-zkvm-guest-${MONAD_ZKVM_GUEST_TARGET}")
 
+    option(MONAD_ZKVM_CHECK_SEQUENTIAL_MERGE
+        "Assert sequential merge compatibility even in Release builds" OFF)
+
     if(MONAD_ZKVM_GUEST_TARGET STREQUAL "zisk")
         # Lower eligible block memory operations, including struct copies,
         # directly to ZisK DMA. Requires Zicsr and the patched GCC.
@@ -643,6 +646,10 @@ if(DEFINED MONAD_ZKVM_GUEST_TARGET)
             PRIVATE MONAD_ZKVM_UINT256_SELFTEST)
         target_include_directories(monad-zkvm-guest PRIVATE
             "${THIRD_PARTY_DIR}/intx/include")
+    endif()
+    if(MONAD_ZKVM_CHECK_SEQUENTIAL_MERGE)
+        target_compile_definitions(monad-zkvm-guest
+            PRIVATE MONAD_ZKVM_CHECK_SEQUENTIAL_MERGE)
     endif()
     monad_riscv_compile_options(monad-zkvm-guest)
     target_link_libraries(monad-zkvm-guest

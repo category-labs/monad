@@ -81,7 +81,8 @@ impl Backend {
                 }
                 // Passed only when set, so that ordinary builds keep their
                 // build directory.
-                for option in ZISK_TEST_OPTIONS {
+                for option in ZISK_TEST_OPTIONS
+                {
                     println!("cargo:rerun-if-env-changed={option}");
                     if let Ok(value) = env::var(option) {
                         defines.push((option.into(), value));

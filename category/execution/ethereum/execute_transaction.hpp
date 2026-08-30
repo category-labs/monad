@@ -113,6 +113,13 @@ public:
     ~ExecuteTransaction() = default;
 
     Result<Receipt> operator()();
+
+    // Execute and merge without waiting, conflict checking or retrying,
+    // for executors that merge each transaction before the next one
+    // starts, so that no other transaction changes its pre-state in
+    // between. Reads may populate BlockState caches, but insert matching
+    // original/current values. Debug builds still assert can_merge.
+    Result<Receipt> execute_sequentially();
 };
 
 MONAD_NAMESPACE_END

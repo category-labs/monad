@@ -118,26 +118,16 @@ AccountState const &State::recent_account_state(Address const &address)
 
 AccountState &State::current_account_state(Address const &address)
 {
-    // Reuse the cached account; register it as dirty again if the frame
-    // epoch changed.
+    // Reuse the cached account.
     if (current_memo_state_ != nullptr && __builtin_memcmp(
                                               address.bytes,
                                               current_memo_address_.bytes,
                                               sizeof(address.bytes)) == 0) {
-        if (current_memo_epoch_ != frame_epoch_) {
-            if (!dirty_.empty()) {
-                // Track the account only; each mutation records its own undo
-                // state.
-                dirty_.back().emplace(address);
-            }
-            current_memo_epoch_ = frame_epoch_;
-        }
         return *current_memo_state_;
     }
 
     // current
     auto it = current_.find(address);
-    bool created = false;
     if (MONAD_UNLIKELY(it == current_.end())) {
         // original
         auto &account_state = original_account_state(address);
@@ -146,17 +136,11 @@ AccountState &State::current_account_state(Address const &address)
         // prestate_storage_ and remain accessible through original_state_.
         it = current_.try_emplace(address, account_state.account_).first;
         it->second.original_state_ = &account_state;
-        created = true;
-        // Record creation separately from dirty tracking.
+        // Rollback erases the new row through this record.
         journal_created(address);
     }
-    if (!dirty_.empty()) {
-        dirty_.back().emplace(address);
-    }
-    (void)created;
     current_memo_address_ = address;
     current_memo_state_ = &it->second;
-    current_memo_epoch_ = frame_epoch_;
     return it->second;
 }
 
@@ -338,22 +322,13 @@ State::Map<bytes32_t, vm::SharedVarcode> const &State::code() const
     return code_;
 }
 
-State::Set<Address> const &State::current_frame_dirty_accounts() const
-{
-    MONAD_ASSERT(version_);
-    MONAD_ASSERT(dirty_.size() == version_);
-
-    return dirty_.back();
-}
-
 void State::push()
 {
-    MONAD_ASSERT(dirty_.size() == version_);
-
-    ++frame_epoch_;
+    MONAD_ASSERT(undo_marks_.size() == version_);
+    MONAD_ASSERT(
+        !rb_.tracking_enabled(), "reserve tracking requires dirty accounts");
 
     ++version_;
-    dirty_.emplace_back();
     // Construct the mark in place to avoid copying a temporary.
     // Save byte offsets; convert to element counts only when rolling back.
     undo_marks_.emplace_back(
@@ -369,19 +344,10 @@ void State::push()
 void State::pop_accept()
 {
     MONAD_ASSERT(version_);
-    MONAD_ASSERT(dirty_.size() == version_);
+    MONAD_ASSERT(undo_marks_.size() == version_);
+    MONAD_ASSERT(
+        !rb_.tracking_enabled(), "reserve tracking requires dirty accounts");
 
-    ++frame_epoch_;
-
-    auto const accounts = std::move(dirty_.back());
-    dirty_.pop_back();
-    // Keep changes and merge dirty accounts into the parent. Retain undo
-    // records so a later parent rejection can roll back the accepted changes.
-    for (auto const &dirty_address : accounts) {
-        if (!dirty_.empty()) {
-            dirty_.back().emplace(dirty_address);
-        }
-    }
     undo_marks_.pop_back();
     // No open frame can roll back these records; release them.
     if (undo_marks_.empty()) {
@@ -402,12 +368,9 @@ void State::pop_accept()
 void State::pop_reject()
 {
     MONAD_ASSERT(version_);
-    MONAD_ASSERT(dirty_.size() == version_);
-
-    ++frame_epoch_;
-
-    auto const accounts = std::move(dirty_.back());
-    dirty_.pop_back();
+    MONAD_ASSERT(undo_marks_.size() == version_);
+    MONAD_ASSERT(
+        !rb_.tracking_enabled(), "reserve tracking requires dirty accounts");
 
     // Rejected: drop exactly what this frame appended.
     logs_.resize(log_marks_.back() / sizeof(Receipt::Log));
@@ -519,8 +482,6 @@ void State::pop_reject()
         undo_slots_.clear();
         undo_pages_.clear();
     }
-
-    rb_.on_pop_reject(accounts);
 
     --version_;
 }

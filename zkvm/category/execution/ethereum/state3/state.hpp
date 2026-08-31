@@ -36,7 +36,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <deque>
 #include <optional>
 #include <vector>
 
@@ -50,9 +49,6 @@ class State : public StateBase<State>
 
     template <typename K, typename V>
     using Map = ankerl::unordered_dense::segmented_map<K, V>;
-
-    template <typename K>
-    using Set = ankerl::unordered_dense::segmented_set<K>;
 
     BlockState &block_state_;
 
@@ -165,15 +161,10 @@ class State : public StateBase<State>
     // on ZisK.
     size_t version_{0};
 
-    std::deque<Set<Address>> dirty_;
-
     // Inserts preserve this pointer; rollback clears it before erasing rows.
-    // A monotonic epoch tracks dirty registration across reused frame depths.
     // Align cached addresses for ZisK word comparisons.
     alignas(8) Address current_memo_address_{};
     AccountState *current_memo_state_{nullptr};
-    std::uint64_t current_memo_epoch_{0};
-    std::uint64_t frame_epoch_{1};
 
     // Original rows are never erased; inserts preserve the cached pointer.
     alignas(8) Address original_memo_address_{};
@@ -195,8 +186,8 @@ public:
     OriginalAccountState &original_account_state(Address const &);
 
 private:
-    // Reads may reuse the memo but never populate it: only the mutation path
-    // registers dirty accounts and sets the corresponding epoch.
+    // Reads may reuse the memo but never populate it; only
+    // current_account_state sets it.
     [[nodiscard]] AccountState *cached_current_account(Address const &address)
     {
         if (current_memo_state_ != nullptr && __builtin_memcmp(
@@ -250,12 +241,6 @@ public:
     void pop_accept();
 
     void pop_reject();
-
-    // Return addresses marked dirty (including touched/accessed accounts) in
-    // the currently pushed frame. Intended for observers that must inspect
-    // frame-local metadata immediately before pop_accept() or pop_reject();
-    // callers must not retain references beyond the frame pop.
-    Set<Address> const &current_frame_dirty_accounts() const;
 
     ////////////////////////////////////////
 

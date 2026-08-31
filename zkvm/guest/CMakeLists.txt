@@ -187,9 +187,13 @@ if(DEFINED MONAD_ZKVM_GUEST_TARGET)
 
     add_subdirectory("${THIRD_PARTY_DIR}/unordered_dense" unordered_dense)
 
-    # Use the fork's fixed 4/5 load factor to avoid soft-float capacity calculations.
+    # Use the fork's fixed 4/5 load factor to avoid soft-float capacity
+    # calculations, and native 64-bit bucket fields to avoid narrow arithmetic
+    # on RV64. Wider fields double a bucket from 8 to 16 bytes, on a heap that
+    # never frees the old bucket array after a rehash.
     target_compile_definitions(unordered_dense INTERFACE
-        ANKERL_UNORDERED_DENSE_FIXED_LOAD_FACTOR=1)
+        ANKERL_UNORDERED_DENSE_FIXED_LOAD_FACTOR=1
+        ANKERL_UNORDERED_DENSE_64BIT_BUCKETS=1)
 
     # cthash — header-only constexpr hashing, used by abi_signatures.hpp
     # for compile-time ABI selector derivation. Has its own add_subdirectory

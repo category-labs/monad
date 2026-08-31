@@ -19,12 +19,14 @@
 #include <category/core/byte_string.hpp>
 #include <category/core/config.hpp>
 #include <category/core/int.hpp>
+#include <category/core/likely.h>
 #include <category/vm/evm/call_status.hpp>
 #include <category/vm/evm/message.hpp>
 #include <category/vm/evm/result.hpp>
 #include <category/vm/evm/traits.hpp>
 
 #include <bit>
+#include <cstdint>
 #include <cstring>
 #include <optional>
 #include <span>

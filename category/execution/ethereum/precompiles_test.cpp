@@ -743,3 +743,14 @@ TYPED_TEST(TraitsTest, modexp_truncated_input)
     do_geth_tests<typename TestFixture::Trait>(
         "modexp_truncated_input", test_cases, 0x05_address);
 }
+
+TYPED_TEST(TraitsTest, precompile_rejects_nonzero_prefix)
+{
+    // Exercise each loaded prefix region with an otherwise valid identifier.
+    for (unsigned const byte : {0u, 8u, 16u}) {
+        SCOPED_TRACE(byte);
+        Address address{1};
+        address.bytes[byte] = 1;
+        EXPECT_FALSE(is_eth_precompile<typename TestFixture::Trait>(address));
+    }
+}

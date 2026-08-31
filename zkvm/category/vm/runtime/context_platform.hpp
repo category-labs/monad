@@ -26,5 +26,8 @@ namespace monad::vm::runtime
         // Shared temporary for SWAP1-16: no nested SWAP runs between saving
         // and restoring it.
         uint256_t swap_scratch;
+
+        // One-past stack limit, cached by interpreter::execute.
+        uint256_t const *stack_limit = nullptr;
     };
 }

@@ -150,6 +150,11 @@ namespace monad::vm::interpreter
         runtime::Context &ctx, Intercode const &analysis,
         uint256_t *const stack_ptr)
     {
+        // Cache the one-past stack limit for comparisons with
+        // StackTop::next_slot().
+        ctx.platform.stack_limit =
+            stack_ptr + runtime::EvmStackAllocatorMeta::size;
+
         trampoline<core_loop<traits>>(ctx, analysis, stack_ptr);
     }
 

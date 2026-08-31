@@ -583,7 +583,7 @@ TEST(OffsetTrieDeathTest, TruncatedAccountLeafAborts)
 }
 
 // The encoder never dedupes identical subtries, so a node reached from two
-// parents is malformed. Priming clears a child's bit when a parent claims it,
+// parents is malformed. Priming clears a child's mark byte when claimed,
 // leaving the second claim to find it already clear.
 TEST(OffsetTrieDeathTest, SharedChildAborts)
 {
@@ -597,8 +597,8 @@ TEST(OffsetTrieDeathTest, SharedChildAborts)
     EXPECT_DEATH((void)OffsetTrie{blob}, "");
 }
 
-// A node no parent references is unreachable from the root, which priming
-// catches as a bit still set once the walk has consumed the whole blob.
+// A node no parent references is unreachable from the root. After consuming
+// the blob and claiming the root, priming rejects unclaimed_bytes != 0.
 TEST(OffsetTrieDeathTest, UnreachableNodeAborts)
 {
     BlobBuilder bb;

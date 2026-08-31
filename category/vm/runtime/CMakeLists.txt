@@ -26,6 +26,7 @@ target_sources(monad-vm-runtime PRIVATE
     "call.cpp"
     "context.S"
     "context.cpp"
+    "context_platform.hpp"
     "create.hpp"
     "create.cpp"
     "data.hpp"

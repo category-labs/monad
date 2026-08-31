@@ -52,36 +52,30 @@ namespace monad::vm::interpreter
     // False if Instr would underflow or overflow the stack. Shift is the net
     // stack change from earlier fused opcodes.
     template <uint8_t Instr, Traits traits, ptrdiff_t Shift>
-    [[gnu::always_inline]] inline bool
-    has_stack(uint256_t const *const stack_bottom, StackTop const stack_top)
+    [[gnu::always_inline]] inline bool has_stack(
+        uint256_t const *const stack_bottom, uint256_t const *const stack_limit,
+        StackTop const stack_top)
     {
         static_assert(!compiler::has_operand_dependent_stack_effect(Instr));
         static constexpr auto info = compiler::opcode_table<traits>[Instr];
 
-        if constexpr (info.min_stack == 0 && info.stack_increase == 0) {
-            return true;
-        }
-
-        auto const stack_size = stack_top.next_slot() + Shift - stack_bottom;
-        MONAD_DEBUG_ASSERT(stack_size <= 1024);
+        // Compare against pointer bounds: addition costs less than subtracting
+        // pointers on ZisK.
+        uint256_t const *const stack_at = stack_top.next_slot() + Shift;
+        MONAD_DEBUG_ASSERT(stack_at - stack_bottom <= 1024);
 
         if constexpr (info.min_stack > 0) {
-            if (MONAD_UNLIKELY(stack_size < info.min_stack)) {
+            if (MONAD_UNLIKELY(stack_at < stack_bottom + info.min_stack)) {
                 return false;
             }
         }
 
-        if constexpr (info.stack_increase > 0) {
-            static constexpr auto delta = info.stack_increase - info.min_stack;
-            static constexpr auto max_safe_size = 1024 - delta;
+        static constexpr auto delta = info.stack_increase - info.min_stack;
 
-            // Assuming a valid input stack, only instructions that grow it can
-            // overflow.
-            if constexpr (max_safe_size < 1024) {
-                if (MONAD_UNLIKELY(stack_size > max_safe_size)) {
-                    return false;
-                }
-            }
+        // Assuming a valid input stack, only instructions that grow it can
+        // overflow. For them delta == 1, so the adjustment is zero.
+        if constexpr (delta > 0) {
+            return stack_at < stack_limit + (1 - delta);
         }
         return true;
     }

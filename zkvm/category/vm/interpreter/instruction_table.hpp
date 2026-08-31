@@ -146,8 +146,8 @@ namespace monad::vm::interpreter
         if (MONAD_UNLIKELY((!charge_gas<OP, traits>(gas_remaining)))) {        \
             MONAD_VM_MUST_TAIL return ctx.exit(OutOfGas);                      \
         }                                                                      \
-        if (MONAD_UNLIKELY(                                                    \
-                (!has_stack<OP, traits, SHIFT>(stack_bottom, stack_top)))) {   \
+        if (MONAD_UNLIKELY((!has_stack<OP, traits, SHIFT>(                     \
+                stack_bottom, ctx.platform.stack_limit, stack_top)))) {        \
             MONAD_VM_MUST_TAIL return ctx.exit(Error);                         \
         }                                                                      \
     }                                                                          \
@@ -171,15 +171,14 @@ namespace monad::vm::interpreter
 // Check without changing state; charge the total gas only on success.
 // On failure, per-opcode checks preserve error order and gas accounting.
 // Unneeded stack bounds compile away.
+// Reuse the cached stack limit; the adjustment folds to zero for growth 1.
 #define MONAD_VM_FUSED_OK(REQ)                                                 \
     ((gas_remaining >= (REQ).gas) &&                                           \
      ((REQ).min_required == 0 ||                                               \
       stack_top.next_slot() >= (stack_bottom) + (REQ).min_required) &&         \
      ((REQ).max_growth == 0 ||                                                 \
-      stack_top.next_slot() <=                                                 \
-          (stack_bottom) + (static_cast<std::ptrdiff_t>(                       \
-                                runtime::EvmStackAllocatorMeta::size) -        \
-                            (REQ).max_growth)))
+      stack_top.next_slot() <                                                  \
+          ctx.platform.stack_limit + (1 - (REQ).max_growth)))
 
 // Dispatch using OP2, the opcode already read at instr_ptr[1].
 // EQ/ISZERO's stack writes prevent GCC from reusing that load itself;

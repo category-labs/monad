@@ -19,12 +19,14 @@
 #include <category/core/byte_string.hpp>
 #include <category/core/config.hpp>
 #include <category/core/int.hpp>
+#include <category/core/likely.h>
 #include <category/vm/evm/call_status.hpp>
 #include <category/vm/evm/message.hpp>
 #include <category/vm/evm/result.hpp>
 #include <category/vm/evm/traits.hpp>
 
 #include <bit>
+#include <cstdint>
 #include <cstring>
 #include <optional>
 #include <span>
@@ -40,6 +42,24 @@ struct CallTracerBase;
 bool init_trusted_setup();
 
 inline constexpr Address ripemd_address{3};
+
+// Ethereum and Monad precompiles have 18 leading zero bytes.
+// A matching address still needs to be resolved.
+[[gnu::always_inline]] inline bool
+may_be_precompile(monad_address const &address) noexcept
+{
+    // Reject ordinary addresses before loading the remaining prefix bytes.
+    std::uint64_t first_word;
+    __builtin_memcpy(&first_word, address.bytes, 8);
+    if (MONAD_LIKELY(first_word != 0)) {
+        return false;
+    }
+    std::uint64_t second_word;
+    std::uint16_t prefix_tail;
+    __builtin_memcpy(&second_word, address.bytes + 8, 8);
+    __builtin_memcpy(&prefix_tail, address.bytes + 16, 2);
+    return (second_word | static_cast<std::uint64_t>(prefix_tail)) == 0;
+}
 
 template <Traits traits>
 bool is_eth_precompile(Address const &);

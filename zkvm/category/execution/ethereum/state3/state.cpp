@@ -525,16 +525,16 @@ void State::set_original_nonce(Address const &address, uint64_t const nonce)
     account->nonce = nonce;
 }
 
-void State::set_validate_exact_balance(Address const &address)
+void State::set_validate_exact_balance(Address const &)
 {
-    original_account_state(address).set_validate_exact_balance();
+    // Sequential execution needs no merge constraint: each transaction merges
+    // before the next starts.
 }
 
 uint256_t State::get_balance(Address const &address)
 {
-    auto const [visible, original] = rows_for_read(address);
-    original->set_validate_exact_balance();
-    auto const &account = visible->account_;
+    // Sequential execution needs no merge constraint or original-row lookup.
+    auto const &account = recent_account(address);
     if (MONAD_LIKELY(account.has_value())) {
         return account.value().balance;
     }
@@ -1408,34 +1408,14 @@ bool State::try_fix_account_mismatch(
 bool State::record_balance_constraint_for_debit(
     Address const &address, uint256_t const &debit)
 {
-    auto const [visible, original] = rows_for_read(address);
-    auto const &account = visible->account_;
-    uint256_t const balance = account.has_value() ? account->balance : 0;
-
-    auto &original_state = *original;
-    // RELAXED MERGE
-    // if current balance  >= `debit`, then:
-    // 1. compute the amount that current balance exceeds `debit`
-    // 2. require that the original balance at merge time is at least the
-    // original balance used during this execution less said excess
-    if (balance >= debit) {
-        uint256_t const diff = balance - debit;
-        auto const &original = original_state.account_;
-        uint256_t const original_balance =
-            original.has_value() ? original->balance : 0;
-        if (original_balance > diff) { // avoid underflow when <= diff
-            uint256_t const min_balance =
-                original_balance -
-                diff; // original balance - current balance + debit
-            original_state.set_min_balance(min_balance);
-        }
+    // Keep the balance check; sequential execution needs no merge constraints.
+    // Any balance covers a zero debit; skip the account lookup.
+    if (debit == 0) {
         return true;
     }
-
-    // otherwise require that original balance at merge time matches
-    // original balance used during this execution exactly
-    original_state.set_validate_exact_balance();
-    return false;
+    auto const &account = recent_account(address);
+    uint256_t const balance = account.has_value() ? account->balance : 0;
+    return balance >= debit;
 }
 
 MONAD_NAMESPACE_END

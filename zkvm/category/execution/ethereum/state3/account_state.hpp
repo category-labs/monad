@@ -32,6 +32,8 @@
 
 MONAD_NAMESPACE_BEGIN
 
+struct StateDelta;
+
 class State;
 class BlockState;
 
@@ -336,6 +338,10 @@ public:
     // Original slot values; replaces the inherited storage_, left unused here.
     PrestateStorage prestate_storage_{};
 
+    // Reuse the block entry for slot reads and merge, without an address
+    // lookup. Block entries are never moved or erased.
+    StateDelta *block_delta_{nullptr};
+
     explicit OriginalAccountState(std::optional<Account> &&account)
         : AccountState(std::move(account))
     {
@@ -345,6 +351,9 @@ public:
         : AccountState{account}
     {
     }
+
+    // Copy the block's current account and retain a pointer to its delta.
+    explicit OriginalAccountState(StateDelta &delta);
 
     [[nodiscard]] bool validate_exact_balance() const
     {

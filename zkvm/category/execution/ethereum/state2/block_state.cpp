@@ -51,72 +51,94 @@ BlockState::BlockState(Db &db, vm::VM &monad_vm)
     code_.reserve(1024);
 }
 
+StateDelta &BlockState::read_account_delta(Address const &address)
+{
+    // Find or insert in one lookup; read the DB only when creating an entry.
+    struct DeferredAccountRead
+    {
+        Db &db;
+        Address const &address;
+
+        operator StateDelta() const
+        {
+            auto const result = db.read_account(address);
+            return StateDelta{.account = {result, result}, .storage = {}};
+        }
+    };
+
+    MONAD_ASSERT(state_);
+    return state_->try_emplace(address, DeferredAccountRead{db_, address})
+        .first->second;
+}
+
 std::optional<Account> BlockState::read_account(Address const &address)
 {
-    // block state
+    return read_account_delta(address).account.second;
+}
+
+bytes32_t const &BlockState::read_storage(
+    StateDelta &delta, Address const &address, Incarnation const incarnation,
+    bytes32_t const &key)
+{
+    // Keep using the supplied entry across the DB read: guest execution is
+    // single-threaded, and map insertions preserve pointers.
+    auto const &account = delta.account.second;
+    if (!account || incarnation != account->incarnation) {
+        // A returned reference must outlive this call.
+        static constexpr bytes32_t zero{};
+        return zero;
+    }
+    // The single-threaded guest cannot change the account during the DB read,
+    // so it does not need the host's second account check.
+    auto const &original_account = delta.account.first;
+    // Reserve for 64 slots on the first read to avoid early rehashes.
+    if (MONAD_UNLIKELY(delta.storage.bucket_count() == 0)) {
+        delta.storage.reserve(64);
+    }
+
+    // Defer the DB read until try_emplace constructs a missing slot.
+    struct DeferredStorageRead
     {
-        StateDeltas::const_accessor it{};
-        MONAD_ASSERT(state_);
-        if (MONAD_LIKELY(state_->find(it, address))) {
-            return it->second.account.second;
+        BlockState &block_state;
+        Address const &address;
+        Incarnation incarnation;
+        bytes32_t const &key;
+        bool has_original_storage;
+
+        // Initialize directly from the DB result instead of zeroing then
+        // assigning.
+        operator StorageDelta() const
+        {
+            if (!has_original_storage) {
+                return {};
+            }
+            bytes32_t const result =
+                block_state.db_.read_storage(address, incarnation, key);
+            return {result, result};
         }
-    }
-    // database
-    {
-        auto const result = db_.read_account(address);
-        StateDeltas::const_accessor it{};
-        state_->emplace(
-            it,
-            address,
-            StateDelta{.account = {result, result}, .storage = {}});
-        return it->second.account.second;
-    }
+    };
+
+    // The conversion reads the DB only when try_emplace inserts a slot.
+    return delta.storage
+        .try_emplace(
+            key,
+            DeferredStorageRead{
+                *this,
+                address,
+                incarnation,
+                key,
+                original_account &&
+                    incarnation == original_account->incarnation})
+        .first->second.second;
 }
 
 bytes32_t BlockState::read_storage(
     Address const &address, Incarnation const incarnation, bytes32_t const &key)
 {
-    bool read_storage = false;
-    // block state
-    {
-        StateDeltas::const_accessor it{};
-        MONAD_ASSERT(state_);
-        MONAD_ASSERT(state_->find(it, address));
-        auto const &account = it->second.account.second;
-        if (!account || incarnation != account->incarnation) {
-            return {};
-        }
-        auto const &storage = it->second.storage;
-        {
-            StorageDeltas::const_accessor it2{};
-            if (MONAD_LIKELY(storage.find(it2, key))) {
-                return it2->second.second;
-            }
-        }
-        auto const &orig_account = it->second.account.first;
-        if (orig_account && incarnation == orig_account->incarnation) {
-            read_storage = true;
-        }
-    }
-    // database
-    {
-        bytes32_t result{};
-        if (read_storage) {
-            result = db_.read_storage(address, incarnation, key);
-        }
-        StateDeltas::accessor it{};
-        MONAD_ASSERT(state_->find(it, address));
-        auto const &account = it->second.account.second;
-        if (!account || incarnation != account->incarnation) {
-            return result;
-        }
-        auto &storage = it->second.storage;
-        {
-            StorageDeltas::const_accessor it2{};
-            storage.emplace(it2, key, std::make_pair(result, result));
-            return it2->second.second;
-        }
-    }
+    StateDeltas::accessor it{};
+    MONAD_ASSERT(state_);
+    MONAD_ASSERT(state_->find(it, address));
+    return read_storage(it->second, address, incarnation, key);
 }
 
 vm::SharedVarcode BlockState::read_code(bytes32_t const &code_hash)
@@ -213,37 +235,41 @@ void BlockState::merge(State const &state)
     for (auto const &[address, account_state] : current) {
         auto const &account = account_state.account_;
         auto const &storage = account_state.storage_;
-        StateDeltas::accessor it{};
-        MONAD_ASSERT(state_->find(it, address));
-        it->second.account.second = account;
+        // The entry the account's original row was read from.
+        MONAD_ASSERT(account_state.original_state_ != nullptr);
+        StateDelta *const cached_delta =
+            account_state.original_state_->block_delta_;
+        MONAD_ASSERT(cached_delta != nullptr);
+        StateDelta &delta = *cached_delta;
+        delta.account.second = account;
         if (account.has_value()) {
             for (auto const &[key, value] : storage) {
                 StorageDeltas::accessor it2{};
-                if (it->second.storage.find(it2, key)) {
+                if (delta.storage.find(it2, key)) {
                     it2->second.second = value;
                 }
                 else {
-                    // Reserve on first insertion to avoid early rehashes.
-                    // Host TBB maps have no reserve().
-                    if (MONAD_UNLIKELY(it->second.storage.empty())) {
-                        it->second.storage.reserve(64);
+                    // Match read_storage's initial capacity when merge
+                    // inserts the first slot.
+                    if (MONAD_UNLIKELY(delta.storage.empty())) {
+                        delta.storage.reserve(64);
                     }
-                    it->second.storage.emplace(
+                    delta.storage.emplace(
                         key, std::make_pair(bytes32_t{}, value));
                 }
             }
         }
         else {
-            if (it->second.account.first.has_value()) {
+            if (delta.account.first.has_value()) {
                 auto const [iter, inserted] =
                     self_destruct_storage_reads_.try_emplace(address);
                 if (inserted) {
-                    for (auto const &kv : it->second.storage) {
+                    for (auto const &kv : delta.storage) {
                         iter->second.insert(kv.first);
                     }
                 }
             }
-            it->second.storage.clear();
+            delta.storage.clear();
         }
     }
 }

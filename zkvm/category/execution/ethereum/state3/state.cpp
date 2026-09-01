@@ -61,20 +61,44 @@ namespace
     }
 }
 
+OriginalAccountState::OriginalAccountState(StateDelta &delta)
+    : AccountState{delta.account.second}
+    , block_delta_{&delta}
+{
+}
+
 OriginalAccountState &State::original_account_state(Address const &address)
 {
     if (original_memo_state_ != nullptr && address == original_memo_address_) {
         return *original_memo_state_;
     }
-    auto it = original_.find(address);
-    if (it == original_.end()) {
-        // block state
-        auto const account = block_state_.read_account(address);
-        it = original_.try_emplace(address, account).first;
-    }
+
+    // Pass a recipe, not the result of read_account_delta: function arguments
+    // are evaluated before try_emplace, even when the row already exists.
+    // This avoids both an unnecessary block lookup and a separate find here.
+    struct DeferredAccountDelta
+    {
+        BlockState &block_state;
+        Address const &address;
+
+        // If the row is missing, try_emplace constructs OriginalAccountState.
+        // Its constructor needs StateDelta&, so C++ invokes this conversion.
+        // An existing row requires no construction and never calls this code.
+        operator StateDelta &() const
+        {
+            return block_state.read_account_delta(address);
+        }
+    };
+
+    // DeferredAccountDelta is temporary; the delta belongs to BlockState.
+    // The new row retains a pointer to that stable delta, not to the temporary.
+    OriginalAccountState &row =
+        original_
+            .try_emplace(address, DeferredAccountDelta{block_state_, address})
+            .first->second;
     original_memo_address_ = address;
-    original_memo_state_ = &it->second;
-    return it->second;
+    original_memo_state_ = &row;
+    return row;
 }
 
 AccountState const &State::recent_account_state(Address const &address)
@@ -581,8 +605,11 @@ bytes32_t State::get_storage(Address const &address, bytes32_t const &key)
             return *it3;
         }
         else {
-            bytes32_t const value = block_state_.read_storage(
-                address, account.value().incarnation, key);
+            bytes32_t const &value = block_state_.read_storage(
+                *account_state.block_delta_,
+                address,
+                account.value().incarnation,
+                key);
             storage.insert(key, value);
             return value;
         }
@@ -608,8 +635,11 @@ bytes32_t State::get_storage(Address const &address, bytes32_t const &key)
             return *it3;
         }
         else {
-            bytes32_t const value = block_state_.read_storage(
-                address, account.value().incarnation, key);
+            bytes32_t const &value = block_state_.read_storage(
+                *original_account_state.block_delta_,
+                address,
+                account.value().incarnation,
+                key);
             original_storage.insert(key, value);
             return value;
         }
@@ -707,8 +737,8 @@ StorageStatus State::set_storage(
         }
         else {
             Incarnation const incarnation = account_state.account_->incarnation;
-            bytes32_t const value =
-                block_state_.read_storage(address, incarnation, key);
+            bytes32_t const &value = block_state_.read_storage(
+                *orig_account_state.block_delta_, address, incarnation, key);
             storage.insert(key, value);
             original_value = value;
         }

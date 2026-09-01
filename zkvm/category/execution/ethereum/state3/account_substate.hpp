@@ -110,6 +110,13 @@ public:
                 return AccessStatus::Warm;
             }
         }
+        // Reserve on first insertion to avoid early reallocations without
+        // allocating for unused storage. The indexed path already has
+        // an allocated vector.
+        if (MONAD_UNLIKELY(accessed_storage_.capacity() == 0)) {
+            // Start with 32 slots to avoid early growth and copies.
+            accessed_storage_.reserve(32);
+        }
         accessed_storage_.push_back(key);
         warm_slot_index_.on_insert(accessed_storage_);
         return AccessStatus::Cold;

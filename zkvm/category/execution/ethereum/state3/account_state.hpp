@@ -91,6 +91,13 @@ public:
                 return;
             }
         }
+        // Reserve on first insertion to avoid early reallocations without
+        // allocating for unused storage. The indexed path already has
+        // an allocated vector.
+        if (MONAD_UNLIKELY(entries_.capacity() == 0)) {
+            // Start with 32 slots to avoid early growth and copies.
+            entries_.reserve(32);
+        }
         entries_.emplace_back(key, value);
         slot_index_.on_insert(entries_);
     }
@@ -290,6 +297,10 @@ public:
     [[gnu::always_inline]]
     void insert(bytes32_t const &key, bytes32_t const &value)
     {
+        if (MONAD_UNLIKELY(entries_.capacity() == 0)) {
+            // Start with 32 slots to avoid early growth and copies.
+            entries_.reserve(32);
+        }
         entries_.emplace_back(key, value);
         slot_index_.on_insert(entries_);
     }

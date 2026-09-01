@@ -202,6 +202,8 @@ namespace zkvm
 
         void store_log(Receipt::Log const &);
 
+        void store_log(Receipt::Log &&);
+
         bool record_balance_constraint_for_debit(
             Address const &, uint256_t const &debit);
 

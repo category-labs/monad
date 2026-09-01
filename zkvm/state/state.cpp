@@ -824,6 +824,11 @@ namespace zkvm
         journal_.store_log(log);
     }
 
+    void State::store_log(Receipt::Log &&log)
+    {
+        journal_.store_log(std::move(log));
+    }
+
     ////////////////////////////////////////
 
     bool State::record_balance_constraint_for_debit(

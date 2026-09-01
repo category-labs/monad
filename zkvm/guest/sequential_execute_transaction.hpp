@@ -80,7 +80,8 @@ namespace zkvm
             if (result.has_error()) {
                 return std::move(result.error());
             }
-            auto const receipt = this->execute_final(state, result.value());
+            // Non-const lets return move the receipt into Result<Receipt>.
+            auto receipt = this->execute_final(state, result.value());
             this->block_state_.merge(state);
             return receipt;
         }

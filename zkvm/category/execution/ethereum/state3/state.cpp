@@ -329,7 +329,7 @@ void State::push()
         !rb_.tracking_enabled(), "reserve tracking requires dirty accounts");
 
     ++version_;
-    // Construct the mark in place to avoid copying a temporary.
+    // Construct the mark in place to avoid copying a 64-byte temporary.
     // Save byte offsets; convert to element counts only when rolling back.
     undo_marks_.emplace_back(
         bytes_of(undo_),

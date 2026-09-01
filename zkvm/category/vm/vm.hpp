@@ -13,6 +13,12 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+// Guest replacement for category/vm/vm.hpp: interpreter execution and
+// message-memory allocation, without the host's JIT and threading dependencies.
+//
+// Varcode wrappers and their shared_ptr control blocks are cached by code hash;
+// BlockState::code_ already caches decoded intercodes.
+
 #pragma once
 
 #include <category/core/bytes.hpp>
@@ -27,8 +33,10 @@
 #include <category/vm/runtime/allocator.hpp>
 #include <category/vm/runtime/types.hpp>
 
+#include <ankerl/unordered_dense.h>
+
 #include <cstdint>
-#include <optional>
+#include <memory>
 #include <span>
 
 namespace monad::vm
@@ -37,6 +45,8 @@ namespace monad::vm
     {
         runtime::EvmStackAllocator stack_allocator_;
         MemoryPool memory_pool_;
+        // Share one wrapper per code hash for the VM's lifetime.
+        ankerl::unordered_dense::map<bytes32_t, SharedVarcode> varcode_{};
 
     public:
         VM()
@@ -45,21 +55,38 @@ namespace monad::vm
         {
         }
 
-        std::optional<SharedVarcode> find_varcode(bytes32_t const &)
+        // Point to the cached shared_ptr, or null, avoiding a temporary copy.
+        // The caller copies it before any insertion can invalidate the pointer.
+        SharedVarcode const *find_varcode(bytes32_t const &code_hash)
         {
-            return std::nullopt;
+            auto const it = varcode_.find(code_hash);
+            if (it == varcode_.end()) {
+                return nullptr;
+            }
+            return &it->second;
         }
 
-        SharedVarcode
-        try_insert_varcode(bytes32_t const &, SharedIntercode const &icode)
+        SharedVarcode try_insert_varcode(
+            bytes32_t const &code_hash, SharedIntercode const &icode)
         {
-            return std::make_shared<Varcode>(icode);
+            auto const [it, inserted] =
+                varcode_.try_emplace(code_hash, nullptr);
+            if (inserted) {
+                it->second = std::make_shared<Varcode>(icode);
+            }
+            return it->second;
         }
 
         SharedVarcode try_insert_varcode_raw(
-            bytes32_t const &, std::span<uint8_t const> const code)
+            bytes32_t const &code_hash, std::span<uint8_t const> const code)
         {
-            return std::make_shared<Varcode>(make_shared_intercode(code));
+            auto const [it, inserted] =
+                varcode_.try_emplace(code_hash, nullptr);
+            if (inserted) {
+                it->second =
+                    std::make_shared<Varcode>(make_shared_intercode(code));
+            }
+            return it->second;
         }
 
         MemoryPool::Ref message_memory_ref()

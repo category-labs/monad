@@ -301,3 +301,52 @@ TEST(NibblesTest, substr_also_aligns)
     Nibbles const b = path.substr(1, 4);
     EXPECT_EQ(b.data_size(), 2);
 }
+
+TEST(NibblesViewTest, word_boundaries_match_reference)
+{
+    for (unsigned const length : {15u, 16u, 17u, 31u, 32u, 33u, 64u}) {
+        for (unsigned left_begin = 0; left_begin < 2; ++left_begin) {
+            for (unsigned right_begin = 0; right_begin < 2; ++right_begin) {
+                for (unsigned mismatch = 0; mismatch <= length; ++mismatch) {
+                    unsigned char left[33]{};
+                    unsigned char right[33];
+                    std::memset(right, 0xff, sizeof(right));
+                    for (unsigned i = 0; i < length; ++i) {
+                        set_nibble(left, left_begin + i, i % 16);
+                        set_nibble(right, right_begin + i, i % 16);
+                    }
+                    if (mismatch < length) {
+                        set_nibble(
+                            right, right_begin + mismatch, (mismatch + 1) % 16);
+                    }
+                    NibblesView const a{left_begin, left_begin + length, left};
+                    NibblesView const b{
+                        right_begin, right_begin + length, right};
+                    EXPECT_EQ(a <=> b, reference_compare(a, b));
+                    EXPECT_EQ(a == b, reference_equal(a, b));
+                    EXPECT_EQ(a.starts_with(b), reference_equal(a, b));
+                    if (length > 0) {
+                        auto const shorter = b.substr(0, length - 1);
+                        EXPECT_EQ(a <=> shorter, reference_compare(a, shorter));
+                    }
+                }
+            }
+        }
+    }
+}
+
+TEST(NibblesTest, shifted_copy_word_boundaries)
+{
+    for (unsigned const bytes : {7u, 8u, 9u, 16u, 17u}) {
+        for (unsigned begin = 0; begin < 2; ++begin) {
+            for (unsigned tail = 0; tail < 2; ++tail) {
+                unsigned char input[19];
+                for (unsigned i = 0; i < sizeof(input); ++i) {
+                    input[i] = static_cast<unsigned char>(i * 37 + 11);
+                }
+                NibblesView const view{begin, begin + 2 * bytes + tail, input};
+                expect_same_bytes(concat(view), reference_concat({view}));
+            }
+        }
+    }
+}

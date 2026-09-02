@@ -24,6 +24,22 @@
 
 namespace monad::vm::runtime
 {
+    // Load four words directly to avoid a 32-byte DMA copy to the stack.
+    // Big-endian order puts the first word in the highest result limb. Read
+    // all words before writing, in case source and result overlap.
+    [[gnu::always_inline]] inline void
+    load_memory_word(uint256_t *const result_ptr, uint8_t const *const source)
+    {
+        auto const word3 = load_be_unsafe<uint64_t>(source);
+        auto const word2 = load_be_unsafe<uint64_t>(source + 8);
+        auto const word1 = load_be_unsafe<uint64_t>(source + 16);
+        auto const word0 = load_be_unsafe<uint64_t>(source + 24);
+        (*result_ptr)[0] = word0;
+        (*result_ptr)[1] = word1;
+        (*result_ptr)[2] = word2;
+        (*result_ptr)[3] = word3;
+    }
+
     // Store one byte-swapped word at a time to avoid staging a 32-byte
     // temporary on the stack for a DMA copy. The bytes match store_be.
     [[gnu::always_inline]] inline void store_memory_word(

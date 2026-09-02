@@ -32,7 +32,7 @@ namespace monad::vm::runtime
     [[gnu::always_inline]] inline void
     mload_at(Context *ctx, uint256_t *result_ptr, Memory::Offset const offset)
     {
-        *result_ptr = load_be_unsafe<uint256_t>(ctx->memory.data + *offset);
+        load_memory_word(result_ptr, ctx->memory.data + *offset);
     }
 
     template <Traits traits>

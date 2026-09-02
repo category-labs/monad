@@ -19,6 +19,7 @@
 #include <category/core/runtime/uint256.hpp>
 #include <category/vm/evm/traits.hpp>
 #include <category/vm/runtime/bin.hpp>
+#include <category/vm/runtime/memory/intrinsics.hpp>
 #include <category/vm/runtime/types.hpp>
 
 #include <cstring>
@@ -40,7 +41,7 @@ namespace monad::vm::runtime
     {
         auto const offset = ctx->get_memory_offset(*offset_ptr);
         ctx->expand_memory<traits>(offset + bin<32>);
-        store_be(ctx->memory.data + *offset, *value_ptr);
+        store_memory_word(ctx->memory.data + *offset, value_ptr);
     }
 
     template <Traits traits>

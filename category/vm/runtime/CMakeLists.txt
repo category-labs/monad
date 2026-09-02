@@ -45,6 +45,7 @@ target_sources(monad-vm-runtime PRIVATE
     "math.hpp"
     "math/intrinsics.hpp"
     "memory.hpp"
+    "memory/intrinsics.hpp"
     "runtime.hpp"
     "selfdestruct.hpp"
     "selfdestruct.cpp"

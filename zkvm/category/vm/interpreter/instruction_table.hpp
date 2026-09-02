@@ -171,6 +171,11 @@ namespace monad::vm::interpreter
                                 runtime::EvmStackAllocatorMeta::size) -        \
                             (REQ).max_growth)))
 
+// Dispatch using OP2, the opcode already read at instr_ptr[1].
+// EQ/ISZERO's stack writes prevent GCC from reusing that load itself;
+// reusing it explicitly is safe because bytecode is immutable.
+#define MONAD_VM_NEXT_OP(OP, OP2) MONAD_VM_NEXT_IMPL(OP, 1, OP2)
+
 #define MONAD_VM_NEXT_PUSH(OP)                                                 \
     MONAD_VM_NEXT_IMPL(OP, ((OP) - PUSH0) + 1, *instr_ptr)
 
@@ -839,7 +844,8 @@ namespace monad::vm::interpreter
     {
         // Fuse EQ PUSH2 <dst16> JUMPI. EQ frees a stack slot, so PUSH2
         // cannot overflow once EQ's operands are validated.
-        if (*(instr_ptr + 1) == static_cast<std::uint8_t>(PUSH2) &&
+        uint8_t const next_opcode = *(instr_ptr + 1);
+        if (next_opcode == static_cast<std::uint8_t>(PUSH2) &&
             *(instr_ptr + 4) == static_cast<std::uint8_t>(JUMPI)) {
             static constexpr auto requirements =
                 fused_requirements<traits, EQ, PUSH2, JUMPI>();
@@ -873,7 +879,7 @@ namespace monad::vm::interpreter
         auto &&[a, b] = top_two(stack_top);
         b = (a == b);
 
-        MONAD_VM_NEXT(EQ);
+        MONAD_VM_NEXT_OP(EQ, next_opcode);
     }
 
     template <Traits traits>
@@ -883,7 +889,8 @@ namespace monad::vm::interpreter
         int64_t gas_remaining, uint8_t const *instr_ptr MONAD_VM_TBL_PARAM)
     {
         // Fuse ISZERO PUSH2 <dst16> JUMPI without storing the test result.
-        if (*(instr_ptr + 1) == static_cast<std::uint8_t>(PUSH2) &&
+        uint8_t const next_opcode = *(instr_ptr + 1);
+        if (next_opcode == static_cast<std::uint8_t>(PUSH2) &&
             *(instr_ptr + 4) == static_cast<std::uint8_t>(JUMPI)) {
             static constexpr auto requirements =
                 fused_requirements<traits, ISZERO, PUSH2, JUMPI>();
@@ -910,7 +917,7 @@ namespace monad::vm::interpreter
         auto &a = *stack_top;
         a = !a;
 
-        MONAD_VM_NEXT(ISZERO);
+        MONAD_VM_NEXT_OP(ISZERO, next_opcode);
     }
 
     // Bitwise
@@ -2067,6 +2074,7 @@ namespace monad::vm::interpreter
 #undef MONAD_VM_FUSED_NEXT
 #undef MONAD_VM_NEXT_IMPL
 #undef MONAD_VM_NEXT
+#undef MONAD_VM_NEXT_OP
 #undef MONAD_VM_NEXT_PUSH
 #undef MONAD_VM_NEXT_IMM
 #undef MONAD_VM_NEXT_PUSH_OP

@@ -20,6 +20,7 @@
 #include <category/core/byte_string.hpp>
 #include <category/core/bytes.hpp>
 #include <category/core/cases.hpp>
+#include <category/core/force.hpp>
 #include <category/core/int.hpp>
 #include <category/core/likely.h>
 #include <category/core/rlp/encode.hpp>
@@ -412,6 +413,9 @@ OffsetTrie::encode_rlp(NodeViewBase const node, OffsetTrie::node_rlp_span dest)
                          children_begin + children.size();
                      child_cursor != children_begin;) {
                     --child_cursor;
+                    // Make the load use the decremented pointer, avoiding an
+                    // old/new pointer register copy on each iteration.
+                    child_cursor = ::monad::force(child_cursor);
                     uint64_t const child_offset = *child_cursor;
                     if (!digest_at(child_offset)) {
                         dest =
@@ -437,19 +441,19 @@ OffsetTrie::encode_rlp(NodeViewBase const node, OffsetTrie::node_rlp_span dest)
                         preceding_offset -= HASH_RLP_LEN;
                         --run_begin;
                     }
-                    // Subtract the offset before the run from its last digest
-                    // offset to get the full run length.
-                    size_t const digests_length =
-                        child_offset - preceding_offset;
+                    // preceding_offset is one digest before the run;
+                    // child_offset is its last.
+                    // NOLINTNEXTLINE(misc-auto-const-correctness)
+                    size_t digests_length = child_offset - preceding_offset;
+                    // Keep the computed run length in a register for the copy
+                    // and cursor.
+                    digests_length = ::monad::force(digests_length);
 
-                    unsigned char *const digests =
-                        dest.last(digests_length).data();
-                    std::memcpy(
-                        digests,
+                    // A complete branch needs at most 532 bytes, within
+                    // MAX_NODE_RLP, so this copy needs no extra room check.
+                    dest = dest.prepend_unchecked(
                         blob_.data() + (preceding_offset + HASH_RLP_LEN),
                         digests_length);
-
-                    dest = dest.shrink(digests_length);
                     // The next decrement skips the whole copied run.
                     child_cursor = run_begin;
                 }

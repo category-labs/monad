@@ -20,12 +20,19 @@
 
 #include <cstdint>
 
-// Word access to EVM memory for MSTORE. The guest's shadow of this header,
-// zkvm/category/vm/runtime/memory/intrinsics.hpp, avoids staging the word in
-// a 32-byte temporary.
+// Word access to EVM memory for MLOAD and MSTORE. The guest's shadow of this
+// header, zkvm/category/vm/runtime/memory/intrinsics.hpp, avoids staging the
+// word in a 32-byte temporary.
 
 namespace monad::vm::runtime
 {
+    // Load the 32 big-endian bytes at source into *result_ptr.
+    [[gnu::always_inline]] inline void
+    load_memory_word(uint256_t *const result_ptr, uint8_t const *const source)
+    {
+        *result_ptr = load_be_unsafe<uint256_t>(source);
+    }
+
     // Store *value_ptr as 32 big-endian bytes at destination.
     [[gnu::always_inline]] inline void store_memory_word(
         uint8_t *const destination, uint256_t const *const value_ptr)

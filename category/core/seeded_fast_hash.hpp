@@ -26,4 +26,14 @@ uint64_t set_hash_seed();
 
 uint64_t seeded_fast_hash(void const *data, size_t len) noexcept;
 
+// Hash a fixed-size key. The size is a template parameter so that the zkVM
+// guest's shadow of this header can pick a hash for each key size at compile
+// time.
+template <size_t N>
+[[gnu::always_inline]] inline uint64_t
+seeded_fast_hash(unsigned char const (&data)[N]) noexcept
+{
+    return seeded_fast_hash(data, N);
+}
+
 MONAD_NAMESPACE_END

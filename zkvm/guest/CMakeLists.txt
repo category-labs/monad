@@ -319,12 +319,12 @@ if(DEFINED MONAD_ZKVM_GUEST_TARGET)
     # assert.c (POSIX write / strlcpy / stack-backtrace) is replaced by
     # the macro substitution in zkvm/category/core/assert.h — every
     # assertion call site expands to zkvm_halt(1) inline, so no separate
-    # TU is needed.
+    # TU is needed. seeded_fast_hash.cpp is replaced the same way, by the
+    # inline zkvm/category/core/seeded_fast_hash.hpp.
     add_library(monad-core OBJECT
         "${MONAD_ROOT}/category/core/hex.cpp"
         "${MONAD_ROOT}/category/core/rlp/decode_error.cpp"
         "${MONAD_ROOT}/category/core/checked_math.cpp"
-        "${MONAD_ROOT}/category/core/seeded_fast_hash.cpp"
     )
     monad_compile_options(monad-core)
     monad_riscv_compile_options(monad-core)
@@ -536,7 +536,8 @@ else()
     # The x86 backend (see the guest sources below), shared by the runner's
     # guest objects and the tests.
     add_library(monad-zkvm-x86-backend OBJECT
-        "${CMAKE_CURRENT_SOURCE_DIR}/x86/keccak.cpp")
+        "${CMAKE_CURRENT_SOURCE_DIR}/x86/keccak.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/x86/map_hash.cpp")
     monad_compile_options(monad-zkvm-x86-backend)
     target_link_libraries(monad-zkvm-x86-backend PRIVATE monad_execution)
 
@@ -562,12 +563,13 @@ add_library(monad-zkvm-guest OBJECT
 )
 monad_compile_options(monad-zkvm-guest)
 target_link_libraries(monad-zkvm-guest PRIVATE zkevm-standards)
-# Each backend's keccak.cpp instantiates keccak_accel.hpp with its Keccak-f.
-# On x86 it is the monad-zkvm-x86-backend object, which the runner links
-# alongside.
+# Each backend's keccak.cpp instantiates keccak_accel.hpp with its Keccak-f,
+# and its map_hash.cpp defines seed_map_hash. On x86 they are the
+# monad-zkvm-x86-backend objects, which the runner links alongside.
 if(DEFINED MONAD_ZKVM_GUEST_TARGET)
     target_sources(monad-zkvm-guest PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/${MONAD_ZKVM_GUEST_TARGET}/keccak.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/${MONAD_ZKVM_GUEST_TARGET}/map_hash.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/build_identity.cpp")
     monad_riscv_compile_options(monad-zkvm-guest)
     target_link_libraries(monad-zkvm-guest

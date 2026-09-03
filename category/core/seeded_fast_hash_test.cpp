@@ -37,8 +37,7 @@ TEST(SeededFastHashDeathTest, unseeded_process_uses_default)
             // default is 143
             unsigned char const data[] = {1, 2, 3, 4};
             ::_exit(
-                seeded_fast_hash(data, sizeof(data)) ==
-                        komihash(data, sizeof(data), 143)
+                seeded_fast_hash(data) == komihash(data, sizeof(data), 143)
                     ? 0
                     : 1);
         }),
@@ -57,16 +56,14 @@ TEST(SeededFastHashDeathTest, seed_is_set_once)
             if (seed == 143) {
                 ::_exit(1);
             }
-            if (seeded_fast_hash(data, sizeof(data)) !=
-                komihash(data, sizeof(data), seed)) {
+            if (seeded_fast_hash(data) != komihash(data, sizeof(data), seed)) {
                 ::_exit(2);
             }
             // later attempts are ignored
             if (set_hash_seed() != seed) {
                 ::_exit(3);
             }
-            if (seeded_fast_hash(data, sizeof(data)) !=
-                komihash(data, sizeof(data), seed)) {
+            if (seeded_fast_hash(data) != komihash(data, sizeof(data), seed)) {
                 ::_exit(4);
             }
             ::_exit(0);
@@ -80,15 +77,13 @@ TEST(SeededFastHashDeathTest, seed_after_use_is_ignored)
     EXPECT_EXIT(
         ({
             unsigned char const data[] = {1, 2, 3, 4};
-            if (seeded_fast_hash(data, sizeof(data)) !=
-                komihash(data, sizeof(data), 143)) {
+            if (seeded_fast_hash(data) != komihash(data, sizeof(data), 143)) {
                 ::_exit(1);
             }
             if (set_hash_seed() != 143) {
                 ::_exit(2);
             }
-            if (seeded_fast_hash(data, sizeof(data)) !=
-                komihash(data, sizeof(data), 143)) {
+            if (seeded_fast_hash(data) != komihash(data, sizeof(data), 143)) {
                 ::_exit(3);
             }
             ::_exit(0);

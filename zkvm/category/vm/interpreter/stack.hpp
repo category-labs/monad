@@ -64,7 +64,14 @@ namespace monad::vm::interpreter
         uint256_t const *const stack_at = stack_top.next_slot() + Shift;
         MONAD_DEBUG_ASSERT(stack_at - stack_bottom <= 1024);
 
-        if constexpr (info.min_stack > 0) {
+        // For one operand, compare directly with stack_bottom to avoid
+        // computing stack_bottom + 1.
+        if constexpr (info.min_stack == 1) {
+            if (MONAD_UNLIKELY(stack_at <= stack_bottom)) {
+                return false;
+            }
+        }
+        else if constexpr (info.min_stack > 1) {
             if (MONAD_UNLIKELY(stack_at < stack_bottom + info.min_stack)) {
                 return false;
             }

@@ -23,6 +23,7 @@
 #include <category/core/int.hpp>
 #include <category/core/likely.h>
 #include <category/core/rlp/encode.hpp>
+#include <category/core/zeroed_arena.hpp>
 #include <category/execution/ethereum/core/account.hpp>
 #include <category/execution/ethereum/core/rlp/bytes_rlp.hpp>
 #include <category/execution/ethereum/core/rlp/int_rlp.hpp>
@@ -38,7 +39,6 @@
 #include <optional>
 #include <span>
 #include <utility>
-#include <vector>
 
 MONAD_MPT_NAMESPACE_BEGIN
 
@@ -75,8 +75,12 @@ OffsetTrie::OffsetTrie(byte_string_view const blob)
     // we have to check the very first node isn't EMPTY (provided it exists).
     MONAD_ASSERT(node.bytes() == region_end || node.tag() != EMPTY);
     // One byte per blob offset avoids bit extraction and read-modify-write
-    // updates. This uses more memory than a bitmap.
-    std::vector<unsigned char> node_marks(blob_.size(), 0);
+    // updates. This uses more memory than a bitmap. The marks start at zero
+    // and are only used during priming.
+    ZeroedArena marks_arena;
+    std::span<unsigned char> const node_marks{
+        static_cast<unsigned char *>(marks_arena.allocate(blob_.size())),
+        blob_.size()};
     // Follow the current node with a mark pointer. Digest nodes can advance
     // it directly without recomputing their offset from the blob base.
     unsigned char *current_node_mark = node_marks.data() + node_offset;

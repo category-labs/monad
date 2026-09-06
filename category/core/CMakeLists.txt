@@ -158,6 +158,7 @@ add_library(
   "throw.hpp"
   "tl_tid.c"
   "tl_tid.h"
+  "zeroed_arena.hpp"
   "detail/start_lifetime_as_polyfill.hpp"
   "lru/lru_cache.hpp"
   "lru/static_lru_cache.hpp"

@@ -92,6 +92,13 @@ namespace monad::vm::interpreter
                    ((jumpdest_map_[pc >> 6] >> (pc & 63)) & 1);
         }
 
+        // The JUMPDEST map's words: is_jumpdest(pc) tests bit pc % 64 of word
+        // pc / 64.
+        uint64_t const *jumpdest_words() const noexcept
+        {
+            return jumpdest_map_.data();
+        }
+
         [[gnu::always_inline]]
         size_t copy_code(
             size_t const offset, uint8_t *const buffer,

@@ -378,6 +378,49 @@ TEST(OffsetTrie, HashSingleStorageLeaf)
     EXPECT_EQ(store.state_root(), oracle_hash(oracle_storage_leaf(nibs, v)));
 }
 
+// Compare the optimized word scan with the oracle's byte-at-a-time
+// zeroless_view, through the complete storage-leaf RLP encoding.
+TEST(OffsetTrie, StorageLeadingZerosMatchIndependentEncoding)
+{
+    std::vector<uint8_t> const path = key_nibbles(make_key(0x12, 0x34));
+    mpt::Nibbles const packed_path = nibs_to_path(path);
+    auto const check_value = [&](bytes32_t const &value) {
+        bytes32_t const expected =
+            oracle_hash(oracle_storage_leaf(path, value));
+        BlobBuilder builder;
+        uint32_t const leaf = builder.storage_leaf(path, value);
+        byte_string const blob = builder.finalize(leaf);
+        OffsetTrie store{blob};
+        EXPECT_EQ(store.state_root(), expected); // constructor priming
+        NodeId const fresh =
+            store.put_storage(NULL_ID, mpt::NibblesView{packed_path}, value);
+        EXPECT_EQ(store.hash(fresh), expected); // uncached mutation path
+    };
+
+    check_value(bytes32_t{}); // all four words are zero
+    for (unsigned first_byte = 0; first_byte < 32; ++first_byte) {
+        SCOPED_TRACE(first_byte);
+        // Every possible number of leading zero bits inside the first
+        // nonzero byte: division by eight must never discard that byte.
+        for (unsigned first_bit = 0; first_bit < 8; ++first_bit) {
+            SCOPED_TRACE(first_bit);
+            for (bool const patterned_tail : {false, true}) {
+                SCOPED_TRACE(patterned_tail);
+                bytes32_t value{};
+                value.bytes[first_byte] =
+                    static_cast<unsigned char>(1u << first_bit);
+                if (patterned_tail) {
+                    for (unsigned i = first_byte + 1; i < 32; ++i) {
+                        value.bytes[i] =
+                            static_cast<unsigned char>(i * 37 + 11);
+                    }
+                }
+                check_value(value);
+            }
+        }
+    }
+}
+
 TEST(OffsetTrie, HashBranchWithDigest)
 {
     bytes32_t v1{};

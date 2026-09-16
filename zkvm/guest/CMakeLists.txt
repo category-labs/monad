@@ -625,9 +625,14 @@ if(DEFINED MONAD_ZKVM_GUEST_TARGET)
         "Run the guest calldata counter tests instead of executing a witness" OFF)
     option(MONAD_ZKVM_MPT_SELFTEST
         "Run offset-trie lookup tests instead of executing a witness" OFF)
+    option(MONAD_ZKVM_STATE_SELFTEST
+        "Run the guest state rollback tests instead of executing a witness" OFF)
     if((MONAD_ZKVM_UINT256_SELFTEST AND MONAD_ZKVM_CALLDATA_SELFTEST)
        OR (MONAD_ZKVM_UINT256_SELFTEST AND MONAD_ZKVM_MPT_SELFTEST)
-       OR (MONAD_ZKVM_CALLDATA_SELFTEST AND MONAD_ZKVM_MPT_SELFTEST))
+       OR (MONAD_ZKVM_CALLDATA_SELFTEST AND MONAD_ZKVM_MPT_SELFTEST)
+       OR (MONAD_ZKVM_STATE_SELFTEST AND
+           (MONAD_ZKVM_UINT256_SELFTEST OR MONAD_ZKVM_CALLDATA_SELFTEST
+            OR MONAD_ZKVM_MPT_SELFTEST)))
         message(FATAL_ERROR "Select only one guest self-test entry point")
     endif()
     if(MONAD_ZKVM_CALLDATA_SELFTEST AND NOT MONAD_ZKVM_GUEST_TARGET STREQUAL "zisk")
@@ -644,6 +649,13 @@ if(DEFINED MONAD_ZKVM_GUEST_TARGET)
     if(MONAD_ZKVM_UINT256_SELFTEST)
         set(_guest_entry_source
             "${CMAKE_CURRENT_SOURCE_DIR}/test/uint256_zisk_test.cpp")
+    endif()
+    # The guest state backend replaces the host's only in the zkVM, so its
+    # rollback test replaces the entry point too. Run the resulting ELF with
+    # test/run_state_zisk_test.py.
+    if(MONAD_ZKVM_STATE_SELFTEST)
+        set(_guest_entry_source
+            "${CMAKE_CURRENT_SOURCE_DIR}/test/revert_semantics_test.cpp")
     endif()
 endif()
 add_library(monad-zkvm-guest OBJECT

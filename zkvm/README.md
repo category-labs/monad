@@ -209,4 +209,19 @@ python3 ../guest/test/run_calldata_tokens_zisk_test.py \
 The runner requires a completion marker, zero failures and the expected
 comparison count for each of three input seeds. This mode is mutually
 exclusive with `MONAD_ZKVM_UINT256_SELFTEST` and
-`MONAD_ZKVM_MPT_SELFTEST`.
+`MONAD_ZKVM_MPT_SELFTEST` and `MONAD_ZKVM_STATE_SELFTEST`.
+
+## Testing guest state rollback
+
+The guest's state backend, under `zkvm/category/execution/ethereum/`,
+replaces the host's only in the zkVM. Setting `MONAD_ZKVM_STATE_SELFTEST=ON`
+builds a guest ELF whose entry point runs its rollback cases instead:
+
+```sh
+cd zkvm/zisk
+MONAD_ZKVM_STATE_SELFTEST=ON cargo build --release --locked \
+    --target riscv64ima-zisk-zkvm-elf --target-dir target/state-selftest \
+    --bin monad-zkvm-zisk
+python3 ../guest/test/run_state_zisk_test.py \
+    target/state-selftest/riscv64ima-zisk-zkvm-elf/release/monad-zkvm-zisk
+```

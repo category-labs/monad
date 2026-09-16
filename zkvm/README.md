@@ -167,3 +167,16 @@ python3 ../guest/test/run_uint256_zisk_test.py \
 
 The last three cases feed the guest a wrong division hint and pass only if it
 halts.
+
+The guest's state backend, under `zkvm/category/execution/ethereum/`,
+replaces the host's only in the zkVM. Setting `MONAD_ZKVM_STATE_SELFTEST=ON`
+builds a guest ELF whose entry point runs its rollback cases instead:
+
+```sh
+cd zkvm/zisk
+MONAD_ZKVM_STATE_SELFTEST=ON cargo build --release --locked \
+    --target riscv64ima-zisk-zkvm-elf --target-dir target/state-selftest \
+    --bin monad-zkvm-zisk
+python3 ../guest/test/run_state_zisk_test.py \
+    target/state-selftest/riscv64ima-zisk-zkvm-elf/release/monad-zkvm-zisk
+```

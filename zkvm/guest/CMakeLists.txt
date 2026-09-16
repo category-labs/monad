@@ -622,6 +622,15 @@ if(DEFINED MONAD_ZKVM_GUEST_TARGET)
         set(_guest_entry_source
             "${CMAKE_CURRENT_SOURCE_DIR}/test/uint256_zisk_test.cpp")
     endif()
+    # The guest state backend replaces the host's only in the zkVM, so its
+    # rollback test replaces the entry point too. Run the resulting ELF with
+    # test/run_state_zisk_test.py.
+    option(MONAD_ZKVM_STATE_SELFTEST
+        "Run the guest state rollback tests instead of executing a witness" OFF)
+    if(MONAD_ZKVM_STATE_SELFTEST)
+        set(_guest_entry_source
+            "${CMAKE_CURRENT_SOURCE_DIR}/test/revert_semantics_test.cpp")
+    endif()
 endif()
 add_library(monad-zkvm-guest OBJECT
     "${CMAKE_CURRENT_SOURCE_DIR}/execute_block.cpp"

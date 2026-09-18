@@ -251,8 +251,8 @@ public:
 };
 
 // Guard against unintended growth of the per-account state.
-// Two FlatStorage index pointers add 16 bytes in the ZisK guest.
-static_assert(sizeof(AccountState) == 208);
+// The slot indices of storage_, transient_storage_ and A_K take 24 bytes.
+static_assert(sizeof(AccountState) == 216);
 
 // Append-only original values survive rollback. Lookup is linear; appends
 // preserve indices but may invalidate pointers.

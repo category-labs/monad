@@ -41,17 +41,26 @@ namespace trace
     struct StateDiffTracer;
 }
 
-// Mutable slots with linear lookup; undo records save only written slots.
+// Mutable slots; undo records save only written slots.
 // Appending preserves indices, but reallocation can invalidate pointers
 // and erase can move the last entry.
 class FlatStorage
 {
     std::vector<std::pair<bytes32_t, bytes32_t>> entries_{};
 
+    // Small rows use linear scans; erase invalidates indexed positions.
+    SlotIndex slot_index_{};
+
 public:
     [[nodiscard]] bytes32_t const *find(bytes32_t const &key) const
     {
         std::uint64_t const tail = key_tail(key);
+        if (slot_index_) {
+            std::uint32_t const position_plus_one =
+                slot_index_.lookup(key, tail, entries_);
+            return position_plus_one ? &entries_[position_plus_one - 1].second
+                                     : nullptr;
+        }
         for (auto const &entry : entries_) {
             if (key_equals(key, tail, entry.first)) {
                 return &entry.second;
@@ -63,6 +72,17 @@ public:
     void upsert(bytes32_t const &key, bytes32_t const &value)
     {
         std::uint64_t const tail = key_tail(key);
+        if (slot_index_) {
+            if (std::uint32_t const position_plus_one =
+                    slot_index_.lookup(key, tail, entries_);
+                position_plus_one != 0) {
+                entries_[position_plus_one - 1].second = value;
+                return;
+            }
+            entries_.emplace_back(key, value);
+            slot_index_.on_insert(entries_);
+            return;
+        }
         for (auto &entry : entries_) {
             if (key_equals(key, tail, entry.first)) {
                 entry.second = value;
@@ -70,6 +90,7 @@ public:
             }
         }
         entries_.emplace_back(key, value);
+        slot_index_.on_insert(entries_);
     }
 
     // Restore absence after a reverted insertion: keeping the original value
@@ -81,6 +102,7 @@ public:
             if (key_equals(key, tail, entry.first)) {
                 entry = entries_.back();
                 entries_.pop_back();
+                slot_index_.reset();
                 return;
             }
         }
@@ -229,7 +251,8 @@ public:
 };
 
 // Guard against unintended growth of the per-account state.
-static_assert(sizeof(AccountState) == 192);
+// Two FlatStorage index pointers add 16 bytes in the ZisK guest.
+static_assert(sizeof(AccountState) == 208);
 
 // Append-only original values survive rollback. Lookup is linear; appends
 // preserve indices but may invalidate pointers.

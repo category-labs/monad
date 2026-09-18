@@ -254,17 +254,26 @@ public:
 // The slot indices of storage_, transient_storage_ and A_K take 24 bytes.
 static_assert(sizeof(AccountState) == 216);
 
-// Append-only original values survive rollback. Lookup is linear; appends
-// preserve indices but may invalidate pointers.
+// Append-only original values survive rollback. Appends preserve indices
+// but may invalidate pointers.
 class PrestateStorage
 {
     // [(slot identifier, original value)]
     std::vector<std::pair<bytes32_t, bytes32_t>> entries_{};
 
+    // Append-only entries keep indexed positions stable.
+    SlotIndex slot_index_{};
+
 public:
     bytes32_t const *find(bytes32_t const &key) const
     {
         std::uint64_t const tail = key_tail(key);
+        if (slot_index_) {
+            std::uint32_t const position_plus_one =
+                slot_index_.lookup(key, tail, entries_);
+            return position_plus_one ? &entries_[position_plus_one - 1].second
+                                     : nullptr;
+        }
         for (auto const &entry : entries_) {
             if (key_equals(key, tail, entry.first)) {
                 return &entry.second;
@@ -273,9 +282,12 @@ public:
         return nullptr;
     }
 
+    // Avoid a separate call when caching a slot read from the block state.
+    [[gnu::always_inline]]
     void insert(bytes32_t const &key, bytes32_t const &value)
     {
         entries_.emplace_back(key, value);
+        slot_index_.on_insert(entries_);
     }
 
     bool empty() const

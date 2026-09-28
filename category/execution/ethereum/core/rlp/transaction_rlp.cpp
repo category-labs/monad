@@ -21,6 +21,7 @@
 #include <category/core/result.hpp>
 #include <category/core/rlp/config.hpp>
 #include <category/core/rlp/decode_error.hpp>
+#include <category/core/rlp/encode.hpp>
 #include <category/execution/ethereum/core/rlp/address_rlp.hpp>
 #include <category/execution/ethereum/core/rlp/bytes_rlp.hpp>
 #include <category/execution/ethereum/core/rlp/int_rlp.hpp>
@@ -37,6 +38,7 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -182,6 +184,68 @@ byte_string encode_transaction_for_signing(Transaction const &txn)
 
         return prefix + encode_list2(encode_eip2718_base(txn));
     }
+}
+
+namespace
+{
+    // The length of encode_unsigned(n): values below 0x80 use one byte;
+    // larger values add a one-byte prefix to their significant bytes.
+    size_t unsigned_rlp_size(uint256_t const &n)
+    {
+        size_t const bytes = count_significant_bytes(n);
+        return bytes == 0 || (bytes == 1 && n[0] < 0x80) ? 1 : 1 + bytes;
+    }
+}
+
+// Canonical RLP lets us reuse the fields before the signature verbatim.
+// Rebuild the list header, preserving the type byte or adding the
+// EIP-155 legacy suffix (chain ID, 0, 0) as needed.
+byte_string signing_payload(Transaction const &txn, byte_string_view enc)
+{
+    bool const legacy_encoding = txn.type == TransactionType::legacy;
+    if (!legacy_encoding) {
+        MONAD_ASSERT(
+            !enc.empty() && enc[0] == static_cast<unsigned char>(txn.type));
+        enc = enc.substr(1);
+    }
+    auto const payload = parse_list_metadata(enc);
+    MONAD_ASSERT(payload.has_value() && enc.empty());
+
+    auto const &sig = txn.sc.signature;
+    uint256_t const v = !legacy_encoding ? uint256_t{sig.y_parity}
+                        : txn.sc.chain_id.has_value()
+                            ? *txn.sc.chain_id * 2u + 35u + sig.y_parity
+                            : uint256_t{27u + sig.y_parity};
+    size_t const sig_size = unsigned_rlp_size(v) + unsigned_rlp_size(sig.r) +
+                            unsigned_rlp_size(sig.s);
+    MONAD_ASSERT(sig_size <= payload.value().size());
+    byte_string_view const body =
+        payload.value().substr(0, payload.value().size() - sig_size);
+
+    byte_string const tail =
+        legacy_encoding && txn.sc.chain_id.has_value()
+            ? encode_unsigned(*txn.sc.chain_id) + byte_string{0x80, 0x80}
+            : byte_string{};
+    size_t const list = body.size() + tail.size();
+
+    byte_string out;
+    out.resize_and_overwrite(
+        (legacy_encoding ? 0 : 1) + list_length(list),
+        [&](unsigned char *const buf, size_t const n) {
+            unsigned char *p = buf;
+            if (!legacy_encoding) {
+                *p++ = static_cast<unsigned char>(txn.type);
+            }
+            p = encode_list_prefix({p, buf + n}, list).data();
+            std::memcpy(p, body.data(), body.size());
+            p += body.size();
+            // NOLINTNEXTLINE(bugprone-not-null-terminated-result): raw bytes
+            std::memcpy(p, tail.data(), tail.size());
+            p += tail.size();
+            MONAD_ASSERT(p == buf + n);
+            return n;
+        });
+    return out;
 }
 
 // Decode

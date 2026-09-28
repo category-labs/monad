@@ -30,8 +30,12 @@
 #include <gtest/gtest.h>
 
 #include <cstddef>
+#include <cstdint>
+#include <initializer_list>
 #include <limits>
 #include <optional>
+#include <utility>
+#include <vector>
 
 using namespace monad;
 using namespace monad::rlp;
@@ -734,5 +738,125 @@ TEST(Rlp_Transaction, DecodeLegacyInvalidV)
         auto const result = decode_transaction(enc);
         ASSERT_FALSE(result.has_error()) << to_string(v);
         EXPECT_EQ(encode_transaction(result.value()), tx) << to_string(v);
+    }
+}
+
+TEST(Rlp_Transaction, SigningPayload)
+{
+    // signing_payload, built from the bytes a transaction was decoded from,
+    // must match encode_transaction_for_signing of the decoded transaction.
+    auto const check = [](byte_string const &tx) {
+        byte_string_view enc{tx};
+        auto const result = decode_transaction(enc);
+        ASSERT_FALSE(result.has_error());
+        ASSERT_TRUE(enc.empty());
+        EXPECT_EQ(
+            signing_payload(result.value(), tx),
+            encode_transaction_for_signing(result.value()));
+    };
+
+    static constexpr auto to{
+        0x3535353535353535353535353535353535353535_address};
+    static constexpr auto r{
+        0x28ef61340bd939bc2195fe537567866003e1a15d3c71ff63e1590620aa636276_u256};
+    static constexpr auto s{
+        0x67cbe9d8997f761aecb703304b3800ccf555c9f3dc64214b297fb1966a3b6d83_u256};
+
+    // Data sizes on both sides of the short and long list headers.
+    std::vector<byte_string> datas;
+    for (size_t const size :
+         std::initializer_list<size_t>{0, 2, 20, 54, 56, 300, 70'000}) {
+        datas.emplace_back(size, 0xab);
+    }
+
+    // Legacy v values, with and without EIP-155, and signature values on both
+    // sides of one-byte encodings. r and s always differ in encoded length.
+    for (auto const &v :
+         {27_u256,
+          28_u256,
+          35_u256,
+          36_u256,
+          2709_u256,
+          0x20000000000000024_u256,
+          std::numeric_limits<uint256_t>::max() - 1,
+          std::numeric_limits<uint256_t>::max()}) {
+        for (auto const &[sig_r, sig_s] :
+             std::initializer_list<std::pair<uint256_t, uint256_t>>{
+                 {0, 0x80}, {0x7f, r}, {0x80, 0x7f}, {r, 0}}) {
+            for (auto const &data : datas) {
+                check(encode_list2(
+                    encode_unsigned(0u), // nonce
+                    encode_unsigned(1u), // gas_price
+                    encode_unsigned(21'000u), // gas_limit
+                    encode_address(to),
+                    encode_unsigned(0u), // value
+                    encode_string2(data),
+                    encode_unsigned(v),
+                    encode_unsigned(sig_r),
+                    encode_unsigned(sig_s)));
+            }
+        }
+    }
+
+    AccessList const access_list{
+        {0xf8636377b7a998b51a3cf2bd711b870b3ab0ad56_address,
+         {0xbea34dd04b09ad3b6014251ee24578074087ee60fda8c391cf466dfe5d687d7b_bytes32}}};
+    Transaction const base{
+        .sc = {.signature = {.r = r, .s = s, .y_parity = 1}, .chain_id = 1},
+        .nonce = 9,
+        .max_fee_per_gas = 20'000'000'000,
+        .gas_limit = 21'000,
+        .value = 0xde0b6b3a7640000_u256,
+        .to = to};
+
+    // Legacy contract creations, with and without EIP-155.
+    for (auto const &data : datas) {
+        Transaction t = base;
+        t.to.reset();
+        t.data = data;
+        check(encode_transaction(t));
+        t.sc.chain_id.reset();
+        check(encode_transaction(t));
+    }
+
+    // Typed transactions, with a large chain ID, y_parity values beyond one
+    // byte and, where the type allows it, contract creations.
+    for (auto const type :
+         {TransactionType::eip2930,
+          TransactionType::eip1559,
+          TransactionType::eip4844,
+          TransactionType::eip7702}) {
+        for (uint8_t const y_parity :
+             std::initializer_list<uint8_t>{0, 1, 0x80}) {
+            for (auto const &data : datas) {
+                Transaction t = base;
+                t.type = type;
+                t.sc.signature.y_parity = y_parity;
+                t.data = data;
+                t.access_list = access_list;
+                if (type != TransactionType::eip2930) {
+                    t.max_priority_fee_per_gas = 1'000'000'000;
+                }
+                if (type == TransactionType::eip4844) {
+                    t.max_fee_per_blob_gas = 1;
+                    t.blob_versioned_hashes = {
+                        0x01a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0_bytes32};
+                }
+                if (type == TransactionType::eip7702) {
+                    t.authorization_list = {AuthorizationEntry{
+                        .sc = {.signature = {.r = r, .s = s}, .chain_id = 1},
+                        .address = to,
+                        .nonce = 3}};
+                }
+                check(encode_transaction(t));
+                t.sc.chain_id = std::numeric_limits<uint256_t>::max();
+                check(encode_transaction(t));
+                if (type == TransactionType::eip2930 ||
+                    type == TransactionType::eip1559) {
+                    t.to.reset();
+                    check(encode_transaction(t));
+                }
+            }
+        }
     }
 }

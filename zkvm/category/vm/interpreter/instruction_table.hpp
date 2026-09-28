@@ -50,6 +50,10 @@
     #error "No compiler support for __has_attribute"
 #endif
 
+// Make the next load use the advanced pointer, so GCC need not keep the
+// old pointer in another register. The empty asm emits no instruction.
+#define MONAD_VM_LAUNDER(P) asm("" : "+r"(P))
+
 namespace monad::vm::interpreter
 {
     // The linker places handlers in opcode order, in 1 << slot_shift byte
@@ -95,6 +99,7 @@ namespace monad::vm::interpreter
 #define MONAD_VM_DISPATCH(NBYTES, STACK_DELTA, NEXT_OPCODE)                    \
     do {                                                                       \
         instr_ptr += (NBYTES);                                                 \
+        MONAD_VM_LAUNDER(instr_ptr);                                           \
         if constexpr (debug_enabled) {                                         \
             trace(analysis, gas_remaining, instr_ptr);                         \
         }                                                                      \

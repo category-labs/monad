@@ -166,9 +166,11 @@ namespace monad::vm::interpreter
     while (false)
 
 // Separate selected error exits so GCC need not merge them and keep an extra
-// copy of ctx. Apply only to DUP2-16 overflow checks here.
+// copy of ctx. Apply only to DUP2-16 overflow and MLOAD/MSTORE base gas checks.
 #define MONAD_VM_CHECK_OWN_OVERFLOW(OP)                                        \
     MONAD_VM_CHECK_AT_EXITS(OP, 0, ctx.exit(OutOfGas), exit_stack_overflow(ctx))
+#define MONAD_VM_CHECK_OWN_GAS(OP)                                             \
+    MONAD_VM_CHECK_AT_EXITS(OP, 0, exit_out_of_gas(ctx), ctx.exit(Error))
 
 // Charge gas only. Each caller must justify why its stack checks cannot fail.
 #define MONAD_VM_CHARGE(OP)                                                    \
@@ -1438,7 +1440,7 @@ namespace monad::vm::interpreter
         uint256_t const *stack_bottom, StackTop stack_top,
         int64_t gas_remaining, uint8_t const *instr_ptr, void const *table_base)
     {
-        MONAD_VM_CHECK(MLOAD);
+        MONAD_VM_CHECK_OWN_GAS(MLOAD);
 
         ctx.gas_remaining = gas_remaining;
         auto const offset = ctx.get_memory_offset(*stack_top);
@@ -1517,7 +1519,7 @@ namespace monad::vm::interpreter
         uint256_t const *stack_bottom, StackTop stack_top,
         int64_t gas_remaining, uint8_t const *instr_ptr, void const *table_base)
     {
-        MONAD_VM_CHECK(MSTORE);
+        MONAD_VM_CHECK_OWN_GAS(MSTORE);
 
         // The base gas is already charged. In-bounds stores need no expansion
         // charge or gas synchronization.

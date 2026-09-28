@@ -36,6 +36,13 @@ namespace monad::vm::interpreter
         return stack_top + (-delta);
     }
 
+    // Separate entry points for the same errors; keep them out of line.
+    [[noreturn, gnu::noinline, gnu::cold]] inline void
+    exit_stack_overflow(runtime::Context &ctx) noexcept
+    {
+        ctx.exit(Error);
+    }
+
     // Charges Instr's static gas; false if there is not enough.
     template <uint8_t Instr, Traits traits>
     [[gnu::always_inline]] inline bool charge_gas(int64_t &gas_remaining)
@@ -49,12 +56,11 @@ namespace monad::vm::interpreter
         return true;
     }
 
-    // False if Instr would underflow or overflow the stack. Shift is the net
-    // stack change from earlier fused opcodes.
+    // False if Instr would underflow the stack. Shift is the net stack change
+    // from earlier fused opcodes.
     template <uint8_t Instr, Traits traits, ptrdiff_t Shift>
-    [[gnu::always_inline]] inline bool has_stack(
-        uint256_t const *const stack_bottom, uint256_t const *const stack_limit,
-        StackTop const stack_top)
+    [[gnu::always_inline]] inline bool
+    has_operands(uint256_t const *const stack_bottom, StackTop const stack_top)
     {
         static_assert(!compiler::has_operand_dependent_stack_effect(Instr));
         static constexpr auto info = compiler::opcode_table<traits>[Instr];
@@ -76,13 +82,22 @@ namespace monad::vm::interpreter
                 return false;
             }
         }
+        return true;
+    }
 
+    // False if Instr would overflow the stack.
+    template <uint8_t Instr, Traits traits, ptrdiff_t Shift>
+    [[gnu::always_inline]] inline bool
+    has_room(uint256_t const *const stack_limit, StackTop const stack_top)
+    {
+        static_assert(!compiler::has_operand_dependent_stack_effect(Instr));
+        static constexpr auto info = compiler::opcode_table<traits>[Instr];
         static constexpr auto delta = info.stack_increase - info.min_stack;
 
         // Assuming a valid input stack, only instructions that grow it can
         // overflow. For them delta == 1, so the adjustment is zero.
         if constexpr (delta > 0) {
-            return stack_at < stack_limit + (1 - delta);
+            return stack_top.next_slot() + Shift < stack_limit + (1 - delta);
         }
         return true;
     }

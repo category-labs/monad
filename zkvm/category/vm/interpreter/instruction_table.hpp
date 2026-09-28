@@ -828,10 +828,13 @@ namespace monad::vm::interpreter
     {
         runtime::Context &ctx = held_in_a0(entry_ctx);
         MONAD_VM_CHECK(LT);
-        auto &&[a, b] = top_two(stack_top);
-        b = a < b;
+        // Move to the result slot before comparing; dispatch reuses this top.
+        auto *next = stack_top.next_slot() - 1;
+        MONAD_VM_LAUNDER(next);
+        stack_top = StackTop{next};
+        *stack_top = *(stack_top + 1) < *stack_top;
 
-        MONAD_VM_NEXT(LT);
+        MONAD_VM_DISPATCH(1, 0, *instr_ptr);
     }
 
     template <Traits traits>
@@ -842,10 +845,13 @@ namespace monad::vm::interpreter
     {
         runtime::Context &ctx = held_in_a0(entry_ctx);
         MONAD_VM_CHECK(GT);
-        auto &&[a, b] = top_two(stack_top);
-        b = a > b;
+        // As LT.
+        auto *next = stack_top.next_slot() - 1;
+        MONAD_VM_LAUNDER(next);
+        stack_top = StackTop{next};
+        *stack_top = *(stack_top + 1) > *stack_top;
 
-        MONAD_VM_NEXT(GT);
+        MONAD_VM_DISPATCH(1, 0, *instr_ptr);
     }
 
     template <Traits traits>
@@ -856,10 +862,13 @@ namespace monad::vm::interpreter
     {
         runtime::Context &ctx = held_in_a0(entry_ctx);
         MONAD_VM_CHECK(SLT);
-        auto &&[a, b] = top_two(stack_top);
-        b = slt(a, b);
+        // As LT.
+        auto *next = stack_top.next_slot() - 1;
+        MONAD_VM_LAUNDER(next);
+        stack_top = StackTop{next};
+        *stack_top = slt(*(stack_top + 1), *stack_top);
 
-        MONAD_VM_NEXT(SLT);
+        MONAD_VM_DISPATCH(1, 0, *instr_ptr);
     }
 
     template <Traits traits>
@@ -870,10 +879,13 @@ namespace monad::vm::interpreter
     {
         runtime::Context &ctx = held_in_a0(entry_ctx);
         MONAD_VM_CHECK(SGT);
-        auto &&[a, b] = top_two(stack_top);
-        b = slt(b, a); // note swapped arguments
+        // As LT.
+        auto *next = stack_top.next_slot() - 1;
+        MONAD_VM_LAUNDER(next);
+        stack_top = StackTop{next};
+        *stack_top = slt(*stack_top, *(stack_top + 1)); // swapped arguments
 
-        MONAD_VM_NEXT(SGT);
+        MONAD_VM_DISPATCH(1, 0, *instr_ptr);
     }
 
     template <Traits traits>

@@ -34,6 +34,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <type_traits>
 #include <utility>
@@ -587,6 +588,34 @@ namespace monad::vm::interpreter
         MONAD_VM_NEXT(EXP);
     }
 
+    // signextend from category/core/runtime/uint256.hpp, writing the result
+    // in place: a returned value costs a stack temporary and its copies.
+    [[gnu::always_inline]] inline void
+    signextend_in_place(uint256_t const &byte_index_256, uint256_t &x)
+    {
+        if (byte_index_256 >= 31) {
+            return;
+        }
+
+        uint64_t const byte_index = byte_index_256[0];
+        uint64_t const word_index = byte_index >> 3;
+        uint64_t const word = x[word_index];
+        int64_t const signed_word = static_cast<int64_t>(word);
+        uint64_t const bit_index = (byte_index & 7) * 8;
+        // NOLINTNEXTLINE(bugprone-signed-char-misuse)
+        int64_t const signed_byte = static_cast<int8_t>(word >> bit_index);
+        uint64_t const upper = static_cast<uint64_t>(signed_byte) << bit_index;
+        int64_t const signed_lower =
+            signed_word &
+            ~(std::numeric_limits<int64_t>::min() >> (63 - bit_index));
+        uint64_t const lower = static_cast<uint64_t>(signed_lower);
+        uint64_t const sign_bits = static_cast<uint64_t>(signed_byte >> 63);
+        x[word_index] = upper | lower;
+        for (uint64_t j = word_index + 1; j < 4; ++j) {
+            x[j] = sign_bits;
+        }
+    }
+
     template <Traits traits>
     MONAD_VM_INSTRUCTION_CALL void signextend(
         runtime::Context &ctx, Intercode const &analysis,
@@ -595,7 +624,22 @@ namespace monad::vm::interpreter
     {
         MONAD_VM_CHECK(SIGNEXTEND);
         auto &&[b, x] = top_two(stack_top);
-        x = signextend(b, x);
+        // Byte indices 0..7 place the sign bit in the low 64-bit word.
+        if ((b[1] | b[2] | b[3]) == 0 && b[0] < 8) {
+            unsigned const sign_shift = static_cast<unsigned>(56 - 8 * b[0]);
+            // Move the sign bit to bit 63, then shift back arithmetically.
+            int64_t const signed_low_word =
+                static_cast<int64_t>(x[0] << sign_shift) >> sign_shift;
+            // Fill the upper words with zeros or ones according to the sign.
+            uint64_t const sign_fill =
+                static_cast<uint64_t>(signed_low_word >> 63);
+            x[0] = static_cast<uint64_t>(signed_low_word);
+            x[1] = sign_fill;
+            x[2] = sign_fill;
+            x[3] = sign_fill;
+            MONAD_VM_NEXT(SIGNEXTEND);
+        }
+        signextend_in_place(b, x);
 
         MONAD_VM_NEXT(SIGNEXTEND);
     }

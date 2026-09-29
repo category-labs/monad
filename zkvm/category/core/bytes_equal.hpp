@@ -56,6 +56,28 @@ bytes_equal(unsigned char const (&a)[N], unsigned char const (&b)[N]) noexcept
               "m"(*reinterpret_cast<unsigned char const(*)[24]>(b)));
         return differ == 0;
     }
+    else if constexpr (N == 20) {
+        // Reject addresses on their first eight bytes; if they match, compare
+        // the other 12 by DMA.
+        uint64_t a0;
+        uint64_t b0;
+        std::memcpy(&a0, a, sizeof(a0));
+        std::memcpy(&b0, b, sizeof(b0));
+        if (a0 != b0) {
+            return false;
+        }
+        uint64_t differ;
+        // The transpiler reads the second pointer and the length, 12, from
+        // the instruction after the marker; it is not executed as an addition.
+        asm("csrrs %0, 0x814, %1\n\t"
+            "addi x0, %2, 12"
+            : "=&r"(differ)
+            : "r"(a + 8),
+              "r"(b + 8),
+              "m"(*reinterpret_cast<unsigned char const(*)[12]>(a + 8)),
+              "m"(*reinterpret_cast<unsigned char const(*)[12]>(b + 8)));
+        return differ == 0;
+    }
     else {
         return std::equal(a, a + N, b);
     }

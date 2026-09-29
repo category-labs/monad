@@ -25,6 +25,9 @@
 #include <utility>
 #include <vector>
 
+// Keep short slot scans rolled on ZisK to avoid unrolling overhead.
+#define MONAD_SLOT_SCAN _Pragma("GCC unroll 1")
+
 MONAD_NAMESPACE_BEGIN
 
 // Preload the key's last word for linear scans. Small big-endian keys differ

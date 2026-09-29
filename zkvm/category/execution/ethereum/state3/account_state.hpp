@@ -61,6 +61,7 @@ public:
             return position_plus_one ? &entries_[position_plus_one - 1].second
                                      : nullptr;
         }
+        MONAD_SLOT_SCAN
         for (auto const &entry : entries_) {
             if (key_equals(key, tail, entry.first)) {
                 return &entry.second;
@@ -83,6 +84,7 @@ public:
             slot_index_.on_insert(entries_);
             return;
         }
+        MONAD_SLOT_SCAN
         for (auto &entry : entries_) {
             if (key_equals(key, tail, entry.first)) {
                 entry.second = value;
@@ -98,6 +100,7 @@ public:
     void erase(bytes32_t const &key)
     {
         std::uint64_t const tail = key_tail(key);
+        MONAD_SLOT_SCAN
         for (auto &entry : entries_) {
             if (key_equals(key, tail, entry.first)) {
                 entry = entries_.back();
@@ -274,6 +277,7 @@ public:
             return position_plus_one ? &entries_[position_plus_one - 1].second
                                      : nullptr;
         }
+        MONAD_SLOT_SCAN
         for (auto const &entry : entries_) {
             if (key_equals(key, tail, entry.first)) {
                 return &entry.second;

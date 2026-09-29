@@ -37,6 +37,7 @@ target_sources(monad-vm-runtime PRIVATE
     "exit.hpp"
     "exit.cpp"
     "host_calls.hpp"
+    "inline_policy.hpp"
     "keccak.hpp"
     "log.hpp"
     "log.cpp"

@@ -16,11 +16,13 @@
 #pragma once
 
 #include <category/core/config.hpp>
+#include <category/core/runtime/bit.hpp>
 #include <category/core/runtime/uint256/intrinsics.hpp>
 #include <category/core/runtime/uint256/operations.hpp>
 #include <category/core/runtime/uint256/portable.hpp>
 #include <category/core/runtime/uint256/types.hpp>
 
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 
@@ -125,5 +127,32 @@ namespace monad::uint256::operations
         words_t<4> const &mod) noexcept
     {
         return udivrem(mul_truncating<8, 4, 4>(u, v), mod).rem;
+    }
+
+    // The four words of the big-endian value in src.bytes, and back. Bytes is
+    // a type of 32 bytes that holds nothing but its array member bytes.
+    template <typename Bytes>
+    [[gnu::always_inline]] constexpr words_t<4>
+    load_be(Bytes const &src) noexcept
+    {
+        static_assert(sizeof(Bytes) == 32 && sizeof(src.bytes) == 32);
+        auto const x = std::bit_cast<words_t<4>>(src);
+        return {
+            bit::byteswap(x[3]),
+            bit::byteswap(x[2]),
+            bit::byteswap(x[1]),
+            bit::byteswap(x[0])};
+    }
+
+    template <typename Bytes>
+    [[gnu::always_inline]] constexpr Bytes
+    store_be(words_t<4> const &x) noexcept
+    {
+        static_assert(sizeof(Bytes) == 32 && sizeof(Bytes::bytes) == 32);
+        return std::bit_cast<Bytes>(words_t<4>{
+            bit::byteswap(x[3]),
+            bit::byteswap(x[2]),
+            bit::byteswap(x[1]),
+            bit::byteswap(x[0])});
     }
 }

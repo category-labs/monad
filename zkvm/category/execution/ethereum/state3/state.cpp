@@ -120,10 +120,7 @@ AccountState const &State::recent_account_state(Address const &address)
 AccountState &State::current_account_state(Address const &address)
 {
     // Reuse the cached account.
-    if (current_memo_state_ != nullptr && __builtin_memcmp(
-                                              address.bytes,
-                                              current_memo_address_.bytes,
-                                              sizeof(address.bytes)) == 0) {
+    if (current_memo_state_ != nullptr && address == current_memo_address_) {
         return *current_memo_state_;
     }
 

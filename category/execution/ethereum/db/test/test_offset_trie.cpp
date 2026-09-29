@@ -911,3 +911,87 @@ TEST(OffsetTrie, UpsertExactMatchAtOddDepth)
     EXPECT_EQ(
         trie.state_root(), oracle_hash(rlp::encode_list2(branch_payload)));
 }
+
+// During priming, a digest run that includes child slot zero must stop at
+// the padded sentinel rather than reading before the children array.
+TEST(OffsetTrie, PrimingDigestRunToSlotZeroMatchesIndependentEncoding)
+{
+    for (unsigned count = 1; count <= 16; ++count) {
+        SCOPED_TRACE(count);
+        BlobBuilder builder;
+        std::array<uint32_t, 16> children{};
+        byte_string payload;
+        for (unsigned child = 0; child < 16; ++child) {
+            if (child < count) {
+                bytes32_t hash{};
+                std::memset(
+                    hash.bytes,
+                    static_cast<int>(child + 1),
+                    sizeof(hash.bytes));
+                children[child] = builder.digest(hash);
+                payload += rlp::encode_string2(to_byte_string_view(hash.bytes));
+            }
+            else {
+                payload += rlp::EMPTY_STRING;
+            }
+        }
+        payload += rlp::EMPTY_STRING; // empty branch value
+        uint32_t const root = builder.branch(children);
+        byte_string const blob = builder.finalize(root);
+        OffsetTrie trie{blob};
+        EXPECT_EQ(trie.state_root(), oracle_hash(rlp::encode_list2(payload)));
+    }
+}
+
+TEST(OffsetTrieDeathTest, PrimingRejectsRepeatedDigestWithinBranch)
+{
+    BlobBuilder builder;
+    uint32_t const digest = builder.digest(bytes32_t{});
+    std::array<uint32_t, 16> children{};
+    children[0] = digest;
+    children[15] = digest;
+    uint32_t const root = builder.branch(children);
+    byte_string const blob = builder.finalize(root);
+    EXPECT_DEATH((void)OffsetTrie{blob}, "unclaimed_node_marks");
+}
+
+// A batched run must clear both its first explicitly claimed digest and the
+// preceding digests consumed by the inner loop, so another parent rejects both.
+TEST(OffsetTrieDeathTest, PrimingRejectsDigestAlreadyClaimedByRun)
+{
+    for (unsigned repeated = 0; repeated < 3; ++repeated) {
+        SCOPED_TRACE(repeated);
+        BlobBuilder builder;
+        std::array<uint32_t, 16> run_children{};
+        for (unsigned child = 0; child < 3; ++child) {
+            run_children[child] = builder.digest(bytes32_t{});
+        }
+        uint32_t const branch = builder.branch(run_children);
+        std::array<uint32_t, 16> root_children{};
+        root_children[0] = branch;
+        root_children[1] = run_children[repeated];
+        uint32_t const root = builder.branch(root_children);
+        byte_string const blob = builder.finalize(root);
+        EXPECT_DEATH((void)OffsetTrie{blob}, "unclaimed_node_marks");
+    }
+}
+
+TEST(OffsetTrieDeathTest, PrimingRejectsOrphanDigestAfterBranchClaims)
+{
+    for (bool const orphan_first : {false, true}) {
+        SCOPED_TRACE(orphan_first);
+        BlobBuilder builder;
+        if (orphan_first) {
+            (void)builder.digest(bytes32_t{});
+        }
+        std::array<uint32_t, 16> children{};
+        children[0] = builder.digest(bytes32_t{});
+        children[1] = builder.digest(bytes32_t{});
+        if (!orphan_first) {
+            (void)builder.digest(bytes32_t{});
+        }
+        uint32_t const root = builder.branch(children);
+        byte_string const blob = builder.finalize(root);
+        EXPECT_DEATH((void)OffsetTrie{blob}, "unclaimed_bytes == 0");
+    }
+}

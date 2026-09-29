@@ -256,6 +256,16 @@ private:
 
     void zero_storage(Address const &, AccountState &);
 
+    // Warm a slot in an already located account.
+    template <bool page>
+    AccessStatus
+    access_storage_of(AccountState &, Address const &, bytes32_t const &key);
+
+    // Read a slot from an account already located in current_.
+    [[gnu::always_inline]] inline void current_storage_into(
+        AccountState const &, Address const &, bytes32_t const &key,
+        bytes32_t &out);
+
     std::optional<Account> const &recent_account(Address const &);
 
     std::optional<Account> &current_account(Address const &);
@@ -348,6 +358,15 @@ public:
     void touch(Address const &);
 
     AccessStatus access_account(Address const &);
+
+    // Warm a slot and return its previous access status, with one account
+    // lookup. Read the slot into out only if it was warm or
+    // can_pay_cold_access is true; the caller charges a cold access before
+    // using out.
+    template <Traits traits>
+    AccessStatus sload_into(
+        Address const &, bytes32_t const &key, bool can_pay_cold_access,
+        bytes32_t &out);
 
     ////////////////////////////////////////
 

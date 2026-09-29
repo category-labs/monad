@@ -648,13 +648,15 @@ target_link_libraries(monad-zkvm-guest PRIVATE zkevm-standards)
 # Each backend's keccak.cpp instantiates keccak_accel.hpp with its Keccak-f,
 # its map_hash.cpp defines seed_map_hash, and its witness_codes.cpp defines
 # add_witness_code. On x86 they are the monad-zkvm-x86-backend objects, which
-# the runner links alongside.
+# the runner links alongside. host_calls.cpp defines the guest_* host calls
+# that only the guest's runtime makes (zkvm/category/vm/runtime/host_calls.hpp).
 if(DEFINED MONAD_ZKVM_GUEST_TARGET)
     target_sources(monad-zkvm-guest PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/${MONAD_ZKVM_GUEST_TARGET}/keccak.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/${MONAD_ZKVM_GUEST_TARGET}/map_hash.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/${MONAD_ZKVM_GUEST_TARGET}/witness_codes.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/build_identity.cpp")
+        "${CMAKE_CURRENT_SOURCE_DIR}/build_identity.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/host_calls.cpp")
     if(MONAD_ZKVM_UINT256_SELFTEST)
         target_compile_definitions(monad-zkvm-guest
             PRIVATE MONAD_ZKVM_UINT256_SELFTEST)

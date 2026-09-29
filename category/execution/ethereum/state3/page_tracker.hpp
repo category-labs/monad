@@ -17,10 +17,13 @@
 
 #include <category/core/bytes.hpp>
 #include <category/core/config.hpp>
+#include <category/execution/ethereum/state3/page_map_policy.hpp>
 #include <category/execution/monad/db/storage_page.hpp>
 #include <category/vm/evm/access_status.hpp>
 #include <category/vm/evm/page_storage_status.hpp>
 #include <category/vm/evm/storage_status.hpp>
+
+#include <functional>
 
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Warray-bounds"
@@ -40,7 +43,8 @@ class PageTracker
     };
 
     using PageMap = immer::map<
-        bytes32_t, PageState, ankerl::unordered_dense::hash<monad::bytes32_t>>;
+        bytes32_t, PageState, ankerl::unordered_dense::hash<monad::bytes32_t>,
+        std::equal_to<bytes32_t>, PageMapMemoryPolicy>;
 
     PageMap pages_{};
 

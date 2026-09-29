@@ -67,6 +67,11 @@ public:
 
     virtual ~StateHostBase() noexcept = default;
 
+    State &state() const noexcept
+    {
+        return state_;
+    }
+
     virtual bytes32_t
     get_storage(Address const &, bytes32_t const &key) const override;
 

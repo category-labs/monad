@@ -32,7 +32,9 @@
 #include <category/execution/ethereum/types/incarnation.hpp>
 #include <category/vm/code.hpp>
 #include <category/vm/evm/access_status.hpp>
+#include <category/vm/evm/explicit_traits.hpp>
 #include <category/vm/evm/storage_status.hpp>
+#include <category/vm/evm/traits.hpp>
 #include <category/vm/vm.hpp>
 #include <zkvm/state/account_state.hpp>
 #include <zkvm/state/slot_map.hpp>
@@ -732,6 +734,34 @@ namespace zkvm
     State::access_storage_impl<false>(Address const &, bytes32_t const &);
     template AccessStatus
     State::access_storage_impl<true>(Address const &, bytes32_t const &);
+
+    template <Traits traits>
+    AccessStatus State::sload_into(
+        Address const &address, bytes32_t const &key,
+        bool const can_pay_cold_access, bytes32_t &out)
+    {
+        if constexpr (traits::mip_8_active()) {
+            MONAD_ABORT("zkvm State: MIP-8 page warmth is not supported");
+        }
+        else {
+            AccountState &account_state = account_state_for(address);
+            SlotState &s = slot(account_state, key);
+            AccessStatus status = AccessStatus::Warm;
+            if (!s.accessed) {
+                journal_.slot_warm(account_state, s);
+                s.accessed = true;
+                status = AccessStatus::Cold;
+            }
+            if (status == AccessStatus::Warm || can_pay_cold_access) {
+                out = account_state.account().has_value()
+                          ? account_state.current_value(s, trie_)
+                          : bytes32_t{};
+            }
+            return status;
+        }
+    }
+
+    EXPLICIT_TRAITS_MEMBER(State::sload_into);
 
     ////////////////////////////////////////
     // Code

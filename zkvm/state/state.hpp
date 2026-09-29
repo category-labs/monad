@@ -34,6 +34,7 @@
 #include <category/vm/code.hpp>
 #include <category/vm/evm/access_status.hpp>
 #include <category/vm/evm/storage_status.hpp>
+#include <category/vm/evm/traits.hpp>
 #include <category/vm/vm.hpp>
 #include <zkvm/state/account_state.hpp>
 #include <zkvm/state/journal.hpp>
@@ -170,6 +171,15 @@ namespace zkvm
         void destruct_touched_dead();
 
         bytes32_t get_storage(Address const &, bytes32_t const &key);
+
+        // Guest-only: warm a slot and return its previous access status, with
+        // one account and one slot lookup. Read the slot into out only if it
+        // was warm or can_pay_cold_access is true; the caller charges a cold
+        // access before using out.
+        template <Traits traits>
+        AccessStatus sload_into(
+            Address const &, bytes32_t const &key, bool can_pay_cold_access,
+            bytes32_t &out);
 
         // Guest-only: get_storage that answers nullopt, rather than aborting,
         // when the witness does not prove the slot.

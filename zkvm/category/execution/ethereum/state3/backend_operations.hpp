@@ -18,9 +18,11 @@
 // Guest shadow of category/execution/ethereum/state3/backend_operations.hpp,
 // for the guest state backend in this directory.
 
+#include <category/core/bytes.hpp>
 #include <category/core/config.hpp>
 #include <category/execution/ethereum/core/receipt.hpp>
 #include <category/execution/ethereum/state3/state.hpp>
+#include <category/vm/code.hpp>
 
 MONAD_NAMESPACE_BEGIN
 
@@ -32,6 +34,14 @@ inline void add_logs_to_receipt(State &state, Receipt &receipt)
     for (auto const &log : receipt.logs) {
         populate_bloom(receipt.bloom, log);
     }
+}
+
+// Borrow the cached code without changing its reference count. The VM's code
+// cache keeps every entry alive until the end of the block.
+inline vm::SharedVarcode const &
+borrow_code(State &state, bytes32_t const &code_hash)
+{
+    return state.read_code_ref(code_hash);
 }
 
 MONAD_NAMESPACE_END

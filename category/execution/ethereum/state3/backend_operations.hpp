@@ -15,9 +15,11 @@
 
 #pragma once
 
+#include <category/core/bytes.hpp>
 #include <category/core/config.hpp>
 #include <category/execution/ethereum/core/receipt.hpp>
 #include <category/execution/ethereum/state3/state.hpp>
+#include <category/vm/code.hpp>
 
 MONAD_NAMESPACE_BEGIN
 
@@ -31,6 +33,13 @@ inline void add_logs_to_receipt(State &state, Receipt &receipt)
     for (auto const &log : state.logs()) {
         receipt.add_log(log);
     }
+}
+
+// The code to execute for code_hash. Callers bind the result to a const
+// reference.
+inline vm::SharedVarcode borrow_code(State &state, bytes32_t const &code_hash)
+{
+    return state.read_code(code_hash);
 }
 
 MONAD_NAMESPACE_END

@@ -26,6 +26,7 @@
 #include <category/execution/ethereum/native_transfer_log.hpp>
 #include <category/execution/ethereum/precompiles.hpp>
 #include <category/execution/ethereum/reserve_balance.hpp>
+#include <category/execution/ethereum/state3/backend_operations.hpp>
 #include <category/execution/ethereum/state3/state.hpp>
 #include <category/execution/ethereum/state_host.hpp>
 #include <category/execution/ethereum/trace/state_tracer.hpp>
@@ -339,7 +340,7 @@ vm::Result execute_call_message(
             return std::move(maybe_result.value());
         }
         auto const hash = state.get_code_hash(msg.code_address);
-        auto const code = state.read_code(hash);
+        auto const &code = borrow_code(state, hash);
         trace::on_read_code(host->state_tracer_, hash, code->intercode());
         return state.vm().execute<traits>(*host, &msg, hash, code);
     }();

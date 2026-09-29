@@ -141,7 +141,7 @@ bytes32_t BlockState::read_storage(
     return read_storage(it->second, address, incarnation, key);
 }
 
-vm::SharedVarcode BlockState::read_code(bytes32_t const &code_hash)
+vm::SharedVarcode const &BlockState::read_code_ref(bytes32_t const &code_hash)
 {
     // vm
     if (auto vcode = vm_.find_varcode(code_hash)) {
@@ -166,6 +166,11 @@ vm::SharedVarcode BlockState::read_code(bytes32_t const &code_hash)
             db_.get_block_number());
         return vm_.try_insert_varcode(code_hash, result);
     }
+}
+
+vm::SharedVarcode BlockState::read_code(bytes32_t const &code_hash)
+{
+    return read_code_ref(code_hash);
 }
 
 bool BlockState::can_merge(State &state) const

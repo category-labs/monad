@@ -45,8 +45,10 @@ namespace monad::vm
     {
         runtime::EvmStackAllocator stack_allocator_;
         MemoryPool memory_pool_;
-        // Share one wrapper per code hash for the VM's lifetime.
-        ankerl::unordered_dense::map<bytes32_t, SharedVarcode> varcode_{};
+        // Share one wrapper per code hash for the VM's lifetime. Segmented
+        // storage keeps references stable across insertions.
+        ankerl::unordered_dense::segmented_map<bytes32_t, SharedVarcode>
+            varcode_{};
 
     public:
         VM()
@@ -58,8 +60,8 @@ namespace monad::vm
             varcode_.reserve(1024);
         }
 
-        // Point to the cached shared_ptr, or null, avoiding a temporary copy.
-        // The caller copies it before any insertion can invalidate the pointer.
+        // Borrow the cached shared_ptr without changing its reference count.
+        // The pointer stays valid until the VM is destroyed; null on a miss.
         SharedVarcode const *find_varcode(bytes32_t const &code_hash)
         {
             auto const it = varcode_.find(code_hash);
@@ -69,7 +71,7 @@ namespace monad::vm
             return &it->second;
         }
 
-        SharedVarcode try_insert_varcode(
+        SharedVarcode const &try_insert_varcode(
             bytes32_t const &code_hash, SharedIntercode const &icode)
         {
             auto const [it, inserted] =
@@ -92,7 +94,7 @@ namespace monad::vm
             }
         }
 
-        SharedVarcode try_insert_varcode_raw(
+        SharedVarcode const &try_insert_varcode_raw(
             bytes32_t const &code_hash, std::span<uint8_t const> const code)
         {
             auto const [it, inserted] =

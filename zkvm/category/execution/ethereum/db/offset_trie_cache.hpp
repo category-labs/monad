@@ -83,6 +83,17 @@ public:
         return slot(blob_nodes_, fresh_nodes_, id);
     }
 
+    // Only for validated blob node ids.
+    Entry *blob_entry(uint64_t const id) const
+    {
+        return blob_entries_[id >> 2];
+    }
+
+    byte_string *blob_node(uint64_t const id) const
+    {
+        return blob_nodes_[id >> 2];
+    }
+
     Entry *&entry_slot(uint64_t const id)
     {
         return slot(blob_entries_, fresh_entries_, id);

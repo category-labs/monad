@@ -81,6 +81,28 @@ namespace monad::vm::interpreter
         traits::evm_rev() >= EvmRevision::Berlin &&
         traits::evm_rev() <= EvmRevision::Amsterdam;
 
+    // Traits of a second copy of a revision's handlers, which dispatches
+    // through a table (charge_tested_table).
+    template <Traits BaseTraits>
+    struct WithoutSlots : BaseTraits
+    {
+    };
+
+    template <Traits traits>
+    struct BaseTraitsOf : std::type_identity<traits>
+    {
+    };
+
+    template <Traits BaseTraits>
+    struct BaseTraitsOf<WithoutSlots<BaseTraits>>
+        : std::type_identity<BaseTraits>
+    {
+    };
+
+    // The revision's traits, on which the runtime's functions are instantiated.
+    template <Traits traits>
+    using base_traits = typename BaseTraitsOf<traits>::type;
+
     struct SlotTable
     {
         void const *base;
@@ -142,6 +164,27 @@ namespace monad::vm::interpreter
 
 #define MONAD_VM_NEXT(OP) MONAD_VM_NEXT_IMPL(OP, 1, *instr_ptr)
 #define MONAD_VM_NEXT_IMM(OP) MONAD_VM_NEXT_IMPL(OP, 2, *instr_ptr)
+
+// The callee may have spent most of the frame's gas.
+#define MONAD_VM_NEXT_AFTER_CALL(OP)                                           \
+    do {                                                                       \
+        if constexpr (has_slots<traits>) {                                     \
+            if (MONAD_UNLIKELY(is_short_of_gas(ctx, gas_remaining))) {         \
+                static constexpr auto info =                                   \
+                    compiler::opcode_table<traits>[(OP)];                      \
+                MONAD_VM_MUST_TAIL return continue_short_of_gas<traits>(       \
+                    ctx,                                                       \
+                    MONAD_VM_DISPATCH_STATE_ARG,                               \
+                    stack_lower_bound,                                         \
+                    stack_top + (info.stack_increase - info.min_stack),        \
+                    gas_remaining,                                             \
+                    instr_ptr + 1,                                             \
+                    table_base);                                               \
+            }                                                                  \
+        }                                                                      \
+        MONAD_VM_NEXT(OP);                                                     \
+    }                                                                          \
+    while (false)
 
 // Expand musttail in the handler to avoid return-address saves on the fast
 // path. The guest exits via longjmp, so it does not need the handler's stack
@@ -215,6 +258,20 @@ namespace monad::vm::interpreter
          stack_top, stack_lower_bound) &&                                      \
      ((REQ).max_growth == 0 ||                                                 \
       stack_top.next_slot() < MONAD_VM_STACK_LIMIT + (1 - (REQ).max_growth)))
+
+// Charge gas now; pure sequences check it at the next checkpoint.
+// Fused JUMPI checks at the landing JUMPDEST if taken, or a later checkpoint.
+#if !defined(MONAD_ZKVM_GAS_CHECK_EVERY_OPCODE)
+    #define MONAD_VM_FUSED_CHARGE_PURE(REQ)                                    \
+        ((gas_remaining -= (REQ).gas, true) &&                                 \
+         ::monad::vm::interpreter::stack_holds<(REQ).min_required>(            \
+             stack_top, stack_lower_bound) &&                                  \
+         ((REQ).max_growth == 0 ||                                             \
+          stack_top.next_slot() <                                              \
+              MONAD_VM_STACK_LIMIT + (1 - (REQ).max_growth)))
+#else
+    #define MONAD_VM_FUSED_CHARGE_PURE(REQ) MONAD_VM_FUSED_CHARGE(REQ)
+#endif
 
 // Dispatch using OP2, the opcode already read at instr_ptr[1].
 // EQ/ISZERO's stack writes prevent GCC from reusing that load itself;
@@ -659,6 +716,50 @@ namespace monad::vm::interpreter
     template <Traits traits>
     constexpr InstrTable instruction_table = make_instruction_table<traits>();
 
+    // Runs Handler if the frame could pay for the opcodes before it.
+    template <InstrEval Handler>
+    void charge_tested(
+        runtime::Context &ctx, MONAD_VM_DISPATCH_STATE_PARAM,
+        uint256_t const *stack_lower_bound, StackTop stack_top,
+        int64_t gas_remaining, uint8_t const *instr_ptr, void const *table_base)
+    {
+        if (MONAD_UNLIKELY(gas_remaining < 0)) {
+            MONAD_VM_MUST_TAIL return ctx.exit(OutOfGas);
+        }
+        MONAD_VM_MUST_TAIL return Handler(
+            ctx,
+            MONAD_VM_DISPATCH_STATE_ARG,
+            stack_lower_bound,
+            stack_top,
+            gas_remaining,
+            instr_ptr,
+            table_base);
+    }
+
+    template <Traits traits>
+    constexpr InstrTable charge_tested_table =
+        []<size_t... Op>(std::index_sequence<Op...>) {
+            return InstrTable{
+                charge_tested<instruction_table<WithoutSlots<traits>>[Op]>...};
+        }(std::make_index_sequence<256>{});
+
+    // WithoutSlots keeps the frame in charge_tested_table until it ends.
+    template <Traits traits>
+    [[gnu::noinline, gnu::cold]] MONAD_VM_TWIN_CALL void continue_short_of_gas(
+        runtime::Context &ctx, MONAD_VM_DISPATCH_STATE_PARAM,
+        uint256_t const *stack_lower_bound, StackTop stack_top,
+        int64_t gas_remaining, uint8_t const *instr_ptr, void const *)
+    {
+        MONAD_VM_MUST_TAIL return charge_tested_table<traits>[*instr_ptr](
+            ctx,
+            MONAD_VM_DISPATCH_STATE_ARG,
+            stack_lower_bound,
+            stack_top,
+            gas_remaining,
+            instr_ptr,
+            charge_tested_table<traits>.data());
+    }
+
     template <Traits traits>
     consteval InstrTable make_extension_instruction_table()
     {
@@ -820,7 +921,7 @@ namespace monad::vm::interpreter
         uint256_t const *stack_lower_bound, StackTop stack_top,
         int64_t gas_remaining, uint8_t const *instr_ptr, void const *table_base)
     {
-        MONAD_VM_CHECKED_RUNTIME_CALL(EXP, runtime::exp<traits>);
+        MONAD_VM_CHECKED_RUNTIME_CALL(EXP, runtime::exp<base_traits<traits>>);
 
         MONAD_VM_NEXT(EXP);
     }
@@ -964,7 +1065,7 @@ namespace monad::vm::interpreter
             *(instr_ptr + 4) == static_cast<std::uint8_t>(JUMPI)) {
             static constexpr auto requirements =
                 fused_requirements<traits, EQ, PUSH2, JUMPI>();
-            if (MONAD_UNLIKELY(!MONAD_VM_FUSED_CHARGE(requirements))) {
+            if (MONAD_UNLIKELY(!MONAD_VM_FUSED_CHARGE_PURE(requirements))) {
                 gas_remaining += requirements.gas;
                 MONAD_VM_CHECK(EQ);
                 // EQ frees a slot, so PUSH2 cannot overflow a valid stack.
@@ -1009,7 +1110,7 @@ namespace monad::vm::interpreter
             *(instr_ptr + 4) == static_cast<std::uint8_t>(JUMPI)) {
             static constexpr auto requirements =
                 fused_requirements<traits, ISZERO, PUSH2, JUMPI>();
-            if (MONAD_UNLIKELY(!MONAD_VM_FUSED_CHARGE(requirements))) {
+            if (MONAD_UNLIKELY(!MONAD_VM_FUSED_CHARGE_PURE(requirements))) {
                 gas_remaining += requirements.gas;
                 MONAD_VM_CHECK(ISZERO);
                 MONAD_VM_CHECK_AT(PUSH2, 0);
@@ -1162,7 +1263,7 @@ namespace monad::vm::interpreter
         uint256_t const *stack_lower_bound, StackTop stack_top,
         int64_t gas_remaining, uint8_t const *instr_ptr, void const *table_base)
     {
-        MONAD_VM_CHECKED_RUNTIME_CALL(SHA3, runtime::sha3<traits>);
+        MONAD_VM_CHECKED_RUNTIME_CALL(SHA3, runtime::sha3<base_traits<traits>>);
 
         MONAD_VM_NEXT(SHA3);
     }
@@ -1185,7 +1286,8 @@ namespace monad::vm::interpreter
         uint256_t const *stack_lower_bound, StackTop stack_top,
         int64_t gas_remaining, uint8_t const *instr_ptr, void const *table_base)
     {
-        MONAD_VM_CHECKED_RUNTIME_CALL(BALANCE, runtime::balance<traits>);
+        MONAD_VM_CHECKED_RUNTIME_CALL(
+            BALANCE, runtime::balance<base_traits<traits>>);
 
         MONAD_VM_NEXT(BALANCE);
     }
@@ -1259,7 +1361,7 @@ namespace monad::vm::interpreter
         int64_t gas_remaining, uint8_t const *instr_ptr, void const *table_base)
     {
         MONAD_VM_CHECKED_RUNTIME_CALL(
-            CALLDATACOPY, runtime::calldatacopy<traits>);
+            CALLDATACOPY, runtime::calldatacopy<base_traits<traits>>);
 
         MONAD_VM_NEXT(CALLDATACOPY);
     }
@@ -1282,7 +1384,8 @@ namespace monad::vm::interpreter
         uint256_t const *stack_lower_bound, StackTop stack_top,
         int64_t gas_remaining, uint8_t const *instr_ptr, void const *table_base)
     {
-        MONAD_VM_CHECKED_RUNTIME_CALL(CODECOPY, runtime::codecopy<traits>);
+        MONAD_VM_CHECKED_RUNTIME_CALL(
+            CODECOPY, runtime::codecopy<base_traits<traits>>);
 
         MONAD_VM_NEXT(CODECOPY);
     }
@@ -1306,7 +1409,7 @@ namespace monad::vm::interpreter
         int64_t gas_remaining, uint8_t const *instr_ptr, void const *table_base)
     {
         MONAD_VM_CHECKED_RUNTIME_CALL(
-            EXTCODESIZE, runtime::extcodesize<traits>);
+            EXTCODESIZE, runtime::extcodesize<base_traits<traits>>);
 
         MONAD_VM_NEXT(EXTCODESIZE);
     }
@@ -1318,7 +1421,7 @@ namespace monad::vm::interpreter
         int64_t gas_remaining, uint8_t const *instr_ptr, void const *table_base)
     {
         MONAD_VM_CHECKED_RUNTIME_CALL(
-            EXTCODECOPY, runtime::extcodecopy<traits>);
+            EXTCODECOPY, runtime::extcodecopy<base_traits<traits>>);
 
         MONAD_VM_NEXT(EXTCODECOPY);
     }
@@ -1342,7 +1445,7 @@ namespace monad::vm::interpreter
         int64_t gas_remaining, uint8_t const *instr_ptr, void const *table_base)
     {
         MONAD_VM_CHECKED_RUNTIME_CALL(
-            RETURNDATACOPY, runtime::returndatacopy<traits>);
+            RETURNDATACOPY, runtime::returndatacopy<base_traits<traits>>);
 
         MONAD_VM_NEXT(RETURNDATACOPY);
     }
@@ -1354,7 +1457,7 @@ namespace monad::vm::interpreter
         int64_t gas_remaining, uint8_t const *instr_ptr, void const *table_base)
     {
         MONAD_VM_CHECKED_RUNTIME_CALL(
-            EXTCODEHASH, runtime::extcodehash<traits>);
+            EXTCODEHASH, runtime::extcodehash<base_traits<traits>>);
 
         MONAD_VM_NEXT(EXTCODEHASH);
     }
@@ -1515,7 +1618,8 @@ namespace monad::vm::interpreter
         uint256_t const *stack_lower_bound, StackTop stack_top,
         int64_t gas_remaining, uint8_t const *instr_ptr, void const *table_base)
     {
-        call_runtime(runtime::mload<traits>, ctx, stack_top, gas_remaining);
+        call_runtime(
+            runtime::mload<base_traits<traits>>, ctx, stack_top, gas_remaining);
 
         MONAD_VM_NEXT(MLOAD);
     }
@@ -1540,7 +1644,7 @@ namespace monad::vm::interpreter
                 instr_ptr,
                 table_base);
         }
-        runtime::mload_at<traits>(&ctx, &*stack_top, offset);
+        runtime::mload_at<base_traits<traits>>(&ctx, &*stack_top, offset);
         gas_remaining = ctx.gas_remaining;
 
         MONAD_VM_NEXT(MLOAD);
@@ -1554,7 +1658,11 @@ namespace monad::vm::interpreter
         uint256_t const *stack_lower_bound, StackTop stack_top,
         int64_t gas_remaining, uint8_t const *instr_ptr, void const *table_base)
     {
-        call_runtime(runtime::mstore<traits>, ctx, stack_top, gas_remaining);
+        call_runtime(
+            runtime::mstore<base_traits<traits>>,
+            ctx,
+            stack_top,
+            gas_remaining);
 
         MONAD_VM_NEXT(MSTORE);
     }
@@ -1594,7 +1702,7 @@ namespace monad::vm::interpreter
         }
         ctx.memory.size = *new_size;
         ctx.memory.cost = new_cost;
-        runtime::mstore_at<traits>(&ctx, offset, &stack_top[-1]);
+        runtime::mstore_at<base_traits<traits>>(&ctx, offset, &stack_top[-1]);
 
         MONAD_VM_NEXT(MSTORE);
     }
@@ -1625,7 +1733,7 @@ namespace monad::vm::interpreter
                 instr_ptr,
                 table_base);
         }
-        runtime::mstore_at<traits>(&ctx, offset, &stack_top[-1]);
+        runtime::mstore_at<base_traits<traits>>(&ctx, offset, &stack_top[-1]);
 
         MONAD_VM_NEXT(MSTORE);
     }
@@ -1636,7 +1744,8 @@ namespace monad::vm::interpreter
         uint256_t const *stack_lower_bound, StackTop stack_top,
         int64_t gas_remaining, uint8_t const *instr_ptr, void const *table_base)
     {
-        MONAD_VM_CHECKED_RUNTIME_CALL(MSTORE8, runtime::mstore8<traits>);
+        MONAD_VM_CHECKED_RUNTIME_CALL(
+            MSTORE8, runtime::mstore8<base_traits<traits>>);
 
         MONAD_VM_NEXT(MSTORE8);
     }
@@ -1647,7 +1756,8 @@ namespace monad::vm::interpreter
         uint256_t const *stack_lower_bound, StackTop stack_top,
         int64_t gas_remaining, uint8_t const *instr_ptr, void const *table_base)
     {
-        MONAD_VM_CHECKED_RUNTIME_CALL(MCOPY, runtime::mcopy<traits>);
+        MONAD_VM_CHECKED_RUNTIME_CALL(
+            MCOPY, runtime::mcopy<base_traits<traits>>);
 
         MONAD_VM_NEXT(MCOPY);
     }
@@ -1658,7 +1768,8 @@ namespace monad::vm::interpreter
         uint256_t const *stack_lower_bound, StackTop stack_top,
         int64_t gas_remaining, uint8_t const *instr_ptr, void const *table_base)
     {
-        MONAD_VM_CHECKED_RUNTIME_CALL(SSTORE, runtime::sstore<traits>);
+        MONAD_VM_CHECKED_RUNTIME_CALL(
+            SSTORE, runtime::sstore<base_traits<traits>>);
 
         MONAD_VM_NEXT(SSTORE);
     }
@@ -1669,7 +1780,8 @@ namespace monad::vm::interpreter
         uint256_t const *stack_lower_bound, StackTop stack_top,
         int64_t gas_remaining, uint8_t const *instr_ptr, void const *table_base)
     {
-        MONAD_VM_CHECKED_RUNTIME_CALL(SLOAD, runtime::sload<traits>);
+        MONAD_VM_CHECKED_RUNTIME_CALL(
+            SLOAD, runtime::sload<base_traits<traits>>);
 
         MONAD_VM_NEXT(SLOAD);
     }
@@ -1768,7 +1880,7 @@ namespace monad::vm::interpreter
                     requirements == fused_requirements<traits, PUSH1, SHL>(),
                     "PUSH1 fusion mask holds followers with unequal "
                     "requirements; aggregate them per follower");
-                if (MONAD_UNLIKELY(!MONAD_VM_FUSED_CHARGE(requirements))) {
+                if (MONAD_UNLIKELY(!MONAD_VM_FUSED_CHARGE_PURE(requirements))) {
                     gas_remaining += requirements.gas;
                     MONAD_VM_CHECK(PUSH1);
                     MONAD_VM_CHECK_AT(ADD, 1);
@@ -1848,11 +1960,15 @@ namespace monad::vm::interpreter
                     static constexpr auto jump_requirements =
                         fused_requirements<traits, PUSH2, JUMPI>();
                     if (MONAD_UNLIKELY(
-                            !MONAD_VM_FUSED_CHARGE(jump_requirements))) {
+                            !MONAD_VM_FUSED_CHARGE_PURE(jump_requirements))) {
                         gas_remaining += jump_requirements.gas;
                         MONAD_VM_CHECK(PUSH2);
                         MONAD_VM_CHECK_AT(JUMPI, 1);
                     }
+                    // Keep the sequence's gas deduction before the branch to
+                    // avoid extra register moves when dispatching either
+                    // outcome.
+                    MONAD_VM_LAUNDER(gas_remaining);
                     // The condition is the original top, below PUSH2's
                     // destination.
                     if (*stack_top) {
@@ -1926,7 +2042,7 @@ namespace monad::vm::interpreter
                 *(instr_ptr + 10) == static_cast<std::uint8_t>(JUMPI)) {
                 static constexpr auto requirements =
                     fused_requirements<traits, DUP1, PUSH4, EQ, PUSH2, JUMPI>();
-                if (MONAD_UNLIKELY(!MONAD_VM_FUSED_CHARGE(requirements))) {
+                if (MONAD_UNLIKELY(!MONAD_VM_FUSED_CHARGE_PURE(requirements))) {
                     gas_remaining += requirements.gas;
                     MONAD_VM_CHECK(DUP1);
                     MONAD_VM_CHECK_AT(PUSH4, 1);
@@ -1934,6 +2050,8 @@ namespace monad::vm::interpreter
                     MONAD_VM_CHECK_AT(PUSH2, 1);
                     MONAD_VM_CHECK_AT(JUMPI, 2);
                 }
+                // Keep the gas deduction before the branch, as in push2_jumpi.
+                MONAD_VM_LAUNDER(gas_remaining);
                 bool const take_jump =
                     (uint256_t{detail::load_be_k<4>(instr_ptr + 2)} ==
                      *stack_top);
@@ -2166,11 +2284,11 @@ namespace monad::vm::interpreter
         int64_t gas_remaining, uint8_t const *instr_ptr, void const *table_base)
     {
         static constexpr auto impls = std::tuple{
-            &runtime::log0<traits>,
-            &runtime::log1<traits>,
-            &runtime::log2<traits>,
-            &runtime::log3<traits>,
-            &runtime::log4<traits>,
+            &runtime::log0<base_traits<traits>>,
+            &runtime::log1<base_traits<traits>>,
+            &runtime::log2<base_traits<traits>>,
+            &runtime::log3<base_traits<traits>>,
+            &runtime::log4<base_traits<traits>>,
         };
 
         MONAD_VM_CHECKED_RUNTIME_CALL(LOG0 + N, std::get<N>(impls));
@@ -2207,9 +2325,10 @@ namespace monad::vm::interpreter
         uint256_t const *stack_lower_bound, StackTop stack_top,
         int64_t gas_remaining, uint8_t const *instr_ptr, void const *table_base)
     {
-        MONAD_VM_CHECKED_RUNTIME_CALL(CREATE, runtime::create<traits>);
+        MONAD_VM_CHECKED_RUNTIME_CALL(
+            CREATE, runtime::create<base_traits<traits>>);
 
-        MONAD_VM_NEXT(CREATE);
+        MONAD_VM_NEXT_AFTER_CALL(CREATE);
     }
 
     template <Traits traits>
@@ -2218,9 +2337,9 @@ namespace monad::vm::interpreter
         uint256_t const *stack_lower_bound, StackTop stack_top,
         int64_t gas_remaining, uint8_t const *instr_ptr, void const *table_base)
     {
-        MONAD_VM_CHECKED_RUNTIME_CALL(CALL, runtime::call<traits>);
+        MONAD_VM_CHECKED_RUNTIME_CALL(CALL, runtime::call<base_traits<traits>>);
 
-        MONAD_VM_NEXT(CALL);
+        MONAD_VM_NEXT_AFTER_CALL(CALL);
     }
 
     template <Traits traits>
@@ -2229,9 +2348,10 @@ namespace monad::vm::interpreter
         uint256_t const *stack_lower_bound, StackTop stack_top,
         int64_t gas_remaining, uint8_t const *instr_ptr, void const *table_base)
     {
-        MONAD_VM_CHECKED_RUNTIME_CALL(CALLCODE, runtime::callcode<traits>);
+        MONAD_VM_CHECKED_RUNTIME_CALL(
+            CALLCODE, runtime::callcode<base_traits<traits>>);
 
-        MONAD_VM_NEXT(CALLCODE);
+        MONAD_VM_NEXT_AFTER_CALL(CALLCODE);
     }
 
     template <Traits traits>
@@ -2241,9 +2361,9 @@ namespace monad::vm::interpreter
         int64_t gas_remaining, uint8_t const *instr_ptr, void const *table_base)
     {
         MONAD_VM_CHECKED_RUNTIME_CALL(
-            DELEGATECALL, runtime::delegatecall<traits>);
+            DELEGATECALL, runtime::delegatecall<base_traits<traits>>);
 
-        MONAD_VM_NEXT(DELEGATECALL);
+        MONAD_VM_NEXT_AFTER_CALL(DELEGATECALL);
     }
 
     template <Traits traits>
@@ -2252,9 +2372,10 @@ namespace monad::vm::interpreter
         uint256_t const *stack_lower_bound, StackTop stack_top,
         int64_t gas_remaining, uint8_t const *instr_ptr, void const *table_base)
     {
-        MONAD_VM_CHECKED_RUNTIME_CALL(CREATE2, runtime::create2<traits>);
+        MONAD_VM_CHECKED_RUNTIME_CALL(
+            CREATE2, runtime::create2<base_traits<traits>>);
 
-        MONAD_VM_NEXT(CREATE2);
+        MONAD_VM_NEXT_AFTER_CALL(CREATE2);
     }
 
     template <Traits traits>
@@ -2263,9 +2384,10 @@ namespace monad::vm::interpreter
         uint256_t const *stack_lower_bound, StackTop stack_top,
         int64_t gas_remaining, uint8_t const *instr_ptr, void const *table_base)
     {
-        MONAD_VM_CHECKED_RUNTIME_CALL(STATICCALL, runtime::staticcall<traits>);
+        MONAD_VM_CHECKED_RUNTIME_CALL(
+            STATICCALL, runtime::staticcall<base_traits<traits>>);
 
-        MONAD_VM_NEXT(STATICCALL);
+        MONAD_VM_NEXT_AFTER_CALL(STATICCALL);
     }
 
     // VM Control
@@ -2284,6 +2406,10 @@ namespace monad::vm::interpreter
             runtime::StatusCode const code, runtime::Context &ctx,
             StackTop stack_top, int64_t const gas_remaining)
         {
+            // Reject deferred gas exhaustion before returning or reverting.
+            if (MONAD_UNLIKELY(gas_remaining < 0)) {
+                ctx.exit(OutOfGas);
+            }
             for (auto *result_loc : {&ctx.result.offset, &ctx.result.size}) {
                 std::copy_n(
                     as_bytes(*stack_top),
@@ -2329,7 +2455,7 @@ namespace monad::vm::interpreter
         fuzz_tstore_stack(
             ctx, stack_lower_bound, stack_top, MONAD_VM_CODE_VIEW.size());
         MONAD_VM_CHECKED_RUNTIME_CALL(
-            SELFDESTRUCT, runtime::selfdestruct<traits>);
+            SELFDESTRUCT, runtime::selfdestruct<base_traits<traits>>);
     }
 
     MONAD_VM_INLINE_INSTRUCTION_CALL void stop(
@@ -2339,6 +2465,10 @@ namespace monad::vm::interpreter
     {
         fuzz_tstore_stack(
             ctx, stack_lower_bound, stack_top, MONAD_VM_CODE_VIEW.size());
+        // Reject deferred gas exhaustion before reporting success.
+        if (MONAD_UNLIKELY(gas_remaining < 0)) {
+            ctx.exit(OutOfGas);
+        }
         ctx.gas_remaining = gas_remaining;
         handler_exit(ctx, Success);
     }
@@ -2357,6 +2487,7 @@ namespace monad::vm::interpreter
 #undef MONAD_VM_FUSED_NEXT
 #undef MONAD_VM_NEXT_IMPL
 #undef MONAD_VM_NEXT
+#undef MONAD_VM_NEXT_AFTER_CALL
 #undef MONAD_VM_NEXT_OP
 #undef MONAD_VM_NEXT_PUSH
 #undef MONAD_VM_NEXT_IMM
@@ -2366,4 +2497,5 @@ namespace monad::vm::interpreter
 #undef MONAD_VM_CHECK_AT_EXITS
 #undef MONAD_VM_CHARGE
 #undef MONAD_VM_FUSED_CHARGE
+#undef MONAD_VM_FUSED_CHARGE_PURE
 #undef MONAD_VM_CHECKED_RUNTIME_CALL

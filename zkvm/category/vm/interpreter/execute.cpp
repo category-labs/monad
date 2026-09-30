@@ -127,6 +127,16 @@ namespace monad::vm::interpreter
             // Resolve the table once for the tail-call chain.
             void const *table_base;
             if constexpr (has_slots<traits>) {
+                if (MONAD_UNLIKELY(is_short_of_gas(*ctx, gas_remaining))) {
+                    return continue_short_of_gas<traits>(
+                        *ctx,
+                        ctx->platform.stack_limit,
+                        stack_lower_bound,
+                        stack_top,
+                        gas_remaining,
+                        instr_ptr,
+                        nullptr);
+                }
                 table_base = monad_vm_slots +
                              ((static_cast<unsigned>(EvmRevision::Amsterdam) -
                                static_cast<unsigned>(traits::evm_rev()))

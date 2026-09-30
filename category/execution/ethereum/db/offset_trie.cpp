@@ -35,6 +35,7 @@
 #include <bit>
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <span>
 #include <utility>
 
@@ -1220,118 +1221,194 @@ void OffsetTrie::fold_ext_node_path_maybe(
         });
 }
 
-std::pair<NodeId, Nibbles>
-OffsetTrie::upsert_node(NodeId const id, NibblesView const key)
+std::pair<NodeId, Nibbles> OffsetTrie::upsert_node(NodeId id, NibblesView key)
 {
+    using Result = std::pair<NodeId, Nibbles>;
     // Keep the full key so leaf_path_equals can realign an odd-depth suffix.
     unsigned char const *const whole_key =
         key.nibble_size() == MAX_PATH_NIBBLES && !key.begin_nibble()
             ? key.data()
             : nullptr;
-    // dirtied along the descent
-    [[maybe_unused]] NodeCacheEntry *const cached_node = drop_hash(id);
-    // Leaf split/overwrite, shared by both leaf types. Only re-emitting the
-    // displaced old leaf differs (`reput_old`): a storage leaf keeps its
-    // value, an account leaf its fields and storage edge. `reput_old` runs
-    // ahead of every other put_* here, which is what lets it still read the
-    // displaced leaf's bytes.
-    auto const split_leaf =
-        [&](NibblesView const path,
-            auto const &reput_old) -> std::pair<NodeId, Nibbles> {
-        // exact match -> overwrite (reuse id + its path)
-        if (leaf_path_equals(path, key, whole_key)) {
-            return {id, Nibbles{key}};
-        }
-        // old leaf + new key meet at a fresh branch, wrapped in an
-        // extension for their shared prefix.
-        unsigned const cp = common_prefix_length(path, key);
-        MONAD_ASSERT(cp < path.nibble_size() && cp < key.nibble_size());
-        std::array<node_id_wire_t, 16> children{};
-        children[path.get(cp)] =
-            to_node_id_wire_t(reput_old(path.substr(cp + 1)));
-        NodeId const leaf = fresh_id();
-        children[key.get(cp)] = to_node_id_wire_t(leaf);
-        if (cp > 0) {
-            NodeId const branch = put_branch(NULL_ID, children);
-            put_ext(id, key.substr(0, cp), branch);
-        }
-        else {
-            put_branch(id, children);
-        }
-        return {leaf, Nibbles{key.substr(cp + 1)}};
-    };
-
-    return match(
-        get_current(id),
-        Cases{
-            [&](NullView) -> std::pair<NodeId, Nibbles> {
-                // Empty slot (or an empty trie's root): a fresh leaf
-                // holding the whole remaining key, which the caller
-                // materialises.
-                return {fresh_id(), Nibbles{key}};
-            },
-            [&](StorageLeafView l) -> std::pair<NodeId, Nibbles> {
-                bytes32_t const v = l.value();
-                return split_leaf(l.path(), [&](NibblesView const np) {
-                    return put_storage(NULL_ID, np, v);
-                });
-            },
-            [&](AccountLeafView l) -> std::pair<NodeId, Nibbles> {
-                return split_leaf(l.path(), [&, l](NibblesView const np) {
-                    return clone_acct(NULL_ID, l, np);
-                });
-            },
-            [&](ExtView e) -> std::pair<NodeId, Nibbles> {
-                Nibbles const p{e.path()};
-                NibblesView const path{p};
-                NodeId child = e.child();
-                unsigned const cp = common_prefix_length(path, key);
-                if (cp == path.nibble_size()) { // full prefix -> descend
-                    mark_dirty(cached_node, 0);
-                    return upsert_node(child, key.substr(cp));
+    // Consume both nibbles of each key byte through unchanged branches.
+    // Stop at the first missing child or other node; the general loop resumes
+    // there with the remaining key.
+    if (whole_key != nullptr) {
+        NodeCacheEntry *const *const node_cache = blob_node_cache_;
+        byte_string *const *const modified_nodes = modified_blob_nodes_;
+        // Invalidate the parent hash and mark the child we descend into dirty.
+        auto const invalidate_parent =
+            [node_cache](uint64_t const node_id, unsigned const bit) {
+                if (NodeCacheEntry *const cached = node_cache[node_id >> 2]) {
+                    cached->hash_stale = 1;
+                    cached->dirty_children |= uint64_t{1} << bit;
                 }
-                // diverge mid-extension
-                std::array<node_id_wire_t, 16> children{};
-                if (cp + 1 < path.nibble_size()) {
-                    child = put_ext(NULL_ID, path.substr(cp + 1), child);
-                }
-                children[path.get(cp)] = to_node_id_wire_t(child);
+            };
+        // Check entry bounds once. Later IDs are nonnull children of original
+        // branches, already validated by the constructor. Keep checking the
+        // overlay: rewritten nodes must fall back to the general loop.
+        unsigned char const *const blob = blob_.data();
+        uint64_t const blob_span = blob_span_;
+        auto const child_branch =
+            [&](NodeId const child_id) -> unsigned char const * {
+            uint64_t const node_id = static_cast<uint64_t>(child_id);
+            if (modified_nodes[node_id >> 2] != nullptr) {
+                return nullptr;
+            }
+            return blob[node_id] == BRANCH ? blob + node_id : nullptr;
+        };
+        unsigned char const *key_cursor = whole_key;
+        unsigned consumed_high_nibble = 0;
+        unsigned char const *high_nibble_branch =
+            static_cast<uint64_t>(id) - HEADER_LEN < blob_span
+                ? child_branch(id)
+                : nullptr;
+        while (high_nibble_branch != nullptr) {
+            unsigned const key_byte = *key_cursor;
+            NodeId const high_child =
+                BranchView{NodeViewBase{high_nibble_branch}}.child(
+                    key_byte >> 4);
+            if (high_child == NULL_ID) {
+                break;
+            }
+            invalidate_parent(static_cast<uint64_t>(id), key_byte >> 4);
+            id = high_child;
+            consumed_high_nibble = 1;
+            unsigned char const *const low_nibble_branch = child_branch(id);
+            if (low_nibble_branch == nullptr) {
+                break;
+            }
+            NodeId const low_child =
+                BranchView{NodeViewBase{low_nibble_branch}}.child(
+                    key_byte & 0xf);
+            if (low_child == NULL_ID) {
+                break;
+            }
+            invalidate_parent(static_cast<uint64_t>(id), key_byte & 0xf);
+            id = low_child;
+            consumed_high_nibble = 0;
+            ++key_cursor;
+            if (key_cursor == whole_key + MAX_PATH_NIBBLES / 2) {
+                break;
+            }
+            high_nibble_branch = child_branch(id);
+        }
+        // Account for a high nibble consumed without its low nibble.
+        key = NibblesView{
+            2 * static_cast<unsigned>(key_cursor - whole_key) +
+                consumed_high_nibble,
+            MAX_PATH_NIBBLES,
+            whole_key};
+    }
+    // Descend to existing children by updating id/key instead of recursing.
+    // A result finishes the upsert; nullopt continues at the next node.
+    for (;;) {
+        // dirtied along the descent
+        [[maybe_unused]] NodeCacheEntry *const cached_node = drop_hash(id);
+        // Leaf split/overwrite, shared by both leaf types. Only re-emitting the
+        // displaced old leaf differs (`reput_old`): a storage leaf keeps its
+        // value, an account leaf its fields and storage edge. `reput_old` runs
+        // ahead of every other put_* here, which is what lets it still read the
+        // displaced leaf's bytes.
+        auto const split_leaf = [&](NibblesView const path,
+                                    auto const &reput_old) -> Result {
+            // exact match -> overwrite (reuse id + its path)
+            if (leaf_path_equals(path, key, whole_key)) {
+                return {id, Nibbles{key}};
+            }
+            // old leaf + new key meet at a fresh branch, wrapped in an
+            // extension for their shared prefix.
+            unsigned const cp = common_prefix_length(path, key);
+            MONAD_ASSERT(cp < path.nibble_size() && cp < key.nibble_size());
+            std::array<node_id_wire_t, 16> children{};
+            children[path.get(cp)] =
+                to_node_id_wire_t(reput_old(path.substr(cp + 1)));
+            NodeId const leaf = fresh_id();
+            children[key.get(cp)] = to_node_id_wire_t(leaf);
+            if (cp > 0) {
+                NodeId const branch = put_branch(NULL_ID, children);
+                put_ext(id, key.substr(0, cp), branch);
+            }
+            else {
+                put_branch(id, children);
+            }
+            return {leaf, Nibbles{key.substr(cp + 1)}};
+        };
 
-                NodeId const leaf = fresh_id();
-                children[key.get(cp)] = to_node_id_wire_t(leaf);
+        std::optional<Result> result = match(
+            get_current(id),
+            Cases{
+                [&](NullView) -> std::optional<Result> {
+                    // Empty slot (or an empty trie's root): a fresh leaf
+                    // holding the whole remaining key, which the caller
+                    // materialises.
+                    return Result{fresh_id(), Nibbles{key}};
+                },
+                [&](StorageLeafView l) -> std::optional<Result> {
+                    bytes32_t const v = l.value();
+                    return split_leaf(l.path(), [&](NibblesView const np) {
+                        return put_storage(NULL_ID, np, v);
+                    });
+                },
+                [&](AccountLeafView l) -> std::optional<Result> {
+                    return split_leaf(l.path(), [&, l](NibblesView const np) {
+                        return clone_acct(NULL_ID, l, np);
+                    });
+                },
+                [&](ExtView e) -> std::optional<Result> {
+                    Nibbles const p{e.path()};
+                    NibblesView const path{p};
+                    NodeId child = e.child();
+                    unsigned const cp = common_prefix_length(path, key);
+                    if (cp == path.nibble_size()) { // full prefix -> descend
+                        mark_dirty(cached_node, 0);
+                        key = key.substr(cp);
+                        id = child;
+                        return std::nullopt;
+                    }
+                    // diverge mid-extension
+                    std::array<node_id_wire_t, 16> children{};
+                    if (cp + 1 < path.nibble_size()) {
+                        child = put_ext(NULL_ID, path.substr(cp + 1), child);
+                    }
+                    children[path.get(cp)] = to_node_id_wire_t(child);
 
-                if (cp > 0) {
-                    NodeId const branch = put_branch(NULL_ID, children);
-                    put_ext(id, key.substr(0, cp), branch);
-                }
-                else {
+                    NodeId const leaf = fresh_id();
+                    children[key.get(cp)] = to_node_id_wire_t(leaf);
+
+                    if (cp > 0) {
+                        NodeId const branch = put_branch(NULL_ID, children);
+                        put_ext(id, key.substr(0, cp), branch);
+                    }
+                    else {
+                        put_branch(id, children);
+                    }
+                    return Result{leaf, Nibbles{key.substr(cp + 1)}};
+                },
+                [&](BranchView b) -> std::optional<Result> {
+                    MONAD_ASSERT(key.nibble_size() > 0); // never ends at branch
+                    unsigned const nib = key.get(0);
+                    std::array<node_id_wire_t, 16> children = b.children();
+                    NodeId const child = NodeId{children[nib]};
+                    key = key.substr(1);
+                    if (child != NULL_ID) {
+                        mark_dirty(cached_node, nib);
+                        id = child;
+                        return std::nullopt;
+                    }
+                    // Filling an empty slot rewrites the saved branch.
+                    Result filled = upsert_node(NULL_ID, key);
+                    children[nib] = to_node_id_wire_t(filled.first);
                     put_branch(id, children);
-                }
-                return {leaf, Nibbles{key.substr(cp + 1)}};
-            },
-            [&](BranchView b) -> std::pair<NodeId, Nibbles> {
-                MONAD_ASSERT(key.nibble_size() > 0); // never ends at branch
-                unsigned const nib = key.get(0);
-                std::array<node_id_wire_t, 16> children = b.children();
-                NodeId const child = NodeId{children[nib]};
-                if (child != NULL_ID) {
-                    mark_dirty(cached_node, nib);
-                }
-                // Recurse into the slot: a NULL_ID child lets upsert_node
-                // allocate the leaf; an existing child keeps its stable id.
-                // Only rewrite the branch when a previously-empty slot
-                // fills.
-                auto const result = upsert_node(child, key.substr(1));
-                if (child == NULL_ID) {
-                    children[nib] = to_node_id_wire_t(result.first);
-                    put_branch(id, children);
-                }
-                return result;
-            },
-            [&](DigestView) -> std::pair<NodeId, Nibbles> {
-                MONAD_ABORT("incomplete witness: upsert hit a Digest");
-            },
-        });
+                    return filled;
+                },
+                [&](DigestView) -> std::optional<Result> {
+                    MONAD_ABORT("incomplete witness: upsert hit a Digest");
+                },
+            });
+        if (result.has_value()) {
+            return std::move(*result);
+        }
+    }
 }
 
 OffsetTrie::EraseResult

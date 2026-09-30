@@ -33,10 +33,10 @@ namespace monad::vm::runtime
         // One-past stack limit, cached by interpreter::execute.
         uint256_t const *stack_limit = nullptr;
 
-        // Code metadata for handlers, whose second argument carries the stack
-        // limit. interpreter::execute initializes these from the code
-        // analysis.
-        uint8_t const *code_base = nullptr;
+        // interpreter::execute initializes code metadata here; handlers pass
+        // the stack limit. Bias the code pointer by one so jumps can skip
+        // JUMPDEST with one add.
+        uint8_t const *landing_base = nullptr;
         size_t code_bound = 0;
         uint64_t const *jumpdest_words = nullptr;
 

@@ -39,7 +39,7 @@ namespace monad::vm::interpreter
     extern "C" [[gnu::section(".monad_vm_slot." #NAME "." #OP)]] void          \
         monad_vm_slot_##NAME##_##OP(                                           \
             runtime::Context &ctx,                                             \
-            Intercode const &analysis,                                         \
+            MONAD_VM_DISPATCH_STATE_PARAM,                                     \
             uint256_t const *const stack_lower_bound,                          \
             StackTop const stack_top,                                          \
             int64_t const gas_remaining,                                       \
@@ -50,7 +50,7 @@ namespace monad::vm::interpreter
             instruction_table<EvmTraits<REV>>[0x##OP];                         \
         __attribute__((musttail)) return handler(                              \
             ctx,                                                               \
-            analysis,                                                          \
+            MONAD_VM_DISPATCH_STATE_ARG,                                       \
             stack_lower_bound,                                                 \
             stack_top,                                                         \
             gas_remaining,                                                     \
@@ -138,7 +138,7 @@ namespace monad::vm::interpreter
                 dispatch_table<traits>(table_base)[*instr_ptr];
             first(
                 *ctx,
-                *analysis,
+                ctx->platform.stack_limit,
                 stack_lower_bound,
                 stack_top,
                 gas_remaining,
@@ -156,6 +156,10 @@ namespace monad::vm::interpreter
         ctx.platform.stack_limit =
             stack_ptr + runtime::EvmStackAllocatorMeta::size;
 
+        // Keep code metadata in ctx; handlers pass the stack limit instead.
+        ctx.platform.code_base = analysis.code();
+        ctx.platform.code_bound = analysis.size();
+        ctx.platform.jumpdest_words = analysis.jumpdest_words();
         trampoline<core_loop<traits>>(ctx, analysis, stack_ptr);
     }
 

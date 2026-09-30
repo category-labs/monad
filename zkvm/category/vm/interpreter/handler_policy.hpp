@@ -39,3 +39,12 @@
 #define MONAD_VM_DISPATCH_STATE_ARG stack_limit
 #define MONAD_VM_CODE_VIEW (::monad::vm::interpreter::FrameCode{ctx})
 #define MONAD_VM_STACK_LIMIT stack_limit
+
+// Gas checks wait for checkpoints (should_check_gas) unless the gas self-tests
+// ask for eager checks.
+#if !defined(MONAD_ZKVM_GAS_CHECK_EVERY_OPCODE)
+    #define MONAD_VM_SHOULD_CHECK_GAS(Instr, DYNAMIC)                          \
+        ::monad::vm::interpreter::should_check_gas((Instr), (DYNAMIC))
+#else
+    #define MONAD_VM_SHOULD_CHECK_GAS(Instr, DYNAMIC) true
+#endif

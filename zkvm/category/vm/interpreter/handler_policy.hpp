@@ -30,3 +30,12 @@
 // pointer, a bias of one makes both one- and two-operand checks compare
 // directly against stack_lower_bound (>= and > respectively).
 #define MONAD_VM_STACK_LOWER_BOUND_BIAS 1
+
+// Pass the stack limit instead of the code analysis as the handlers' second
+// argument, to avoid loading it from ctx on each overflow check. Handlers read
+// the code metadata through FrameCode (instruction_table.hpp).
+#define MONAD_VM_DISPATCH_STATE_TYPE uint256_t const *
+#define MONAD_VM_DISPATCH_STATE_PARAM uint256_t const *const stack_limit
+#define MONAD_VM_DISPATCH_STATE_ARG stack_limit
+#define MONAD_VM_CODE_VIEW (::monad::vm::interpreter::FrameCode{ctx})
+#define MONAD_VM_STACK_LIMIT stack_limit

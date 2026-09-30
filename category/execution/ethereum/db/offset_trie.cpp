@@ -37,6 +37,7 @@
 #include <bit>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <optional>
 #include <span>
 #include <utility>
@@ -87,13 +88,10 @@ OffsetTrie::OffsetTrie(byte_string_view const blob)
     // it directly without recomputing their offset from the blob base.
     unsigned char *current_node_mark = node_marks.data() + node_offset;
 
-    // Direct slot tables and an initial pool of hash entries. The measured
+    // Cache tables and an initial pool of hash entries. The measured
     // corpus has about one cached hash per 430 blob bytes; /256 leaves spare
     // capacity.
-    blob_node_cache_ = static_cast<NodeCacheEntry **>(
-        arena_.allocate((blob_.size() / 4 + 1) * sizeof(NodeCacheEntry *)));
-    new_node_cache_ = static_cast<NodeCacheEntry **>(
-        arena_.allocate(FRESH_HASH_SLOTS * sizeof(NodeCacheEntry *)));
+    cache_.initialize(arena_, blob_.size());
     refill_hash_pool(blob_.size() / 256 + 1);
 
     // A node's byte is set when the walk reaches it and cleared when a parent
@@ -191,7 +189,7 @@ OffsetTrie::OffsetTrie(byte_string_view const blob)
                         NodeCacheEntry *const cached = new_hash_entry();
                         monad_keccak256(
                             rem.rlp_data(), rem.rlp_size(), cached->hash.bytes);
-                        blob_node_cache_[node_offset >> 2] = cached;
+                        cache_.set_blob_entry(node_offset, cached);
                     }
                 }});
 
@@ -709,6 +707,10 @@ void append_digest(byte_string &out, bytes32_t const &hash)
 NodeId OffsetTrie::fresh_id()
 {
     NodeId const fresh = next_id_;
+    MONAD_ASSERT(
+        static_cast<uint64_t>(fresh) <=
+        std::numeric_limits<node_id_wire_t>::max());
+    cache_.check_fresh(static_cast<uint64_t>(fresh));
     next_id_ = NodeId{static_cast<uint64_t>(next_id_) + 1};
     return fresh;
 }
@@ -717,11 +719,18 @@ NodeId OffsetTrie::put_node(NodeId const id, byte_string node)
 {
     if (id == NULL_ID) {
         NodeId const fresh = fresh_id();
-        overlay_[fresh] = std::move(node);
+        cache_.node_slot(static_cast<uint64_t>(fresh)) =
+            &node_bytes_.emplace_back(std::move(node));
         return fresh;
     }
     invalidate_hash(id); // bytes changed; the cached hash is stale
-    overlay_[id] = std::move(node);
+    byte_string *&slot = cache_.node_slot(static_cast<uint64_t>(id));
+    if (slot == nullptr) {
+        slot = &node_bytes_.emplace_back(std::move(node));
+    }
+    else {
+        *slot = std::move(node);
+    }
     return id;
 }
 

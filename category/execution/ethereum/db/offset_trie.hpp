@@ -28,6 +28,7 @@
 #include <category/execution/ethereum/core/account.hpp>
 #include <category/execution/ethereum/core/rlp/bytes_rlp.hpp>
 #include <category/execution/ethereum/core/rlp/int_rlp.hpp>
+#include <category/execution/ethereum/db/offset_trie_cache.hpp>
 #include <category/mpt/config.hpp>
 #include <category/mpt/nibbles_view.hpp>
 
@@ -681,16 +682,13 @@ decltype(auto) match(NodeViewBase n, Fs &&...fs)
 class OffsetTrie
 {
     byte_string_view blob_;
-    // Owns the direct slot tables, the hash entries and the RLP windows
-    // below. Their memory starts zeroed and stays in place until the trie
-    // is destroyed.
+    // Owns the hash entries and RLP windows. Their memory starts zeroed and
+    // stays in place until the trie is destroyed.
     ZeroedArena arena_;
     // The overlay's node bytes. A deque keeps its elements in place as it
-    // grows, so the slots below can point to them.
+    // grows, so cache_ can point to them; replacing their contents may move
+    // their buffers.
     std::deque<byte_string> node_bytes_;
-    // Direct slots point to node_bytes_ elements, or null. The elements stay
-    // put; replacing their contents may move their buffers.
-    ankerl::unordered_dense::map<NodeId, byte_string, NodeIdHash> overlay_{};
 
     // Keep invalidated entries allocated; recomputation replaces their hash.
     struct NodeCacheEntry
@@ -708,18 +706,7 @@ class OffsetTrie
     // Preserve the existing entry layout.
     static_assert(sizeof(std::pair<NodeId, NodeCacheEntry>) == 64);
 
-    // Direct slots on all targets: blob offset / 4, or fresh id - OVERLAY_BASE.
-    // Blob nodes occupy at least six bytes, so their slots cannot collide.
-    // Slots point to stable entries; untouched slots read as null.
-    // Blob ids must first be bounded by get_original/get_current.
-    // At 8 bytes per pointer, slots use about twice the blob size plus 8 MiB
-    // for fresh IDs, excluding separately allocated entries. The host clears
-    // allocations with calloc; the guest relies on fresh zeroed bump memory.
-    static constexpr uint64_t FRESH_HASH_SLOTS = uint64_t{1} << 20;
-    // Blob nodes: slot id / 4 holds an entry pointer, or null if absent.
-    NodeCacheEntry **blob_node_cache_{nullptr};
-    // New nodes: slot id - OVERLAY_BASE holds an entry pointer, or null.
-    NodeCacheEntry **new_node_cache_{nullptr};
+    OffsetTrieCache<NodeCacheEntry, OVERLAY_BASE> cache_;
     // Next unused entry in the current allocation chunk.
     NodeCacheEntry *next_cache_entry_{nullptr};
     // One past the last entry in that chunk; reaching it triggers a refill.
@@ -748,21 +735,12 @@ class OffsetTrie
         return next_cache_entry_++;
     }
 
-    NodeCacheEntry *&hash_slot(NodeId const id) const
-    {
-        uint64_t const node_id = static_cast<uint64_t>(id);
-        if (MONAD_LIKELY(node_id < OVERLAY_BASE)) {
-            return blob_node_cache_[node_id >> 2];
-        }
-        MONAD_ASSERT(node_id - OVERLAY_BASE < FRESH_HASH_SLOTS);
-        return new_node_cache_[node_id - OVERLAY_BASE];
-    }
-
     // The cached hash of `id`, or nullptr: absent and present-but-invalid are
     // the same answer.
     [[nodiscard]] bytes32_t const *cached_hash(NodeId const id) const
     {
-        NodeCacheEntry const *const cached = hash_slot(id);
+        NodeCacheEntry const *const cached =
+            cache_.entry(static_cast<uint64_t>(id));
         return (cached != nullptr && cached->hash_stale == 0) ? &cached->hash
                                                               : nullptr;
     }
@@ -770,7 +748,8 @@ class OffsetTrie
     // Invalidate without erasing.
     void invalidate_hash(NodeId const id)
     {
-        if (NodeCacheEntry *const cached = hash_slot(id)) {
+        if (NodeCacheEntry *const cached =
+                cache_.entry(static_cast<uint64_t>(id))) {
             cached->hash_stale = 1;
         }
     }
@@ -778,7 +757,7 @@ class OffsetTrie
     // Cache `digest` as the hash of `id`.
     void store_hash(NodeId const id, bytes32_t const &digest)
     {
-        NodeCacheEntry *&slot = hash_slot(id);
+        NodeCacheEntry *&slot = cache_.entry_slot(static_cast<uint64_t>(id));
         if (slot == nullptr) {
             slot = new_hash_entry();
         }
@@ -834,11 +813,16 @@ public:
     // has materialised: it reads as empty.
     NodeViewBase get_current(NodeId const id) const
     {
-        auto const it = overlay_.find(id);
-        if (it != overlay_.end()) {
-            return NodeViewBase{it->second.data()};
+        uint64_t const node_id = static_cast<uint64_t>(id);
+        if (MONAD_LIKELY(node_id < OVERLAY_BASE)) {
+            NodeViewBase const original = get_original(id);
+            byte_string const *const node_bytes = cache_.node(node_id);
+            return node_bytes != nullptr ? NodeViewBase{node_bytes->data()}
+                                         : original;
         }
-        return is_overlay_id(id) ? empty() : get_original(id);
+        byte_string const *const node_bytes = cache_.node(node_id);
+        return node_bytes != nullptr ? NodeViewBase{node_bytes->data()}
+                                     : empty();
     }
 
     // Walk the (pre-state) trie rooted at `id` following `key`; return the

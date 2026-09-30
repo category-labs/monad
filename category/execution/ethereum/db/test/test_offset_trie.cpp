@@ -1067,3 +1067,50 @@ TEST(OffsetTrieDeathTest, PrimingRejectsOrphanDigestAfterBranchClaims)
         EXPECT_DEATH((void)OffsetTrie{blob}, "unclaimed_bytes == 0");
     }
 }
+
+TEST(OffsetTrie, NativeCachePreservesNodesAcrossGrowth)
+{
+    byte_string const blob = empty_blob();
+    OffsetTrie trie{blob};
+    bytes32_t const key{};
+    auto const [first, first_path] = trie.upsert_node(NULL_ID, key_view(key));
+    bytes32_t first_value{};
+    first_value.bytes[31] = 3;
+    trie.put_storage(first, NibblesView{first_path}, first_value);
+    bytes32_t const first_hash =
+        oracle_hash(oracle_storage_leaf(key_nibbles(key), first_value));
+    EXPECT_EQ(storage_value(trie.get_current(first)), first_value);
+    EXPECT_EQ(trie.hash(first), first_hash);
+
+    bytes32_t batch_value{};
+    batch_value.bytes[31] = 4;
+    bytes32_t const batch_hash =
+        oracle_hash(oracle_storage_leaf(key_nibbles(key), batch_value));
+    NodeId last;
+    for (uint64_t count = 1; count <= (uint64_t{1} << 20); ++count) {
+        auto const [id, path] = trie.upsert_node(NULL_ID, key_view(key));
+        last = id;
+        if (count <= 2048) {
+            trie.put_storage(id, NibblesView{path}, batch_value);
+            EXPECT_EQ(trie.hash(id), batch_hash);
+        }
+    }
+    EXPECT_EQ(static_cast<uint64_t>(last), OVERLAY_BASE + (uint64_t{1} << 20));
+    EXPECT_EQ(trie.get_current(last).tag(), EMPTY);
+    EXPECT_EQ(storage_value(trie.get_current(first)), first_value);
+    EXPECT_EQ(trie.hash(first), first_hash);
+
+    // Materialize, hash and update a node after growth, exercising both tables.
+    Nibbles const path{key_view(key)};
+    bytes32_t value{};
+    value.bytes[31] = 1;
+    trie.put_storage(last, NibblesView{path}, value);
+    EXPECT_EQ(
+        trie.hash(last),
+        oracle_hash(oracle_storage_leaf(key_nibbles(key), value)));
+    value.bytes[31] = 2;
+    trie.put_storage(last, NibblesView{path}, value);
+    EXPECT_EQ(
+        trie.hash(last),
+        oracle_hash(oracle_storage_leaf(key_nibbles(key), value)));
+}

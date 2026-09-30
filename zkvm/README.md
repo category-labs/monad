@@ -168,6 +168,14 @@ python3 ../guest/test/run_uint256_zisk_test.py \
 The last three cases feed the guest a wrong division hint and pass only if it
 halts.
 
+### Offset-trie cache memory
+
+Direct blob-ID tables are shared by host and guest and use approximately
+four bytes per blob byte on 64-bit targets, excluding hash entries. ZisK additionally reserves 16 MiB for two fixed fresh-ID tables,
+with a limit of `2^20` newly allocated IDs per trie. Native fresh-ID tables
+start empty and grow on demand; they retain the wire format's 32-bit ID range
+without imposing the ZisK table limit.
+
 ## Testing guest calldata counting
 
 `MONAD_ZKVM_CALLDATA_SELFTEST=ON` runs the production guest counter,

@@ -1141,3 +1141,32 @@ TEST(OffsetTrieDeathTest, PrimingRejectsOrphanDigestAfterBranchClaims)
         EXPECT_DEATH((void)OffsetTrie{blob}, "unclaimed_bytes == 0");
     }
 }
+
+#if !defined(MONAD_ZKVM_ZISK)
+TEST(OffsetTrie, NativeFreshIdsGrowBeyondGuestTableLimit)
+{
+    byte_string const blob = empty_blob();
+    OffsetTrie trie{blob};
+    bytes32_t const key{};
+    NodeId last;
+    for (uint64_t count = 0; count <= (uint64_t{1} << 20); ++count) {
+        last = trie.upsert_node(NULL_ID, key_view(key)).first;
+    }
+    EXPECT_EQ(static_cast<uint64_t>(last), OVERLAY_BASE + (uint64_t{1} << 20));
+    EXPECT_EQ(trie.get_current(last).tag(), EMPTY);
+
+    // Materialize, hash and update a node after growth, exercising both tables.
+    Nibbles const path{key_view(key)};
+    bytes32_t value{};
+    value.bytes[31] = 1;
+    trie.put_storage(last, NibblesView{path}, value);
+    EXPECT_EQ(
+        trie.hash(last),
+        oracle_hash(oracle_storage_leaf(key_nibbles(key), value)));
+    value.bytes[31] = 2;
+    trie.put_storage(last, NibblesView{path}, value);
+    EXPECT_EQ(
+        trie.hash(last),
+        oracle_hash(oracle_storage_leaf(key_nibbles(key), value)));
+}
+#endif

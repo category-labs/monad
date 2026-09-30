@@ -39,6 +39,7 @@
 #include <optional>
 #include <span>
 #include <utility>
+#include <vector>
 
 MONAD_MPT_NAMESPACE_BEGIN
 
@@ -690,7 +691,10 @@ class OffsetTrie
     std::deque<byte_string> node_bytes_;
     // Direct slots point to node_bytes_ elements, or null. The elements stay
     // put; replacing their contents may move their buffers.
-    ankerl::unordered_dense::map<NodeId, byte_string, NodeIdHash> overlay_{};
+    // Blob nodes: index by id / 4.
+    byte_string **modified_blob_nodes_{nullptr};
+    // New nodes: index by id - OVERLAY_BASE.
+    byte_string **new_nodes_{nullptr};
 
     // Keep invalidated entries allocated; recomputation replaces their hash.
     struct NodeCacheEntry
@@ -711,9 +715,12 @@ class OffsetTrie
     // Blob nodes occupy at least six bytes, so their slots cannot collide.
     // Slots point to stable entries; untouched slots read as null.
     // Blob ids must first be bounded by get_original/get_current.
-    // At 8 bytes per pointer, slots use about twice the blob size plus 8 MiB
-    // for fresh IDs, excluding separately allocated entries. The host clears
-    // allocations with calloc; the guest relies on fresh zeroed bump memory.
+    // The two blob-slot tables together use about four times the blob size
+    // on 64-bit targets. ZisK also reserves two fixed fresh-ID tables (16 MiB).
+    // Native fresh-ID tables start empty and grow on demand, without the
+    // ZisK-specific one-million-ID cap. Hash entries are allocated separately.
+    // The host clears arena allocations; the guest relies on zeroed bump
+    // memory.
     static constexpr uint64_t FRESH_HASH_SLOTS = uint64_t{1} << 20;
     // Blob nodes: slot id / 4 holds an entry pointer, or null if absent.
     NodeCacheEntry **blob_node_cache_{nullptr};
@@ -723,6 +730,23 @@ class OffsetTrie
     NodeCacheEntry *next_cache_entry_{nullptr};
     // One past the last entry in that chunk; reaching it triggers a refill.
     NodeCacheEntry *cache_entries_end_{nullptr};
+
+#if !defined(MONAD_ZKVM_ZISK)
+    // These vectors own only slot pointers; cache entries and node bytes stay
+    // stable in arena_ and node_bytes_ when a slot table grows.
+    std::vector<NodeCacheEntry *> native_cache_slots_;
+    std::vector<byte_string *> native_node_slots_;
+    void grow_native_slots();
+#endif
+
+    size_t fresh_slot_count() const
+    {
+#if defined(MONAD_ZKVM_ZISK)
+        return FRESH_HASH_SLOTS;
+#else
+        return native_cache_slots_.size();
+#endif
+    }
 
     void refill_hash_pool(size_t entries);
 
@@ -753,7 +777,7 @@ class OffsetTrie
         if (MONAD_LIKELY(node_id < OVERLAY_BASE)) {
             return blob_node_cache_[node_id >> 2];
         }
-        MONAD_ASSERT(node_id - OVERLAY_BASE < FRESH_HASH_SLOTS);
+        MONAD_ASSERT(node_id - OVERLAY_BASE < fresh_slot_count());
         return new_node_cache_[node_id - OVERLAY_BASE];
     }
 
@@ -822,11 +846,20 @@ public:
     // has materialised: it reads as empty.
     NodeViewBase get_current(NodeId const id) const
     {
-        auto const it = overlay_.find(id);
-        if (it != overlay_.end()) {
-            return NodeViewBase{it->second.data()};
+        uint64_t const node_id = static_cast<uint64_t>(id);
+        if (MONAD_LIKELY(node_id < OVERLAY_BASE)) {
+            // Validate the blob id before indexing its slot.
+            NodeViewBase const original = get_original(id);
+            byte_string const *const node_bytes =
+                modified_blob_nodes_[node_id >> 2];
+            return node_bytes != nullptr ? NodeViewBase{node_bytes->data()}
+                                         : original;
         }
-        return is_overlay_id(id) ? empty() : get_original(id);
+        MONAD_ASSERT(node_id - OVERLAY_BASE < fresh_slot_count());
+        byte_string const *const node_bytes =
+            new_nodes_[node_id - OVERLAY_BASE];
+        return node_bytes != nullptr ? NodeViewBase{node_bytes->data()}
+                                     : empty();
     }
 
     // Walk the (pre-state) trie rooted at `id` following `key`; return the

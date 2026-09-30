@@ -22,19 +22,20 @@
 #include <category/core/bytes.hpp>
 #include <category/core/cases.hpp>
 #include <category/core/config.hpp>
+#include <category/core/likely.h>
 #include <category/core/rlp/encode.hpp>
+#include <category/core/zeroed_arena.hpp>
 #include <category/execution/ethereum/core/account.hpp>
 #include <category/execution/ethereum/core/rlp/bytes_rlp.hpp>
 #include <category/execution/ethereum/core/rlp/int_rlp.hpp>
 #include <category/mpt/config.hpp>
 #include <category/mpt/nibbles_view.hpp>
 
-#include <ankerl/unordered_dense.h>
-
 #include <array>
 #include <bit>
 #include <cstdint>
 #include <cstring>
+#include <deque>
 #include <optional>
 #include <span>
 #include <utility>
@@ -673,33 +674,50 @@ decltype(auto) match(NodeViewBase n, Fs &&...fs)
 class OffsetTrie
 {
     byte_string_view blob_;
+    // Owns the direct slot tables, the hash entries and the RLP windows
+    // below. Their memory starts zeroed and stays in place until the trie
+    // is destroyed.
+    ZeroedArena arena_;
+    // The overlay's node bytes. A deque keeps its elements in place as it
+    // grows, so the slots below can point to them.
+    std::deque<byte_string> node_bytes_;
+    // Direct slots point to node_bytes_ elements, or null. The elements stay
+    // put; replacing their contents may move their buffers.
     ankerl::unordered_dense::map<NodeId, byte_string, NodeIdHash> overlay_{};
 
     // Keep invalidated entries allocated; recomputation replaces their hash.
     struct NodeCacheEntry
     {
         bytes32_t hash;
-        bool hash_valid;
+        // Word-sized flags avoid costly byte accesses on ZisK.
+        // Zero means current. Pool entries start zeroed, so priming needs no
+        // flag store. Invalidation sets this to one.
+        uint64_t hash_stale;
+        // Retain the existing entry layout; direct slots do not use map indexing.
+        [[maybe_unused]] uint64_t padding[2];
     };
 
-    ankerl::unordered_dense::map<NodeId, NodeCacheEntry, NodeIdHash> hashes_{};
+    // Preserve the existing entry layout.
+    static_assert(sizeof(std::pair<NodeId, NodeCacheEntry>) == 64);
 
-    // Return a valid cached hash, or nullptr. Inserting into the map may
-    // invalidate the returned pointer.
-    [[nodiscard]] bytes32_t const *cached_hash(NodeId const id) const
-    {
-        auto const it = hashes_.find(id);
-        return (it != hashes_.end() && it->second.hash_valid) ? &it->second.hash
-                                                              : nullptr;
-    }
+    // Direct slots on all targets: blob offset / 4, or fresh id - OVERLAY_BASE.
+    // Blob nodes occupy at least six bytes, so their slots cannot collide.
+    // Slots point to stable entries; untouched slots read as null.
+    // Blob ids must first be bounded by get_original/get_current.
+    // At 8 bytes per pointer, slots use about twice the blob size plus 8 MiB
+    // for fresh IDs, excluding separately allocated entries. The host clears
+    // allocations with calloc; the guest relies on fresh zeroed bump memory.
+    static constexpr uint64_t FRESH_HASH_SLOTS = uint64_t{1} << 20;
+    // Blob nodes: slot id / 4 holds an entry pointer, or null if absent.
+    NodeCacheEntry **blob_node_cache_{nullptr};
+    // New nodes: slot id - OVERLAY_BASE holds an entry pointer, or null.
+    NodeCacheEntry **new_node_cache_{nullptr};
+    // Next unused entry in the current allocation chunk.
+    NodeCacheEntry *next_cache_entry_{nullptr};
+    // One past the last entry in that chunk; reaching it triggers a refill.
+    NodeCacheEntry *cache_entries_end_{nullptr};
 
-    // Invalidate without erasing.
-    void invalidate_hash(NodeId const id)
-    {
-        if (auto const it = hashes_.find(id); it != hashes_.end()) {
-            it->second.hash_valid = false;
-        }
-    }
+    void refill_hash_pool(size_t entries);
 
     // Keep the 16 children 8-byte aligned, with a zero sentinel before
     // them to stop digest runs during claims. Two padding slots preserve
@@ -713,6 +731,52 @@ class OffsetTrie
     unsigned char *claim_marks_{nullptr};
     // Claims made during priming, counted in DIGEST_NODE_LEN units per node.
     size_t claimed_bytes_{0};
+
+    NodeCacheEntry *new_hash_entry()
+    {
+        if (MONAD_UNLIKELY(next_cache_entry_ == cache_entries_end_)) {
+            refill_hash_pool(1024);
+        }
+        return next_cache_entry_++;
+    }
+
+    NodeCacheEntry *&hash_slot(NodeId const id) const
+    {
+        uint64_t const node_id = static_cast<uint64_t>(id);
+        if (MONAD_LIKELY(node_id < OVERLAY_BASE)) {
+            return blob_node_cache_[node_id >> 2];
+        }
+        MONAD_ASSERT(node_id - OVERLAY_BASE < FRESH_HASH_SLOTS);
+        return new_node_cache_[node_id - OVERLAY_BASE];
+    }
+
+    // The cached hash of `id`, or nullptr: absent and present-but-invalid are
+    // the same answer.
+    [[nodiscard]] bytes32_t const *cached_hash(NodeId const id) const
+    {
+        NodeCacheEntry const *const cached = hash_slot(id);
+        return (cached != nullptr && cached->hash_stale == 0) ? &cached->hash
+                                                              : nullptr;
+    }
+
+    // Invalidate without erasing.
+    void invalidate_hash(NodeId const id)
+    {
+        if (NodeCacheEntry *const cached = hash_slot(id)) {
+            cached->hash_stale = 1;
+        }
+    }
+
+    // Cache `digest` as the hash of `id`.
+    void store_hash(NodeId const id, bytes32_t const &digest)
+    {
+        NodeCacheEntry *&slot = hash_slot(id);
+        if (slot == nullptr) {
+            slot = new_hash_entry();
+        }
+        slot->hash = digest;
+        slot->hash_stale = 0;
+    }
 
     NodeId next_id_{OVERLAY_BASE}; // fresh-id counter (>= OVERLAY_BASE)
 public:

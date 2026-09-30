@@ -1750,6 +1750,43 @@ namespace monad::vm::interpreter
 
     // Stack
 
+    // Fuse PUSH4/PUSH20 <mask> AND: replace the top value with value & mask.
+    // Keep this helper separate to limit register pressure in ordinary PUSHs.
+    template <size_t N, Traits traits>
+    [[gnu::noinline]] MONAD_VM_TWIN_CALL void push_and(
+        runtime::Context &ctx, MONAD_VM_DISPATCH_STATE_PARAM,
+        uint256_t const *stack_lower_bound, StackTop stack_top,
+        int64_t gas_remaining, uint8_t const *instr_ptr, void const *table_base)
+    {
+        static constexpr auto requirements = fused_requirements<
+            traits,
+            static_cast<compiler::EvmOpCode>(PUSH0 + N),
+            AND>();
+        if (MONAD_UNLIKELY(!MONAD_VM_FUSED_CHARGE_PURE(requirements))) {
+            gas_remaining += requirements.gas;
+            MONAD_VM_CHECK(PUSH0 + N);
+            MONAD_VM_CHECK_AT(AND, 1);
+        }
+        auto &value = *stack_top;
+        if constexpr (N == 4) {
+            value[0] &= detail::load_be_k<4>(instr_ptr + 1);
+            value[1] = 0;
+            value[2] = 0;
+            value[3] = 0;
+        }
+        else {
+            static_assert(N == 20);
+            // PUSH20 stores the mask big-endian, most significant bytes first:
+            // offset: 0       1..4       5..12      13..20     21
+            //         PUSH20  [word 2]   [word 1]   [word 0]   AND
+            value[0] &= detail::read_unaligned(instr_ptr + 13);
+            value[1] &= detail::read_unaligned(instr_ptr + 5);
+            value[2] &= detail::load_be_k<4>(instr_ptr + 1);
+            value[3] = 0;
+        }
+        MONAD_VM_FUSED_NEXT(N + 2, 0);
+    }
+
     template <size_t N, Traits traits>
         requires(N <= 32)
     MONAD_VM_INSTRUCTION_CALL void push(
@@ -1763,7 +1800,7 @@ namespace monad::vm::interpreter
         // Code padding makes the lookahead safe.
         // Reuse the next opcode for fusion checks and normal dispatch.
         [[maybe_unused]] uint8_t next_opcode = 0;
-        if constexpr (N == 1 || N == 2) {
+        if constexpr (N == 1 || N == 2 || N == 4 || N == 20) {
             next_opcode = *(instr_ptr + N + 1);
         }
         if constexpr (N == 1) {
@@ -1907,10 +1944,23 @@ namespace monad::vm::interpreter
                 }
             }
         }
+        // PUSH4 <mask> AND and PUSH20 <mask> AND in their twin.
+        if constexpr (N == 4 || N == 20) {
+            if (next_opcode == static_cast<std::uint8_t>(AND)) {
+                MONAD_VM_MUST_TAIL return push_and<N, traits>(
+                    ctx,
+                    MONAD_VM_DISPATCH_STATE_ARG,
+                    stack_lower_bound,
+                    stack_top,
+                    gas_remaining,
+                    instr_ptr,
+                    table_base);
+            }
+        }
         MONAD_VM_CHECK(PUSH0 + N);
         push_impl<N, traits>::push(stack_top, instr_ptr);
 
-        if constexpr (N == 1 || N == 2) {
+        if constexpr (N == 1 || N == 2 || N == 4 || N == 20) {
             MONAD_VM_NEXT_PUSH_OP(PUSH0 + N, next_opcode);
         }
         MONAD_VM_NEXT_PUSH(PUSH0 + N);

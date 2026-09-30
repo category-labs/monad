@@ -23,6 +23,7 @@
 #include <category/vm/interpreter/debug.hpp>
 #include <category/vm/interpreter/instructions_fwd.hpp>
 #include <category/vm/interpreter/intrinsics.hpp>
+#include <category/vm/interpreter/jumpdest_scan.hpp>
 #include <category/vm/interpreter/push.hpp>
 #include <category/vm/interpreter/stack.hpp>
 #include <category/vm/interpreter/stack_top.hpp>
@@ -237,6 +238,18 @@ namespace monad::vm::interpreter
                MONAD_VM_TEST_BIT(analysis.jumpdest_words()[pc >> 6], pc);
     }
 
+    static_assert(detail::jumpdest_min_words * 64 >= size_t{1} << 16);
+
+    // is_jumpdest for a destination below 2^16, from a PUSH2 immediate. The
+    // guest's map covers 2^16 bits and none is set beyond the code
+    // (jumpdest_min_words), so the bit test needs no bounds check. size_t
+    // avoids zero-extending the decoded immediate again.
+    [[gnu::always_inline]] inline bool
+    is_jumpdest16(Intercode const &analysis, size_t const pc)
+    {
+        return MONAD_VM_TEST_BIT(analysis.jumpdest_words()[pc >> 6], pc);
+    }
+
     // Static gas and stack requirements, computed from the opcode table.
     // Track required operands and peak height, not just net stack change.
     struct FusedRequirements
@@ -316,7 +329,7 @@ namespace monad::vm::interpreter
             return p + 5;
         }
         auto const dst = static_cast<size_t>(detail::load_be_k<2>(p + 2));
-        if (MONAD_UNLIKELY(!is_jumpdest(analysis, dst))) {
+        if (MONAD_UNLIKELY(!is_jumpdest16(analysis, dst))) {
             ctx.exit(Error);
         }
         auto const *ip = analysis.code() + dst;
@@ -1761,7 +1774,7 @@ namespace monad::vm::interpreter
                             fused_requirements<traits, PUSH2, JUMP, JUMPDEST>();
                         if (MONAD_LIKELY(MONAD_VM_FUSED_CHARGE(requirements))) {
                             if (MONAD_UNLIKELY(
-                                    !is_jumpdest(analysis, destination))) {
+                                    !is_jumpdest16(analysis, destination))) {
                                 ctx.exit(Error);
                             }
                             instr_ptr = analysis.code() + destination + 1;
@@ -1774,7 +1787,7 @@ namespace monad::vm::interpreter
                                 stack_top.next_slot() >= stack_bottom);
                             MONAD_VM_CHARGE(JUMP);
                             if (MONAD_UNLIKELY(
-                                    !is_jumpdest(analysis, destination))) {
+                                    !is_jumpdest16(analysis, destination))) {
                                 ctx.exit(Error);
                             }
                             instr_ptr = swallow_jumpdest(
@@ -1810,7 +1823,7 @@ namespace monad::vm::interpreter
                         auto const destination = static_cast<size_t>(
                             detail::load_be_k<2>(instr_ptr + 1));
                         if (MONAD_UNLIKELY(
-                                !is_jumpdest(analysis, destination))) {
+                                !is_jumpdest16(analysis, destination))) {
                             ctx.exit(Error);
                         }
                         auto const *next_instruction =

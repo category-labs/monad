@@ -158,6 +158,9 @@ OffsetTrie::OffsetTrie(byte_string_view const blob)
         // of the region
         auto const next_offset =
             static_cast<uint64_t>(node.checked_end(region_end) - base);
+        // Read once: the copy of a branch's children may alias the blob, so
+        // GCC could otherwise reload the tag before choosing the encoder.
+        Tag const tag = node.tag();
 
         match(
             node,
@@ -180,52 +183,43 @@ OffsetTrie::OffsetTrie(byte_string_view const blob)
                 },
                 [](auto) {}});
 
-        match(
-            node,
-            Cases{
-                [](NullView) {},
-                [](DigestView) {},
-                [&](auto) {
-                    // Keep retained windows alive; inline nodes reuse the
-                    // current one.
-                    if (MONAD_UNLIKELY(walk_window == walk_windows_end)) {
-                        refill_rlp_windows();
-                        walk_window = rlp_window_;
-                        walk_windows_end = rlp_windows_end_;
-                    }
-                    // View the current window as a fixed-size array without
-                    // copying it.
-                    auto &window =
-                        *reinterpret_cast<unsigned char(*)[MAX_NODE_RLP]>(
-                            walk_window);
-                    node_rlp_span const rem =
-                        node.tag() == BRANCH
-                            ? encode_rlp<true, true>(
-                                  node,
-                                  node_rlp_span{window},
-                                  primed_slots_ + PRIMED_CHILDREN_OFFSET)
-                            : encode_rlp<true>(
-                                  node, node_rlp_span{window}); // priming pass
-                    // Only hash-referenced nodes (canonical RLP >= 32 B)
-                    // are cached; smaller nodes are inlined by their
-                    // parent, so caching their hash would make child_ref
-                    // emit a 32-byte ref where the trie inlines it.
-                    if (rem.rlp_size() >= 32) {
-                        // The sweep reaches each node once, so its slot is
-                        // empty: the digest goes straight into a new entry.
-                        NodeCacheEntry *const cached = new_hash_entry();
-                        monad_keccak256(
-                            rem.rlp_data(), rem.rlp_size(), cached->hash.bytes);
-                        // Storage leaves only need their cached hash; reuse
-                        // their scratch window for the next node.
-                        if (node.tag() != LEAF_STORAGE) {
-                            cached->priming_rlp = rem.base() + rem.size();
-                            cached->priming_rlp_len = rem.rlp_size();
-                            walk_window += RLP_WINDOW_STRIDE;
-                        }
-                        walk_node_cache[node_offset >> 2] = cached;
-                    }
-                }});
+        // Digests were handled earlier; checked_end rejects invalid tags.
+        // Only branches, extensions and leaves remain to encode.
+        // Keep retained RLP windows alive for cached pointers. Inline nodes
+        // let the next encoding reuse the current window.
+        if (MONAD_UNLIKELY(walk_window == walk_windows_end)) {
+            refill_rlp_windows();
+            walk_window = rlp_window_;
+            walk_windows_end = rlp_windows_end_;
+        }
+        // View the current window as a fixed-size array without copying it.
+        auto &window =
+            *reinterpret_cast<unsigned char(*)[MAX_NODE_RLP]>(walk_window);
+        node_rlp_span const rem =
+            tag == BRANCH
+                ? encode_rlp<true, true>(
+                      node,
+                      node_rlp_span{window},
+                      primed_slots_ + PRIMED_CHILDREN_OFFSET)
+                : encode_rlp<true>(node, node_rlp_span{window}); // priming pass
+        // Only hash-referenced nodes (canonical RLP >= 32 B) are cached;
+        // smaller nodes are inlined by their parent, so caching their hash
+        // would make child_ref emit a 32-byte ref where the trie inlines it.
+        if (rem.rlp_size() >= 32) {
+            // Each node is visited once, so its hash slot is empty.
+            // Store the metadata before Keccak so it need not survive the call.
+            // Fresh pool entries already have hash_stale == 0.
+            NodeCacheEntry *const cached = new_hash_entry();
+            // Storage leaves never reuse retained RLP: cache their hash,
+            // but let the next node overwrite this scratch window.
+            if (tag != LEAF_STORAGE) {
+                cached->priming_rlp = rem.base() + rem.size();
+                cached->priming_rlp_len = rem.rlp_size();
+                walk_window += RLP_WINDOW_STRIDE;
+            }
+            walk_node_cache[node_offset >> 2] = cached;
+            monad_keccak256(rem.rlp_data(), rem.rlp_size(), cached->hash.bytes);
+        }
 
         node_marks[node_offset] = 1;
         unclaimed_bytes =

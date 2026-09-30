@@ -32,7 +32,7 @@ CASES = [
     "BLOCKHASH after OOG", "SELFBALANCE after OOG", "TLOAD after OOG",
     "BLOCKHASH gas boundary", "SELFBALANCE gas boundary", "TLOAD gas boundary",
     "stack overflow", "CALL", "pure chain gas sweep", "exact-gas RETURN",
-    "exact-gas REVERT", "affordable host reads", "dynamic effects",
+    "exact-gas REVERT", "affordable host reads", "dynamic effects and copy loops",
     "selector chain gas sweep", "immediate AND masks",
 ]
 

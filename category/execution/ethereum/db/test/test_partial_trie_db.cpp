@@ -19,9 +19,11 @@
 // accessors.
 
 #include <category/core/address.hpp>
+#include <category/core/assert.h>
 #include <category/core/byte_string.hpp>
 #include <category/core/bytes.hpp>
 #include <category/core/keccak.hpp>
+#include <category/crypto/hash256.h>
 #include <category/execution/ethereum/core/account.hpp>
 #include <category/execution/ethereum/db/commit_builder.hpp>
 #include <category/execution/ethereum/db/offset_trie.hpp>
@@ -32,6 +34,7 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cstdint>
 #include <cstring>
 #include <functional>
@@ -66,6 +69,36 @@ namespace
 
         // LE, matching read_node_id_wire (both sides assert a little-endian
         // host)
+        std::memcpy(buf.data() + 4, &root_off, sizeof(root_off));
+        return buf;
+    }
+
+    /// Appends a branch over leaves and returns its offset. Each leaf is
+    /// given by its hashed key and a function that appends it for a path:
+    /// the key's nibbles after the first. The keys must differ in their first
+    /// nibble.
+    mpt::node_id_wire_t append_branch_over(
+        byte_string &buf,
+        std::initializer_list<std::pair<
+            monad_hash256, std::function<void(mpt::NibblesView)>>> const leaves)
+    {
+        std::array<mpt::node_id_wire_t, 16> children{};
+        for (auto const &[key, append_leaf] : leaves) {
+            unsigned const first_nibble = key.bytes[0] >> 4;
+            MONAD_ASSERT(children[first_nibble] == 0);
+            children[first_nibble] =
+                static_cast<mpt::node_id_wire_t>(buf.size());
+            append_leaf(mpt::NibblesView{key}.substr(1));
+        }
+        auto const branch = static_cast<mpt::node_id_wire_t>(buf.size());
+        mpt::append_branch(buf, children);
+        return branch;
+    }
+
+    /// Writes the root offset into the header of a blob built on empty_blob.
+    byte_string with_root(byte_string buf, mpt::node_id_wire_t const root)
+    {
+        uint32_t const root_off = static_cast<uint32_t>(root);
         std::memcpy(buf.data() + 4, &root_off, sizeof(root_off));
         return buf;
     }
@@ -412,4 +445,78 @@ TEST(PartialTrieDb, Commit_StateRootMatchesIndependentlyEncodedTrie)
         StateDeltas{{ADDR_Z, StateDelta{.account = {std::nullopt, acct}}}});
 
     EXPECT_EQ(live->state_root(), single_account_root(ADDR_Z, acct));
+}
+
+TEST(PartialTrieDb, Commit_UpdateAccountUnderBlobBranch)
+{
+    // Updating one account leaf of a blob branch keeps the branch's ID, so
+    // state_root reuses the branch's primed RLP with that reference patched.
+    Account const x{.balance = 1, .nonce = 1};
+    Account const x_after{.balance = 3, .nonce = 1};
+    Account const y{.balance = 2, .nonce = 2};
+    auto const blob = [&](Account const &x_value) {
+        byte_string buf = empty_blob();
+        mpt::node_id_wire_t const root = append_branch_over(
+            buf,
+            {{keccak256(ADDR_X.bytes),
+              [&](mpt::NibblesView const path) {
+                  mpt::append_acct(buf, 0, x_value, path);
+              }},
+             {keccak256(ADDR_Y.bytes), [&](mpt::NibblesView const path) {
+                  mpt::append_acct(buf, 0, y, path);
+              }}});
+        return with_root(std::move(buf), root);
+    };
+
+    TestDb live{blob(x)};
+    commit_with(
+        live,
+        BlockHeader{.number = 1},
+        StateDeltas{{ADDR_X, StateDelta{.account = {x, x_after}}}});
+
+    TestDb expected{blob(x_after)};
+    EXPECT_EQ(live->state_root(), expected->state_root());
+}
+
+TEST(PartialTrieDb, Commit_StorageOnlyChangeUnderBlobBranches)
+{
+    // A slot update below a blob storage branch keeps the storage root's ID,
+    // and the account's fields are unchanged, so the blob account leaf stays:
+    // its primed RLP gets the new storage root patched in.
+    Account const x{.balance = 1, .nonce = 1};
+    Account const y{.balance = 2, .nonce = 2};
+    auto const blob = [&](bytes32_t const &slot_1_value) {
+        byte_string buf = empty_blob();
+        mpt::node_id_wire_t const storage = append_branch_over(
+            buf,
+            {{keccak256(SLOT_1.bytes),
+              [&](mpt::NibblesView const path) {
+                  mpt::append_storage(buf, path, slot_1_value);
+              }},
+             {keccak256(SLOT_2.bytes), [&](mpt::NibblesView const path) {
+                  mpt::append_storage(buf, path, VAL_1);
+              }}});
+        mpt::node_id_wire_t const root = append_branch_over(
+            buf,
+            {{keccak256(ADDR_X.bytes),
+              [&](mpt::NibblesView const path) {
+                  mpt::append_acct(buf, storage, x, path);
+              }},
+             {keccak256(ADDR_Y.bytes), [&](mpt::NibblesView const path) {
+                  mpt::append_acct(buf, 0, y, path);
+              }}});
+        return with_root(std::move(buf), root);
+    };
+
+    TestDb live{blob(VAL_1)};
+    commit_with(
+        live,
+        BlockHeader{.number = 1},
+        StateDeltas{
+            {ADDR_X,
+             StateDelta{
+                 .account = {x, x}, .storage = {{SLOT_1, {VAL_1, VAL_2}}}}}});
+
+    TestDb expected{blob(VAL_2)};
+    EXPECT_EQ(live->state_root(), expected->state_root());
 }

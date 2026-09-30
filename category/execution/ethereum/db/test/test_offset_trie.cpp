@@ -94,6 +94,14 @@ namespace
             return off;
         }
 
+        uint32_t ext(std::vector<uint8_t> const &nibs, uint32_t const child)
+        {
+            uint32_t const off = here();
+            mpt::Nibbles const path = nibs_to_path(nibs);
+            append_ext(buf, mpt::NibblesView{path}, NodeId{child});
+            return off;
+        }
+
         byte_string finalize(uint32_t const root_off)
         {
             // LE, matching read_node_id (both sides assert a little-endian
@@ -548,4 +556,35 @@ TEST(OffsetTrie, UpsertAccountWithStorage)
     EXPECT_EQ(
         store.state_root(),
         oracle_hash(oracle_account_leaf(key_view(akey), arlp)));
+}
+
+TEST(OffsetTrie, UpdateBelowBlobExtensionMatchesBlob)
+{
+    // Root: an extension over nibble 1 to a branch whose children 2 and 3 are
+    // storage leaves. Updating a leaf keeps the extension's and the branch's
+    // IDs, so hashing reuses their primed RLP with the changed references.
+    bytes32_t const ka = make_key(0x12, 0x34);
+    bytes32_t const kb = make_key(0x13, 0x56);
+    bytes32_t v1{};
+    v1.bytes[31] = 0x11;
+    bytes32_t v2{};
+    v2.bytes[31] = 0x22;
+    auto const blob = [&](bytes32_t const &a_value) {
+        std::vector<uint8_t> const na = key_nibbles(ka);
+        std::vector<uint8_t> const nb = key_nibbles(kb);
+        BlobBuilder bb;
+        std::array<uint32_t, 16> children{};
+        children[2] = bb.storage_leaf({na.begin() + 2, na.end()}, a_value);
+        children[3] = bb.storage_leaf({nb.begin() + 2, nb.end()}, v1);
+        uint32_t const branch = bb.branch(children);
+        return bb.finalize(bb.ext({1}, branch));
+    };
+
+    byte_string const before = blob(v1);
+    OffsetTrie store{before};
+    auto const [leaf, path] = store.upsert_node(store.root, key_view(ka));
+    store.put_storage(leaf, mpt::NibblesView{path}, v2);
+
+    byte_string const after = blob(v2);
+    EXPECT_EQ(store.state_root(), OffsetTrie{after}.state_root());
 }

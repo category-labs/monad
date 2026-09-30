@@ -88,7 +88,14 @@ struct node_rlp_span : private std::span<unsigned char>
         return std::span<unsigned char>::data() + size();
     }
 
-    // Prepend length bytes. The caller must ensure length <= size().
+    // Start of the buffer, before the RLP stored at its end.
+    unsigned char *base() const
+    {
+        return std::span<unsigned char>::data();
+    }
+
+    // Prepend length bytes to the encoded tail. Caller must ensure length <=
+    // size().
     node_rlp_span prepend_unchecked(
         unsigned char const *const source, size_t const length) const
     {
@@ -162,17 +169,6 @@ inline bool is_overlay_id(NodeId id)
 {
     return static_cast<uint64_t>(id) >= OVERLAY_BASE;
 }
-
-struct NodeIdHash
-{
-    using is_avalanching = void;
-
-    uint64_t operator()(NodeId const id) const noexcept
-    {
-        return ankerl::unordered_dense::hash<uint64_t>{}(
-            static_cast<uint64_t>(id));
-    }
-};
 
 // Widen a wire child field to an id. The one place the two representations
 // meet on the read side (append_node_id is its write-side counterpart).
@@ -552,13 +548,12 @@ class OffsetTrie
         // Zero means current. Pool entries start zeroed, so priming needs no
         // flag store. Invalidation sets this to one.
         uint64_t hash_stale;
-        // Make the map entry 64 bytes so index arithmetic uses shifts
-        // instead of multiplication or division by 48.
-        [[maybe_unused]] uint64_t padding[2];
+        // Saved RLP, patched in place. Dirty bits never clear: each patch
+        // revisits those children (branch bit k, extension bit 0).
+        unsigned char *priming_rlp;
+        uint64_t priming_rlp_len;
+        uint64_t dirty_children;
     };
-
-    // Preserve the power-of-two map entry size used for cheap indexing.
-    static_assert(sizeof(std::pair<NodeId, NodeCacheEntry>) == 64);
 
     // Direct slots: blob offset / 4, or fresh id - OVERLAY_BASE.
     // Blob nodes occupy at least six bytes, so their slots cannot collide.
@@ -589,6 +584,25 @@ class OffsetTrie
     // Claims made during priming, counted in DIGEST_NODE_LEN units per node.
     size_t claimed_bytes_{0};
 
+    // Keep hashed nodes' RLP at the end of stable windows. An 8-byte stride
+    // multiple gives source and destination the same alignment modulo eight
+    // when copied into an aligned buffer, keeping DMA copies cheap.
+    static constexpr size_t RLP_WINDOW_STRIDE = 704;
+    static_assert(
+        RLP_WINDOW_STRIDE >= MAX_NODE_RLP && RLP_WINDOW_STRIDE % 8 == 0);
+    unsigned char *rlp_window_{nullptr};
+    unsigned char *rlp_windows_end_{nullptr};
+
+    void refill_rlp_windows();
+
+    // Mark a child ref for recomputation; bit 0 denotes an extension's child.
+    static void mark_dirty(NodeCacheEntry *const cached, unsigned const bit)
+    {
+        if (cached != nullptr) {
+            cached->dirty_children |= uint64_t{1} << bit;
+        }
+    }
+
     NodeCacheEntry *new_hash_entry()
     {
         if (MONAD_UNLIKELY(next_cache_entry_ == cache_entries_end_)) {
@@ -616,12 +630,14 @@ class OffsetTrie
                                                               : nullptr;
     }
 
-    // Invalidate without erasing.
-    void drop_hash(NodeId const id)
+    // Invalidate without erasing. Return the entry, or nullptr if absent.
+    NodeCacheEntry *drop_hash(NodeId const id)
     {
-        if (NodeCacheEntry *const cached = hash_slot(id)) {
+        NodeCacheEntry *const cached = hash_slot(id);
+        if (cached != nullptr) {
             cached->hash_stale = 1;
         }
+        return cached;
     }
 
     // Cache `digest` as the hash of `id`.
@@ -705,6 +721,10 @@ public:
     NodeId put_ext(NodeId, NibblesView, NodeId);
     NodeId put_storage(NodeId, NibblesView, bytes32_t const &);
     NodeId put_acct(NodeId, NibblesView, Account const &, NodeId);
+    // Caller must verify unchanged nonce, balance and code hash. Retain an
+    // original leaf with the same storage edge and patchable RLP; mark its
+    // storage root dirty. Return false without changes if it cannot be kept.
+    bool keep_account_leaf(NodeId leaf, NodeId storage);
     // Copies account data verbatim but appends a new path
     NodeId clone_acct(NodeId id, AccountLeafView acc, NibblesView new_path);
     std::pair<NodeId, Nibbles>
@@ -725,10 +745,10 @@ public:
 
     // keccak of the (current) trie rooted at `id`; NULL_ID -> NULL_ROOT.
     // Serves the account root and the storage sub-root an account leaf spans.
-    // Consults hashes_; recomputes + caches a missing id.
+    // Consults the hash cache; recomputes + caches a missing id.
     //
     // `id` must be a trie root. Unlike the priming pass this caches whatever
-    // it is given, and child_ref consults hashes_ before deciding whether to
+    // it is given, and child_ref consults the cache before deciding whether to
     // inline, so a cached id whose canonical RLP is under 32 B would be
     // hash-referenced by its parent where the trie inlines it. Roots are
     // exempt because they are never inlined — and both call sites hand over a
@@ -743,6 +763,13 @@ private:
     template <bool priming_pass>
     node_rlp_span child_ref_compute(
         NodeId const id, NodeViewBase const node, node_rlp_span dest);
+
+    // Return the current RLP: reuse patched priming RLP when possible,
+    // otherwise encode the node at the end of buf.
+    node_rlp_span encode_current(
+        NodeId id, NodeViewBase node, unsigned char (&buf)[MAX_NODE_RLP]);
+    size_t patch_rlp(NodeCacheEntry const &cached, NodeViewBase node);
+    bool patch_ref(NodeId child, unsigned char *ref, size_t ref_len);
 
     template <bool priming_pass>
     inline node_rlp_span child_ref(NodeId const id, node_rlp_span dest)

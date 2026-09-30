@@ -258,6 +258,25 @@ if(DEFINED MONAD_ZKVM_GUEST_TARGET)
     add_library(monad-vm-utils INTERFACE)
     add_library(monad-vm::monad-vm-utils ALIAS monad-vm-utils)
 
+    # The interpreter's gas self-test (test/deferred_gas_test.cpp) runs it
+    # against hosts other than the witness's: every runtime and interpreter
+    # source sees its option, which the guest's host_calls.hpp reads. Its
+    # eager reference checks gas at every opcode rather than at checkpoints.
+    option(MONAD_ZKVM_GAS_SELFTEST
+        "Run the interpreter gas tests instead of executing a witness" OFF)
+    option(MONAD_ZKVM_GAS_CHECK_EVERY_OPCODE
+        "Check gas at every opcode, as the gas self-test's eager reference" OFF)
+    if(MONAD_ZKVM_GAS_CHECK_EVERY_OPCODE AND NOT MONAD_ZKVM_GAS_SELFTEST)
+        message(FATAL_ERROR
+            "MONAD_ZKVM_GAS_CHECK_EVERY_OPCODE needs MONAD_ZKVM_GAS_SELFTEST")
+    endif()
+    if(MONAD_ZKVM_GAS_SELFTEST)
+        add_compile_definitions(MONAD_ZKVM_GAS_SELFTEST)
+    endif()
+    if(MONAD_ZKVM_GAS_CHECK_EVERY_OPCODE)
+        add_compile_definitions(MONAD_ZKVM_GAS_CHECK_EVERY_OPCODE)
+    endif()
+
     add_subdirectory("${MONAD_ROOT}/category/vm/evm" evm)
     add_subdirectory("${MONAD_ROOT}/category/vm/runtime" runtime)
     add_subdirectory("${MONAD_ROOT}/category/vm/interpreter" interpreter)
@@ -636,6 +655,13 @@ if(DEFINED MONAD_ZKVM_GUEST_TARGET)
     if(MONAD_ZKVM_STATE_SELFTEST)
         set(_guest_entry_source
             "${CMAKE_CURRENT_SOURCE_DIR}/test/revert_semantics_test.cpp")
+    endif()
+    # The interpreter's deferred gas checks run only in the guest, so their
+    # test replaces the entry point too. Run the resulting ELF with
+    # test/run_deferred_gas_zisk_test.py.
+    if(MONAD_ZKVM_GAS_SELFTEST)
+        set(_guest_entry_source
+            "${CMAKE_CURRENT_SOURCE_DIR}/test/deferred_gas_test.cpp")
     endif()
 endif()
 add_library(monad-zkvm-guest OBJECT

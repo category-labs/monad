@@ -181,3 +181,20 @@ MONAD_ZKVM_STATE_SELFTEST=ON cargo build --release --locked \
 python3 ../guest/test/run_state_zisk_test.py \
     target/state-selftest/riscv64ima-zisk-zkvm-elf/release/monad-zkvm-zisk
 ```
+
+The guest's interpreter charges each opcode's gas as it runs but tests it only
+at checkpoints (`should_check_gas` in
+[`interpreter/stack.hpp`](category/vm/interpreter/stack.hpp)): jumps, `GAS`,
+opcodes with dynamic gas or host access, and the end of a frame. Setting
+`MONAD_ZKVM_GAS_SELFTEST=ON` builds a guest ELF whose entry point runs its
+boundary cases instead; with `MONAD_ZKVM_GAS_CHECK_EVERY_OPCODE=ON` as well, it
+builds the eager reference, which must pass them too:
+
+```sh
+cd zkvm/zisk
+MONAD_ZKVM_GAS_SELFTEST=ON cargo build --release --locked \
+    --target riscv64ima-zisk-zkvm-elf --target-dir target/gas-selftest \
+    --bin monad-zkvm-zisk
+python3 ../guest/test/run_deferred_gas_zisk_test.py \
+    target/gas-selftest/riscv64ima-zisk-zkvm-elf/release/monad-zkvm-zisk
+```

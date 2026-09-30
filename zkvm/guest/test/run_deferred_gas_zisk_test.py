@@ -33,6 +33,7 @@ CASES = [
     "BLOCKHASH gas boundary", "SELFBALANCE gas boundary", "TLOAD gas boundary",
     "stack overflow", "CALL", "pure chain gas sweep", "exact-gas RETURN",
     "exact-gas REVERT", "affordable host reads", "dynamic effects",
+    "selector chain gas sweep",
 ]
 
 # Bit N of the second mask: its state cases.

@@ -539,7 +539,10 @@ class OffsetTrie
     std::deque<byte_string> node_bytes_;
     // Direct slots point to node_bytes_ elements, or null. The elements stay
     // put; replacing their contents may move their buffers.
-    ankerl::unordered_dense::map<NodeId, byte_string, NodeIdHash> overlay_{};
+    // Blob nodes: index by id / 4.
+    byte_string **modified_blob_nodes_{nullptr};
+    // New nodes: index by id - OVERLAY_BASE.
+    byte_string **new_nodes_{nullptr};
 
     // Keep invalidated entries allocated; recomputation replaces their hash.
     struct NodeCacheEntry
@@ -677,11 +680,20 @@ public:
     // has materialised: it reads as empty.
     NodeViewBase get_current(NodeId const id) const
     {
-        auto const it = overlay_.find(id);
-        if (it != overlay_.end()) {
-            return NodeViewBase{it->second.data()};
+        uint64_t const node_id = static_cast<uint64_t>(id);
+        if (MONAD_LIKELY(node_id < OVERLAY_BASE)) {
+            // Validate the blob id before indexing its slot.
+            NodeViewBase const original = get_original(id);
+            byte_string const *const node_bytes =
+                modified_blob_nodes_[node_id >> 2];
+            return node_bytes != nullptr ? NodeViewBase{node_bytes->data()}
+                                         : original;
         }
-        return is_overlay_id(id) ? empty() : get_original(id);
+        MONAD_ASSERT(node_id - OVERLAY_BASE < FRESH_HASH_SLOTS);
+        byte_string const *const node_bytes =
+            new_nodes_[node_id - OVERLAY_BASE];
+        return node_bytes != nullptr ? NodeViewBase{node_bytes->data()}
+                                     : empty();
     }
 
     // Walk the (pre-state) trie rooted at `id` following `key`; return the

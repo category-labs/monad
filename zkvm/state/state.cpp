@@ -290,6 +290,12 @@ namespace zkvm
                 // The first account into an empty trie is the root.
                 trie_.root = leaf;
             }
+            // Keep an unchanged account leaf when only its storage hash needs
+            // updating. A different storage node ID still requires put_acct.
+            // After upsert_node, which marks the path above the leaf dirty.
+            if (!account_changed && trie_.keep_account_leaf(leaf, storage)) {
+                continue;
+            }
             trie_.put_acct(leaf, mpt::NibblesView{path}, acct, storage);
         }
 

@@ -1068,6 +1068,37 @@ TEST(OffsetTrieDeathTest, PrimingRejectsOrphanDigestAfterBranchClaims)
     }
 }
 
+TEST(OffsetTrie, UpdateBelowBlobExtensionMatchesBlob)
+{
+    // Root: an extension over nibble 1 to a branch whose children 2 and 3 are
+    // storage leaves. Updating a leaf keeps the extension's and the branch's
+    // IDs, so hashing reuses their primed RLP with the changed references.
+    bytes32_t const ka = make_key(0x12, 0x34);
+    bytes32_t const kb = make_key(0x13, 0x56);
+    bytes32_t v1{};
+    v1.bytes[31] = 0x11;
+    bytes32_t v2{};
+    v2.bytes[31] = 0x22;
+    auto const blob = [&](bytes32_t const &a_value) {
+        std::vector<uint8_t> const na = key_nibbles(ka);
+        std::vector<uint8_t> const nb = key_nibbles(kb);
+        BlobBuilder bb;
+        std::array<uint32_t, 16> children{};
+        children[2] = bb.storage_leaf({na.begin() + 2, na.end()}, a_value);
+        children[3] = bb.storage_leaf({nb.begin() + 2, nb.end()}, v1);
+        uint32_t const branch = bb.branch(children);
+        return bb.finalize(bb.ext({1}, branch));
+    };
+
+    byte_string const before = blob(v1);
+    OffsetTrie store{before};
+    auto const [leaf, path] = store.upsert_node(store.root, key_view(ka));
+    store.put_storage(leaf, mpt::NibblesView{path}, v2);
+
+    byte_string const after = blob(v2);
+    EXPECT_EQ(store.state_root(), OffsetTrie{after}.state_root());
+}
+
 TEST(OffsetTrie, NativeCachePreservesNodesAcrossGrowth)
 {
     byte_string const blob = empty_blob();
@@ -1113,4 +1144,129 @@ TEST(OffsetTrie, NativeCachePreservesNodesAcrossGrowth)
     EXPECT_EQ(
         trie.hash(last),
         oracle_hash(oracle_storage_leaf(key_nibbles(key), value)));
+}
+
+TEST(OffsetTrie, RetainedRlpReferenceSizeTransitionsMatchFreshTrie)
+{
+    std::array<bytes32_t, 4> values{};
+    for (auto &value : values) {
+        value.bytes[31] = 1;
+    }
+    bytes32_t wide{};
+    std::memset(wide.bytes, 0xff, sizeof(wide.bytes));
+    values[2] = wide;
+    auto const make_blob = [&] {
+        BlobBuilder builder;
+        std::array<node_id_wire_t, 16> children{};
+        for (unsigned child = 0; child < values.size(); ++child) {
+            children[child] = builder.storage_leaf({0, 0, 0}, values[child]);
+        }
+        node_id_wire_t const branch = builder.branch(children);
+        // Deep leaves can be inline or hash-referenced depending on their
+        // value.
+        return builder.finalize(
+            builder.ext(std::vector<uint8_t>(60, 0), branch));
+    };
+    byte_string const before = make_blob();
+    OffsetTrie trie{before};
+    NodeId const blob_branch = match(
+        trie.get_original(trie.root),
+        Cases{
+            [](ExtView ext) { return ext.child(); },
+            [](auto) { return NULL_ID; }});
+    ASSERT_NE(blob_branch, NULL_ID);
+    auto const update = [&](unsigned const child, bytes32_t const &value) {
+        bytes32_t key{};
+        set_nibble(key.bytes, 60, static_cast<unsigned char>(child));
+        auto const [leaf, path] = trie.upsert_node(trie.root, key_view(key));
+        trie.put_storage(leaf, NibblesView{path}, value);
+        values[child] = value;
+    };
+    auto const check_root = [&] {
+        // The branch retains its original bytes, so its dirty refs are patched.
+        EXPECT_EQ(
+            trie.get_current(blob_branch).bytes(),
+            trie.get_original(blob_branch).bytes());
+        byte_string const after = make_blob();
+        EXPECT_EQ(trie.state_root(), OffsetTrie{after}.state_root());
+    };
+    auto const small = [](unsigned char const byte) {
+        bytes32_t value{};
+        value.bytes[31] = byte;
+        return value;
+    };
+    check_root();
+
+    // Child zero patches successfully before child one's inline->hash mismatch.
+    update(0, small(2));
+    update(1, wide);
+    check_root();
+    // Revisit the partially patched window; child one fits its old size again.
+    update(0, small(3));
+    update(1, small(1));
+    check_root();
+
+    // The same partial-success case, with a length change that stays inline.
+    update(0, small(4));
+    update(1, small(128));
+    check_root();
+    update(0, small(5));
+    update(1, small(2));
+    check_root();
+
+    // A formerly hashed reference becomes inline, then hash-sized again.
+    update(2, small(1));
+    check_root();
+    update(0, small(6));
+    update(2, wide);
+    check_root();
+}
+
+TEST(OffsetTrie, EraseBelowBlobExtensionMatchesFreshTrieAfterCollapse)
+{
+    bytes32_t const removed_key{};
+    bytes32_t survivor_key{};
+    set_nibble(survivor_key.bytes, 61, 1);
+    bytes32_t survivor_value{};
+    survivor_value.bytes[31] = 2;
+    auto const make_blob = [&](bool const erased) {
+        BlobBuilder builder;
+        std::array<node_id_wire_t, 16> outer_children{};
+        if (erased) {
+            outer_children[0] = builder.storage_leaf({1, 0, 0}, survivor_value);
+        }
+        else {
+            std::array<node_id_wire_t, 16> inner_children{};
+            bytes32_t removed_value{};
+            removed_value.bytes[31] = 1;
+            inner_children[0] = builder.storage_leaf({0, 0}, removed_value);
+            inner_children[1] = builder.storage_leaf({0, 0}, survivor_value);
+            outer_children[0] = builder.branch(inner_children);
+        }
+        bytes32_t wide{};
+        std::memset(wide.bytes, 0xff, sizeof(wide.bytes));
+        outer_children[1] = builder.storage_leaf({0, 0, 0}, wide);
+        node_id_wire_t const outer = builder.branch(outer_children);
+        return builder.finalize(
+            builder.ext(std::vector<uint8_t>(60, 0), outer));
+    };
+    byte_string const before = make_blob(false);
+    OffsetTrie trie{before};
+    ASSERT_EQ(
+        trie.erase_node(trie.root, key_view(removed_key)),
+        OffsetTrie::EraseResult::Modified);
+    auto const check_root = [&] {
+        byte_string const after = make_blob(true);
+        EXPECT_EQ(trie.state_root(), OffsetTrie{after}.state_root());
+    };
+    // The inner branch collapses to a leaf under the same ID. Its enclosing
+    // blob branch must fall back when that child's inline reference shrinks.
+    check_root();
+    for (unsigned const byte : {3u, 128u, 4u}) {
+        survivor_value.bytes[31] = static_cast<unsigned char>(byte);
+        auto const [leaf, path] =
+            trie.upsert_node(trie.root, key_view(survivor_key));
+        trie.put_storage(leaf, NibblesView{path}, survivor_value);
+        check_root();
+    }
 }

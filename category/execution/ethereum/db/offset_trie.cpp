@@ -87,6 +87,15 @@ OffsetTrie::OffsetTrie(byte_string_view const blob)
     // it directly without recomputing their offset from the blob base.
     unsigned char *current_node_mark = node_marks.data() + node_offset;
 
+    // Direct slot tables and an initial pool of hash entries. The measured
+    // corpus has about one cached hash per 430 blob bytes; /256 leaves spare
+    // capacity.
+    blob_node_cache_ = static_cast<NodeCacheEntry **>(
+        arena_.allocate((blob_.size() / 4 + 1) * sizeof(NodeCacheEntry *)));
+    new_node_cache_ = static_cast<NodeCacheEntry **>(
+        arena_.allocate(FRESH_HASH_SLOTS * sizeof(NodeCacheEntry *)));
+    refill_hash_pool(blob_.size() / 256 + 1);
+
     // A node's byte is set when the walk reaches it and cleared when a parent
     // claims it as a child.
     // A child whose byte is clear is either previously unseen/invalid or
@@ -172,11 +181,12 @@ OffsetTrie::OffsetTrie(byte_string_view const blob)
                     // parent, so caching their hash would make child_ref
                     // emit a 32-byte ref where the trie inlines it.
                     if (rem.rlp_size() >= 32) {
-                        bytes32_t h;
+                        // The sweep reaches each node once, so its slot is
+                        // empty: the digest goes straight into a new entry.
+                        NodeCacheEntry *const cached = new_hash_entry();
                         monad_keccak256(
-                            rem.rlp_data(), rem.rlp_size(), h.bytes);
-                        hashes_.insert_or_assign(
-                            NodeId{node_offset}, NodeCacheEntry{h, true});
+                            rem.rlp_data(), rem.rlp_size(), cached->hash.bytes);
+                        blob_node_cache_[node_offset >> 2] = cached;
                     }
                 }});
 
@@ -380,7 +390,7 @@ bytes32_t OffsetTrie::hash(NodeId const id)
                 // RLP occupies the tail: [rem.end(), buf_end).
                 monad_keccak256(rem.rlp_data(), rem.rlp_size(), h.bytes);
 
-                hashes_.insert_or_assign(id, NodeCacheEntry{h, true});
+                store_hash(id, h);
                 return h;
             }});
 }
@@ -388,6 +398,14 @@ bytes32_t OffsetTrie::hash(NodeId const id)
 bytes32_t OffsetTrie::state_root()
 {
     return hash(root);
+}
+
+void OffsetTrie::refill_hash_pool(size_t const entries)
+{
+    // Keep previous chunks alive so existing slot pointers remain valid.
+    next_cache_entry_ = static_cast<NodeCacheEntry *>(
+        arena_.allocate(entries * sizeof(NodeCacheEntry)));
+    cache_entries_end_ = next_cache_entry_ + entries;
 }
 
 template <bool priming_pass>
@@ -408,10 +426,10 @@ OffsetTrie::node_rlp_span OffsetTrie::child_ref_compute(
     if constexpr (priming_pass) {
         MONAD_ABORT("offset trie: unprimed hash-referenced node (bad offset)");
     }
-    bytes32_t h;
-    monad_keccak256(child_rlp, child_rlp_len, h.bytes);
-    hashes_.insert_or_assign(id, NodeCacheEntry{h, true});
-    return encode_rlp(h, dest);
+    bytes32_t digest;
+    monad_keccak256(child_rlp, child_rlp_len, digest.bytes);
+    store_hash(id, digest);
+    return encode_rlp(digest, dest);
 }
 
 namespace

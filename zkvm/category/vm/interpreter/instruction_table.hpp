@@ -263,9 +263,10 @@ namespace monad::vm::interpreter
     {
         runtime::Context const &ctx;
 
+        // Recover the code start; code() + dst + 1 folds to landing_base + dst.
         [[gnu::always_inline]] uint8_t const *code() const noexcept
         {
-            return ctx.platform.code_base;
+            return ctx.platform.landing_base - 1;
         }
 
         [[gnu::always_inline]] size_t size() const noexcept
@@ -1822,6 +1823,9 @@ namespace monad::vm::interpreter
                             }
                             instr_ptr =
                                 MONAD_VM_CODE_VIEW.code() + destination + 1;
+                            // Discourage GCC from copying the destination
+                            // before the add.
+                            MONAD_VM_LAUNDER(instr_ptr);
                         }
                         else {
                             gas_remaining += requirements.gas;

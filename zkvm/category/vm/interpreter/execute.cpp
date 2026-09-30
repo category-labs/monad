@@ -158,7 +158,7 @@ namespace monad::vm::interpreter
             stack_ptr + runtime::EvmStackAllocatorMeta::size;
 
         // Keep code metadata in ctx; handlers pass the stack limit instead.
-        ctx.platform.code_base = analysis.code();
+        ctx.platform.landing_base = analysis.code() + 1;
         ctx.platform.code_bound = analysis.size();
         ctx.platform.jumpdest_words = analysis.jumpdest_words();
         trampoline<core_loop<traits>>(ctx, analysis, stack_ptr);

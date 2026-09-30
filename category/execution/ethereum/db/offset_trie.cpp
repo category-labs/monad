@@ -94,6 +94,10 @@ OffsetTrie::OffsetTrie(byte_string_view const blob)
     new_node_cache_ = static_cast<NodeCacheEntry **>(
         arena_.allocate(FRESH_HASH_SLOTS * sizeof(NodeCacheEntry *)));
     refill_hash_pool(blob_.size() / 256 + 1);
+    modified_blob_nodes_ = static_cast<byte_string **>(
+        arena_.allocate((blob_.size() / 4 + 1) * sizeof(byte_string *)));
+    new_nodes_ = static_cast<byte_string **>(
+        arena_.allocate(FRESH_HASH_SLOTS * sizeof(byte_string *)));
 
     // A node's byte is set when the walk reaches it and cleared when a parent
     // claims it as a child.
@@ -740,6 +744,9 @@ void append_digest(byte_string &out, bytes32_t const &hash)
 NodeId OffsetTrie::fresh_id()
 {
     NodeId const fresh = next_id_;
+    // Every fresh id has a slot in the fresh tables.
+    MONAD_ASSERT(
+        static_cast<uint64_t>(fresh) - OVERLAY_BASE < FRESH_HASH_SLOTS);
     next_id_ = NodeId{static_cast<uint64_t>(next_id_) + 1};
     return fresh;
 }
@@ -748,11 +755,21 @@ NodeId OffsetTrie::put_node(NodeId const id, byte_string node)
 {
     if (id == NULL_ID) {
         NodeId const fresh = fresh_id();
-        overlay_[fresh] = std::move(node);
+        new_nodes_[static_cast<uint64_t>(fresh) - OVERLAY_BASE] =
+            &node_bytes_.emplace_back(std::move(node));
         return fresh;
     }
     invalidate_hash(id); // bytes changed; the cached hash is stale
-    overlay_[id] = std::move(node);
+    uint64_t const node_id = static_cast<uint64_t>(id);
+    byte_string *&slot = node_id < OVERLAY_BASE
+                             ? modified_blob_nodes_[node_id >> 2]
+                             : new_nodes_[node_id - OVERLAY_BASE];
+    if (slot == nullptr) {
+        slot = &node_bytes_.emplace_back(std::move(node));
+    }
+    else {
+        *slot = std::move(node);
+    }
     return id;
 }
 

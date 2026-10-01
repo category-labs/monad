@@ -35,6 +35,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <utility>
 
 namespace monad::vm::runtime
@@ -107,34 +108,36 @@ namespace monad::vm::runtime
             }
         }
 
-        auto const code_address = [&]() -> Address {
+        // EIP-7702: if the code address starts with 0xEF0100, then treat it
+        // as a delegated call in the context of the current authority. Keep
+        // the delegate alive until the message copies its address.
+        auto const delegate_address = [&]() -> std::optional<Address> {
             if constexpr (traits::eip_7702_active()) {
-                // EIP-7702: if the code address starts with 0xEF0100, then
-                // treat it as a delegated call in the context of the
-                // current authority.
-                if (auto delegate_address =
-                        host_calls::resolve_delegation<traits>(
-                            *ctx, dest_address)) {
-                    auto const access_status =
-                        host_calls::access_account<traits>(
-                            *ctx, *delegate_address);
-                    ctx->gas_remaining -= (access_status == AccessStatus::Cold
-                                               ? traits::cold_account_cost()
-                                               : 0) +
-                                          100;
-                    return *delegate_address;
-                }
+                return host_calls::resolve_delegation<traits>(
+                    *ctx, dest_address);
             }
-            return dest_address;
+            return std::nullopt;
         }();
+        if (delegate_address) {
+            auto const access_status =
+                host_calls::access_account<traits>(*ctx, *delegate_address);
+            ctx->gas_remaining -= (access_status == AccessStatus::Cold
+                                       ? traits::cold_account_cost()
+                                       : 0) +
+                                  100;
+        }
 
-        auto const recipient = (call_kind == CallKind::Call || static_call)
-                                   ? dest_address
-                                   : ctx->env.recipient;
+        // The message copies these addresses; bind them by reference.
+        Address const &code_address =
+            delegate_address ? *delegate_address : dest_address;
 
-        auto const sender = (call_kind == CallKind::DelegateCall)
-                                ? ctx->env.sender
-                                : ctx->env.recipient;
+        Address const &recipient = (call_kind == CallKind::Call || static_call)
+                                       ? dest_address
+                                       : ctx->env.recipient;
+
+        Address const &sender = (call_kind == CallKind::DelegateCall)
+                                    ? ctx->env.sender
+                                    : ctx->env.recipient;
 
         if (call_kind == CallKind::Call) {
             if (has_value && !ctx->host->account_exists(dest_address)) {

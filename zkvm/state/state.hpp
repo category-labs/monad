@@ -185,6 +185,11 @@ namespace zkvm
             Address const &, bytes32_t const &key, bool can_pay_cold_access,
             bytes32_t &out);
 
+        // Guest-only: the EIP-7702 delegate, read in place from the account's
+        // code: the result of vm::Host::resolve_delegation without copying the
+        // code's prefix.
+        std::optional<Address> delegate_of(Address const &);
+
         // Guest-only: warm a slot and write it, with one account and one slot
         // lookup. Skip the write if the slot was cold and can_pay_cold_access
         // is false.

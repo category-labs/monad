@@ -32,6 +32,7 @@
 #include <category/execution/ethereum/types/incarnation.hpp>
 #include <category/vm/code.hpp>
 #include <category/vm/evm/access_status.hpp>
+#include <category/vm/evm/delegation.hpp>
 #include <category/vm/evm/explicit_traits.hpp>
 #include <category/vm/evm/storage_status.hpp>
 #include <category/vm/evm/traits.hpp>
@@ -841,6 +842,26 @@ namespace zkvm
             return 0;
         }
         return code_of(account_state, *acct)->intercode()->size();
+    }
+
+    std::optional<Address> State::delegate_of(Address const &address)
+    {
+        AccountState &account_state = account_state_for(address);
+        auto const &acct = account_state.account();
+        if (MONAD_UNLIKELY(!acct.has_value())) {
+            return std::nullopt;
+        }
+        std::span<uint8_t const> const code =
+            code_of(account_state, *acct)->intercode()->code_span();
+        if (!vm::evm::is_delegated(code)) {
+            return std::nullopt;
+        }
+        Address delegate;
+        std::memcpy(
+            delegate.bytes,
+            code.data() + vm::evm::delegation_indicator_prefix_bytes.size(),
+            sizeof(delegate.bytes));
+        return delegate;
     }
 
     size_t State::copy_code(

@@ -20,8 +20,10 @@
 #include <category/core/address.hpp>
 #include <category/core/bytes.hpp>
 #include <category/core/int.hpp>
+#include <category/core/likely.h>
 #include <category/execution/ethereum/state3/state.hpp>
 #include <category/execution/ethereum/state_host.hpp>
+#include <category/execution/ethereum/trace/state_tracer.hpp>
 #include <category/vm/evm/access_status.hpp>
 #include <category/vm/evm/explicit_traits.hpp>
 #include <category/vm/evm/message.hpp>
@@ -34,6 +36,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 namespace monad::vm::runtime
 {
@@ -118,5 +121,16 @@ namespace monad::vm::runtime
     {
         static_cast<StateHostBase &>(host).StateHostBase::emit_log(
             address, data, data_size, topics, num_topics);
+    }
+
+    std::optional<Address>
+    guest_delegate_of(Host const &host, Address const &address) noexcept
+    {
+        auto const &state_host = static_cast<StateHostBase const &>(host);
+        // A code tracer must see the read: take the host's copying path.
+        if (MONAD_UNLIKELY(trace::is_code_tracer(state_host.state_tracer_))) {
+            return state_host.resolve_delegation(address);
+        }
+        return state_host.state().delegate_of(address);
     }
 }

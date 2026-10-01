@@ -31,6 +31,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 // The runtime's calls into the execution host, through the vm::Host virtuals.
 // The guest's shadow of this header, zkvm/category/vm/runtime/host_calls.hpp,
@@ -53,6 +54,13 @@ namespace monad::vm::runtime::host_calls
     access_account(Context &ctx, Address const &address)
     {
         return ctx.host->access_account(address);
+    }
+
+    template <Traits traits>
+    [[gnu::always_inline]] inline std::optional<Address>
+    resolve_delegation(Context &ctx, Address const &address)
+    {
+        return ctx.host->resolve_delegation(address);
     }
 
     // Make the call, then hand its output to ctx.env as return data.

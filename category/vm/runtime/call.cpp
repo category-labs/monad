@@ -113,7 +113,8 @@ namespace monad::vm::runtime
                 // treat it as a delegated call in the context of the
                 // current authority.
                 if (auto delegate_address =
-                        ctx->host->resolve_delegation(dest_address)) {
+                        host_calls::resolve_delegation<traits>(
+                            *ctx, dest_address)) {
                     auto const access_status =
                         host_calls::access_account<traits>(
                             *ctx, *delegate_address);

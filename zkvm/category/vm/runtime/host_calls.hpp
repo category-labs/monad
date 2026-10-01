@@ -31,6 +31,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <utility>
 
 // Guest shadow of category/vm/runtime/host_calls.hpp. The witness always runs
@@ -83,6 +84,9 @@ namespace monad::vm::runtime
     void guest_emit_log(
         Host &, Address const &, uint8_t const *data, size_t data_size,
         bytes32_t const topics[], size_t num_topics) noexcept;
+
+    std::optional<Address>
+    guest_delegate_of(Host const &, Address const &) noexcept;
 }
 
 namespace monad::vm::runtime::host_calls
@@ -101,6 +105,13 @@ namespace monad::vm::runtime::host_calls
     access_account(Context &ctx, Address const &address)
     {
         return guest_access_account<traits>(*ctx.host, address);
+    }
+
+    template <Traits traits>
+    [[gnu::always_inline]] inline std::optional<Address>
+    resolve_delegation(Context &ctx, Address const &address)
+    {
+        return guest_delegate_of(*ctx.host, address);
     }
 
     template <Traits traits>

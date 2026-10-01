@@ -397,6 +397,10 @@ public:
     size_t copy_code(
         Address const &, size_t offset, uint8_t *buffer, size_t buffer_size);
 
+    // The EIP-7702 delegate, read in place from the cached code: the result of
+    // vm::Host::resolve_delegation without copying the code's prefix.
+    std::optional<Address> delegate_of(Address const &);
+
     void set_code(Address const &, byte_string_view code);
 
     ////////////////////////////////////////

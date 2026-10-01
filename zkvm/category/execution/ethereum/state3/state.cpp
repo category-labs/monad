@@ -34,6 +34,7 @@
 #include <category/execution/ethereum/state3/account_state.hpp>
 #include <category/execution/ethereum/types/incarnation.hpp>
 #include <category/vm/code.hpp>
+#include <category/vm/evm/delegation.hpp>
 #include <category/vm/evm/explicit_traits.hpp>
 #include <category/vm/vm.hpp>
 
@@ -42,9 +43,11 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <memory>
 #include <optional>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -1020,6 +1023,26 @@ size_t State::copy_code(
     vm::SharedVarcode const &vcode = read_code_ref(account.value().code_hash);
     MONAD_ASSERT(vcode);
     return vcode->intercode()->copy_code(offset, buffer, buffer_size);
+}
+
+std::optional<Address> State::delegate_of(Address const &address)
+{
+    auto const &account = recent_account(address);
+    if (MONAD_UNLIKELY(!account.has_value())) {
+        return std::nullopt;
+    }
+    vm::SharedVarcode const &vcode = read_code_ref(account.value().code_hash);
+    MONAD_ASSERT(vcode);
+    std::span<uint8_t const> const code = vcode->intercode()->code_span();
+    if (!vm::evm::is_delegated(code)) {
+        return std::nullopt;
+    }
+    Address delegate;
+    std::memcpy(
+        delegate.bytes,
+        code.data() + vm::evm::delegation_indicator_prefix_bytes.size(),
+        sizeof(delegate.bytes));
+    return delegate;
 }
 
 void State::set_code(Address const &address, byte_string_view const code)

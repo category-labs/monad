@@ -21,6 +21,7 @@
 #include <category/core/assert.h>
 #include <category/core/byte_string.hpp>
 #include <category/core/bytes32.h>
+#include <category/core/bytes_equal.hpp>
 #include <category/core/hex.hpp>
 #include <category/core/int.hpp>
 #include <category/core/keccak.hpp>
@@ -79,7 +80,7 @@ struct bytes32_t : monad_bytes32
     friend constexpr bool
     operator==(bytes32_t const &a, bytes32_t const &b) noexcept
     {
-        return std::equal(a.bytes, a.bytes + 32, b.bytes);
+        return bytes_equal(a.bytes, b.bytes);
     }
 
     friend constexpr auto

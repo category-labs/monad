@@ -129,7 +129,7 @@ namespace monad::vm::interpreter
     // Where copy 0's handler sits in its slot, after copies 4 and 5 and its
     // own heads: the base the handlers carry points there, at opcode 0's
     // copy 0, and the other copies are lag_offset away.
-    inline constexpr size_t slot_handler_offset = 1512;
+    inline constexpr size_t slot_handler_offset = 1552;
 
     // Distance from a copy's handler to its PUSH1/PUSH2 prefix. Copies 0 and
     // 1 need an extra instruction to advance a5, so their prefixes are longer.
@@ -147,9 +147,9 @@ namespace monad::vm::interpreter
         return prefix_back_offset(copy, num_args) - lag_offset(copy);
     }
 
-    // The heads before each copy's handler, first to last: DUPn and SWAP1
-    // (40 bytes each), the overflow exit, PUSH2 and PUSH1 (64).
-    inline constexpr int copy_prefix_bytes = 144;
+    // The heads before each copy's handler, first to last: SWAPn, DUPn and
+    // SWAP1 (40 bytes each), the overflow exit, PUSH2 and PUSH1 (64).
+    inline constexpr int copy_prefix_bytes = 184;
 
     // SWAP1 enters after the follower's 40-byte DUP prefix.
     consteval int swap1_prefix_offset(unsigned const follower_lag) noexcept
@@ -3895,7 +3895,7 @@ namespace monad::vm::interpreter
             if constexpr (lag_dispatch<traits>) {
                 constexpr unsigned follower_lag = (traits::lag + 1) % lag_count;
                 MONAD_VM_PREFIX_DISPATCH(
-                    copy_prefix_bytes - lag_offset(follower_lag),
+                    copy_prefix_bytes - 40 - lag_offset(follower_lag),
                     instr_ptr[1],
                     stack_top,
                     gas_remaining,
@@ -3929,6 +3929,16 @@ namespace monad::vm::interpreter
     {
         MONAD_VM_CHECK(SWAP1 + (N - 1));
 
+        if constexpr (N >= 2 && lag_dispatch<traits>) {
+            constexpr unsigned follower_lag = (traits::lag + 1) % lag_count;
+            MONAD_VM_PREFIX_DISPATCH(
+                copy_prefix_bytes - lag_offset(follower_lag),
+                instr_ptr[1],
+                stack_top,
+                gas_remaining,
+                instr_ptr + 1 - follower_lag,
+                &stack_top[-N]);
+        }
         if constexpr (N == 1 && lag_dispatch<traits>) {
             // Enter the follower's SWAP1 prefix. At lag 5 the follower
             // starts a new group, so pass its actual address in a5.
@@ -4082,6 +4092,38 @@ namespace monad::vm::interpreter
             stack_top,
             gas_remaining,
             new_ip MONAD_VM_TBL_ARG);
+    }
+
+    // The first swap already checked at least three stack words. A deeper
+    // follower must check its own depth before either swap writes anything.
+    template <uint8_t OP, Traits traits>
+    MONAD_VM_INSTRUCTION_CALL void swapn_then(
+        runtime::Context &ctx, MONAD_VM_DISPATCH_STATE_PARAM,
+        uint256_t const *stack_lower_bound, StackTop stack_top,
+        int64_t gas_remaining, uint8_t const *instr_ptr MONAD_VM_TBL_PARAM,
+        uint256_t *const swap_partner)
+    {
+        static_assert(OP >= SWAP1 && OP <= SWAP4);
+        constexpr auto follower = static_cast<compiler::EvmOpCode>(OP);
+        constexpr std::ptrdiff_t depth = OP - SWAP1 + 1;
+        if constexpr (depth <= 2) {
+#if defined(MONAD_ZKVM_GAS_CHECK_EVERY_OPCODE)
+            MONAD_VM_CHARGE(follower);
+#else
+            gas_remaining -= static_gas<traits, follower>();
+#endif
+        }
+        else {
+            MONAD_VM_CHECK(follower);
+        }
+        // This order also restores the original stack when the partners
+        // coincide.
+        auto &second_partner = stack_top[-depth];
+        ctx.platform.swap_scratch = *swap_partner;
+        *swap_partner = *stack_top;
+        *stack_top = second_partner;
+        second_partner = ctx.platform.swap_scratch;
+        MONAD_VM_DISPATCH(1, 0, *instr_ptr);
     }
 
     // DUPn has checked its operands and paid its gas. Memory growth needs

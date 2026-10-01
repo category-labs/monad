@@ -17,6 +17,7 @@
 
 #include <category/core/int.hpp>
 #include <category/core/runtime/uint256.hpp>
+#include <category/core/runtime/uint256/intrinsics.hpp>
 #include <category/vm/evm/opcodes.hpp>
 #include <category/vm/evm/traits.hpp>
 #include <category/vm/interpreter/call_runtime.hpp>
@@ -1418,6 +1419,11 @@ namespace monad::vm::interpreter
        uint256_t const *stack_lower_bound, StackTop stack_top,
        int64_t gas_remaining, uint8_t const *instr_ptr, void const *table_base)
     {
+        auto const operands_equal = [stack_top] {
+            return uint256::intrinsics::equal32(
+                stack_top[0].as_words().data(),
+                stack_top[-1].as_words().data());
+        };
         // Fuse EQ PUSH2 <dst16> JUMPI. EQ frees a stack slot, so PUSH2
         // cannot overflow once EQ's operands are validated.
         uint8_t const next_opcode = *(instr_ptr + 1);
@@ -1438,9 +1444,8 @@ namespace monad::vm::interpreter
                 // PUSH2 adds one value, restoring the original stack height.
                 MONAD_VM_CHECK_AT(JUMPI, 0);
             }
-            // Keep EQ's result in a C++ bool instead of the EVM stack.
-            bool const take_jump = (*stack_top == *(stack_top - 1));
-            instr_ptr = fused_branch(ctx, instr_ptr, take_jump, gas_remaining);
+            instr_ptr =
+                fused_branch(ctx, instr_ptr, operands_equal(), gas_remaining);
             MONAD_VM_MUST_TAIL return dispatch_table<traits>(
                 table_base)[*instr_ptr](
                 ctx,
@@ -1452,13 +1457,11 @@ namespace monad::vm::interpreter
                 table_base);
         }
         MONAD_VM_CHECK(EQ);
+        bool const result = operands_equal();
         if constexpr (lag_dispatch<traits>) {
-            MONAD_VM_COMPARISON_DISPATCH(
-                next_opcode, stack_top - 1, *stack_top == stack_top[-1]);
+            MONAD_VM_COMPARISON_DISPATCH(next_opcode, stack_top - 1, result);
         }
-        auto &&[a, b] = top_two(stack_top);
-        b = (a == b);
-
+        stack_top[-1] = result;
         MONAD_VM_NEXT_OP(EQ, next_opcode);
     }
 

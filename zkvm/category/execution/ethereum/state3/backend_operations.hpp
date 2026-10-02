@@ -18,6 +18,7 @@
 // Guest shadow of category/execution/ethereum/state3/backend_operations.hpp,
 // for the guest state backend in this directory.
 
+#include <category/core/address.hpp>
 #include <category/core/bytes.hpp>
 #include <category/core/config.hpp>
 #include <category/execution/ethereum/core/receipt.hpp>
@@ -36,12 +37,19 @@ inline void add_logs_to_receipt(State &state, Receipt &receipt)
     }
 }
 
-// Borrow the cached code without changing its reference count. The VM's code
-// cache keeps every entry alive until the end of the block.
-inline vm::SharedVarcode const &
-borrow_code(State &state, bytes32_t const &code_hash)
+// The account's code hash and the code to execute, both borrowed: the code
+// comes from the cache in the account's block entry (State::account_code).
+struct AccountCode
 {
-    return state.read_code_ref(code_hash);
+    bytes32_t const &hash;
+    vm::SharedVarcode const &code;
+};
+
+inline AccountCode account_code(State &state, Address const &address)
+{
+    auto const [hash, code] = state.account_code(address);
+    // A missing account runs the empty code of its NULL_HASH.
+    return {hash, code ? *code : state.read_code_ref(hash)};
 }
 
 MONAD_NAMESPACE_END

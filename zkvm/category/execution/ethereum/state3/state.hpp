@@ -415,6 +415,16 @@ public:
     size_t copy_code(
         Address const &, size_t offset, uint8_t *buffer, size_t buffer_size);
 
+    struct AccountCode
+    {
+        bytes32_t const &hash;
+        // Null when the account does not exist.
+        vm::SharedVarcode const *code;
+    };
+
+    // The visible code hash and its code, cached in the account's block entry.
+    AccountCode account_code(Address const &);
+
     // The EIP-7702 delegate, read in place from the cached code: the result of
     // vm::Host::resolve_delegation without copying the code's prefix.
     std::optional<Address> delegate_of(Address const &);

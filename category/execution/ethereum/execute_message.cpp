@@ -339,8 +339,7 @@ vm::Result execute_call_message(
             maybe_result.has_value()) {
             return std::move(maybe_result.value());
         }
-        auto const hash = state.get_code_hash(msg.code_address);
-        auto const &code = borrow_code(state, hash);
+        auto const [hash, code] = account_code(state, msg.code_address);
         trace::on_read_code(host->state_tracer_, hash, code->intercode());
         return state.vm().execute<traits>(*host, &msg, hash, code);
     }();

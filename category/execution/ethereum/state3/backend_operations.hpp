@@ -15,6 +15,7 @@
 
 #pragma once
 
+#include <category/core/address.hpp>
 #include <category/core/bytes.hpp>
 #include <category/core/config.hpp>
 #include <category/execution/ethereum/core/receipt.hpp>
@@ -35,11 +36,18 @@ inline void add_logs_to_receipt(State &state, Receipt &receipt)
     }
 }
 
-// The code to execute for code_hash. Callers bind the result to a const
-// reference.
-inline vm::SharedVarcode borrow_code(State &state, bytes32_t const &code_hash)
+// An account's code hash and the code to execute. Callers bind the result with
+// a structured binding.
+struct AccountCode
 {
-    return state.read_code(code_hash);
+    bytes32_t hash;
+    vm::SharedVarcode code;
+};
+
+inline AccountCode account_code(State &state, Address const &address)
+{
+    auto const hash = state.get_code_hash(address);
+    return {hash, state.read_code(hash)};
 }
 
 MONAD_NAMESPACE_END

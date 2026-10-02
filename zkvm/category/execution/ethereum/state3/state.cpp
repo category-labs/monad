@@ -1087,13 +1087,38 @@ vm::SharedVarcode State::get_code(Address const &address)
     return read_code(account.value().code_hash);
 }
 
+State::AccountCode State::account_code(Address const &address)
+{
+    auto *const cached = cached_current_account(address);
+    auto const [visible, original] =
+        cached ? AccountReadRows{cached, cached->original_state_}
+               : rows_for_read(address);
+    if (MONAD_UNLIKELY(!visible->account_)) {
+        return {NULL_HASH, nullptr};
+    }
+    auto const &hash = visible->account_->code_hash;
+    // Keep the cache in the block entry, but match the currently visible hash.
+    // Rollback needs no cache undo: a different hash forces a fresh lookup.
+    StateDelta &entry = *original->block_delta_;
+    if (entry.cached_code && entry.cached_code_hash == hash) {
+        return {hash, entry.cached_code};
+    }
+    // Transaction-local entries cannot be borrowed by the block.
+    if (auto const it = code_.find(hash); it != code_.end()) {
+        return {hash, &it->second};
+    }
+    entry.cached_code = &block_state_.read_code_ref(hash);
+    entry.cached_code_hash = hash;
+    return {hash, entry.cached_code};
+}
+
 size_t State::get_code_size(Address const &address)
 {
-    auto const &account = recent_account(address);
-    if (MONAD_UNLIKELY(!account.has_value())) {
+    auto const lookup = account_code(address);
+    if (MONAD_UNLIKELY(lookup.code == nullptr)) {
         return 0;
     }
-    vm::SharedVarcode const &vcode = read_code_ref(account.value().code_hash);
+    auto const &vcode = *lookup.code;
     MONAD_ASSERT(vcode);
     return vcode->intercode()->size();
 }
@@ -1102,22 +1127,22 @@ size_t State::copy_code(
     Address const &address, size_t const offset, uint8_t *const buffer,
     size_t const buffer_size)
 {
-    auto const &account = recent_account(address);
-    if (MONAD_UNLIKELY(!account.has_value())) {
+    auto const lookup = account_code(address);
+    if (MONAD_UNLIKELY(lookup.code == nullptr)) {
         return 0;
     }
-    vm::SharedVarcode const &vcode = read_code_ref(account.value().code_hash);
+    auto const &vcode = *lookup.code;
     MONAD_ASSERT(vcode);
     return vcode->intercode()->copy_code(offset, buffer, buffer_size);
 }
 
 std::optional<Address> State::delegate_of(Address const &address)
 {
-    auto const &account = recent_account(address);
-    if (MONAD_UNLIKELY(!account.has_value())) {
+    auto const lookup = account_code(address);
+    if (MONAD_UNLIKELY(lookup.code == nullptr)) {
         return std::nullopt;
     }
-    vm::SharedVarcode const &vcode = read_code_ref(account.value().code_hash);
+    auto const &vcode = *lookup.code;
     MONAD_ASSERT(vcode);
     std::span<uint8_t const> const code = vcode->intercode()->code_span();
     if (!vm::evm::is_delegated(code)) {

@@ -97,6 +97,11 @@ struct StateDelta
 {
     AccountDelta account;
     StorageDeltas storage{};
+    // The account's code, cached by State::account_code for the code hash it
+    // was read for. VM cache entries stay at a stable address for the
+    // lifetime of the block.
+    vm::SharedVarcode const *cached_code{nullptr};
+    bytes32_t cached_code_hash{};
 };
 
 using StateDeltas = detail::HashMapWithAccessor<Address, StateDelta>;

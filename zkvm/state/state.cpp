@@ -38,6 +38,7 @@
 #include <category/vm/vm.hpp>
 #include <zkvm/state/account_state.hpp>
 #include <zkvm/state/slot_map.hpp>
+#include <zkvm/state/sstore_status.hpp>
 
 #include <cstdint>
 #include <cstring>
@@ -645,13 +646,11 @@ namespace zkvm
         }
     }
 
-    StorageStatus State::set_storage(
-        Address const &address, bytes32_t const &key, bytes32_t const &value)
+    inline StorageStatus State::write_slot(
+        AccountState &account_state, SlotState &s, bytes32_t const &value)
     {
-        AccountState &account_state = account_state_for(address);
         auto const &acct = account_state.account();
         MONAD_ASSERT(acct.has_value());
-        SlotState &s = slot(account_state, key);
         // Copied: the write below changes what they refer to.
         bytes32_t const current = account_state.current_value(s, trie_);
         bytes32_t const original = account_state.tx_original_value(s, trie_);
@@ -677,6 +676,14 @@ namespace zkvm
         s.current = value;
         account_state.written = true;
         return status;
+    }
+
+    StorageStatus State::set_storage(
+        Address const &address, bytes32_t const &key, bytes32_t const &value)
+    {
+        AccountState &account_state = account_state_for(address);
+        MONAD_ASSERT(account_state.account().has_value());
+        return write_slot(account_state, slot(account_state, key), value);
     }
 
     bytes32_t
@@ -762,6 +769,32 @@ namespace zkvm
     }
 
     EXPLICIT_TRAITS_MEMBER(State::sload_into);
+
+    template <Traits traits>
+    vm::runtime::SstoreStatus State::sstore_into(
+        Address const &address, bytes32_t const &key, bytes32_t const &value,
+        bool const can_pay_cold_access)
+    {
+        if constexpr (traits::mip_8_active()) {
+            MONAD_ABORT("zkvm State: MIP-8 page warmth is not supported");
+        }
+        else {
+            AccountState &account_state = account_state_for(address);
+            SlotState &s = slot(account_state, key);
+            AccessStatus access = AccessStatus::Warm;
+            if (!s.accessed) {
+                journal_.slot_warm(account_state, s);
+                s.accessed = true;
+                access = AccessStatus::Cold;
+            }
+            if (access == AccessStatus::Cold && !can_pay_cold_access) {
+                return {access, StorageStatus::Assigned};
+            }
+            return {access, write_slot(account_state, s, value)};
+        }
+    }
+
+    EXPLICIT_TRAITS_MEMBER(State::sstore_into);
 
     ////////////////////////////////////////
     // Code

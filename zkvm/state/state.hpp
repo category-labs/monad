@@ -39,6 +39,7 @@
 #include <zkvm/state/account_state.hpp>
 #include <zkvm/state/journal.hpp>
 #include <zkvm/state/slot_map.hpp>
+#include <zkvm/state/sstore_status.hpp>
 
 #include <ankerl/unordered_dense.h>
 
@@ -82,6 +83,9 @@ namespace zkvm
         AccountState &account_state_for(Address const &);
         void resolve_account(Address const &, AccountState &);
         SlotState &slot(AccountState &, bytes32_t const &key);
+        // Write a slot already located in its account.
+        [[gnu::always_inline]] inline StorageStatus
+        write_slot(AccountState &, SlotState &, bytes32_t const &value);
         void begin_epoch(AccountState &);
         // Creates the account if absent.
         Account &ensure_account(AccountState &);
@@ -180,6 +184,14 @@ namespace zkvm
         AccessStatus sload_into(
             Address const &, bytes32_t const &key, bool can_pay_cold_access,
             bytes32_t &out);
+
+        // Guest-only: warm a slot and write it, with one account and one slot
+        // lookup. Skip the write if the slot was cold and can_pay_cold_access
+        // is false.
+        template <Traits traits>
+        vm::runtime::SstoreStatus sstore_into(
+            Address const &, bytes32_t const &key, bytes32_t const &value,
+            bool can_pay_cold_access);
 
         // Guest-only: get_storage that answers nullopt, rather than aborting,
         // when the witness does not prove the slot.

@@ -26,6 +26,7 @@
 #include <category/vm/evm/traits.hpp>
 #include <category/vm/host.hpp>
 #include <category/vm/runtime/host_calls.hpp>
+#include <zkvm/state/sstore_status.hpp>
 
 namespace monad::vm::runtime
 {
@@ -39,4 +40,15 @@ namespace monad::vm::runtime
     }
 
     EXPLICIT_TRAITS(guest_sload_into);
+
+    template <Traits traits>
+    SstoreStatus guest_sstore_into(
+        Host &host, Address const &address, bytes32_t const &key,
+        bytes32_t const &value, bool const can_pay_cold_access) noexcept
+    {
+        return static_cast<StateHostBase &>(host).state().sstore_into<traits>(
+            address, key, value, can_pay_cold_access);
+    }
+
+    EXPLICIT_TRAITS(guest_sstore_into);
 }

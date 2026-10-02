@@ -45,9 +45,9 @@ MONAD_NAMESPACE_BEGIN
 namespace
 {
 
-    bool sender_has_balance(State &state, vm::Message const &msg) noexcept
+    bool sender_has_balance(
+        State &state, vm::Message const &msg, uint256_t const &value) noexcept
     {
-        uint256_t const value = load_be<uint256_t>(msg.value);
         // for optimistic execution, we do NOT require the original balance to
         // match exactly, just add a lower bound constraint to suffice for this
         // debit
@@ -57,9 +57,8 @@ namespace
     template <Traits traits>
     void transfer_balances(
         State &state, StateHost<traits> &host, vm::Message const &msg,
-        Address const &to)
+        Address const &to, uint256_t const &value)
     {
-        uint256_t const value = load_be<uint256_t>(msg.value);
         state.subtract_from_balance(msg.sender, value);
         state.add_to_balance(to, value);
         emit_native_transfer_logs<traits>(
@@ -120,14 +119,16 @@ pre_call(StateHost<traits> &host, vm::Message const &msg, State &state)
         msg.flags & std::to_underlying(vm::CallFlags::Static);
 
     if (msg.kind != vm::CallKind::DelegateCall) {
-        if (MONAD_UNLIKELY(!sender_has_balance(state, msg))) {
+        // Decode the value once for the balance check and the transfer.
+        uint256_t const value = load_be<uint256_t>(msg.value);
+        if (MONAD_UNLIKELY(!sender_has_balance(state, msg, value))) {
             // The pushed frame exits before bytecode, account access, or
             // storage access, so there is no access-list metadata to capture.
             state.pop_reject();
             return vm::Result{CallStatus::InsufficientBalance, msg.gas};
         }
         else if (!static_call) {
-            transfer_balances<traits>(state, host, msg, msg.recipient);
+            transfer_balances<traits>(state, host, msg, msg.recipient, value);
         }
     }
 
@@ -198,7 +199,8 @@ vm::Result execute_create_message(
     auto &call_tracer = host->get_call_tracer();
     call_tracer.on_enter(msg);
 
-    if (MONAD_UNLIKELY(!sender_has_balance(state, msg))) {
+    uint256_t const value = load_be<uint256_t>(msg.value);
+    if (MONAD_UNLIKELY(!sender_has_balance(state, msg, value))) {
         /**
          * for Ethereum, at depth = 0, the sender always has sufficient
          * balance here as the transaction would be invalid otherwise
@@ -255,7 +257,7 @@ vm::Result execute_create_message(
 
     // EIP-161
     state.set_nonce(contract_address, 1);
-    transfer_balances<traits>(state, *host, msg, contract_address);
+    transfer_balances<traits>(state, *host, msg, contract_address, value);
 
     vm::Message const m_call{
         .kind = vm::CallKind::Call,

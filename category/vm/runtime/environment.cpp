@@ -17,6 +17,7 @@
 #include <category/core/runtime/uint256.hpp>
 #include <category/vm/host.hpp>
 #include <category/vm/runtime/environment.hpp>
+#include <category/vm/runtime/host_calls.hpp>
 #include <category/vm/runtime/transmute.hpp>
 #include <category/vm/runtime/types.hpp>
 
@@ -52,7 +53,7 @@ namespace monad::vm::runtime
 
     void selfbalance(Context *const ctx, uint256_t *const result_ptr)
     {
-        *result_ptr = ctx->host->get_balance(ctx->env.recipient);
+        *result_ptr = host_calls::get_balance(*ctx, ctx->env.recipient);
     }
 
     void blobhash(

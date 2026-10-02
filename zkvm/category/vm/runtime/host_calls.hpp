@@ -20,12 +20,17 @@
 #include <category/core/int.hpp>
 #include <category/core/runtime/uint256.hpp>
 #include <category/vm/evm/access_status.hpp>
+#include <category/vm/evm/call_status.hpp>
+#include <category/vm/evm/message.hpp>
+#include <category/vm/evm/result.hpp>
 #include <category/vm/evm/storage_status.hpp>
 #include <category/vm/evm/traits.hpp>
+#include <category/vm/evm/tx_context.hpp>
 #include <category/vm/host.hpp>
 #include <category/vm/runtime/types.hpp>
 #include <zkvm/state/sstore_status.hpp>
 
+#include <cstddef>
 #include <cstdint>
 
 // Guest shadow of category/vm/runtime/host_calls.hpp. The witness always runs
@@ -48,10 +53,67 @@ namespace monad::vm::runtime
     SstoreStatus guest_sstore_into(
         Host &, Address const &, bytes32_t const &key, bytes32_t const &value,
         bool can_pay_cold_access) noexcept;
+
+    template <Traits traits>
+    AccessStatus guest_access_account(Host &, Address const &) noexcept;
+
+    template <Traits traits>
+    vm::Result guest_call(Host &, Message const &) noexcept;
+
+    bytes32_t guest_get_transient_storage(
+        Host const &, Address const &, bytes32_t const &key) noexcept;
+
+    void guest_set_transient_storage(
+        Host &, Address const &, bytes32_t const &key,
+        bytes32_t const &value) noexcept;
+
+    TxContext const *guest_get_tx_context(Host const &) noexcept;
+
+    size_t guest_get_code_size(Host const &, Address const &) noexcept;
+
+    uint256_t guest_get_balance(Host const &, Address const &) noexcept;
+
+    void guest_emit_log(
+        Host &, Address const &, uint8_t const *data, size_t data_size,
+        bytes32_t const topics[], size_t num_topics) noexcept;
 }
 
 namespace monad::vm::runtime::host_calls
 {
+    struct CallOutcome
+    {
+        int64_t gas_left;
+        int64_t gas_refund;
+        uint8_t const *output_data;
+        size_t output_size;
+        CallStatus status_code;
+    };
+
+    template <Traits traits>
+    [[gnu::always_inline]] inline AccessStatus
+    access_account(Context &ctx, Address const &address)
+    {
+        return guest_access_account<traits>(*ctx.host, address);
+    }
+
+    template <Traits traits>
+    [[gnu::always_inline]] inline CallOutcome
+    call(Context &ctx, Message const &message)
+    {
+        // Transfer result ownership as the C adapter does.
+        auto const result =
+            guest_call<traits>(*ctx.host, message).release_raw();
+
+        ctx.env.set_return_data(result.output_data, result.output_size);
+
+        return {
+            result.gas_left,
+            result.gas_refund,
+            result.output_data,
+            result.output_size,
+            result.status_code};
+    }
+
     template <Traits traits>
     [[gnu::always_inline]] inline void
     load_storage(Context &ctx, bytes32_t const &key, uint256_t &result)
@@ -87,5 +149,43 @@ namespace monad::vm::runtime::host_calls
             ctx.deduct_gas(cold_cost);
         }
         return storage_status;
+    }
+
+    [[gnu::always_inline]] inline bytes32_t
+    get_transient_storage(Context const &ctx, bytes32_t const &key)
+    {
+        return guest_get_transient_storage(*ctx.host, ctx.env.recipient, key);
+    }
+
+    [[gnu::always_inline]] inline void set_transient_storage(
+        Context &ctx, bytes32_t const &key, bytes32_t const &value)
+    {
+        guest_set_transient_storage(*ctx.host, ctx.env.recipient, key, value);
+    }
+
+    [[gnu::always_inline]] inline TxContext const *
+    get_tx_context(Host const &host)
+    {
+        return guest_get_tx_context(host);
+    }
+
+    [[gnu::always_inline]] inline uint256_t
+    get_balance(Context const &ctx, Address const &address)
+    {
+        return guest_get_balance(*ctx.host, address);
+    }
+
+    [[gnu::always_inline]] inline size_t
+    get_code_size(Context const &ctx, Address const &address)
+    {
+        return guest_get_code_size(*ctx.host, address);
+    }
+
+    [[gnu::always_inline]] inline void emit_log(
+        Context &ctx, uint8_t const *const data, size_t const data_size,
+        bytes32_t const topics[], size_t const num_topics)
+    {
+        guest_emit_log(
+            *ctx.host, ctx.env.recipient, data, data_size, topics, num_topics);
     }
 }

@@ -23,6 +23,7 @@
 #include <category/vm/host.hpp>
 #include <category/vm/runtime/bin.hpp>
 #include <category/vm/runtime/data.hpp>
+#include <category/vm/runtime/host_calls.hpp>
 #include <category/vm/runtime/transmute.hpp>
 #include <category/vm/runtime/types.hpp>
 
@@ -39,12 +40,13 @@ namespace monad::vm::runtime
 
         auto const address = address_from_uint256(*address_ptr);
 
-        auto const access_status = ctx->host->access_account(address);
+        auto const access_status =
+            host_calls::access_account<traits>(*ctx, address);
         if (access_status == AccessStatus::Cold) {
             ctx->deduct_gas(traits::cold_account_cost());
         }
 
-        *result_ptr = ctx->host->get_balance(address);
+        *result_ptr = host_calls::get_balance(*ctx, address);
     }
 
     EXPLICIT_TRAITS(balance);
@@ -214,12 +216,13 @@ namespace monad::vm::runtime
 
         auto const address = address_from_uint256(*address_ptr);
 
-        auto const access_status = ctx->host->access_account(address);
+        auto const access_status =
+            host_calls::access_account<traits>(*ctx, address);
         if (access_status == AccessStatus::Cold) {
             ctx->deduct_gas(traits::cold_account_cost());
         }
 
-        *result_ptr = ctx->host->get_code_size(address);
+        *result_ptr = host_calls::get_code_size(*ctx, address);
     }
 
     EXPLICIT_TRAITS(extcodesize);

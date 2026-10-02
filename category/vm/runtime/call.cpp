@@ -28,6 +28,7 @@
 #include <category/vm/host.hpp>
 #include <category/vm/runtime/bin.hpp>
 #include <category/vm/runtime/call.hpp>
+#include <category/vm/runtime/host_calls.hpp>
 #include <category/vm/runtime/transmute.hpp>
 #include <category/vm/runtime/types.hpp>
 
@@ -83,7 +84,8 @@ namespace monad::vm::runtime
 
         auto const dest_address = address_from_uint256(address);
 
-        auto const access_status = ctx->host->access_account(dest_address);
+        auto const access_status =
+            host_calls::access_account<traits>(*ctx, dest_address);
         if (access_status == AccessStatus::Cold) {
             ctx->deduct_gas(traits::cold_account_cost());
         }
@@ -113,7 +115,8 @@ namespace monad::vm::runtime
                 if (auto delegate_address =
                         ctx->host->resolve_delegation(dest_address)) {
                     auto const access_status =
-                        ctx->host->access_account(*delegate_address);
+                        host_calls::access_account<traits>(
+                            *ctx, *delegate_address);
                     ctx->gas_remaining -= (access_status == AccessStatus::Cold
                                                ? traits::cold_account_cost()
                                                : 0) +
@@ -179,9 +182,7 @@ namespace monad::vm::runtime
             .memory_capacity = ctx->memory.capacity - ctx->memory.size,
         };
 
-        auto const result = ctx->host->call(message).release_raw();
-
-        ctx->env.set_return_data(result.output_data, result.output_size);
+        auto const outcome = host_calls::call<traits>(*ctx, message);
 
         // Unwind the stack after setting return data, so that return data
         // is deallocated by the `Environment` destructor.
@@ -189,19 +190,19 @@ namespace monad::vm::runtime
 
         // Propagate a child frame's timeout so that it times out the whole
         // transaction.
-        if (MONAD_UNLIKELY(result.status_code == CallStatus::Timeout)) {
+        if (MONAD_UNLIKELY(outcome.status_code == CallStatus::Timeout)) {
             ctx->exit(StatusCode::Timeout);
         }
 
-        ctx->deduct_gas(gas - result.gas_left);
-        ctx->gas_refund += result.gas_refund;
+        ctx->deduct_gas(gas - outcome.gas_left);
+        ctx->gas_refund += outcome.gas_refund;
 
         auto const copy_size =
-            std::min(static_cast<size_t>(*ret_size), result.output_size);
+            std::min(static_cast<size_t>(*ret_size), outcome.output_size);
         std::copy_n(
-            result.output_data, copy_size, ctx->memory.data + *ret_offset);
+            outcome.output_data, copy_size, ctx->memory.data + *ret_offset);
 
-        return (result.status_code == CallStatus::Success) ? 1 : 0;
+        return (outcome.status_code == CallStatus::Success) ? 1 : 0;
     }
 
     EXPLICIT_TRAITS(call_impl);

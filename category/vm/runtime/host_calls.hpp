@@ -15,15 +15,21 @@
 
 #pragma once
 
+#include <category/core/address.hpp>
 #include <category/core/bytes.hpp>
 #include <category/core/int.hpp>
 #include <category/core/runtime/uint256.hpp>
 #include <category/vm/evm/access_status.hpp>
+#include <category/vm/evm/call_status.hpp>
+#include <category/vm/evm/message.hpp>
+#include <category/vm/evm/result.hpp>
 #include <category/vm/evm/storage_status.hpp>
 #include <category/vm/evm/traits.hpp>
+#include <category/vm/evm/tx_context.hpp>
 #include <category/vm/host.hpp>
 #include <category/vm/runtime/types.hpp>
 
+#include <cstddef>
 #include <cstdint>
 
 // The runtime's calls into the execution host, through the vm::Host virtuals.
@@ -32,6 +38,40 @@
 
 namespace monad::vm::runtime::host_calls
 {
+    // A call's result. Its output is already the caller's return data.
+    struct CallOutcome
+    {
+        int64_t gas_left;
+        int64_t gas_refund;
+        uint8_t const *output_data;
+        size_t output_size;
+        bool success;
+    };
+
+    template <Traits traits>
+    [[gnu::always_inline]] inline AccessStatus
+    access_account(Context &ctx, Address const &address)
+    {
+        return ctx.host->access_account(address);
+    }
+
+    // Make the call, then hand its output to ctx.env as return data.
+    template <Traits traits>
+    [[gnu::always_inline]] inline CallOutcome
+    call(Context &ctx, Message const &message)
+    {
+        auto const result = ctx.host->call(message).release_raw();
+
+        ctx.env.set_return_data(result.output_data, result.output_size);
+
+        return {
+            result.gas_left,
+            result.gas_refund,
+            result.output_data,
+            result.output_size,
+            result.status_code == CallStatus::Success};
+    }
+
     // SLOAD: warm the slot, charge a cold access, then read it.
     template <Traits traits>
     [[gnu::always_inline]] inline void
@@ -62,5 +102,43 @@ namespace monad::vm::runtime::host_calls
         }
 
         return ctx.host->set_storage(ctx.env.recipient, key, value);
+    }
+
+    [[gnu::always_inline]] inline bytes32_t
+    get_transient_storage(Context const &ctx, bytes32_t const &key)
+    {
+        return ctx.host->get_transient_storage(ctx.env.recipient, key);
+    }
+
+    [[gnu::always_inline]] inline void set_transient_storage(
+        Context &ctx, bytes32_t const &key, bytes32_t const &value)
+    {
+        ctx.host->set_transient_storage(ctx.env.recipient, key, value);
+    }
+
+    [[gnu::always_inline]] inline TxContext const *
+    get_tx_context(Host const &host)
+    {
+        return host.get_tx_context();
+    }
+
+    [[gnu::always_inline]] inline uint256_t
+    get_balance(Context const &ctx, Address const &address)
+    {
+        return ctx.host->get_balance(address);
+    }
+
+    [[gnu::always_inline]] inline size_t
+    get_code_size(Context const &ctx, Address const &address)
+    {
+        return ctx.host->get_code_size(address);
+    }
+
+    [[gnu::always_inline]] inline void emit_log(
+        Context &ctx, uint8_t const *const data, size_t const data_size,
+        bytes32_t const topics[], size_t const num_topics)
+    {
+        ctx.host->emit_log(
+            ctx.env.recipient, data, data_size, topics, num_topics);
     }
 }

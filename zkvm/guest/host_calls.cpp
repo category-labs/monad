@@ -19,13 +19,20 @@
 
 #include <category/core/address.hpp>
 #include <category/core/bytes.hpp>
+#include <category/core/int.hpp>
 #include <category/execution/ethereum/state3/state.hpp>
 #include <category/execution/ethereum/state_host.hpp>
 #include <category/vm/evm/access_status.hpp>
 #include <category/vm/evm/explicit_traits.hpp>
+#include <category/vm/evm/message.hpp>
+#include <category/vm/evm/result.hpp>
 #include <category/vm/evm/traits.hpp>
+#include <category/vm/evm/tx_context.hpp>
 #include <category/vm/host.hpp>
 #include <category/vm/runtime/host_calls.hpp>
+
+#include <cstddef>
+#include <cstdint>
 
 namespace monad::vm::runtime
 {
@@ -50,4 +57,65 @@ namespace monad::vm::runtime
     }
 
     EXPLICIT_TRAITS(guest_sstore_into);
+
+    template <Traits traits>
+    AccessStatus
+    guest_access_account(Host &host, Address const &address) noexcept
+    {
+        return static_cast<StateHost<traits> &>(host).access_account(address);
+    }
+
+    EXPLICIT_TRAITS(guest_access_account);
+
+    template <Traits traits>
+    vm::Result guest_call(Host &host, Message const &message) noexcept
+    {
+        return static_cast<StateHost<traits> &>(host).call(message);
+    }
+
+    EXPLICIT_TRAITS(guest_call);
+
+    bytes32_t guest_get_transient_storage(
+        Host const &host, Address const &address, bytes32_t const &key) noexcept
+    {
+        return static_cast<StateHostBase const &>(host)
+            .StateHostBase::get_transient_storage(address, key);
+    }
+
+    void guest_set_transient_storage(
+        Host &host, Address const &address, bytes32_t const &key,
+        bytes32_t const &value) noexcept
+    {
+        static_cast<StateHostBase &>(host).StateHostBase::set_transient_storage(
+            address, key, value);
+    }
+
+    TxContext const *guest_get_tx_context(Host const &host) noexcept
+    {
+        return static_cast<StateHostBase const &>(host)
+            .StateHostBase::get_tx_context();
+    }
+
+    size_t
+    guest_get_code_size(Host const &host, Address const &address) noexcept
+    {
+        return static_cast<StateHostBase const &>(host)
+            .StateHostBase::get_code_size(address);
+    }
+
+    uint256_t
+    guest_get_balance(Host const &host, Address const &address) noexcept
+    {
+        return static_cast<StateHostBase const &>(host)
+            .StateHostBase::get_balance(address);
+    }
+
+    void guest_emit_log(
+        Host &host, Address const &address, uint8_t const *const data,
+        size_t const data_size, bytes32_t const topics[],
+        size_t const num_topics) noexcept
+    {
+        static_cast<StateHostBase &>(host).StateHostBase::emit_log(
+            address, data, data_size, topics, num_topics);
+    }
 }

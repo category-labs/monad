@@ -30,6 +30,7 @@
 #include <category/vm/evm/page_storage_status.hpp>
 #include <category/vm/evm/storage_status.hpp>
 #include <category/vm/evm/traits.hpp>
+#include <category/vm/runtime/host_calls.hpp>
 #include <category/vm/vm.hpp>
 
 #include <ankerl/unordered_dense.h>
@@ -265,6 +266,9 @@ private:
     [[gnu::always_inline]] inline void current_storage_into(
         AccountState const &, Address const &, bytes32_t const &key,
         bytes32_t &out);
+    [[gnu::always_inline]] inline StorageStatus set_storage_of(
+        AccountState &, Address const &, bytes32_t const &key,
+        bytes32_t const &value);
 
     std::optional<Account> const &recent_account(Address const &);
 
@@ -367,6 +371,13 @@ public:
     AccessStatus sload_into(
         Address const &, bytes32_t const &key, bool can_pay_cold_access,
         bytes32_t &out);
+
+    // Warm a slot and write it, with one account lookup. Skip the write if
+    // the slot was cold and can_pay_cold_access is false.
+    template <Traits traits>
+    vm::runtime::SstoreStatus sstore_into(
+        Address const &, bytes32_t const &key, bytes32_t const &value,
+        bool can_pay_cold_access);
 
     ////////////////////////////////////////
 

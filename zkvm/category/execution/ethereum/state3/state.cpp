@@ -703,8 +703,14 @@ void State::subtract_from_balance(
 StorageStatus State::set_storage(
     Address const &address, bytes32_t const &key, bytes32_t const &value)
 {
+    return set_storage_of(current_account_state(address), address, key, value);
+}
+
+inline StorageStatus State::set_storage_of(
+    AccountState &account_state, Address const &address, bytes32_t const &key,
+    bytes32_t const &value)
+{
     bytes32_t original_value;
-    auto &account_state = current_account_state(address);
     MONAD_ASSERT(account_state.account_);
     // Reuse this value for journalling and storage-status computation.
     // The separate pre-state cache cannot invalidate this pointer; the
@@ -820,6 +826,22 @@ AccessStatus State::sload_into(
 }
 
 EXPLICIT_TRAITS_MEMBER(State::sload_into);
+
+template <Traits traits>
+vm::runtime::SstoreStatus State::sstore_into(
+    Address const &address, bytes32_t const &key, bytes32_t const &value,
+    bool const can_pay_cold_access)
+{
+    auto &account_state = current_account_state(address);
+    AccessStatus const access =
+        access_storage_of<traits::mip_8_active()>(account_state, address, key);
+    if (access == AccessStatus::Cold && !can_pay_cold_access) {
+        return {access, StorageStatus::Assigned};
+    }
+    return {access, set_storage_of(account_state, address, key, value)};
+}
+
+EXPLICIT_TRAITS_MEMBER(State::sstore_into);
 
 PageStorageStatus State::update_page_impl(
     Address const &address, bytes32_t const &key, StorageStatus const status)

@@ -95,14 +95,8 @@ namespace monad::vm::runtime
             ctx->deduct_gas(gas_used);
         }
         else {
-            auto const access_status =
-                ctx->host->access_storage(ctx->env.recipient, key);
-            if (access_status == AccessStatus::Cold) {
-                ctx->deduct_gas(traits::cold_storage_cost() + min_gas);
-            }
-
-            auto const storage_status =
-                ctx->host->set_storage(ctx->env.recipient, key, value);
+            auto const storage_status = host_calls::store_storage<traits>(
+                *ctx, key, value, traits::cold_storage_cost() + min_gas);
 
             auto [gas_used, gas_refund] = store_cost<traits>(storage_status);
 

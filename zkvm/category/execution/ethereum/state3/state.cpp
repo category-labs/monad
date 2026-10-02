@@ -710,7 +710,8 @@ inline StorageStatus State::set_storage_of(
     AccountState &account_state, Address const &address, bytes32_t const &key,
     bytes32_t const &value)
 {
-    bytes32_t original_value;
+    // Borrow the original value until the slot is updated below.
+    bytes32_t const *original_value;
     MONAD_ASSERT(account_state.account_);
     // Reuse this value for journalling and storage-status computation.
     // The separate pre-state cache cannot invalidate this pointer; the
@@ -722,21 +723,21 @@ inline StorageStatus State::set_storage_of(
         auto &orig_account_state = *account_state.original_state_;
         auto &storage = orig_account_state.prestate_storage_;
         if (auto const *const it = storage.find(key); it) {
-            original_value = *it;
+            original_value = it;
         }
         else {
             Incarnation const incarnation = account_state.account_->incarnation;
             bytes32_t const &value = block_state_.read_storage(
                 *orig_account_state.block_delta_, address, incarnation, key);
             storage.insert(key, value);
-            original_value = value;
+            original_value = &value;
         }
     }
     // state
     {
         journal_slot(address, key, stored_value);
-        auto const result =
-            account_state.set_storage(key, value, original_value, stored_value);
+        auto const result = account_state.set_storage(
+            key, value, *original_value, stored_value);
         return result;
     }
 }

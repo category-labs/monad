@@ -264,6 +264,22 @@ private:
     [[gnu::always_inline]] inline void current_storage_into(
         AccountState const &, Address const &, bytes32_t const &key,
         bytes32_t &out);
+
+    // Keep slow paths out of line. Account arguments come last to preserve
+    // sload_into's argument registers when tail-calling these helpers.
+    [[gnu::noinline]] AccessStatus sload_cold(
+        Address const &, bytes32_t const &key, bool can_pay_cold_access,
+        bytes32_t &out, AccountState &);
+
+    [[gnu::noinline]] AccessStatus sload_read(
+        Address const &, bytes32_t const &key, bytes32_t &out,
+        OriginalAccountState &);
+
+    template <Traits traits>
+    [[gnu::noinline]] AccessStatus sload_full(
+        Address const &, bytes32_t const &key, bool can_pay_cold_access,
+        bytes32_t &out);
+
     [[gnu::always_inline]] inline StorageStatus set_storage_of(
         AccountState &, Address const &, bytes32_t const &key,
         bytes32_t const &value);

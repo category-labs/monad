@@ -24,6 +24,9 @@
 #include <category/vm/evm/explicit_traits.hpp>
 #include <category/vm/evm/message.hpp>
 #include <category/vm/evm/result.hpp>
+#include <category/execution/monad/graph_eval/graph_eval.hpp>
+#include <chrono>
+#include <iostream>
 
 MONAD_ANONYMOUS_NAMESPACE_BEGIN
 
@@ -32,6 +35,7 @@ std::optional<vm::Result> check_call_monad_precompile(
     State &state, CallTracerBase &call_tracer, vm::Message const &msg,
     bool const log_native_transfers)
 {
+    auto const start = std::chrono::high_resolution_clock::now();
 
     if (msg.code_address != contract_address) {
         return std::nullopt;
@@ -80,6 +84,7 @@ bool is_precompile(Address const &address)
     // in.
     return is_eth_precompile<traits>(address) ||
            (address == staking::STAKING_CA) ||
+           (address == graph_eval::GRAPH_EVAL_CA) ||
            (traits::mip_4_active() && address == RESERVE_BALANCE_CA);
 }
 
@@ -112,6 +117,14 @@ std::optional<vm::Result> check_call_precompile(
         staking::STAKING_CA);
 
     CASE(traits::mip_4_active(), ReserveBalanceContract, RESERVE_BALANCE_CA);
+
+    // TODO: PoC hack. Enabled from MONAD_NINE so blockchain test fixtures can
+    // use the plain Ethereum state root (MIP-8 page-encoded storage starts at
+    // MONAD_TEN). Must be MONAD_NEXT before merging.
+    CASE(
+        traits::monad_rev() >= MONAD_NINE,
+        graph_eval::GraphEvalContract,
+        graph_eval::GRAPH_EVAL_CA);
 
     return std::nullopt;
 

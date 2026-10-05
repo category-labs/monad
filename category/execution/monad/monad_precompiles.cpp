@@ -20,6 +20,7 @@
 #include <category/execution/ethereum/chain/chain.hpp>
 #include <category/execution/ethereum/state3/state.hpp>
 #include <category/execution/ethereum/trace/call_tracer.hpp>
+#include <category/execution/monad/graph_eval/graph_eval.hpp>
 #include <category/execution/monad/monad_precompiles.hpp>
 #include <category/execution/monad/reserve_balance/reserve_balance_contract.hpp>
 #include <category/execution/monad/staking/staking_contract.hpp>
@@ -32,13 +33,92 @@
 #include <cstdint>
 #include <optional>
 
+#include <array>
+#include <chrono>
+#include <cstdint>
+#include <format>
+#include <iostream>
+#include <linux/perf_event.h>
+#include <sys/resource.h>
+#include <sys/syscall.h>
+#include <type_traits>
+#include <unistd.h>
+
 MONAD_ANONYMOUS_NAMESPACE_BEGIN
+
+// Benchmarking: the calling thread's hardware counters, kernel time included,
+// read as one group around each precompile call
+class PerfCounters
+{
+    static constexpr size_t N = 5;
+    int leader_ = -1;
+
+public:
+    static constexpr char const *names[N] = {
+        "cycles", "instructions", "LLC misses", "L1d misses", "L1i misses"};
+
+    PerfCounters()
+    {
+        constexpr uint64_t read_miss = (PERF_COUNT_HW_CACHE_OP_READ << 8) |
+                                       (PERF_COUNT_HW_CACHE_RESULT_MISS << 16);
+        std::array<std::pair<uint32_t, uint64_t>, N> const events{{
+            {PERF_TYPE_HARDWARE, PERF_COUNT_HW_CPU_CYCLES},
+            {PERF_TYPE_HARDWARE, PERF_COUNT_HW_INSTRUCTIONS},
+            {PERF_TYPE_HARDWARE, PERF_COUNT_HW_CACHE_MISSES},
+            {PERF_TYPE_HW_CACHE, PERF_COUNT_HW_CACHE_L1D | read_miss},
+            {PERF_TYPE_HW_CACHE, PERF_COUNT_HW_CACHE_L1I | read_miss},
+        }};
+        for (auto const &[type, config] : events) {
+            perf_event_attr attr{};
+            attr.size = sizeof(attr);
+            attr.type = type;
+            attr.config = config;
+            attr.read_format = PERF_FORMAT_GROUP;
+            int const fd = static_cast<int>(
+                syscall(SYS_perf_event_open, &attr, 0, -1, leader_, 0));
+            if (leader_ == -1) {
+                leader_ = fd;
+            }
+        }
+    }
+
+    // Zeros for any counter that couldn't be opened
+    std::array<uint64_t, N> read() const
+    {
+        struct
+        {
+            uint64_t n;
+            std::array<uint64_t, N> values;
+        } data{};
+
+        if (leader_ < 0 || ::read(leader_, &data, sizeof(data)) < 0) {
+            return {};
+        }
+        return data.values;
+    }
+};
+
+// Benchmarking: set to count the page faults during each precompile call
+constexpr bool COLLECT_PAGE_FAULTS = false;
+
+// Benchmarking: the calling thread's minor and major page faults so far
+/*
+std::array<uint64_t, 2> page_faults()
+{
+    rusage usage{};
+    getrusage(RUSAGE_THREAD, &usage);
+    return {
+        static_cast<uint64_t>(usage.ru_minflt),
+        static_cast<uint64_t>(usage.ru_majflt)};
+}
+*/
 
 template <Traits traits, typename Contract, Address contract_address>
 std::optional<vm::Result> check_call_monad_precompile(
     State &state, CallTracerBase &call_tracer, vm::Message const &msg,
     bool const log_native_transfers)
 {
+    // auto const start = std::chrono::high_resolution_clock::now();
 
     if (msg.code_address != contract_address) {
         return std::nullopt;
@@ -56,16 +136,29 @@ std::optional<vm::Result> check_call_monad_precompile(
     }
 
     Contract contract = Contract{state, call_tracer, log_native_transfers};
-    auto const res = (contract.*method)(input, msg.sender, msg.value);
+    auto const res = [&] {
+        if constexpr (std::is_same_v<Contract, graph_eval::GraphEvalContract>) {
+            return (contract.*method)(
+                input,
+                graph_eval::CallContext{
+                    .sender = msg.sender, .value = msg.value});
+        }
+        else {
+            return (contract.*method)(input, msg.sender, msg.value);
+        }
+    }();
     if (MONAD_LIKELY(res.has_value())) {
         int64_t const gas_left = msg.gas - static_cast<int64_t>(cost);
         int64_t const gas_refund = 0;
-        return vm::Result(
+        // auto const end = std::chrono::high_resolution_clock::now();
+        // evmc::Result copies the output into memory of its own
+        vm::Result result(
             CallStatus::Success,
             gas_left,
             gas_refund,
             res.value().data(),
             res.value().size());
+        return result;
     }
     return vm::Result(
         CallStatus::Revert,
@@ -87,6 +180,7 @@ bool is_precompile(Address const &address)
     // in.
     return is_eth_precompile<traits>(address) ||
            (address == staking::STAKING_CA) ||
+           (address == graph_eval::GRAPH_EVAL_CA) ||
            (traits::mip_4_active() && address == RESERVE_BALANCE_CA);
 }
 
@@ -119,6 +213,12 @@ std::optional<vm::Result> check_call_precompile(
         staking::STAKING_CA);
 
     CASE(traits::mip_4_active(), ReserveBalanceContract, RESERVE_BALANCE_CA);
+
+    // From the revision MonadTraits::graph_eval_active gives (a PoC hack)
+    CASE(
+        traits::graph_eval_active(),
+        graph_eval::GraphEvalContract,
+        graph_eval::GRAPH_EVAL_CA);
 
     return std::nullopt;
 

@@ -26,6 +26,19 @@
 
 namespace monad::vm
 {
+    namespace
+    {
+        // The footprint, in bytes, of the Graphcode built from `icode`'s
+        // code, if that's graphcode: under 2^20, so adding it to an entry's
+        // other sizes can't overflow
+        uint32_t graphcode_size(Intercode const &icode)
+        {
+            auto const &graphcode = icode.graphcode();
+            return graphcode ? static_cast<uint32_t>(graphcode->byte_size())
+                             : 0;
+        }
+    }
+
     uint32_t VarcodeCache::code_size_to_cache_weight(uint32_t const code_size)
     {
         // Byte size in kB, plus 3 kB overhead:
@@ -56,7 +69,8 @@ namespace monad::vm
         compiler::native::native_code_size_t const native_code_size_estimate =
             ncode->code_size_estimate();
         auto const weight = code_size_to_cache_weight(
-            *(icode->code_size() + native_code_size_estimate));
+            *(icode->code_size() + native_code_size_estimate) +
+            graphcode_size(*icode));
         auto const vcode = std::make_shared<Varcode>(icode, ncode);
         weight_cache_.insert(code_hash, vcode, weight);
     }
@@ -65,7 +79,8 @@ namespace monad::vm
         bytes32_t const &code_hash, SharedIntercode const &icode)
     {
         MONAD_ASSERT(icode != nullptr);
-        auto const weight = code_size_to_cache_weight(*icode->code_size());
+        auto const weight = code_size_to_cache_weight(
+            *icode->code_size() + graphcode_size(*icode));
         auto vcode = std::make_shared<Varcode>(icode);
         (void)weight_cache_.try_insert(code_hash, vcode, weight);
         return vcode;

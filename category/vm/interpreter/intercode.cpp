@@ -13,6 +13,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+#include "category/execution/monad/graph_eval/graphcode.hpp"
 #include <category/core/monad_exception.hpp>
 #include <category/vm/interpreter/intercode.hpp>
 #include <category/vm/interpreter/jumpdest_scan.hpp>
@@ -29,7 +30,13 @@ namespace monad::vm::interpreter
         , code_size_(
               code_size_t::unsafe_from(static_cast<uint32_t>(code.size())))
         , jumpdest_map_(copy_and_find_jumpdests(code, padded_code_))
+        , graphcode_(std::nullopt)
     {
+        if (code.size() > 2 && code[0] == 0xef && code[1] == 0x7f) {
+            // From this Intercode's own copy of the code, which the Graphcode
+            // keeps pointing into: the caller's may not outlive the call
+            graphcode_.emplace(graph_eval::validate(code_span()));
+        }
     }
 
     Intercode::~Intercode()
@@ -57,6 +64,12 @@ namespace monad::vm::interpreter
         std::span<uint8_t const> const code, uint8_t *const padded)
         -> JumpdestMap
     {
+        // TODO: this is a hack to avoid computing the jumpdest map for
+        // graphcode
+        if (code.size() > 2 && code[0] == 0xef && code[1] == 0x7f) {
+            std::copy(code.begin(), code.end(), padded);
+            return JumpdestMap();
+        }
         static_assert(end_padding_size >= detail::avx2_scan_padding);
         auto jumpdests =
             JumpdestMap(detail::jumpdest_word_count(code.size()), 0);

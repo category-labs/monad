@@ -114,6 +114,7 @@ namespace monad
         { T::mip_7_active() } -> std::same_as<bool>;
         { T::mip_8_active() } -> std::same_as<bool>;
         { T::mip_11_active() } -> std::same_as<bool>;
+        { T::graph_eval_active() } -> std::same_as<bool>;
         { T::can_create_inside_delegated() } -> std::same_as<bool>;
         { T::charges_gas_limit() } -> std::same_as<bool>;
         { T::bumps_nonce_on_unfunded_create() } -> std::same_as<bool>;
@@ -339,6 +340,11 @@ namespace monad
         }
 
         static consteval bool mip_8_active() noexcept
+        {
+            return false;
+        }
+
+        static consteval bool graph_eval_active() noexcept
         {
             return false;
         }
@@ -662,6 +668,14 @@ namespace monad
         static consteval bool mip_8_active() noexcept
         {
             return ::monad::mip_8_active(Rev);
+        }
+
+        // TODO: PoC hack. Active from MONAD_NINE so blockchain test fixtures
+        // can use the plain Ethereum state root (MIP-8 page-encoded storage
+        // starts at MONAD_TEN). Must be MONAD_NEXT before merging.
+        static consteval bool graph_eval_active() noexcept
+        {
+            return Rev >= MONAD_NINE;
         }
 
         // Pricing version 1 activates the changes in:

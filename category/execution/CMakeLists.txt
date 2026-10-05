@@ -262,6 +262,38 @@ add_library(
   "monad/validate_monad_transaction.hpp"
   "monad/validate_system_transaction.cpp"
   "monad/validate_system_transaction.hpp"
+  # monad/graph_eval
+  "monad/graph_eval/graph_eval.cpp"
+  "monad/graph_eval/graph_eval.hpp"
+  "monad/graph_eval/tensor.cpp"
+  "monad/graph_eval/tensor.hpp"
+  "monad/graph_eval/graph.hpp"
+  "monad/graph_eval/matmul.cpp"
+  "monad/graph_eval/matmul.hpp"
+  "monad/graph_eval/matmul_fast.cpp"
+  "monad/graph_eval/matmul_fast.hpp"
+  "monad/graph_eval/matmul/matmul_8.cpp"
+  "monad/graph_eval/matmul/matmul_8.hpp"
+  "monad/graph_eval/matmul/matmul_16.cpp"
+  "monad/graph_eval/matmul/matmul_16.hpp"
+  "monad/graph_eval/matmul/matmul_32.cpp"
+  "monad/graph_eval/matmul/matmul_32.hpp"
+  "monad/graph_eval/graphcode.cpp"
+  "monad/graph_eval/graphcode.hpp"
+  "monad/graph_eval/interpreter.cpp"
+  "monad/graph_eval/interpreter.hpp"
+  "monad/graph_eval/scalar.cpp"
+  "monad/graph_eval/scalar.hpp"
+  "monad/graph_eval/lite.cpp"
+  "monad/graph_eval/lite.hpp"
+  "monad/graph_eval/references.cpp"
+  "monad/graph_eval/references.hpp"
+  "monad/graph_eval/types.hpp"
+  "monad/graph_eval/constants.hpp"
+  "monad/graph_eval/fixed_point.hpp"
+  "monad/graph_eval/graph_eval_error.cpp"
+  "monad/graph_eval/graph_eval_error.hpp"
+  "monad/graph_eval/config.hpp"
   # monad/reserve_balance
   "monad/reserve_balance/reserve_balance_contract.cpp"
   "monad/reserve_balance/reserve_balance_contract.hpp"
@@ -401,6 +433,39 @@ target_link_libraries(
   PUBLIC secp256k1
   PUBLIC quill::quill)
 monad_compile_options(monad_execution_native)
+
+# Graph eval's -march. With MONAD_GRAPH_AVX512, the default, -march=znver4:
+# AVX-512 for the int8 matmul kernels (with VNNI) and the interpreters' (64-bit
+# multiplies, 64-byte vectors), and the binary then needs a CPU with AVX-512 and
+# VNNI, such as Zen 4. With MONAD_GRAPH_AVX512=OFF, -march=haswell, which the
+# default toolchain also targets, so graph eval runs without AVX-512. All of
+# graph_eval gets the same -march, not only the kernels' sources: some kernels
+# are inline templates in headers, such as fixed_point.hpp's, which several
+# graph_eval sources instantiate, and the linker keeps any one of the copies.
+# This comes after the toolchain's -march, so it takes precedence
+option(MONAD_GRAPH_AVX512
+       "Compile graph eval with -march=znver4 (AVX-512 with VNNI)" ON)
+if(MONAD_GRAPH_AVX512)
+  set(MONAD_GRAPH_EVAL_MARCH "-march=znver4")
+else()
+  set(MONAD_GRAPH_EVAL_MARCH "-march=haswell")
+endif()
+set_property(
+  SOURCE "monad/graph_eval/graphcode.cpp"
+         "monad/graph_eval/fast_interpreter.cpp"
+         "monad/graph_eval/interpreter.cpp"
+         "monad/graph_eval/graph_eval.cpp"
+         "monad/graph_eval/graph_eval_error.cpp"
+         "monad/graph_eval/matmul.cpp"
+         "monad/graph_eval/matmul_fast.cpp"
+         "monad/graph_eval/matmul/matmul_8.cpp"
+         "monad/graph_eval/matmul/matmul_16.cpp"
+         "monad/graph_eval/matmul/matmul_32.cpp"
+         "monad/graph_eval/references.cpp"
+         "monad/graph_eval/tensor.cpp"
+         "monad/graph_eval/scalar.cpp"
+         "monad/graph_eval/lite.cpp"
+  APPEND PROPERTY COMPILE_OPTIONS "${MONAD_GRAPH_EVAL_MARCH}")
 
 target_link_libraries(
     monad_execution_runloop

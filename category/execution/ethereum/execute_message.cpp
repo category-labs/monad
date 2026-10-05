@@ -81,9 +81,16 @@ vm::Result deploy_contract_code(
 
     MONAD_ASSERT(result.status_code == CallStatus::Success);
 
+    // EIP-3541. Once graph eval is active, code starting with 0xef 0x7f,
+    // graphcode's GRAPH_MAGIC, is the one exception
     if constexpr (traits::eip_3541_active()) {
         if (result.output_size > 0 && result.output_data[0] == 0xef) {
-            return vm::Result{CallStatus::ContractValidationFailure};
+            bool const graphcode = traits::graph_eval_active() &&
+                                   result.output_size > 1 &&
+                                   result.output_data[1] == 0x7f;
+            if (!graphcode) {
+                return vm::Result{CallStatus::ContractValidationFailure};
+            }
         }
     }
     // EIP-170

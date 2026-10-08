@@ -17,6 +17,7 @@
 #include <category/core/config.hpp>
 #include <category/core/int.hpp>
 #include <category/core/keccak.hpp>
+#include <category/execution/ethereum/core/bloom_chunks.hpp>
 #include <category/execution/ethereum/core/receipt.hpp>
 
 #include <cstdint>
@@ -47,9 +48,9 @@ void set_3_bits(Receipt::Bloom &bloom, byte_string_view const bytes)
 void populate_bloom(Receipt::Bloom &bloom, Receipt::Log const &log)
 {
     // YP Eqn 28
-    set_3_bits(bloom, to_byte_string_view(log.address.bytes));
+    set_3_bits_in(bloom, bloom_chunks(log.address));
     for (auto const &i : log.topics) {
-        set_3_bits(bloom, to_byte_string_view(i.bytes));
+        set_3_bits_in(bloom, bloom_chunks(i));
     }
 }
 

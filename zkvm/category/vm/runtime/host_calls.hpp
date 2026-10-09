@@ -47,7 +47,7 @@ namespace monad::vm::runtime
     template <Traits traits>
     AccessStatus guest_sload_into(
         Host &, Address const &, bytes32_t const &key, bool can_pay_cold_access,
-        bytes32_t &value) noexcept;
+        uint256_t &value) noexcept;
 
     // Warm the slot and return its previous access status. Write value only if
     // the slot was warm or can_pay_cold_access is true.
@@ -134,17 +134,15 @@ namespace monad::vm::runtime::host_calls
     load_storage(Context &ctx, bytes32_t const &key, uint256_t &result)
     {
         // Skip the read if cold-access gas is insufficient; deduct_gas then
-        // exits before the uninitialized value can be used.
-        bytes32_t value;
+        // exits before result is used.
         if (guest_sload_into<traits>(
                 *ctx.host,
                 ctx.env.recipient,
                 key,
                 ctx.gas_remaining >= traits::cold_storage_cost(),
-                value) == AccessStatus::Cold) {
+                result) == AccessStatus::Cold) {
             ctx.deduct_gas(traits::cold_storage_cost());
         }
-        result = load_be<uint256_t>(value);
     }
 
     template <Traits traits>

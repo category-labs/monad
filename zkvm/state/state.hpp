@@ -178,12 +178,12 @@ namespace zkvm
 
         // Guest-only: warm a slot and return its previous access status, with
         // one account and one slot lookup. Read the slot into out only if it
-        // was warm or can_pay_cold_access is true; the caller charges a cold
-        // access before using out.
+        // was warm or can_pay_cold_access is true, decoded straight into the
+        // EVM stack word; the caller charges a cold access before using out.
         template <Traits traits>
         AccessStatus sload_into(
             Address const &, bytes32_t const &key, bool can_pay_cold_access,
-            bytes32_t &out);
+            uint256_t &out);
 
         // Guest-only: the EIP-7702 delegate, read in place from the account's
         // code: the result of vm::Host::resolve_delegation without copying the

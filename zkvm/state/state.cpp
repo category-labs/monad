@@ -746,7 +746,7 @@ namespace zkvm
     template <Traits traits>
     AccessStatus State::sload_into(
         Address const &address, bytes32_t const &key,
-        bool const can_pay_cold_access, bytes32_t &out)
+        bool const can_pay_cold_access, uint256_t &out)
     {
         if constexpr (traits::mip_8_active()) {
             MONAD_ABORT("zkvm State: MIP-8 page warmth is not supported");
@@ -762,8 +762,9 @@ namespace zkvm
             }
             if (status == AccessStatus::Warm || can_pay_cold_access) {
                 out = account_state.account().has_value()
-                          ? account_state.current_value(s, trie_)
-                          : bytes32_t{};
+                          ? load_be<uint256_t>(
+                                account_state.current_value(s, trie_))
+                          : uint256_t{};
             }
             return status;
         }

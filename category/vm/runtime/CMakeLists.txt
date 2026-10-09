@@ -40,6 +40,7 @@ target_sources(monad-vm-runtime PRIVATE
     "host_calls.hpp"
     "inline_policy.hpp"
     "keccak.hpp"
+    "keccak/intrinsics.hpp"
     "log.hpp"
     "log.cpp"
     "math.S"

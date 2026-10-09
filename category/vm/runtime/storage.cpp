@@ -41,6 +41,8 @@ namespace monad::vm::runtime
     {
         static_assert(traits::evm_rev() >= EvmRevision::Berlin);
 
+        // SLOAD replaces the key on the stack. Save it before writing the
+        // result.
         auto const key = store_be_as<bytes32_t>(*key_ptr);
 
         host_calls::load_storage<traits>(*ctx, key, *result_ptr);

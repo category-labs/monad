@@ -19,6 +19,7 @@
 #include <category/core/byte_string.hpp>
 #include <category/core/bytes.hpp>
 #include <category/core/config.hpp>
+#include <category/core/int.hpp>
 #include <category/execution/ethereum/core/account.hpp>
 #include <category/execution/ethereum/core/receipt.hpp>
 #include <category/execution/ethereum/reserve_balance.hpp>
@@ -261,24 +262,25 @@ private:
     access_storage_of(AccountState &, Address const &, bytes32_t const &key);
 
     // Read a slot from an account already located in current_.
+    template <typename Output>
     [[gnu::always_inline]] inline void current_storage_into(
         AccountState const &, Address const &, bytes32_t const &key,
-        bytes32_t &out);
+        Output &out);
 
     // Keep slow paths out of line. Account arguments come last to preserve
     // sload_into's argument registers when tail-calling these helpers.
     [[gnu::noinline]] AccessStatus sload_cold(
         Address const &, bytes32_t const &key, bool can_pay_cold_access,
-        bytes32_t &out, AccountState &);
+        uint256_t &out, AccountState &);
 
     [[gnu::noinline]] AccessStatus sload_read(
-        Address const &, bytes32_t const &key, bytes32_t &out,
+        Address const &, bytes32_t const &key, uint256_t &out,
         OriginalAccountState &);
 
     template <Traits traits>
     [[gnu::noinline]] AccessStatus sload_full(
         Address const &, bytes32_t const &key, bool can_pay_cold_access,
-        bytes32_t &out);
+        uint256_t &out);
 
     [[gnu::always_inline]] inline StorageStatus set_storage_of(
         AccountState &, Address const &, bytes32_t const &key,
@@ -384,7 +386,7 @@ public:
     template <Traits traits>
     AccessStatus sload_into(
         Address const &, bytes32_t const &key, bool can_pay_cold_access,
-        bytes32_t &out);
+        uint256_t &out);
 
     // Warm a slot and write it, with one account lookup. Skip the write if
     // the slot was cold and can_pay_cold_access is false.

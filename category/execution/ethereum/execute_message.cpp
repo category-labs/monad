@@ -26,6 +26,7 @@
 #include <category/execution/ethereum/native_transfer_log.hpp>
 #include <category/execution/ethereum/precompiles.hpp>
 #include <category/execution/ethereum/reserve_balance.hpp>
+#include <category/execution/ethereum/state3/backend_operations.hpp>
 #include <category/execution/ethereum/state3/state.hpp>
 #include <category/execution/ethereum/state_host.hpp>
 #include <category/execution/ethereum/trace/state_tracer.hpp>
@@ -59,8 +60,7 @@ namespace
         State &state, StateHost<traits> &host, vm::Message const &msg,
         Address const &to, uint256_t const &value)
     {
-        state.subtract_from_balance(msg.sender, value);
-        state.add_to_balance(to, value);
+        transfer_value<traits>(state, msg.sender, to, value);
         emit_native_transfer_logs<traits>(
             state,
             host.get_call_tracer(),

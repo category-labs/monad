@@ -185,6 +185,10 @@ namespace zkvm
             Address const &, bytes32_t const &key, bool can_pay_cold_access,
             uint256_t &out);
 
+        // Guest-only: whether the account exists and has code, without
+        // warming it.
+        bool has_code(Address const &);
+
         // Guest-only: the EIP-7702 delegate, read in place from the account's
         // code: the result of vm::Host::resolve_delegation without copying the
         // code's prefix.

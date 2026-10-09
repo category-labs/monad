@@ -845,6 +845,12 @@ namespace zkvm
         return code_of(account_state, *acct)->intercode()->size();
     }
 
+    bool State::has_code(Address const &address)
+    {
+        auto const &acct = account_state_for(address).account();
+        return acct.has_value() && acct->code_hash != NULL_HASH;
+    }
+
     std::optional<Address> State::delegate_of(Address const &address)
     {
         AccountState &account_state = account_state_for(address);

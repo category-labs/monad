@@ -32,6 +32,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 
 // Guest shadow of category/vm/runtime/host_calls.hpp. The witness always runs
 // StateHost<traits>: the guest_* functions, defined next to it in
@@ -100,16 +101,19 @@ namespace monad::vm::runtime::host_calls
     [[gnu::always_inline]] inline CallOutcome
     call(Context &ctx, Message const &message)
     {
-        // Transfer result ownership as the C adapter does.
-        auto const result =
-            guest_call<traits>(*ctx.host, message).release_raw();
+        // Read fields in place: release_raw's 64-byte RawResult copy is a DMA
+        // copy on ZisK. The environment takes the output buffer, so result's
+        // destructor frees nothing; it runs here, before call_impl can unwind.
+        auto result = guest_call<traits>(*ctx.host, message);
+        auto const *const output_data =
+            std::exchange(result.output_data, nullptr);
 
-        ctx.env.set_return_data(result.output_data, result.output_size);
+        ctx.env.set_return_data(output_data, result.output_size);
 
         return {
             result.gas_left,
             result.gas_refund,
-            result.output_data,
+            output_data,
             result.output_size,
             result.status_code};
     }

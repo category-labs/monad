@@ -345,6 +345,12 @@ public:
 
     bytes32_t get_original_code_hash(Address const &);
 
+    bool has_code(Address const &address)
+    {
+        auto const &account = recent_account(address);
+        return account.has_value() && account->code_hash != NULL_HASH;
+    }
+
     bool is_destructed(Address const &);
 
     bool is_current_incarnation(Address const &);

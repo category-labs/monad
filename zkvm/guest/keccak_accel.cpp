@@ -34,6 +34,12 @@ load64(unsigned char const *const bytes)
     return word;
 }
 
+    #ifdef MONAD_ZKVM_KECCAK_TEST
+// Executor hints supplied by the host tests.
+void test_set_keccakf_index(uint64_t index);
+uint64_t test_get_keccakf_index(uint64_t const *state);
+    #endif
+
     #ifdef MONAD_ZKVM_ZISK
 // Inline ZisK's Keccak-f marker (CSR 0x800) to avoid call/return overhead.
 // The precompile updates state in place; the memory clobber tells the
@@ -64,7 +70,8 @@ extern "C" void monad_keccakf1600(uint64_t state[25]) noexcept;
             #define MONAD_ZKVM_KECCAKF_MEMO 0
         #endif
     #endif
-    #if MONAD_ZKVM_KECCAKF_MEMO && !defined(MONAD_ZKVM_ZISK)
+    #if MONAD_ZKVM_KECCAKF_MEMO && !defined(MONAD_ZKVM_ZISK) &&                \
+        !defined(MONAD_ZKVM_KECCAK_TEST)
         #error "the Keccak-f memo needs the ZisK executor"
     #endif
 
@@ -90,7 +97,12 @@ static_assert(
     sizeof(KeccakfEntry) == 2 * KECCAKF_STATE_BYTES,
     "an entry is exactly the two states");
 
+        #if defined(MONAD_ZKVM_KECCAK_TEST) && !defined(MONAD_ZKVM_ZISK)
+// Reach the full-table fallback in host tests.
+constexpr size_t KECCAKF_MEMO_ENTRIES = 16;
+        #else
 constexpr size_t KECCAKF_MEMO_ENTRIES = size_t{1} << 18;
+        #endif
 
 // Extra scratch entry for uncached permutations when the table is full.
 // It is never published, so a hint cannot select it.
@@ -117,17 +129,22 @@ constexpr uint64_t KECCAKF_INDEX_NOT_FOUND = ~uint64_t{0};
 // No other Keccak-f call may intervene.
 static inline void fcall_set_keccakf_index(uint64_t const index)
 {
+        #ifdef MONAD_ZKVM_ZISK
     asm volatile("csrs 0x8F0, %0\n\t" // one parameter, by value
                  "csrwi 0x8C0, 24" // FCALL_SET_KECCAKF_CACHE_INDEX_ID
                  :
                  : "r"(index)
                  : "memory");
+        #elif defined(MONAD_ZKVM_KECCAK_TEST)
+    test_set_keccakf_index(index);
+        #endif
 }
 
 // Return an untrusted hint index, or KECCAKF_INDEX_NOT_FOUND.
 // The caller must check the index and compare the complete input state.
 static inline uint64_t fcall_get_keccakf_index(uint64_t const *const state)
 {
+        #ifdef MONAD_ZKVM_ZISK
     uint64_t index;
     asm volatile("csrs 0x8F8, %[state]\n\t" // one parameter: 25 words at state
                  "csrwi 0x8C0, 25\n\t" // FCALL_GET_KECCAKF_CACHE_INDEX_ID
@@ -136,6 +153,9 @@ static inline uint64_t fcall_get_keccakf_index(uint64_t const *const state)
                  : [state] "r"(state)
                  : "memory");
     return index;
+        #elif defined(MONAD_ZKVM_KECCAK_TEST)
+    return test_get_keccakf_index(state);
+        #endif
 }
 
 // Build a padded input (< KECCAK_RATE bytes) in the next memo entry.

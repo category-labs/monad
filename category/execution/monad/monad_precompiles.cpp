@@ -21,6 +21,8 @@
 #include <category/execution/monad/staking/staking_contract.hpp>
 #include <category/execution/monad/staking/util/constants.hpp>
 #include <category/vm/evm/call_status.hpp>
+#include <category/execution/monad/graph_eval/graph_eval.hpp>
+#include <category/execution/monad/graph_eval/interpreter.hpp>
 #include <category/vm/evm/explicit_traits.hpp>
 #include <category/vm/evm/message.hpp>
 #include <category/vm/evm/result.hpp>
@@ -30,6 +32,7 @@
 #include <cstdint>
 #include <format>
 #include <iostream>
+#include <type_traits>
 
 #include <linux/perf_event.h>
 #include <sys/resource.h>
@@ -109,13 +112,25 @@ std::optional<vm::Result> check_call_monad_precompile(
     State &state, CallTracerBase &call_tracer, vm::Message const &msg,
     bool const log_native_transfers)
 {
-    auto const start = std::chrono::high_resolution_clock::now();
+    // auto const start = std::chrono::high_resolution_clock::now();
 
     if (msg.code_address != contract_address) {
         return std::nullopt;
     }
 
-    if (MONAD_UNLIKELY(msg.kind != vm::CallKind::Call) || (msg.flags != 0)) {
+    // Graph eval takes static calls and DELEGATECALLs too, under which its
+    // storage references are to the caller's storage. The other precompiles
+    // take plain calls only. EIP-7702 delegated calls are rejected either way
+    constexpr bool is_graph_eval =
+        std::is_same_v<Contract, graph_eval::GraphEvalContract>;
+    if constexpr (is_graph_eval) {
+        if (MONAD_UNLIKELY(
+                (msg.kind != EVMC_CALL && msg.kind != EVMC_DELEGATECALL) ||
+                (msg.flags & ~static_cast<uint32_t>(EVMC_STATIC)) != 0)) {
+            return evmc::Result{evmc_status_code::EVMC_REJECTED};
+        }
+    }
+    else if (MONAD_UNLIKELY(msg.kind != vm::CallKind::Call) || (msg.flags != 0)) {
         return vm::Result{CallStatus::Rejected};
     }
 
@@ -127,12 +142,28 @@ std::optional<vm::Result> check_call_monad_precompile(
     }
 
     Contract contract = Contract{state, call_tracer, log_native_transfers};
-    auto const res = (contract.*method)(input, msg.sender, msg.value);
+    auto const res = [&] {
+        if constexpr (is_graph_eval) {
+            return (contract.*method)(
+                input,
+                graph_eval::CallContext{
+                    .sender = msg.sender,
+                    .recipient = msg.recipient,
+                    .value = msg.value,
+                    .delegatecall = msg.kind == EVMC_DELEGATECALL,
+                    .is_static = (msg.flags & EVMC_STATIC) != 0});
+        }
+        else {
+            return (contract.*method)(input, msg.sender, msg.value);
+        }
+    }();
     if (MONAD_LIKELY(res.has_value())) {
         int64_t const gas_left = msg.gas - static_cast<int64_t>(cost);
         int64_t const gas_refund = 0;
-        return vm::Result(
-            CallStatus::Success,
+        // auto const end = std::chrono::high_resolution_clock::now();
+        // evmc::Result copies the output into memory of its own
+        evmc::Result result(
+            EVMC_SUCCESS,
             gas_left,
             gas_refund,
             res.value().data(),

@@ -117,6 +117,7 @@ namespace monad::vm::interpreter
             StackTop const stack_top{stack_ptr};
             auto const *const stack_lower_bound =
                 stack_ptr + MONAD_VM_STACK_LOWER_BOUND_BIAS;
+            ctx->platform.frame_stack_lower_bound = stack_lower_bound;
             auto const *const instr_ptr = analysis->code();
             auto const gas_remaining = ctx->gas_remaining;
 

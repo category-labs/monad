@@ -29,6 +29,7 @@
 #include <category/vm/interpreter/stack_top.hpp>
 #include <category/vm/interpreter/types.hpp>
 #include <category/vm/runtime/allocator.hpp>
+#include <category/vm/runtime/detail.hpp>
 #include <category/vm/runtime/runtime.hpp>
 #include <category/vm/runtime/types.hpp>
 #include <category/vm/utils/debug.hpp>
@@ -149,10 +150,17 @@ namespace monad::vm::interpreter
 
 // Keep checks in the handler so failures can tail-call Context::exit.
 // Variadic to accept runtime functions with multiple template arguments.
+// Reload bounds after context-taking runtimes so host calls need not preserve
+// them in saved registers. Context-free arithmetic keeps the register values.
 #define MONAD_VM_CHECKED_RUNTIME_CALL(OP, ...)                                 \
     do {                                                                       \
         MONAD_VM_CHECK(OP);                                                    \
         call_runtime(__VA_ARGS__, ctx, stack_top, gas_remaining);              \
+        if constexpr (::monad::vm::interpreter::runtime_function_uses_context< \
+                          std::decay_t<decltype(__VA_ARGS__)>>::value) {       \
+            stack_lower_bound = ctx.platform.frame_stack_lower_bound;          \
+            stack_limit = ctx.platform.stack_limit;                            \
+        }                                                                      \
     }                                                                          \
     while (false)
 
@@ -226,6 +234,17 @@ namespace monad::vm::interpreter
 {
     using enum runtime::StatusCode;
     using enum compiler::EvmOpCode;
+
+    // Inspect the runtime signature at compile time to select bounds reloads
+    // (MONAD_VM_CHECKED_RUNTIME_CALL).
+    template <typename Function>
+    struct runtime_function_uses_context;
+
+    template <typename... Args, bool IsNoexcept>
+    struct runtime_function_uses_context<void (*)(Args...) noexcept(IsNoexcept)>
+        : std::bool_constant<runtime::detail::uses_context_v<Args...>>
+    {
+    };
 
     // View of the running code metadata saved by execute(): the handlers'
     // second argument carries the stack limit (MONAD_VM_CODE_VIEW).

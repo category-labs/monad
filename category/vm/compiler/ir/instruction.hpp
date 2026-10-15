@@ -17,6 +17,7 @@
 
 #include <category/core/assert.h>
 #include <category/core/runtime/uint256.hpp>
+#include <category/vm/evm/opcodes.hpp>
 
 #include <cstdint>
 #include <format>
@@ -116,6 +117,8 @@ namespace monad::vm::compiler
         DelegateCall = 0xF4,
         Create2 = 0xF5,
         StaticCall = 0xFA,
+        CallStackDepth = extension_opcode_value(CALLSTACKDEPTH),
+        CallerN = extension_opcode_value(CALLERN),
     };
 
     class Instruction
@@ -453,6 +456,10 @@ namespace monad::vm::compiler
             return "CREATE2";
         case StaticCall:
             return "STATICCALL";
+        case CallStackDepth:
+            return "CALLSTACKDEPTH";
+        case CallerN:
+            return "CALLERN";
         }
 
         std::unreachable();

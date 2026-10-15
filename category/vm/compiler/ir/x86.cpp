@@ -293,6 +293,12 @@ namespace
                 MONAD_ABORT();
             }
             break;
+        case CallStackDepth:
+            emit.callstackdepth();
+            break;
+        case CallerN:
+            emit.callern(remaining_base_gas);
+            break;
         case Create:
             emit.create<traits>(remaining_base_gas);
             break;

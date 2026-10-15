@@ -1086,6 +1086,26 @@ namespace monad::vm::interpreter
 #endif
 
     // Arithmetic
+
+    // runtime::sub with a shortcut: left - right into right's slot. With a
+    // 64-bit right operand and no borrow, only the low word needs arithmetic;
+    // copy the other words instead of calling add256.
+    [[gnu::always_inline]] inline void
+    sub_into(uint256_t const &left, uint256_t &right_and_result)
+    {
+        if ((right_and_result[1] | right_and_result[2] | right_and_result[3]) ==
+                0 &&
+            left[0] >= right_and_result[0]) {
+            uint64_t const low_difference = left[0] - right_and_result[0];
+            right_and_result[1] = left[1];
+            right_and_result[2] = left[2];
+            right_and_result[3] = left[3];
+            right_and_result[0] = low_difference;
+            return;
+        }
+        runtime::sub(left, right_and_result);
+    }
+
     template <Traits traits>
     MONAD_VM_INSTRUCTION_CALL void
     add(runtime::Context &ctx, MONAD_VM_DISPATCH_STATE_PARAM,
@@ -1118,7 +1138,7 @@ namespace monad::vm::interpreter
     {
         MONAD_VM_CHECK(SUB);
         auto &&[a, b] = top_two(stack_top);
-        runtime::sub(a, b);
+        sub_into(a, b);
 
         MONAD_VM_NEXT(SUB);
     }
@@ -4342,7 +4362,7 @@ namespace monad::vm::interpreter
             }
             else if constexpr (OP == SUB) {
                 // SUB computes the duplicated value minus the original top.
-                runtime::sub(*dup_source, *stack_top);
+                sub_into(*dup_source, *stack_top);
             }
             else if constexpr (OP == LT) {
                 *stack_top = *dup_source < *stack_top;

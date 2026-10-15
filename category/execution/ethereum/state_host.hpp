@@ -43,7 +43,7 @@
 
 MONAD_NAMESPACE_BEGIN
 
-static_assert(sizeof(vm::Host) == 32);
+static_assert(sizeof(vm::Host) == 56);
 static_assert(alignof(vm::Host) == 8);
 
 class BlockHashBuffer;
@@ -98,7 +98,7 @@ public:
         Address const &, bytes32_t const &key, bytes32_t const &value) override;
 };
 
-static_assert(sizeof(StateHostBase) == 80);
+static_assert(sizeof(StateHostBase) == 104);
 static_assert(alignof(StateHostBase) == 8);
 
 template <Traits traits>
@@ -259,9 +259,9 @@ struct StateHost final : public StateHostBase
     }
 };
 
-static_assert(sizeof(StateHost<EvmTraits<EvmRevision::LatestStable>>) == 144);
+static_assert(sizeof(StateHost<EvmTraits<EvmRevision::LatestStable>>) == 168);
 static_assert(alignof(StateHost<EvmTraits<EvmRevision::LatestStable>>) == 8);
-static_assert(sizeof(StateHost<MonadTraits<MONAD_NEXT>>) == 144);
+static_assert(sizeof(StateHost<MonadTraits<MONAD_NEXT>>) == 168);
 static_assert(alignof(StateHost<MonadTraits<MONAD_NEXT>>) == 8);
 
 MONAD_NAMESPACE_END

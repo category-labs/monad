@@ -303,8 +303,21 @@ State::Map<bytes32_t, vm::SharedVarcode> const &State::code() const
     return code_;
 }
 
+void State::push_after_growing()
+{
+    undo_marks_.reserve(2 * undo_marks_.capacity() + 1);
+    log_marks_.reserve(2 * log_marks_.capacity() + 1);
+    push();
+}
+
 void State::push()
 {
+    // Keep growth calls and their register saves out of the usual push path.
+    if (MONAD_UNLIKELY(
+            undo_marks_.size() == undo_marks_.capacity() ||
+            log_marks_.size() == log_marks_.capacity())) {
+        return push_after_growing();
+    }
     MONAD_ASSERT(undo_marks_.size() == version_);
     MONAD_ASSERT(
         !rb_.tracking_enabled(), "reserve tracking requires dirty accounts");

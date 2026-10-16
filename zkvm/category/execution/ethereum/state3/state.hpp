@@ -277,6 +277,8 @@ public:
     Map<bytes32_t, vm::SharedVarcode> const &code() const;
 
     void push();
+    // Grow both mark vectors, then retry push with enough capacity.
+    [[gnu::noinline, gnu::cold]] void push_after_growing();
 
     void pop_accept();
 

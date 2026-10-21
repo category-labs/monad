@@ -57,7 +57,7 @@ namespace monad::vm::interpreter
         runtime::Context &ctx, Intercode const &analysis,
         uint256_t *const stack_ptr)
     {
-        trampoline(ctx, analysis, stack_ptr, core_loop<traits>);
+        trampoline<core_loop<traits>>(ctx, analysis, stack_ptr);
     }
 
     EXPLICIT_TRAITS(execute);

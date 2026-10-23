@@ -40,10 +40,11 @@
 #include <unistd.h>
 
 #include <category/core/assert.h>
-#include <category/core/event/event_iterator.h>
+#include <category/core/event/event_def.h>
 #include <category/core/event/event_recorder.h>
 #include <category/core/event/event_recorder.hpp>
 #include <category/core/event/event_ring.h>
+#include <category/core/event/event_ring_iter.h>
 #include <category/core/event/event_ring_util.h>
 #include <category/core/event/test_event_ctypes.h>
 #include <category/core/likely.h>
@@ -116,7 +117,7 @@ static void open_event_ring_file(
         .payload_buf_shift = payload_buf_shift,
         .context_large_pages = 0,
         .content_type = MONAD_EVENT_CONTENT_TYPE_TEST,
-        .schema_hash = g_monad_test_event_schema_hash};
+        .schema_hash = &g_monad_test_event_schema_hash};
     ASSERT_EQ(
         0,
         monad_event_ring_init_simple(
@@ -209,25 +210,25 @@ static void writer_main(
 {
     uint64_t const max_writer_iteration =
         (1UL << PERF_ITER_SHIFT) / writer_thread_count;
-    alignas(64) monad_event_iterator iter;
+    alignas(64) monad_event_ring_iter iter;
     std::vector<uint64_t> expected_counters;
     expected_counters.resize(writer_thread_count, 0);
     ASSERT_EQ(0, monad_event_ring_init_iterator(event_ring, &iter));
 
     latch->arrive_and_wait();
-    // Regardless of where the most recent event is, start from zero
-    uint64_t last_seqno = iter.read_last_seqno = 0;
-    while (last_seqno < max_writer_iteration) {
+    // Regardless of where the most recent event is, start from 1
+    uint64_t cur_seqno = iter.cur_seqno = 1;
+    while (cur_seqno <= max_writer_iteration) {
         monad_event_descriptor event;
-        monad_event_iter_result const ir =
-            monad_event_iterator_try_next(&iter, &event);
-        if (MONAD_UNLIKELY(ir == MONAD_EVENT_NOT_READY)) {
+        monad_event_ring_result const r =
+            monad_event_ring_iter_try_next(&iter, &event);
+        if (MONAD_UNLIKELY(r == MONAD_EVENT_RING_NOT_READY)) {
             __builtin_ia32_pause();
             continue;
         }
-        ASSERT_EQ(MONAD_EVENT_SUCCESS, ir);
-        EXPECT_EQ(last_seqno + 1, event.seqno);
-        last_seqno = event.seqno;
+        ASSERT_EQ(MONAD_EVENT_RING_SUCCESS, r);
+        EXPECT_EQ(cur_seqno, event.seqno);
+        cur_seqno = event.seqno + 1;
 
         ASSERT_EQ(MONAD_TEST_EVENT_COUNTER, event.event_type);
         ASSERT_EQ(event.payload_size, expected_len);
@@ -425,12 +426,96 @@ INSTANTIATE_TEST_SUITE_P(
     testing::Values(28));
 #endif
 
+// The main test of iterator correctness is the "ReadWriteBasic" parametric
+// test, because anything wrong with the multi-threaded reader/writer model is
+// likely to be a tricky synchronization issue that would only show up in real
+// multi-threaded code. That test only calls `monad_event_ring_iter_try_next`
+// though, so this one checks the more niche operations such as the backward
+// scanning `monad_event_ring_iter_try_prev` but in a single-threaded manner.
+TEST_F(EventRecorderDefaultFixture, BasicIterOps)
+{
+    alignas(64) monad_event_recorder recorder;
+    alignas(64) monad_event_ring_iter event_iter;
+    monad_event_descriptor event;
+    monad_event_descriptor *ring_event;
+    monad_event_ring_result iter_result;
+    uint64_t seqno;
+    uint8_t *payload_buf;
+
+    ASSERT_EQ(0, monad_event_ring_init_recorder(&event_ring_, &recorder));
+    ASSERT_EQ(0, monad_event_ring_init_iterator(&event_ring_, &event_iter));
+
+    // An initialized iterator to an empty ring cannot be copied from
+    iter_result = monad_event_ring_iter_try_copy(&event_iter, &event);
+    ASSERT_EQ(MONAD_EVENT_RING_NOT_READY, iter_result);
+
+    for (size_t i = 0; i < 2; ++i) {
+        ring_event =
+            monad_event_recorder_reserve(&recorder, 0, &seqno, &payload_buf);
+        ASSERT_NE(nullptr, ring_event);
+        ring_event->event_type = MONAD_TEST_EVENT_COUNTER;
+        monad_event_recorder_commit(ring_event, seqno);
+    }
+
+    // Copy descriptor #1 and advance
+    iter_result = monad_event_ring_iter_try_next(&event_iter, &event);
+    ASSERT_EQ(MONAD_EVENT_RING_SUCCESS, iter_result);
+    ASSERT_EQ(1, event.seqno);
+
+    // Copy descriptor #2 and advance
+    iter_result = monad_event_ring_iter_try_next(&event_iter, &event);
+    ASSERT_EQ(MONAD_EVENT_RING_SUCCESS, iter_result);
+    ASSERT_EQ(2, event.seqno);
+
+    // Descriptor #3 isn't ready
+    iter_result = monad_event_ring_iter_try_next(&event_iter, &event);
+    ASSERT_EQ(MONAD_EVENT_RING_NOT_READY, iter_result);
+
+    // Iterator is pointing at the (as yet unmaterialized) descriptor #3 slot;
+    // move backwards first, and copy descriptor #2 out, i.e., `*--i`
+    iter_result = monad_event_ring_iter_try_prev(&event_iter, &event);
+    ASSERT_EQ(MONAD_EVENT_RING_SUCCESS, iter_result);
+    ASSERT_EQ(2, event.seqno);
+
+    // Prove we really did the `--i` part of `*--i` and not `*(i - 1)`
+    iter_result = monad_event_ring_iter_try_copy(&event_iter, &event);
+    ASSERT_EQ(MONAD_EVENT_RING_SUCCESS, iter_result);
+    ASSERT_EQ(2, event.seqno);
+
+    // Move backward again, copy descriptor #1 out
+    iter_result = monad_event_ring_iter_try_prev(&event_iter, &event);
+    ASSERT_EQ(MONAD_EVENT_RING_SUCCESS, iter_result);
+    ASSERT_EQ(1, event.seqno);
+
+    // Iterator is pointing at the first event and can't move backwards
+    iter_result = monad_event_ring_iter_try_prev(&event_iter, &event);
+    ASSERT_EQ(MONAD_EVENT_RING_NOT_READY, iter_result);
+
+    // Move back to seqno 2 and manually copy it
+    monad_event_ring_iter_set_seqno(&event_iter, 2);
+    iter_result = monad_event_ring_iter_try_copy(&event_iter, &event);
+    ASSERT_EQ(MONAD_EVENT_RING_SUCCESS, iter_result);
+    ASSERT_EQ(2, event.seqno);
+
+    // Advancing by -1 moves back seqno 1
+    ASSERT_EQ(1, monad_event_ring_iter_advance(&event_iter, -1));
+    iter_result = monad_event_ring_iter_try_copy(&event_iter, &event);
+    ASSERT_EQ(MONAD_EVENT_RING_SUCCESS, iter_result);
+    ASSERT_EQ(1, event.seqno);
+
+    // Cannot move backward past 1
+    ASSERT_EQ(1, monad_event_ring_iter_advance(&event_iter, -1));
+    iter_result = monad_event_ring_iter_try_copy(&event_iter, &event);
+    ASSERT_EQ(MONAD_EVENT_RING_SUCCESS, iter_result);
+    ASSERT_EQ(1, event.seqno);
+}
+
 // This test checks that payloads larger than WINDOW_INCR are recorded without
 // error
 TEST_F(EventRecorderDefaultFixture, LargePayloads)
 {
     alignas(64) monad_event_recorder recorder;
-    alignas(64) monad_event_iterator iter;
+    alignas(64) monad_event_ring_iter iter;
     monad_event_descriptor *event;
     monad_event_descriptor first_event;
     monad_event_descriptor second_event;
@@ -461,8 +546,8 @@ TEST_F(EventRecorderDefaultFixture, LargePayloads)
         // remain zero and our memcmp(3) check will catch errors
         monad_event_recorder_commit(event, seqno);
         ASSERT_EQ(
-            MONAD_EVENT_SUCCESS,
-            monad_event_iterator_try_next(&iter, &first_event));
+            MONAD_EVENT_RING_SUCCESS,
+            monad_event_ring_iter_try_next(&iter, &first_event));
     }
 
     for (monad_event_descriptor *output : {&first_event, &second_event}) {
@@ -472,7 +557,8 @@ TEST_F(EventRecorderDefaultFixture, LargePayloads)
         memcpy(payload_buf, data(big_buffer_bytes), size(big_buffer_bytes));
         monad_event_recorder_commit(event, seqno);
         ASSERT_EQ(
-            MONAD_EVENT_SUCCESS, monad_event_iterator_try_next(&iter, output));
+            MONAD_EVENT_RING_SUCCESS,
+            monad_event_ring_iter_try_next(&iter, output));
     }
 
     ASSERT_TRUE(monad_event_ring_payload_check(&event_ring_, &first_event));
@@ -527,8 +613,9 @@ TEST_F(EventRecorderDefaultFixture, CxxInterface)
     recorder.commit(vlt_event);
 
     monad_event_descriptor event;
-    ASSERT_TRUE(
-        monad_event_ring_try_copy(&event_ring_, vlt_event.seqno, &event));
+    ASSERT_EQ(
+        monad_event_ring_try_copy(&event_ring_, vlt_event.seqno, &event),
+        MONAD_EVENT_RING_SUCCESS);
     ASSERT_EQ(event.event_type, MONAD_TEST_EVENT_VLT);
     ASSERT_EQ(event.content_ext[0], CONTENT_EXT_0);
 
@@ -554,9 +641,9 @@ TEST_F(EventRecorderDefaultFixture, CxxOverflowError)
     // giant buffer may not point to valid memory, but because we will have
     // copied up the maximum truncation size from this smaller buffer first,
     // the library won't try to access the giant buffer
-    truncated.reserve(EventRecorder::RECORD_ERROR_TRUNCATED_SIZE);
+    truncated.resize(EventRecorder::RECORD_ERROR_TRUNCATED_SIZE);
     for (unsigned i = 0; i < EventRecorder::RECORD_ERROR_TRUNCATED_SIZE; ++i) {
-        truncated.push_back(static_cast<uint8_t>(i));
+        truncated[i] = static_cast<uint8_t>(i);
     }
 
     auto ex_recorder = EventRecorder::from_event_ring(&event_ring_);
@@ -585,8 +672,9 @@ TEST_F(EventRecorderDefaultFixture, CxxOverflowError)
     recorder.commit(vlt_event);
 
     monad_event_descriptor event;
-    ASSERT_TRUE(
-        monad_event_ring_try_copy(&event_ring_, vlt_event.seqno, &event));
+    ASSERT_EQ(
+        monad_event_ring_try_copy(&event_ring_, vlt_event.seqno, &event),
+        MONAD_EVENT_RING_SUCCESS);
     ASSERT_EQ(event.event_type, MONAD_EVENT_RECORD_ERROR_EVENT_TYPE);
 
     size_t const expected_requested_payload_size =

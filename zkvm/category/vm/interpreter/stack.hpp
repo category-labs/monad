@@ -49,6 +49,28 @@ namespace monad::vm::interpreter
         ctx.exit(Error);
     }
 
+    // Shared operand-count check for individual opcodes and fused sequences.
+    template <int32_t Required>
+    [[gnu::always_inline]] inline bool
+    stack_holds(StackTop const top, uint256_t const *const stack_lower_bound)
+    {
+        auto const *const stack_top = top.next_slot();
+        if constexpr (Required == 0) {
+            return true;
+        }
+        else if constexpr (Required == MONAD_VM_STACK_LOWER_BOUND_BIAS) {
+            return stack_top >= stack_lower_bound;
+        }
+        else if constexpr (Required == MONAD_VM_STACK_LOWER_BOUND_BIAS + 1) {
+            return stack_top > stack_lower_bound;
+        }
+        else {
+            return stack_top >=
+                   stack_lower_bound +
+                       (Required - MONAD_VM_STACK_LOWER_BOUND_BIAS);
+        }
+    }
+
     // Charges Instr's static gas; false if there is not enough.
     template <uint8_t Instr, Traits traits>
     [[gnu::always_inline]] inline bool charge_gas(int64_t &gas_remaining)
@@ -65,30 +87,18 @@ namespace monad::vm::interpreter
     // False if Instr would underflow the stack. Shift is the net stack change
     // from earlier fused opcodes.
     template <uint8_t Instr, Traits traits, ptrdiff_t Shift>
-    [[gnu::always_inline]] inline bool
-    has_operands(uint256_t const *const stack_bottom, StackTop const stack_top)
+    [[gnu::always_inline]] inline bool has_operands(
+        uint256_t const *const stack_lower_bound, StackTop const stack_top)
     {
         static_assert(!compiler::has_operand_dependent_stack_effect(Instr));
         static constexpr auto info = compiler::opcode_table<traits>[Instr];
 
-        // Compare against pointer bounds: addition costs less than subtracting
-        // pointers on ZisK.
-        uint256_t const *const stack_at = stack_top.next_slot() + Shift;
-        MONAD_DEBUG_ASSERT(stack_at - stack_bottom <= 1024);
-
-        // For one operand, compare directly with stack_bottom to avoid
-        // computing stack_bottom + 1.
-        if constexpr (info.min_stack == 1) {
-            if (MONAD_UNLIKELY(stack_at <= stack_bottom)) {
-                return false;
-            }
-        }
-        else if constexpr (info.min_stack > 1) {
-            if (MONAD_UNLIKELY(stack_at < stack_bottom + info.min_stack)) {
-                return false;
-            }
-        }
-        return true;
+        MONAD_DEBUG_ASSERT(
+            stack_top.next_slot() + Shift -
+                (stack_lower_bound - MONAD_VM_STACK_LOWER_BOUND_BIAS) <=
+            1024);
+        return stack_holds<info.min_stack>(
+            stack_top + Shift, stack_lower_bound);
     }
 
     // False if Instr would overflow the stack.
@@ -116,7 +126,7 @@ namespace monad::vm::interpreter
 
     template <uint8_t Instr, Traits traits>
     [[gnu::always_inline]] inline Eip8024Operands check_requirements_eip8024(
-        runtime::Context &ctx, uint256_t const *const stack_bottom,
+        runtime::Context &ctx, uint256_t const *const stack_lower_bound,
         StackTop const stack_top, int64_t &gas_remaining, uint8_t const imm)
     {
         static constexpr auto info = compiler::opcode_table<traits>[Instr];
@@ -135,7 +145,9 @@ namespace monad::vm::interpreter
         ptrdiff_t const min_stack =
             compiler::eip8024_stack_effect(Instr, operands).min_stack;
 
-        auto const stack_size = stack_top.next_slot() - stack_bottom;
+        auto const stack_size =
+            stack_top.next_slot() -
+            (stack_lower_bound - MONAD_VM_STACK_LOWER_BOUND_BIAS);
         MONAD_DEBUG_ASSERT(stack_size <= 1024);
         if (MONAD_UNLIKELY(stack_size < min_stack)) {
             ctx.exit(Error);

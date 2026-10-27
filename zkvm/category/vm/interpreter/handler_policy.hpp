@@ -25,3 +25,8 @@
 #define MONAD_VM_INLINE_INSTRUCTION_CALL MONAD_VM_INSTRUCTION_CALL
 #define MONAD_VM_TWIN_CALL
 #define MONAD_VM_POINTER_CALL
+
+// Bias stack_lower_bound from the array's beginning. With StackTop's one-past
+// pointer, a bias of one makes both one- and two-operand checks compare
+// directly against stack_lower_bound (>= and > respectively).
+#define MONAD_VM_STACK_LOWER_BOUND_BIAS 1

@@ -73,12 +73,7 @@ namespace monad::vm::runtime
         std::memcpy(&t0, addr.bytes + 12, 8);
         t0 = bswap(t0);
 
-        alignas(uint256_t) uint8_t ret[32];
-        std::memcpy(ret, &t0, 8);
-        std::memcpy(ret + 8, &t1, 8);
-        std::memcpy(ret + 16, &t2, 4);
-        std::memset(ret + 20, 0, 12);
-        return std::bit_cast<uint256_t>(ret);
+        return uint256_from_address_words(t0, t1, t2);
     }
 
     template <uint64_t N>

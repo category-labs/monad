@@ -18,6 +18,7 @@
 
 #include <category/core/byte_string.hpp>
 #include <category/core/config.hpp>
+#include <category/core/keccak_once.hpp>
 #include <category/core/rlp/encode.hpp>
 #include <category/crypto/keccak.h>
 #include <category/execution/ethereum/db/offset_trie.hpp>
@@ -75,6 +76,10 @@ namespace detail
                     MONAD_ASSERT(out.empty());
                     return node_len;
                 });
+            if (node.size() >= KECCAK256_SIZE) {
+                keccak256_once(node.data(), node.size(), ref_dest.data());
+                return KECCAK256_SIZE;
+            }
             return compute_ref(node);
         }
 

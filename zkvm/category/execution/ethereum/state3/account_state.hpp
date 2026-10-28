@@ -357,6 +357,11 @@ public:
     // lookup. Block entries are never moved or erased.
     StateDelta *block_delta_{nullptr};
 
+    // Cached values imply warm slots only until an unwarmed read/write or
+    // rollback breaks that invariant. Never reset: this row survives rollback.
+    // Keep a full word for inexpensive aligned loads on ZisK.
+    std::uint64_t cached_slots_may_be_cold_{0};
+
     explicit OriginalAccountState(std::optional<Account> &&account)
         : AccountState(std::move(account))
     {

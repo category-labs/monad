@@ -170,7 +170,8 @@ namespace monad::vm::runtime
             .flags = message_flags(
                 static_cast<uint32_t>(ctx->env.flags),
                 static_call,
-                dest_address != code_address),
+                delegate_address.has_value() &&
+                    *delegate_address != dest_address),
             .depth = static_cast<int32_t>(ctx->env.depth + 1),
             .gas = gas,
             .recipient = recipient,

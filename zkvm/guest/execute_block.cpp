@@ -21,6 +21,7 @@
 #include <category/core/bytes.hpp>
 #include <category/core/config.hpp>
 #include <category/core/keccak.hpp>
+#include <category/core/keccak_once.hpp>
 #include <category/core/likely.h>
 #include <category/core/result.hpp>
 #include <category/execution/ethereum/block_hash_buffer.hpp>
@@ -159,6 +160,22 @@ void process_withdrawal(
     }
 }
 
+// Out of line, so that the Keccak state stays in this small frame: inlined
+// into execute_block_zkvm it lands beyond a 12-bit stack offset, and every
+// lane access of the absorb loop then rebuilds its address.
+[[gnu::noinline]] std::optional<Address> recover_sender(
+    Secp256k1Signature const &signature, byte_string_view const payload)
+{
+    // A lambda, not the function's address: its type names the hash, so the
+    // call inlines.
+    return recover_address(
+        signature,
+        payload,
+        [](void const *const in, size_t const len, uint8_t *const out) {
+            keccak256_once(in, len, out);
+        });
+}
+
 MONAD_ANONYMOUS_NAMESPACE_END
 
 MONAD_NAMESPACE_BEGIN
@@ -184,7 +201,7 @@ Result<bytes32_t> execute_block_zkvm(
     MONAD_ASSERT(raw_transactions.size() == block.transactions.size());
     for (size_t i = 0; i < block.transactions.size(); ++i) {
         auto const &tx = block.transactions[i];
-        auto const s = recover_address(
+        auto const s = recover_sender(
             tx.sc.signature, rlp::signing_payload(tx, raw_transactions[i]));
         if (MONAD_UNLIKELY(!s.has_value())) {
             return TransactionError::MissingSender;

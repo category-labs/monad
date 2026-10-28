@@ -23,6 +23,10 @@
 #include <category/core/likely.h>
 #include <category/core/runtime/uint256.hpp>
 
+#include <bit>
+#include <cstdint>
+#include <cstring>
+
 #include <immintrin.h>
 
 // Load `load_size` bytes from `src_buffer` and clear the remaining upper bytes
@@ -47,5 +51,18 @@ namespace monad::vm::runtime
             return load_le_unsafe<uint256_t>(bytes);
         }
         return uint256_t{monad_vm_runtime_load_bounded_le(bytes, max_len)};
+    }
+
+    // The address word from its limbs, low to high: t2 holds the address's
+    // top 32 bits.
+    [[gnu::always_inline]] inline uint256_t uint256_from_address_words(
+        uint64_t const t0, uint64_t const t1, uint32_t const t2)
+    {
+        alignas(uint256_t) uint8_t ret[32];
+        std::memcpy(ret, &t0, 8);
+        std::memcpy(ret + 8, &t1, 8);
+        std::memcpy(ret + 16, &t2, 4);
+        std::memset(ret + 20, 0, 12);
+        return std::bit_cast<uint256_t>(ret);
     }
 }

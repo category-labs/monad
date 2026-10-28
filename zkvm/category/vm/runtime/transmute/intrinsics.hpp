@@ -21,6 +21,7 @@
 #include <category/core/runtime/uint256.hpp>
 
 #include <algorithm>
+#include <cstdint>
 #include <cstring>
 
 namespace monad::vm::runtime
@@ -48,5 +49,13 @@ namespace monad::vm::runtime
             bytes,
             std::min(max_len, static_cast<int64_t>(uint256_t::num_bytes)));
         return v;
+    }
+
+    // Construct from low to high words without a temporary byte array.
+    // t2 holds the address's top 32 bits; the remaining 96 bits stay zero.
+    [[gnu::always_inline]] inline uint256_t uint256_from_address_words(
+        uint64_t const t0, uint64_t const t1, uint32_t const t2)
+    {
+        return uint256_t{t0, t1, uint64_t{t2}, uint64_t{0}};
     }
 }

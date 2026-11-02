@@ -237,7 +237,7 @@ Result<Receipt> execute_transaction(
         header.base_fee_per_gas.value_or(0),
         authorities,
         state_tracer,
-        chain_ctx.mode));
+        chain_ctx));
 
     auto const tx_context = get_tx_context<traits>(
         tx,

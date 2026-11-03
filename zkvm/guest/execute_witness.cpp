@@ -30,9 +30,9 @@
 #include <category/execution/ethereum/core/block.hpp>
 #include <category/execution/ethereum/core/rlp/block_rlp.hpp>
 #include <category/execution/ethereum/db/offset_trie.hpp>
-#include <category/execution/ethereum/db/partial_trie_db.hpp>
 #include <category/execution/ethereum/rlp/decode.hpp>
 #include <category/execution/ethereum/rlp/execution_witness.hpp>
+#include <category/execution/ethereum/state3/state.hpp>
 #include <category/execution/ethereum/validate_block.hpp>
 #include <category/vm/code.hpp>
 #include <category/vm/evm/revision.hpp>
@@ -71,11 +71,12 @@ extern "C" void monad_zkvm_execute_witness(void)
         monad::keccak256(monad::rlp::encode_block_header(block.header));
     monad::seed_map_hash(block_hash.bytes);
 
-    monad::CodeIndex code_index;
+    monad::vm::VM vm;
+    monad::State::CodeTable codes;
     {
-        monad::byte_string_view codes = witness.value().encoded_codes;
-        while (!codes.empty()) {
-            auto const bytes = monad::rlp::parse_string_metadata(codes);
+        monad::byte_string_view encoded = witness.value().encoded_codes;
+        while (!encoded.empty()) {
+            auto const bytes = monad::rlp::parse_string_metadata(encoded);
             MONAD_ASSERT(bytes.has_value());
             // Hash the intercode's existing aligned copy: witness slices may
             // be misaligned. Keccak's 136-byte blocks keep word loads aligned,
@@ -91,7 +92,8 @@ extern "C" void monad_zkvm_execute_witness(void)
             monad::bytes32_t code_hash;
             monad_keccak256_nomemo(
                 code->code(), bytes.value().size(), code_hash.bytes);
-            code_index.emplace(code_hash, code);
+            codes.try_emplace(
+                code_hash, vm.try_insert_varcode(code_hash, code));
         }
     }
 
@@ -99,7 +101,8 @@ extern "C" void monad_zkvm_execute_witness(void)
     // A witness must carry a materialised pre-state trie; an overlay-id root
     // signifies an empty trie.
     MONAD_ASSERT(!monad::mpt::is_overlay_id(trie.root));
-    monad::PartialTrieDb pdb{std::move(trie), std::move(code_index)};
+    monad::State state{
+        std::move(trie), std::move(codes), vm, block.header.number};
 
     monad::WitnessBlockHashBuffer block_hash_buffer;
     monad::bytes32_t pre_state_root{};
@@ -130,7 +133,7 @@ extern "C" void monad_zkvm_execute_witness(void)
                 // The last header is this block's parent
                 MONAD_ASSERT(
                     hash == block.header.parent_hash && headers.empty());
-                pre_state_root = pdb.state_root();
+                pre_state_root = state.state_root();
                 MONAD_ASSERT(pre_state_root == header.value().state_root);
                 parent_header = header.value();
                 checked_pre_state_root = true;
@@ -143,8 +146,6 @@ extern "C" void monad_zkvm_execute_witness(void)
     }
 
     monad::EthereumMainnet const chain;
-    monad::vm::VM vm;
-    pdb.set_block_and_prefix(block.header.number, monad::bytes32_t{});
 
     monad::EvmRevision const rev =
         chain.get_revision(block.header.number, block.header.timestamp);
@@ -163,8 +164,7 @@ extern "C" void monad_zkvm_execute_witness(void)
             chain,
             block,
             raw_transactions,
-            pdb,
-            vm,
+            state,
             block_hash_buffer);
         MONAD_ABORT("unsupported revision");
     }();

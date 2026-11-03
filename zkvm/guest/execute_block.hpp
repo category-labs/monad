@@ -26,21 +26,16 @@
 MONAD_NAMESPACE_BEGIN
 
 class BlockHashBuffer;
-struct Db;
 struct Block;
+class State;
 
-namespace vm
-{
-    class VM;
-}
-
-// Sequential mirror of execute_block<traits> for the zkVM guest. Drops the
-// fiber pool, dispatch_transaction indirection, tracers, and block-metrics
+// The guest's sequential execute_block<traits>: runs the block against `state`,
+// commits, and returns the post-state root.
 template <Traits traits>
     requires(is_evm_trait_v<traits>)
 Result<bytes32_t> execute_block_zkvm(
     Chain const &chain, Block const &block,
-    std::span<byte_string_view const> raw_transactions, Db &pdb, vm::VM &vm,
+    std::span<byte_string_view const> raw_transactions, State &state,
     BlockHashBuffer const &block_hash_buffer);
 
 MONAD_NAMESPACE_END

@@ -812,8 +812,8 @@ private:
             dest.back() = 0x80; // RLP empty string
             return dest.shrink(1);
         }
-        // Pre-state (priming) reads bound-check and resolve against the blob;
-        // current reads consult the overlay first.
+        // Priming resolves constructor-validated child offsets in the blob via
+        // unchecked get_original; current reads consult the overlay first.
         NodeViewBase const node = [&]() -> NodeViewBase {
             if constexpr (priming_pass) {
                 return get_original(id);

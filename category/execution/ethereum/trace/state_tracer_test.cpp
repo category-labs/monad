@@ -278,8 +278,15 @@ TEST(PrestateTracer, statediff_account_creation)
         "pre":{}
     })";
 
+    auto expected = nlohmann::json::parse(json_str);
+    EXPECT_EQ(state_deltas_to_json(state_deltas, s), expected);
+
+    expected.at("post")
+        .at("0x0000000000000000000000000000000000000100")
+        .erase("code");
     EXPECT_EQ(
-        state_deltas_to_json(state_deltas, s), nlohmann::json::parse(json_str));
+        state_deltas_to_json(state_deltas, s, {.disable_code = true}),
+        expected);
 }
 
 TEST(PrestateTracer, statediff_balance_nonce_update)
@@ -443,8 +450,18 @@ TEST(PrestateTracer, statediff_multiple_fields_update)
         }
     })";
 
+    auto expected = nlohmann::json::parse(json_str);
+    EXPECT_EQ(state_deltas_to_json(state_deltas, s), expected);
+
+    expected.at("pre")
+        .at("0x0000000000000000000000000000000000000100")
+        .erase("code");
+    expected.at("post")
+        .at("0x0000000000000000000000000000000000000100")
+        .erase("code");
     EXPECT_EQ(
-        state_deltas_to_json(state_deltas, s), nlohmann::json::parse(json_str));
+        state_deltas_to_json(state_deltas, s, {.disable_code = true}),
+        expected);
 }
 
 TEST(PrestateTracer, statediff_code_cleared)
@@ -488,8 +505,78 @@ TEST(PrestateTracer, statediff_code_cleared)
         }
     })";
 
+    auto expected = nlohmann::json::parse(json_str);
+    EXPECT_EQ(state_deltas_to_json(state_deltas, s), expected);
+
+    expected.at("pre")
+        .at("0x0000000000000000000000000000000000000100")
+        .erase("code");
+    expected.at("post")
+        .at("0x0000000000000000000000000000000000000100")
+        .erase("code");
     EXPECT_EQ(
-        state_deltas_to_json(state_deltas, s), nlohmann::json::parse(json_str));
+        state_deltas_to_json(state_deltas, s, {.disable_code = true}),
+        expected);
+}
+
+TEST(PrestateTracerDeathTest, disable_code_reads_no_code)
+{
+    // The database holds neither code, so reading either fails an assert.
+    Account const a{.balance = 500, .code_hash = A_CODE_HASH, .nonce = 1};
+    Account const b{.balance = 42, .code_hash = B_CODE_HASH, .nonce = 2};
+
+    mpt::Db db{std::make_unique<InMemoryMachine>()};
+    TrieDb tdb{db};
+    vm::VM vm;
+
+    commit_sequential(tdb, StateDeltas({}), Code{}, BlockHeader{.number = 0});
+
+    BlockState bs(tdb, vm);
+    State s(bs, Incarnation{0, 0});
+
+    trace::Map<Address, OriginalAccountState> prestate{};
+    prestate.emplace(ADDR_A, OriginalAccountState{a});
+
+    auto const expected_prestate = nlohmann::json::parse(R"(
+    {
+        "0x0000000000000000000000000000000000000100":{
+            "balance":"0x1f4",
+            "codeHash":"0x15b81cad95d9a1bc40708726211eb3d63023f8e6e14fd7459d4c383fc75d2eef",
+            "nonce":1
+        }
+    })");
+    EXPECT_EQ(
+        state_to_json(prestate, s, std::nullopt, {.disable_code = true}),
+        expected_prestate);
+
+    StateDeltas const state_deltas{
+        {ADDR_A, StateDelta{.account = {a, b}, .storage = {}}},
+    };
+
+    auto const expected_diff = nlohmann::json::parse(R"(
+    {
+        "post":{
+            "0x0000000000000000000000000000000000000100":{
+                "balance":"0x2a",
+                "codeHash":"0x88c36f24e344d409bcc42a59689a718676dcba10b9af2e2fa5e837aeb33b8cd0",
+                "nonce":2
+            }
+        },
+        "pre":{
+            "0x0000000000000000000000000000000000000100":{
+                "balance":"0x1f4",
+                "codeHash":"0x15b81cad95d9a1bc40708726211eb3d63023f8e6e14fd7459d4c383fc75d2eef",
+                "nonce":1
+            }
+        }
+    })");
+    EXPECT_EQ(
+        state_deltas_to_json(state_deltas, s, {.disable_code = true}),
+        expected_diff);
+
+    // Without the option, the tracer reads the code and fails that assert.
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_DEATH(state_to_json(prestate, s, std::nullopt), "code size 0");
 }
 
 TEST(PrestateTracer, statediff_account_deletion)
@@ -534,9 +621,15 @@ TEST(PrestateTracer, statediff_account_deletion)
         }
     })";
 
+    auto expected = nlohmann::json::parse(json_str);
+    EXPECT_EQ(state_deltas_to_json(state_deltas2, s), expected);
+
+    expected.at("pre")
+        .at("0x0000000000000000000000000000000000000100")
+        .erase("code");
     EXPECT_EQ(
-        state_deltas_to_json(state_deltas2, s),
-        nlohmann::json::parse(json_str));
+        state_deltas_to_json(state_deltas2, s, {.disable_code = true}),
+        expected);
 }
 
 TEST(PrestateTracer, geth_example_prestate)
@@ -608,9 +701,13 @@ TEST(PrestateTracer, geth_example_prestate)
         }
     })";
 
+    auto expected = nlohmann::json::parse(json_str);
+    EXPECT_EQ(state_to_json(prestate, s, std::nullopt), expected);
+
+    expected.at("0xc8ba32cab1757528daf49033e3673fae77dcf05d").erase("code");
     EXPECT_EQ(
-        state_to_json(prestate, s, std::nullopt),
-        nlohmann::json::parse(json_str));
+        state_to_json(prestate, s, std::nullopt, {.disable_code = true}),
+        expected);
 }
 
 TEST(PrestateTracer, geth_example_statediff)

@@ -3178,6 +3178,157 @@ TEST_F(EthCallFixture, trace_transaction_with_prestate)
     monad_executor_destroy(executor);
 }
 
+TEST_F(EthCallFixture, prestate_disable_code)
+{
+    // sstore(0, 1), so the statediff tracer reports the contract too.
+    static constexpr Address contract =
+        0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa_address;
+    byte_string const code = 0x6001600055_bytes;
+    auto const code_hash = to_bytes(keccak256(code));
+
+    Transaction const tx{
+        .sc = SignatureAndChain{{1, 1, 1}, devnet_chain_id},
+        .nonce = 1,
+        .gas_limit = 200'000,
+        .to = contract,
+    };
+    auto const sender = recover_sender(tx);
+    ASSERT_TRUE(sender.has_value());
+
+    commit_sequential(
+        tdb,
+        StateDeltas{
+            {contract,
+             StateDelta{
+                 .account =
+                     {std::nullopt,
+                      Account{.code_hash = code_hash, .nonce = 1}}}},
+            {*sender,
+             StateDelta{
+                 .account =
+                     {std::nullopt,
+                      Account{
+                          .balance = std::numeric_limits<uint256_t>::max(),
+                          .nonce = tx.nonce}}}}},
+        Code{{code_hash, vm::make_shared_intercode(code)}},
+        BlockHeader{.number = 0});
+
+    BlockHeader const header{.number = 1};
+    std::vector<Transaction> const transactions{tx};
+    std::vector<Address> const senders{*sender};
+    std::vector<Receipt> const receipts{
+        Receipt{.status = 1, .gas_used = 50'000}};
+    std::vector<std::vector<CallFrame>> const call_frames(transactions.size());
+    commit_sequential(
+        tdb,
+        StateDeltas{},
+        {},
+        header,
+        receipts,
+        call_frames,
+        senders,
+        transactions);
+
+    auto const rlp_header = to_vec(rlp::encode_block_header(header));
+    auto const rlp_block_id = to_vec(rlp_finalized_id);
+    auto const rlp_parent_id = to_vec(rlp::encode_bytes32(bytes32_t{}));
+    auto const rlp_grandparent_id = to_vec(rlp::encode_bytes32(bytes32_t{}));
+    auto const rlp_tx = to_vec(rlp::encode_transaction(tx));
+    auto const rlp_sender =
+        to_vec(rlp::encode_address(std::make_optional(*sender)));
+
+    auto *executor = create_executor(dbname.string());
+
+    auto const decode = [](callback_context const &ctx) {
+        EXPECT_EQ(
+            ctx.result->status_code, std::to_underlying(CallStatus::Success));
+        return nlohmann::json::from_cbor(
+            ctx.result->encoded_trace,
+            ctx.result->encoded_trace + ctx.result->encoded_trace_len);
+    };
+
+    // The executor's thread can still be inside promise.set_value() when
+    // f.get() returns, so keep every context until monad_executor_destroy.
+    std::deque<callback_context> contexts;
+
+    auto const run_transactions =
+        [&](int64_t const transaction_index,
+            monad_prestate_tracer_config const config) {
+            auto &ctx = contexts.emplace_back();
+            auto f = ctx.promise.get_future();
+            monad_executor_run_transactions(
+                executor,
+                CHAIN_CONFIG_MONAD_DEVNET,
+                to_byte_view(rlp_header),
+                header.number,
+                to_byte_view(rlp_block_id),
+                to_byte_view(rlp_parent_id),
+                to_byte_view(rlp_grandparent_id),
+                transaction_index,
+                complete_callback,
+                &ctx,
+                PRESTATE_TRACER,
+                config);
+            f.get();
+            return decode(ctx);
+        };
+
+    auto const eth_call = [&](monad_prestate_tracer_config const config) {
+        auto *state_override = monad_state_override_create();
+        auto &ctx = contexts.emplace_back();
+        auto f = ctx.promise.get_future();
+        monad_executor_eth_call_submit(
+            executor,
+            CHAIN_CONFIG_MONAD_DEVNET,
+            to_byte_view(rlp_tx),
+            to_byte_view(rlp_header),
+            to_byte_view(rlp_sender),
+            header.number,
+            to_byte_view(rlp_block_id),
+            state_override,
+            complete_callback,
+            &ctx,
+            PRESTATE_TRACER,
+            call_tracer_max_size,
+            config,
+            true);
+        f.get();
+        monad_state_override_destroy(state_override);
+        return decode(ctx);
+    };
+
+    auto const contract_key = std::format("0x{}", to_hex(contract));
+    auto const expected_code_hash = std::format("0x{}", to_hex(code_hash));
+    for (bool const diff_mode : {false, true}) {
+        monad_prestate_tracer_config const defaults{.diff_mode = diff_mode};
+        monad_prestate_tracer_config const no_code{
+            .diff_mode = diff_mode, .disable_code = true};
+
+        auto const strip_tx = [&](nlohmann::json &trace) {
+            auto &account =
+                (diff_mode ? trace.at("pre") : trace).at(contract_key);
+            EXPECT_EQ(account.erase("code"), 1);
+            EXPECT_EQ(account.at("codeHash"), expected_code_hash);
+        };
+        auto const expect_tx = [&](nlohmann::json with_code,
+                                   nlohmann::json const &without_code) {
+            strip_tx(with_code);
+            EXPECT_EQ(without_code, with_code);
+        };
+
+        auto block = run_transactions(-1, defaults);
+        ASSERT_TRUE(block.is_array());
+        ASSERT_EQ(block.size(), 1);
+        strip_tx(block[0].at("result"));
+        EXPECT_EQ(run_transactions(-1, no_code), block);
+
+        expect_tx(run_transactions(0, defaults), run_transactions(0, no_code));
+        expect_tx(eth_call(defaults), eth_call(no_code));
+    }
+
+    monad_executor_destroy(executor);
+}
+
 TEST_F(EthCallFixture, monad_executor_run_reserve_balance)
 {
     // This test is ported from `test_monad_chain.cpp` (reserve balance). It

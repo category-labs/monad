@@ -129,7 +129,8 @@ void monad_executor_eth_call_submit(
     struct monad_byte_view rlp_sender, uint64_t block_number,
     struct monad_byte_view rlp_block_id, struct monad_state_override const *,
     void (*complete)(monad_executor_result *, void *user), void *user,
-    enum monad_tracer_config, size_t call_tracer_max_size, bool gas_specified);
+    enum monad_tracer_config, size_t call_tracer_max_size,
+    struct monad_prestate_tracer_config, bool gas_specified);
 
 struct monad_executor_state monad_executor_get_state(struct monad_executor *);
 
@@ -142,7 +143,7 @@ void monad_executor_run_transactions(
     int64_t transaction_index, /* transaction_index >= 0 implies tracing
                                         of a single transaction. */
     void (*complete)(monad_executor_result *, void *user), void *user,
-    enum monad_tracer_config);
+    enum monad_tracer_config, struct monad_prestate_tracer_config);
 
 void monad_executor_eth_simulate_submit(
     struct monad_executor *, enum monad_chain_config,

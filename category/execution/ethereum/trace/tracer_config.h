@@ -33,6 +33,8 @@ enum monad_tracer_config
 struct monad_prestate_tracer_config
 {
     bool diff_mode;
+    // geth's disableCode: traces leave out code but keep codeHash.
+    bool disable_code;
 };
 
 #ifdef __cplusplus

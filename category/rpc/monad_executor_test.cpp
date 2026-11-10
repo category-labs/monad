@@ -27,7 +27,9 @@
 #include <category/core/keccak.hpp>
 #include <category/core/runtime/uint256.hpp>
 #include <category/execution/ethereum/block_hash_history.hpp>
+#include <category/execution/ethereum/chain/blob_schedule.hpp>
 #include <category/execution/ethereum/chain/chain_config.h>
+#include <category/execution/ethereum/chain/ethereum_mainnet.hpp>
 #include <category/execution/ethereum/core/account.hpp>
 #include <category/execution/ethereum/core/block.hpp>
 #include <category/execution/ethereum/core/contract/abi_encode.hpp>
@@ -36,17 +38,20 @@
 #include <category/execution/ethereum/core/rlp/address_rlp.hpp>
 #include <category/execution/ethereum/core/rlp/block_rlp.hpp>
 #include <category/execution/ethereum/core/rlp/bytes_rlp.hpp>
+#include <category/execution/ethereum/core/rlp/receipt_rlp.hpp>
 #include <category/execution/ethereum/core/rlp/transaction_rlp.hpp>
 #include <category/execution/ethereum/core/signature.hpp>
 #include <category/execution/ethereum/core/transaction.hpp>
 #include <category/execution/ethereum/core/units.hpp>
 #include <category/execution/ethereum/core/withdrawal.hpp>
 #include <category/execution/ethereum/create_contract_address.hpp>
+#include <category/execution/ethereum/db/ordered_trie.hpp>
 #include <category/execution/ethereum/db/test/commit_simple.hpp>
 #include <category/execution/ethereum/db/trie_db.hpp>
 #include <category/execution/ethereum/db/util.hpp>
 #include <category/execution/ethereum/event/exec_event_ctypes.h>
 #include <category/execution/ethereum/native_transfer_log.hpp>
+#include <category/execution/ethereum/process_requests.hpp>
 #include <category/execution/ethereum/reserve_balance.hpp>
 #include <category/execution/ethereum/rlp/encode2.hpp>
 #include <category/execution/ethereum/state2/block_state.hpp>
@@ -70,6 +75,7 @@
 #include <category/vm/evm/call_status.hpp>
 #include <category/vm/evm/delegation.hpp>
 #include <category/vm/evm/monad/revision.h>
+#include <category/vm/evm/revision.hpp>
 #include <category/vm/evm/traits.hpp>
 #include <category/vm/interpreter/intercode.hpp>
 #include <category/vm/utils/evm-as.hpp>
@@ -103,6 +109,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <stdexcept>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string>
@@ -135,6 +142,82 @@ namespace
     monad_byte_view to_byte_view(std::span<uint8_t const> const bytes)
     {
         return {.data = bytes.data(), .size = bytes.size()};
+    }
+
+    monad_eth_simulate_config
+    default_simulate_config(monad_chain_config const chain_config)
+    {
+        return monad_eth_simulate_config{
+            .chain_config = chain_config,
+            .revision = MONAD_ETH_SIMULATE_REVISION_DEFAULT,
+            .gas_limit = simulate_gas_limit,
+            .max_blocks = simulate_max_blocks,
+            .max_output_size = simulate_max_output_size,
+            .validation = true,
+            .emit_native_transfer_logs = false,
+            .event_record_opts = {
+                .exec_event_ring = nullptr,
+                .emit_mock_consensus_events = false}};
+    }
+
+    // Rebuilds a block header from the header fields of an eth_simulateV1
+    // block, taking each optional field only if the block reports it.
+    BlockHeader header_from_json(nlohmann::json const &block)
+    {
+        auto const str = [&](std::string const &key) {
+            return block.at(key).get<std::string>();
+        };
+        auto const hash = [&](std::string const &key) {
+            return from_hex<bytes32_t>(str(key)).value();
+        };
+        auto const bytes = [&](std::string const &key) {
+            return from_hex(str(key)).value();
+        };
+        auto const u64 = [&](std::string const &key) -> uint64_t {
+            return std::stoull(str(key), nullptr, 16);
+        };
+        auto const u256 = [&](std::string const &key) {
+            return uint256_t::from_string(str(key));
+        };
+        auto const opt = [&](std::string const &key, auto const &parse) {
+            return block.contains(key) ? std::optional{parse(key)}
+                                       : std::nullopt;
+        };
+        // Copies the bytes of a fixed-size field.
+        auto const fixed = [&](std::string const &key, auto &out) {
+            byte_string const b = bytes(key);
+            if (b.size() != out.size()) {
+                throw std::invalid_argument(key);
+            }
+            std::ranges::copy(b, out.begin());
+        };
+
+        BlockHeader header{
+            .parent_hash = hash("parentHash"),
+            .ommers_hash = hash("sha3Uncles"),
+            .state_root = hash("stateRoot"),
+            .transactions_root = hash("transactionsRoot"),
+            .receipts_root = hash("receiptsRoot"),
+            .prev_randao = hash("mixHash"),
+            .difficulty = u256("difficulty"),
+            .number = u64("number"),
+            .gas_limit = u64("gasLimit"),
+            .gas_used = u64("gasUsed"),
+            .timestamp = u64("timestamp"),
+            .extra_data = bytes("extraData"),
+            .beneficiary = from_hex<Address>(str("miner")).value(),
+            .base_fee_per_gas = opt("baseFeePerGas", u256),
+            .withdrawals_root = opt("withdrawalsRoot", hash),
+            .blob_gas_used = opt("blobGasUsed", u64),
+            .excess_blob_gas = opt("excessBlobGas", u64),
+            .parent_beacon_block_root = opt("parentBeaconBlockRoot", hash),
+            .requests_hash = opt("requestsHash", hash),
+            .block_access_list_hash = opt("blockAccessListHash", hash),
+            .slot_number = opt("slotNumber", u64),
+        };
+        fixed("logsBloom", header.logs_bloom);
+        fixed("nonce", header.nonce);
+        return header;
     }
 
     auto create_executor(std::string const &dbname)
@@ -5366,23 +5449,18 @@ TEST_F(EthCallFixture, eth_simulate_v1_simple_transfer)
     struct callback_context ctx;
     boost::fibers::future<void> f = ctx.promise.get_future();
 
+    auto const config = default_simulate_config(CHAIN_CONFIG_MONAD_DEVNET);
     monad_executor_eth_simulate_submit(
         executor,
-        CHAIN_CONFIG_MONAD_DEVNET,
+        &config,
         to_byte_view(rlp_senders),
         to_byte_view(rlp_calls),
         1, // block_number
         to_byte_view(rlp_header),
         to_byte_view(rlp_block_id),
         to_byte_view(rlp_finalized_id),
-        simulate_gas_limit,
-        simulate_max_blocks,
-        simulate_max_output_size,
         state_override,
         block_override,
-        true, // validation
-        false,
-        nullptr,
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -5491,28 +5569,22 @@ TEST_F(EthCallFixture, eth_simulate_v1_simple_transfer_exec_events)
         &event_ring);
     ASSERT_EQ(rc, 0);
 
-    monad_executor_event_record_options const event_record_opts = {
+    auto config = default_simulate_config(CHAIN_CONFIG_MONAD_DEVNET);
+    config.event_record_opts = {
         .exec_event_ring = &event_ring,
         .emit_mock_consensus_events = true,
     };
-
     monad_executor_eth_simulate_submit(
         executor,
-        CHAIN_CONFIG_MONAD_DEVNET,
+        &config,
         to_byte_view(rlp_senders),
         to_byte_view(rlp_calls),
         1, // block_number
         to_byte_view(rlp_header),
         to_byte_view(rlp_block_id),
         to_byte_view(rlp_finalized_id),
-        simulate_gas_limit,
-        simulate_max_blocks,
-        simulate_max_output_size,
         state_override,
         block_override,
-        true,
-        false,
-        &event_record_opts,
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -5733,23 +5805,18 @@ TEST_F(EthCallFixture, eth_simulate_slot_number)
     struct callback_context ctx;
     boost::fibers::future<void> f = ctx.promise.get_future();
 
+    auto const config = default_simulate_config(CHAIN_CONFIG_MONAD_DEVNET);
     monad_executor_eth_simulate_submit(
         executor,
-        CHAIN_CONFIG_MONAD_DEVNET,
+        &config,
         to_byte_view(rlp_senders),
         to_byte_view(rlp_calls),
         1, // block_number
         to_byte_view(rlp_header),
         to_byte_view(rlp_block_id),
         to_byte_view(rlp_finalized_id),
-        simulate_gas_limit,
-        simulate_max_blocks,
-        simulate_max_output_size,
         state_override,
         block_override,
-        true, // validation
-        false,
-        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -5869,23 +5936,18 @@ TEST_F(EthCallFixture, eth_simulate_v1_slot_number_across_amsterdam)
         struct callback_context ctx;
         boost::fibers::future<void> f = ctx.promise.get_future();
 
+        auto const config = default_simulate_config(CHAIN_CONFIG_MONAD_DEVNET);
         monad_executor_eth_simulate_submit(
             executor,
-            CHAIN_CONFIG_MONAD_DEVNET,
+            &config,
             to_byte_view(rlp_senders),
             to_byte_view(rlp_calls),
             255,
             to_byte_view(rlp_header),
             to_byte_view(rlp_block_id),
             to_byte_view(rlp_finalized_id),
-            simulate_gas_limit,
-            simulate_max_blocks,
-            simulate_max_output_size,
             so,
             bo,
-            true, // validation
-            false,
-            nullptr, // event_record_opts
             complete_callback,
             (void *)&ctx);
         f.get();
@@ -6003,23 +6065,18 @@ TEST_F(EthCallFixture, eth_simulate_v1_simple_transfers_multiple_blocks)
     struct callback_context ctx;
     boost::fibers::future<void> f = ctx.promise.get_future();
 
+    auto const config = default_simulate_config(CHAIN_CONFIG_MONAD_DEVNET);
     monad_executor_eth_simulate_submit(
         executor,
-        CHAIN_CONFIG_MONAD_DEVNET,
+        &config,
         to_byte_view(rlp_senders),
         to_byte_view(rlp_calls),
         1, // block_number
         to_byte_view(rlp_header),
         to_byte_view(rlp_block_id),
         to_byte_view(rlp_finalized_id),
-        simulate_gas_limit,
-        simulate_max_blocks,
-        simulate_max_output_size,
         state_overrides,
         block_overrides,
-        true, // validation
-        false,
-        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -6100,23 +6157,18 @@ TEST_F(EthCallFixture, eth_simulate_v1_single_call_block_255)
     struct callback_context ctx;
     boost::fibers::future<void> f = ctx.promise.get_future();
 
+    auto const config = default_simulate_config(CHAIN_CONFIG_MONAD_DEVNET);
     monad_executor_eth_simulate_submit(
         executor,
-        CHAIN_CONFIG_MONAD_DEVNET,
+        &config,
         to_byte_view(rlp_senders),
         to_byte_view(rlp_calls),
         255, // simulate on top of block 255
         to_byte_view(rlp_header),
         to_byte_view(rlp_block_id),
         to_byte_view(rlp_finalized_id),
-        simulate_gas_limit,
-        simulate_max_blocks,
-        simulate_max_output_size,
         so_overrides,
         bo_overrides,
-        true, // validation
-        false,
-        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -6155,23 +6207,18 @@ TEST_F(EthCallFixture, eth_simulate_v1_empty_input)
     struct callback_context ctx;
     boost::fibers::future<void> f = ctx.promise.get_future();
 
+    auto const config = default_simulate_config(CHAIN_CONFIG_MONAD_DEVNET);
     monad_executor_eth_simulate_submit(
         executor,
-        CHAIN_CONFIG_MONAD_DEVNET,
+        &config,
         to_byte_view(rlp_senders),
         to_byte_view(rlp_calls),
         255,
         to_byte_view(rlp_header),
         to_byte_view(rlp_block_id),
         to_byte_view(rlp_finalized_id),
-        simulate_gas_limit,
-        simulate_max_blocks,
-        simulate_max_output_size,
         so_overrides,
         bo_overrides,
-        true, // validation
-        false,
-        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -6228,23 +6275,18 @@ TEST_F(EthCallFixture, eth_simulate_v1_block_override_synthetic_gap)
     struct callback_context ctx;
     boost::fibers::future<void> f = ctx.promise.get_future();
 
+    auto const config = default_simulate_config(CHAIN_CONFIG_MONAD_DEVNET);
     monad_executor_eth_simulate_submit(
         executor,
-        CHAIN_CONFIG_MONAD_DEVNET,
+        &config,
         to_byte_view(rlp_senders),
         to_byte_view(rlp_calls),
         255, // simulate on top of block 255
         to_byte_view(rlp_header),
         to_byte_view(rlp_block_id),
         to_byte_view(rlp_finalized_id),
-        simulate_gas_limit,
-        simulate_max_blocks,
-        simulate_max_output_size,
         so_overrides,
         bo_overrides,
-        true, // validation
-        false,
-        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -6327,23 +6369,18 @@ TEST_F(EthCallFixture, eth_simulate_v1_block_override_no_synthetic_gaps)
     struct callback_context ctx;
     boost::fibers::future<void> f = ctx.promise.get_future();
 
+    auto const config = default_simulate_config(CHAIN_CONFIG_MONAD_DEVNET);
     monad_executor_eth_simulate_submit(
         executor,
-        CHAIN_CONFIG_MONAD_DEVNET,
+        &config,
         to_byte_view(rlp_senders),
         to_byte_view(rlp_calls),
         255, // simulate on top of block 255
         to_byte_view(rlp_header),
         to_byte_view(rlp_block_id),
         to_byte_view(rlp_finalized_id),
-        simulate_gas_limit,
-        simulate_max_blocks,
-        simulate_max_output_size,
         so_overrides,
         bo_overrides,
-        true, // validation
-        false,
-        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -6411,23 +6448,19 @@ TEST_F(EthCallFixture, eth_simulate_v1_timestamp_overflow)
     struct callback_context ctx;
     boost::fibers::future<void> f = ctx.promise.get_future();
 
+    auto config = default_simulate_config(CHAIN_CONFIG_MONAD_DEVNET);
+    config.validation = false;
     monad_executor_eth_simulate_submit(
         executor,
-        CHAIN_CONFIG_MONAD_DEVNET,
+        &config,
         to_byte_view(rlp_senders),
         to_byte_view(rlp_calls),
         255,
         to_byte_view(rlp_header),
         to_byte_view(rlp_block_id),
         to_byte_view(rlp_finalized_id),
-        simulate_gas_limit,
-        simulate_max_blocks,
-        simulate_max_output_size,
         so_overrides,
         bo_overrides,
-        false, // validation
-        false,
-        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -6485,23 +6518,19 @@ TEST_F(EthCallFixture, eth_simulate_v1_timestamp_overflow_synthetic_gap)
     struct callback_context ctx;
     boost::fibers::future<void> f = ctx.promise.get_future();
 
+    auto config = default_simulate_config(CHAIN_CONFIG_MONAD_DEVNET);
+    config.validation = false;
     monad_executor_eth_simulate_submit(
         executor,
-        CHAIN_CONFIG_MONAD_DEVNET,
+        &config,
         to_byte_view(rlp_senders),
         to_byte_view(rlp_calls),
         255,
         to_byte_view(rlp_header),
         to_byte_view(rlp_block_id),
         to_byte_view(rlp_finalized_id),
-        simulate_gas_limit,
-        simulate_max_blocks,
-        simulate_max_output_size,
         so_overrides,
         bo_overrides,
-        false, // validation
-        false,
-        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -6555,23 +6584,19 @@ TEST_F(EthCallFixture, eth_simulate_v1_timestamp_max)
     struct callback_context ctx;
     boost::fibers::future<void> f = ctx.promise.get_future();
 
+    auto config = default_simulate_config(CHAIN_CONFIG_MONAD_DEVNET);
+    config.validation = false;
     monad_executor_eth_simulate_submit(
         executor,
-        CHAIN_CONFIG_MONAD_DEVNET,
+        &config,
         to_byte_view(rlp_senders),
         to_byte_view(rlp_calls),
         255,
         to_byte_view(rlp_header),
         to_byte_view(rlp_block_id),
         to_byte_view(rlp_finalized_id),
-        simulate_gas_limit,
-        simulate_max_blocks,
-        simulate_max_output_size,
         so_overrides,
         bo_overrides,
-        false, // validation
-        false,
-        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -6634,23 +6659,19 @@ TEST_F(EthCallFixture, eth_simulate_v1_timestamp_max_synthetic_gap)
     struct callback_context ctx;
     boost::fibers::future<void> f = ctx.promise.get_future();
 
+    auto config = default_simulate_config(CHAIN_CONFIG_MONAD_DEVNET);
+    config.validation = false;
     monad_executor_eth_simulate_submit(
         executor,
-        CHAIN_CONFIG_MONAD_DEVNET,
+        &config,
         to_byte_view(rlp_senders),
         to_byte_view(rlp_calls),
         255,
         to_byte_view(rlp_header),
         to_byte_view(rlp_block_id),
         to_byte_view(rlp_finalized_id),
-        simulate_gas_limit,
-        simulate_max_blocks,
-        simulate_max_output_size,
         so_overrides,
         bo_overrides,
-        false, // validation
-        false,
-        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -6713,23 +6734,19 @@ TEST_F(EthCallFixture, eth_simulate_v1_block_number_too_far_ahead)
     struct callback_context ctx;
     boost::fibers::future<void> f = ctx.promise.get_future();
 
+    auto config = default_simulate_config(CHAIN_CONFIG_MONAD_DEVNET);
+    config.validation = false;
     monad_executor_eth_simulate_submit(
         executor,
-        CHAIN_CONFIG_MONAD_DEVNET,
+        &config,
         to_byte_view(rlp_senders),
         to_byte_view(rlp_calls),
         255,
         to_byte_view(rlp_header),
         to_byte_view(rlp_block_id),
         to_byte_view(rlp_finalized_id),
-        simulate_gas_limit,
-        simulate_max_blocks,
-        simulate_max_output_size,
         so_overrides,
         bo_overrides,
-        false, // validation
-        false,
-        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -6805,23 +6822,18 @@ TEST_F(EthCallFixture, eth_simulate_v1_stress_queue_rejection)
         subs[i]->so = monad_state_override_vec_create(1);
         subs[i]->bo = monad_block_override_vec_create(1);
 
+        auto const config = default_simulate_config(CHAIN_CONFIG_MONAD_DEVNET);
         monad_executor_eth_simulate_submit(
             executor,
-            CHAIN_CONFIG_MONAD_DEVNET,
+            &config,
             to_byte_view(rlp_senders),
             to_byte_view(rlp_calls),
             255,
             to_byte_view(rlp_header),
             to_byte_view(rlp_block_id),
             to_byte_view(rlp_finalized_id),
-            simulate_gas_limit,
-            simulate_max_blocks,
-            simulate_max_output_size,
             subs[i]->so,
             subs[i]->bo,
-            true, // validation
-            false,
-            nullptr, // event_record_opts
             complete_callback,
             (void *)&subs[i]->ctx);
     }
@@ -6968,23 +6980,18 @@ TEST_F(EthCallFixture, eth_simulate_v1_reserve_balance)
     struct callback_context ctx;
     boost::fibers::future<void> f = ctx.promise.get_future();
 
+    auto const config = default_simulate_config(CHAIN_CONFIG_MONAD_DEVNET);
     monad_executor_eth_simulate_submit(
         executor,
-        CHAIN_CONFIG_MONAD_DEVNET,
+        &config,
         to_byte_view(rlp_senders),
         to_byte_view(rlp_calls),
         1,
         to_byte_view(rlp_header),
         to_byte_view(rlp_block_id),
         to_byte_view(rlp_finalized_id),
-        simulate_gas_limit,
-        simulate_max_blocks,
-        simulate_max_output_size,
         so,
         bo,
-        true, // validation
-        false,
-        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -7122,23 +7129,18 @@ TEST_F(EthCallFixture, eth_simulate_v1_reserve_balance_chain_context_buffer)
         struct callback_context ctx;
         boost::fibers::future<void> f = ctx.promise.get_future();
 
+        auto const config = default_simulate_config(CHAIN_CONFIG_MONAD_DEVNET);
         monad_executor_eth_simulate_submit(
             executor,
-            CHAIN_CONFIG_MONAD_DEVNET,
+            &config,
             to_byte_view(rlp_senders),
             to_byte_view(rlp_calls),
             1,
             to_byte_view(rlp_header),
             to_byte_view(rlp_block_id),
             to_byte_view(rlp_finalized_id),
-            simulate_gas_limit,
-            simulate_max_blocks,
-            simulate_max_output_size,
             so,
             bo,
-            true, // validation
-            false,
-            nullptr, // event_record_opts
             complete_callback,
             (void *)&ctx);
         f.get();
@@ -7262,23 +7264,18 @@ TEST_F(EthCallFixture, eth_simulate_v1_reserve_balance_chain_context_buffer)
         struct callback_context ctx;
         boost::fibers::future<void> f = ctx.promise.get_future();
 
+        auto const config = default_simulate_config(CHAIN_CONFIG_MONAD_DEVNET);
         monad_executor_eth_simulate_submit(
             executor,
-            CHAIN_CONFIG_MONAD_DEVNET,
+            &config,
             to_byte_view(rlp_senders),
             to_byte_view(rlp_calls),
             1,
             to_byte_view(rlp_header),
             to_byte_view(rlp_block_id),
             to_byte_view(rlp_finalized_id),
-            simulate_gas_limit,
-            simulate_max_blocks,
-            simulate_max_output_size,
             so,
             bo,
-            true, // validation
-            false,
-            nullptr, // event_record_opts
             complete_callback,
             (void *)&ctx);
         f.get();
@@ -7491,23 +7488,18 @@ TEST_F(EthCallFixture, eth_simulate_v1_call_types)
     struct callback_context ctx;
     boost::fibers::future<void> f = ctx.promise.get_future();
 
+    auto const config = default_simulate_config(CHAIN_CONFIG_MONAD_DEVNET);
     monad_executor_eth_simulate_submit(
         executor,
-        CHAIN_CONFIG_MONAD_DEVNET,
+        &config,
         to_byte_view(rlp_senders),
         to_byte_view(rlp_calls),
         1,
         to_byte_view(rlp_header),
         to_byte_view(rlp_block_id),
         to_byte_view(rlp_finalized_id),
-        simulate_gas_limit,
-        simulate_max_blocks,
-        simulate_max_output_size,
         so,
         bo,
-        true, // validation
-        false,
-        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -7635,23 +7627,18 @@ TEST_F(EthCallFixture, eth_simulate_v1_state_changes_across_blocks)
     struct callback_context ctx;
     boost::fibers::future<void> f = ctx.promise.get_future();
 
+    auto const config = default_simulate_config(CHAIN_CONFIG_MONAD_DEVNET);
     monad_executor_eth_simulate_submit(
         executor,
-        CHAIN_CONFIG_MONAD_DEVNET,
+        &config,
         to_byte_view(rlp_senders),
         to_byte_view(rlp_calls),
         1,
         to_byte_view(rlp_header),
         to_byte_view(rlp_block_id),
         to_byte_view(rlp_finalized_id),
-        simulate_gas_limit,
-        simulate_max_blocks,
-        simulate_max_output_size,
         so,
         bo,
-        true, // validation
-        false,
-        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -7854,23 +7841,18 @@ TEST_F(EthCallFixture, eth_simulate_v1_deploy_and_call)
     struct callback_context ctx;
     boost::fibers::future<void> f = ctx.promise.get_future();
 
+    auto const config = default_simulate_config(CHAIN_CONFIG_MONAD_DEVNET);
     monad_executor_eth_simulate_submit(
         executor,
-        CHAIN_CONFIG_MONAD_DEVNET,
+        &config,
         to_byte_view(rlp_senders),
         to_byte_view(rlp_calls),
         1,
         to_byte_view(rlp_header),
         to_byte_view(rlp_block_id),
         to_byte_view(rlp_finalized_id),
-        simulate_gas_limit,
-        simulate_max_blocks,
-        simulate_max_output_size,
         so,
         bo,
-        true, // validation
-        false,
-        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -8084,23 +8066,25 @@ TEST_F(EthCallFixture, eth_simulate_v1_native_transfer_logs)
     struct callback_context ctx;
     boost::fibers::future<void> f = ctx.promise.get_future();
 
+    monad_eth_simulate_config const config{
+        .chain_config = CHAIN_CONFIG_MONAD_DEVNET,
+        .revision = MONAD_ETH_SIMULATE_REVISION_DEFAULT,
+        .gas_limit = simulate_gas_limit,
+        .max_blocks = simulate_max_blocks,
+        .max_output_size = simulate_max_output_size,
+        .validation = true,
+        .emit_native_transfer_logs = true};
     monad_executor_eth_simulate_submit(
         executor,
-        CHAIN_CONFIG_MONAD_DEVNET,
+        &config,
         to_byte_view(rlp_senders),
         to_byte_view(rlp_calls),
         1,
         to_byte_view(rlp_header),
         to_byte_view(rlp_block_id),
         to_byte_view(rlp_finalized_id),
-        simulate_gas_limit,
-        simulate_max_blocks,
-        simulate_max_output_size,
         so,
         bo,
-        true, // validation
-        true, // emit_native_transfer_logs
-        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -8229,23 +8213,25 @@ TEST_F(EthCallFixture, eth_simulate_v1_trace_transfers_across_amsterdam)
         struct callback_context ctx;
         boost::fibers::future<void> f = ctx.promise.get_future();
 
+        monad_eth_simulate_config const config{
+            .chain_config = CHAIN_CONFIG_MONAD_DEVNET,
+            .revision = MONAD_ETH_SIMULATE_REVISION_DEFAULT,
+            .gas_limit = simulate_gas_limit,
+            .max_blocks = simulate_max_blocks,
+            .max_output_size = simulate_max_output_size,
+            .validation = true,
+            .emit_native_transfer_logs = true};
         monad_executor_eth_simulate_submit(
             executor,
-            CHAIN_CONFIG_MONAD_DEVNET,
+            &config,
             to_byte_view(rlp_senders),
             to_byte_view(rlp_calls),
             255,
             to_byte_view(rlp_header),
             to_byte_view(rlp_block_id),
             to_byte_view(rlp_finalized_id),
-            simulate_gas_limit,
-            simulate_max_blocks,
-            simulate_max_output_size,
             so,
             bo,
-            true, // validation
-            true, // emit_native_transfer_logs
-            nullptr, // event_record_opts
             complete_callback,
             (void *)&ctx);
         f.get();
@@ -8399,23 +8385,25 @@ TYPED_TEST(EthCallEncodingFixture, eth_simulate_v1_time_travel)
     struct callback_context ctx;
     boost::fibers::future<void> f = ctx.promise.get_future();
 
+    monad_eth_simulate_config const config{
+        .chain_config = CHAIN_CONFIG_MONAD_DEVNET,
+        .revision = MONAD_ETH_SIMULATE_REVISION_DEFAULT,
+        .gas_limit = simulate_gas_limit,
+        .max_blocks = simulate_max_blocks,
+        .max_output_size = simulate_max_output_size,
+        .validation = true,
+        .emit_native_transfer_logs = true};
     monad_executor_eth_simulate_submit(
         executor,
-        CHAIN_CONFIG_MONAD_DEVNET,
+        &config,
         to_byte_view(rlp_senders),
         to_byte_view(rlp_calls),
         255,
         to_byte_view(rlp_header),
         to_byte_view(rlp_block_id),
         to_byte_view(rlp_finalized_id),
-        simulate_gas_limit,
-        simulate_max_blocks,
-        simulate_max_output_size,
         so,
         bo,
-        true, // validation
-        true, // emit_native_transfer_logs
-        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -8525,23 +8513,18 @@ TEST_F(EthCallFixture, eth_simulate_v1_blockhash_reads)
     struct callback_context ctx;
     boost::fibers::future<void> f = ctx.promise.get_future();
 
+    auto const config = default_simulate_config(CHAIN_CONFIG_MONAD_DEVNET);
     monad_executor_eth_simulate_submit(
         executor,
-        CHAIN_CONFIG_MONAD_DEVNET,
+        &config,
         to_byte_view(rlp_senders),
         to_byte_view(rlp_calls),
         255,
         to_byte_view(rlp_header),
         to_byte_view(rlp_block_id),
         to_byte_view(rlp_finalized_id),
-        simulate_gas_limit,
-        simulate_max_blocks,
-        simulate_max_output_size,
         so,
         bo,
-        true, // validation
-        false,
-        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -8666,23 +8649,18 @@ TEST_F(EthCallFixture, eth_simulate_v1_legacy_transactions)
     struct callback_context ctx;
     boost::fibers::future<void> f = ctx.promise.get_future();
 
+    auto const config = default_simulate_config(CHAIN_CONFIG_MONAD_DEVNET);
     monad_executor_eth_simulate_submit(
         executor,
-        CHAIN_CONFIG_MONAD_DEVNET,
+        &config,
         to_byte_view(rlp_senders),
         to_byte_view(rlp_calls),
         1,
         to_byte_view(rlp_header),
         to_byte_view(rlp_block_id),
         to_byte_view(rlp_finalized_id),
-        simulate_gas_limit,
-        simulate_max_blocks,
-        simulate_max_output_size,
         state_overrides,
         block_overrides,
-        true, // validation
-        false,
-        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -8776,23 +8754,18 @@ TEST_F(EthCallFixture, eth_simulate_v1_typed_transactions_2930_and_1559)
     struct callback_context ctx;
     boost::fibers::future<void> f = ctx.promise.get_future();
 
+    auto const config = default_simulate_config(CHAIN_CONFIG_MONAD_DEVNET);
     monad_executor_eth_simulate_submit(
         executor,
-        CHAIN_CONFIG_MONAD_DEVNET,
+        &config,
         to_byte_view(rlp_senders),
         to_byte_view(rlp_calls),
         1,
         to_byte_view(rlp_header),
         to_byte_view(rlp_block_id),
         to_byte_view(rlp_finalized_id),
-        simulate_gas_limit,
-        simulate_max_blocks,
-        simulate_max_output_size,
         state_overrides,
         block_overrides,
-        true, // validation
-        false,
-        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -8900,23 +8873,18 @@ TEST_F(EthCallFixture, eth_simulate_v1_typed_transaction_7702)
     struct callback_context ctx;
     boost::fibers::future<void> f = ctx.promise.get_future();
 
+    auto const config = default_simulate_config(CHAIN_CONFIG_MONAD_DEVNET);
     monad_executor_eth_simulate_submit(
         executor,
-        CHAIN_CONFIG_MONAD_DEVNET,
+        &config,
         to_byte_view(rlp_senders),
         to_byte_view(rlp_calls),
         1,
         to_byte_view(rlp_header),
         to_byte_view(rlp_block_id),
         to_byte_view(rlp_finalized_id),
-        simulate_gas_limit,
-        simulate_max_blocks,
-        simulate_max_output_size,
         state_overrides,
         block_overrides,
-        true, // validation
-        false,
-        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -9052,23 +9020,18 @@ TEST_F(EthCallFixture, eth_simulate_v1_all_transaction_formats_single_block)
     struct callback_context ctx;
     boost::fibers::future<void> f = ctx.promise.get_future();
 
+    auto const config = default_simulate_config(CHAIN_CONFIG_MONAD_DEVNET);
     monad_executor_eth_simulate_submit(
         executor,
-        CHAIN_CONFIG_MONAD_DEVNET,
+        &config,
         to_byte_view(rlp_senders),
         to_byte_view(rlp_calls),
         1,
         to_byte_view(rlp_header),
         to_byte_view(rlp_block_id),
         to_byte_view(rlp_finalized_id),
-        simulate_gas_limit,
-        simulate_max_blocks,
-        simulate_max_output_size,
         state_overrides,
         block_overrides,
-        true, // validation
-        false,
-        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -9167,23 +9130,18 @@ TEST_F(
     struct callback_context ctx;
     boost::fibers::future<void> f = ctx.promise.get_future();
 
+    auto const config = default_simulate_config(CHAIN_CONFIG_MONAD_DEVNET);
     monad_executor_eth_simulate_submit(
         executor,
-        CHAIN_CONFIG_MONAD_DEVNET,
+        &config,
         to_byte_view(rlp_senders),
         to_byte_view(rlp_calls),
         1,
         to_byte_view(rlp_header),
         to_byte_view(rlp_block_id),
         to_byte_view(rlp_finalized_id),
-        simulate_gas_limit,
-        simulate_max_blocks,
-        simulate_max_output_size,
         state_overrides,
         block_overrides,
-        true, // validation
-        false,
-        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -9286,23 +9244,25 @@ TEST_F(EthCallFixture, eth_simulate_v1_gas_limit_enforcement)
     struct callback_context ctx;
     boost::fibers::future<void> f = ctx.promise.get_future();
 
+    monad_eth_simulate_config const config{
+        .chain_config = CHAIN_CONFIG_MONAD_DEVNET,
+        .revision = MONAD_ETH_SIMULATE_REVISION_DEFAULT,
+        .gas_limit = total_gas_limit,
+        .max_blocks = simulate_max_blocks,
+        .max_output_size = simulate_max_output_size,
+        .validation = true,
+        .emit_native_transfer_logs = false};
     monad_executor_eth_simulate_submit(
         executor,
-        CHAIN_CONFIG_MONAD_DEVNET,
+        &config,
         to_byte_view(rlp_senders),
         to_byte_view(rlp_calls),
         1, // block_number
         to_byte_view(rlp_header),
         to_byte_view(rlp_block_id),
         to_byte_view(rlp_finalized_id),
-        total_gas_limit,
-        simulate_max_blocks,
-        simulate_max_output_size,
         state_override,
         block_override,
-        true, // validation
-        false,
-        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -9378,23 +9338,19 @@ TEST_F(EthCallFixture, eth_simulate_v1_simple_transfer_withdrawals_monad)
     struct callback_context ctx;
     boost::fibers::future<void> f = ctx.promise.get_future();
 
+    // Must be configured for Monad.
+    auto const config = default_simulate_config(CHAIN_CONFIG_MONAD_DEVNET);
     monad_executor_eth_simulate_submit(
         executor,
-        CHAIN_CONFIG_MONAD_DEVNET, // <- Must be configured for Monad.
+        &config,
         to_byte_view(rlp_senders),
         to_byte_view(rlp_calls),
         255, // block_number
         to_byte_view(rlp_header),
         to_byte_view(rlp_block_id),
         to_byte_view(rlp_finalized_id),
-        simulate_gas_limit,
-        simulate_max_blocks,
-        simulate_max_output_size,
         state_override,
         block_override,
-        true, // validation
-        false,
-        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -9515,23 +9471,19 @@ TEST_F(EthCallFixture, eth_simulate_v1_state_override_graceful_failure)
     struct callback_context ctx;
     boost::fibers::future<void> f = ctx.promise.get_future();
 
+    // Must be configured for Monad.
+    auto const config = default_simulate_config(CHAIN_CONFIG_MONAD_DEVNET);
     monad_executor_eth_simulate_submit(
         executor,
-        CHAIN_CONFIG_MONAD_DEVNET, // <- Must be configured for Monad.
+        &config,
         to_byte_view(rlp_senders),
         to_byte_view(rlp_calls),
         255, // block_number
         to_byte_view(rlp_header),
         to_byte_view(rlp_block_id),
         to_byte_view(rlp_finalized_id),
-        simulate_gas_limit,
-        simulate_max_blocks,
-        simulate_max_output_size,
         state_override,
         block_override,
-        true, // validation
-        false,
-        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -9586,24 +9538,19 @@ TEST_F(EthCallFixture, eth_simulate_v1_transaction_input_too_long_causes_death)
     auto *const sentinel_executor =
         reinterpret_cast<struct monad_executor *>(uintptr_t{1});
 
+    auto const config = default_simulate_config(CHAIN_CONFIG_MONAD_DEVNET);
     EXPECT_DEATH(
         monad_executor_eth_simulate_submit(
             sentinel_executor,
-            CHAIN_CONFIG_MONAD_DEVNET,
+            &config,
             to_byte_view(rlp_senders),
             to_byte_view(rlp_calls),
             1,
             to_byte_view(rlp_header),
             to_byte_view(rlp_block_id),
             to_byte_view(rlp_finalized_id),
-            simulate_gas_limit,
-            simulate_max_blocks,
-            simulate_max_output_size,
             state_override,
             block_override,
-            true, // validation
-            false,
-            nullptr, // event_record_opts
             nullptr,
             nullptr),
         "maybe_txns\\.has_value\\(\\)"); // Pattern match on the expected
@@ -9668,23 +9615,18 @@ TEST_F(EthCallFixture, eth_simulate_v1_beacon_roots)
     auto submit_simulation = [&](callback_context &ctx) {
         boost::fibers::future<void> f = ctx.promise.get_future();
 
+        auto const config = default_simulate_config(CHAIN_CONFIG_MONAD_DEVNET);
         monad_executor_eth_simulate_submit(
             executor,
-            CHAIN_CONFIG_MONAD_DEVNET,
+            &config,
             to_byte_view(rlp_senders),
             to_byte_view(rlp_calls),
             255,
             to_byte_view(rlp_header),
             to_byte_view(rlp_block_id),
             to_byte_view(rlp_finalized_id),
-            simulate_gas_limit,
-            simulate_max_blocks,
-            simulate_max_output_size,
             state_overrides,
             block_overrides,
-            true, // validation
-            false,
-            nullptr, // event_record_opts
             complete_callback,
             (void *)&ctx);
 
@@ -9812,23 +9754,18 @@ TEST_F(EthCallFixture, eth_simulate_v1_block_history_state_override)
     struct callback_context ctx;
     boost::fibers::future<void> f = ctx.promise.get_future();
 
+    auto const config = default_simulate_config(CHAIN_CONFIG_MONAD_DEVNET);
     monad_executor_eth_simulate_submit(
         executor,
-        CHAIN_CONFIG_MONAD_DEVNET,
+        &config,
         to_byte_view(rlp_senders),
         to_byte_view(rlp_calls),
         base_block_number,
         to_byte_view(rlp_header),
         to_byte_view(rlp_block_id),
         to_byte_view(rlp_finalized_id),
-        simulate_gas_limit,
-        simulate_max_blocks,
-        simulate_max_output_size,
         state_overrides,
         block_overrides,
-        true, // validation
-        false,
-        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -9917,23 +9854,18 @@ TEST_F(EthCallFixture, eth_simulate_v1_deploy_over_storage_override)
     struct callback_context ctx;
     boost::fibers::future<void> f = ctx.promise.get_future();
 
+    auto const config = default_simulate_config(CHAIN_CONFIG_MONAD_DEVNET);
     monad_executor_eth_simulate_submit(
         executor,
-        CHAIN_CONFIG_MONAD_DEVNET,
+        &config,
         to_byte_view(rlp_senders),
         to_byte_view(rlp_calls),
         base_block_number,
         to_byte_view(rlp_header),
         to_byte_view(rlp_block_id),
         to_byte_view(rlp_finalized_id),
-        simulate_gas_limit,
-        simulate_max_blocks,
-        simulate_max_output_size,
         state_overrides,
         block_overrides,
-        true, // validation
-        false,
-        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -10055,24 +9987,26 @@ TEST_F(EthCallFixture, eth_simulate_v1_output_size_enforcement)
     {
         boost::fibers::future<void> f = no_limit_ctx.promise.get_future();
 
+        monad_eth_simulate_config const config{
+            .chain_config = CHAIN_CONFIG_MONAD_DEVNET,
+            .revision = MONAD_ETH_SIMULATE_REVISION_DEFAULT,
+            .gas_limit = simulate_gas_limit,
+            .max_blocks = simulate_max_blocks,
+            // Virtually unlimited.
+            .max_output_size = std::numeric_limits<size_t>::max(),
+            .validation = true,
+            .emit_native_transfer_logs = false};
         monad_executor_eth_simulate_submit(
             executor,
-            CHAIN_CONFIG_MONAD_DEVNET,
+            &config,
             to_byte_view(rlp_senders),
             to_byte_view(rlp_calls),
             255,
             to_byte_view(rlp_header),
             to_byte_view(rlp_block_id),
             to_byte_view(rlp_finalized_id),
-            simulate_gas_limit,
-            simulate_max_blocks,
-            std::numeric_limits<size_t>::max(), // Max output size, virtually
-                                                // unlimited.
             state_override,
             block_override,
-            true, // validation
-            false,
-            nullptr, // event_record_opts
             complete_callback,
             (void *)&no_limit_ctx);
         f.get();
@@ -10090,23 +10024,25 @@ TEST_F(EthCallFixture, eth_simulate_v1_output_size_enforcement)
     {
         boost::fibers::future<void> f = actual_ctx.promise.get_future();
 
+        monad_eth_simulate_config const config{
+            .chain_config = CHAIN_CONFIG_MONAD_DEVNET,
+            .revision = MONAD_ETH_SIMULATE_REVISION_DEFAULT,
+            .gas_limit = simulate_gas_limit,
+            .max_blocks = simulate_max_blocks,
+            .max_output_size = actual_cbor_output_size,
+            .validation = true,
+            .emit_native_transfer_logs = false};
         monad_executor_eth_simulate_submit(
             executor,
-            CHAIN_CONFIG_MONAD_DEVNET,
+            &config,
             to_byte_view(rlp_senders),
             to_byte_view(rlp_calls),
             255,
             to_byte_view(rlp_header),
             to_byte_view(rlp_block_id),
             to_byte_view(rlp_finalized_id),
-            simulate_gas_limit,
-            simulate_max_blocks,
-            actual_cbor_output_size,
             state_override,
             block_override,
-            true, // validation
-            false,
-            nullptr, // event_record_opts
             complete_callback,
             (void *)&actual_ctx);
         f.get();
@@ -10127,23 +10063,25 @@ TEST_F(EthCallFixture, eth_simulate_v1_output_size_enforcement)
 
         boost::fibers::future<void> f = limited_ctx.promise.get_future();
 
+        monad_eth_simulate_config const config{
+            .chain_config = CHAIN_CONFIG_MONAD_DEVNET,
+            .revision = MONAD_ETH_SIMULATE_REVISION_DEFAULT,
+            .gas_limit = simulate_gas_limit,
+            .max_blocks = simulate_max_blocks,
+            .max_output_size = max_output_size,
+            .validation = true,
+            .emit_native_transfer_logs = false};
         monad_executor_eth_simulate_submit(
             executor,
-            CHAIN_CONFIG_MONAD_DEVNET,
+            &config,
             to_byte_view(rlp_senders),
             to_byte_view(rlp_calls),
             255,
             to_byte_view(rlp_header),
             to_byte_view(rlp_block_id),
             to_byte_view(rlp_finalized_id),
-            simulate_gas_limit,
-            simulate_max_blocks,
-            max_output_size,
             state_override,
             block_override,
-            true, // validation
-            false,
-            nullptr, // event_record_opts
             complete_callback,
             (void *)&limited_ctx);
         f.get();
@@ -10171,23 +10109,25 @@ TEST_F(EthCallFixture, eth_simulate_v1_output_size_enforcement)
     {
         boost::fibers::future<void> f = output_limited_ctx.promise.get_future();
 
+        monad_eth_simulate_config const config{
+            .chain_config = CHAIN_CONFIG_MONAD_DEVNET,
+            .revision = MONAD_ETH_SIMULATE_REVISION_DEFAULT,
+            .gas_limit = simulate_gas_limit,
+            .max_blocks = simulate_max_blocks,
+            .max_output_size = output_max_size,
+            .validation = true,
+            .emit_native_transfer_logs = false};
         monad_executor_eth_simulate_submit(
             executor,
-            CHAIN_CONFIG_MONAD_DEVNET,
+            &config,
             to_byte_view(rlp_senders),
             to_byte_view(rlp_calls),
             255,
             to_byte_view(rlp_header),
             to_byte_view(rlp_block_id),
             to_byte_view(rlp_finalized_id),
-            simulate_gas_limit,
-            simulate_max_blocks,
-            output_max_size,
             state_override,
             block_override,
-            true, // validation
-            false,
-            nullptr, // event_record_opts
             complete_callback,
             (void *)&output_limited_ctx);
         f.get();
@@ -10220,23 +10160,25 @@ TEST_F(EthCallFixture, eth_simulate_v1_output_size_enforcement)
     {
         boost::fibers::future<void> f = mixed_limited_ctx.promise.get_future();
 
+        monad_eth_simulate_config const config{
+            .chain_config = CHAIN_CONFIG_MONAD_DEVNET,
+            .revision = MONAD_ETH_SIMULATE_REVISION_DEFAULT,
+            .gas_limit = simulate_gas_limit,
+            .max_blocks = simulate_max_blocks,
+            .max_output_size = mixed_max_size,
+            .validation = true,
+            .emit_native_transfer_logs = false};
         monad_executor_eth_simulate_submit(
             executor,
-            CHAIN_CONFIG_MONAD_DEVNET,
+            &config,
             to_byte_view(shared_rlp_senders),
             to_byte_view(mixed_rlp_calls),
             255,
             to_byte_view(rlp_header),
             to_byte_view(rlp_block_id),
             to_byte_view(rlp_finalized_id),
-            simulate_gas_limit,
-            simulate_max_blocks,
-            mixed_max_size,
             state_override,
             block_override,
-            true, // validation
-            false,
-            nullptr, // event_record_opts
             complete_callback,
             (void *)&mixed_limited_ctx);
         f.get();
@@ -10398,23 +10340,18 @@ TEST_F(EthCallFixture, eth_simulate_v1_empty_state_override_zeros_storage)
     callback_context ctx;
     boost::fibers::future<void> future = ctx.promise.get_future();
 
+    auto const config = default_simulate_config(CHAIN_CONFIG_MONAD_DEVNET);
     monad_executor_eth_simulate_submit(
         executor,
-        CHAIN_CONFIG_MONAD_DEVNET,
+        &config,
         to_byte_view(rlp_senders),
         to_byte_view(rlp_calls),
         header.number,
         to_byte_view(rlp_header),
         to_byte_view(rlp_block_id),
         to_byte_view(rlp_finalized_id),
-        simulate_gas_limit,
-        simulate_max_blocks,
-        simulate_max_output_size,
         state_overrides,
         block_overrides,
-        true, // validation
-        false,
-        nullptr, // event_record_opts
         complete_callback,
         &ctx);
     future.get();
@@ -10599,6 +10536,28 @@ namespace
         unsigned const tx_exec_num_fibers = 10;
         return monad_executor_create(
             conf, conf, conf, tx_exec_num_fibers, node_lru_max_mem, nullptr);
+    }
+
+    // EIP-7002/7251 system contracts, which Ethereum request processing calls
+    // from Prague onwards. The empty world has neither.
+    constexpr Address withdrawal_request_address =
+        0x00000961ef480eb55e80d19ad83579a64c007002_address;
+    constexpr Address consolidation_request_address =
+        0x0000bbddc7ce488642fb579f8b00f3a590007251_address;
+
+    void set_code_override_at(
+        monad_state_override_vec *const so, size_t const index,
+        Address const &address, std::vector<uint8_t> const &code)
+    {
+        add_override_address_at(
+            so, index, address.bytes, sizeof(address.bytes));
+        set_override_code_at(
+            so,
+            index,
+            address.bytes,
+            sizeof(address.bytes),
+            code.data(),
+            code.size());
     }
 
     void run_eth_call(
@@ -10873,23 +10832,18 @@ TEST(EthCallFixtureNoDb, eth_simulate_v1_with_state_overrides)
     struct callback_context ctx;
     boost::fibers::future<void> f = ctx.promise.get_future();
 
+    auto const config = default_simulate_config(CHAIN_CONFIG_MONAD_DEVNET);
     monad_executor_eth_simulate_submit(
         executor,
-        CHAIN_CONFIG_MONAD_DEVNET,
+        &config,
         to_byte_view(rlp_senders),
         to_byte_view(rlp_calls),
         255,
         to_byte_view(rlp_header),
         to_byte_view(rlp_block_id),
         to_byte_view(rlp_finalized_id),
-        simulate_gas_limit,
-        simulate_max_blocks,
-        simulate_max_output_size,
         so,
         bo,
-        true, // validation
-        false,
-        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -10967,10 +10921,10 @@ TEST(EthCallFixtureNoDb, trace_is_rejected)
     monad_executor_destroy(executor);
 }
 
-// Ethereum chain configurations are rejected in both validation modes, before
-// the revision is resolved: block 1 predates Ethereum mainnet's earliest
-// supported fork.
-TEST(EthCallFixtureNoDb, eth_simulate_v1_rejects_ethereum_chain_configs)
+// Without a pinned revision, Ethereum mainnet derives each block's fork from
+// its number and timestamp, and block 1 predates the earliest supported fork.
+TEST(
+    EthCallFixtureNoDb, eth_simulate_v1_rejects_unsupported_ethereum_base_block)
 {
     static constexpr Address sender =
         0x00000000000000000000000000000000deadbeef_address;
@@ -10989,44 +10943,36 @@ TEST(EthCallFixtureNoDb, eth_simulate_v1_rejects_ethereum_chain_configs)
     auto const rlp_header = to_vec(rlp::encode_block_header(header));
     auto const rlp_block_id = to_vec(rlp_finalized_id);
 
+    // The executor may still be completing a context's promise after the waiter
+    // wakes, so contexts outlive the executor.
     std::vector<std::unique_ptr<callback_context>> contexts;
-    contexts.reserve(4);
-    for (auto const &[chain_config, name] :
-         {std::pair{CHAIN_CONFIG_ETHEREUM_MAINNET, "ethereum mainnet"},
-          std::pair{CHAIN_CONFIG_HIVE_NET, "hive"}}) {
-        for (bool const validation : {true, false}) {
-            SCOPED_TRACE(std::format("{}, validation={}", name, validation));
-            auto &ctx =
-                *contexts.emplace_back(std::make_unique<callback_context>());
-            auto future = ctx.promise.get_future();
-            monad_executor_eth_simulate_submit(
-                executor,
-                chain_config,
-                to_byte_view(rlp_senders),
-                to_byte_view(rlp_calls),
-                header.number,
-                to_byte_view(rlp_header),
-                to_byte_view(rlp_block_id),
-                to_byte_view(rlp_finalized_id),
-                simulate_gas_limit,
-                simulate_max_blocks,
-                simulate_max_output_size,
-                state_overrides,
-                block_overrides,
-                validation,
-                false, // emit_native_transfer_logs
-                nullptr, // event_record_opts
-                complete_callback,
-                (void *)&ctx);
-            future.get();
-
-            EXPECT_EQ(
-                ctx.result->status_code,
-                std::to_underlying(CallStatus::Rejected));
-            EXPECT_STREQ(
-                ctx.result->message,
-                "only Monad chain configurations are supported");
-        }
+    for (bool const validation : {true, false}) {
+        SCOPED_TRACE(std::format("validation={}", validation));
+        auto config = default_simulate_config(CHAIN_CONFIG_ETHEREUM_MAINNET);
+        config.validation = validation;
+        auto &ctx =
+            *contexts.emplace_back(std::make_unique<callback_context>());
+        boost::fibers::future<void> f = ctx.promise.get_future();
+        monad_executor_eth_simulate_submit(
+            executor,
+            &config,
+            to_byte_view(rlp_senders),
+            to_byte_view(rlp_calls),
+            header.number,
+            to_byte_view(rlp_header),
+            to_byte_view(rlp_block_id),
+            to_byte_view(rlp_finalized_id),
+            state_overrides,
+            block_overrides,
+            complete_callback,
+            (void *)&ctx);
+        f.get();
+        EXPECT_EQ(
+            ctx.result->status_code,
+            std::to_underlying(CallStatus::InternalError));
+        EXPECT_STREQ(
+            ctx.result->message,
+            "the base block predates the earliest supported fork");
     }
 
     monad_block_override_vec_destroy(block_overrides);
@@ -11034,9 +10980,237 @@ TEST(EthCallFixtureNoDb, eth_simulate_v1_rejects_ethereum_chain_configs)
     monad_executor_destroy(executor);
 }
 
-// EthSimulateBlockHashBuffer only retains 256 simulated block hashes, so a
-// larger max_blocks is rejected as a misconfiguration even when the request
-// itself would fit.
+// Block timestamps that would overflow are rejected rather than
+// wrapped. A wrapped timestamp moves backwards, which on Ethereum
+// mainnet selects a fork that predates the earliest supported one and
+// on Monad regresses the revision.
+TEST(EthCallFixtureNoDb, eth_simulate_v1_rejects_timestamp_overflow)
+{
+    static constexpr uint64_t max_timestamp =
+        std::numeric_limits<uint64_t>::max();
+    static constexpr char const *overflow =
+        "block timestamps must be monotonically increasing";
+
+    struct SimulatedBlock
+    {
+        std::optional<uint64_t> number{};
+        std::optional<uint64_t> time{};
+    };
+
+    struct TestCase
+    {
+        char const *name;
+        monad_chain_config chain_config;
+        uint64_t base_timestamp;
+        std::vector<SimulatedBlock> blocks;
+        // Null if the simulation succeeds.
+        char const *error;
+    };
+
+    // The base block is block 1, so `.number = 4` after a default block
+    // leaves a gap with one synthetic block.
+    std::array const test_cases{
+        TestCase{
+            "base timestamp at maximum",
+            CHAIN_CONFIG_ETHEREUM_MAINNET,
+            max_timestamp,
+            {SimulatedBlock{}},
+            overflow},
+        TestCase{
+            "default timestamp after maximum override",
+            CHAIN_CONFIG_ETHEREUM_MAINNET,
+            eth_forks::OSAKA_ACTIVATION_TIMESTAMP,
+            {SimulatedBlock{.time = max_timestamp}, SimulatedBlock{}},
+            overflow},
+        TestCase{
+            "synthetic block overflows before override",
+            CHAIN_CONFIG_ETHEREUM_MAINNET,
+            max_timestamp - 1,
+            {SimulatedBlock{},
+             SimulatedBlock{.number = 4, .time = max_timestamp}},
+            overflow},
+        TestCase{
+            "monad default timestamp after maximum override",
+            CHAIN_CONFIG_MONAD_DEVNET,
+            0,
+            {SimulatedBlock{.time = max_timestamp}, SimulatedBlock{}},
+            overflow},
+        TestCase{
+            "default timestamp reaches maximum",
+            CHAIN_CONFIG_ETHEREUM_MAINNET,
+            max_timestamp - 1,
+            {SimulatedBlock{}},
+            nullptr},
+        TestCase{
+            "synthetic block reaches maximum",
+            CHAIN_CONFIG_ETHEREUM_MAINNET,
+            max_timestamp - 2,
+            {SimulatedBlock{},
+             SimulatedBlock{.number = 4, .time = max_timestamp}},
+            nullptr},
+    };
+
+    auto *const executor = create_executor_without_db();
+
+    // The executor may still be completing a context's promise after
+    // the waiter wakes, so contexts outlive the executor.
+    std::vector<std::unique_ptr<callback_context>> contexts;
+    for (auto const &test_case : test_cases) {
+        SCOPED_TRACE(test_case.name);
+        size_t const num_blocks = test_case.blocks.size();
+
+        // Blocks without calls.
+        byte_string empty_blocks;
+        for (size_t i = 0; i < num_blocks; ++i) {
+            empty_blocks += rlp::encode_list2(byte_string{});
+        }
+        auto const rlp_empty_blocks = to_vec(rlp::encode_list2(empty_blocks));
+        BlockHeader const header{
+            .number = 1,
+            .gas_limit = 200'000'000,
+            .timestamp = test_case.base_timestamp};
+        auto const rlp_header = to_vec(rlp::encode_block_header(header));
+        auto const rlp_block_id = to_vec(rlp_finalized_id);
+
+        auto *const so = monad_state_override_vec_create(num_blocks);
+        std::vector<uint8_t> const stop_code{0x00};
+        set_code_override_at(so, 0, withdrawal_request_address, stop_code);
+        set_code_override_at(so, 0, consolidation_request_address, stop_code);
+        auto *const bo = monad_block_override_vec_create(num_blocks);
+        for (size_t i = 0; i < num_blocks; ++i) {
+            auto const &block = test_case.blocks[i];
+            if (block.number.has_value()) {
+                set_block_override_number_at(bo, i, *block.number);
+            }
+            if (block.time.has_value()) {
+                set_block_override_time_at(bo, i, *block.time);
+            }
+        }
+
+        auto const config = default_simulate_config(test_case.chain_config);
+        auto &ctx =
+            *contexts.emplace_back(std::make_unique<callback_context>());
+        boost::fibers::future<void> f = ctx.promise.get_future();
+        monad_executor_eth_simulate_submit(
+            executor,
+            &config,
+            to_byte_view(rlp_empty_blocks),
+            to_byte_view(rlp_empty_blocks),
+            header.number,
+            to_byte_view(rlp_header),
+            to_byte_view(rlp_block_id),
+            to_byte_view(rlp_finalized_id),
+            so,
+            bo,
+            complete_callback,
+            (void *)&ctx);
+        f.get();
+        monad_block_override_vec_destroy(bo);
+        monad_state_override_vec_destroy(so);
+
+        if (test_case.error != nullptr) {
+            EXPECT_EQ(
+                ctx.result->status_code,
+                std::to_underlying(CallStatus::InternalError));
+            EXPECT_STREQ(ctx.result->message, test_case.error);
+            continue;
+        }
+        ASSERT_EQ(
+            ctx.result->status_code, std::to_underlying(CallStatus::Success));
+        nlohmann::json const output = nlohmann::json::from_cbor(
+            ctx.result->encoded_trace,
+            ctx.result->encoded_trace + ctx.result->encoded_trace_len);
+        ASSERT_FALSE(output.empty());
+        EXPECT_EQ(
+            output.back()["timestamp"], std::format("0x{:x}", max_timestamp));
+    }
+
+    monad_executor_destroy(executor);
+}
+
+// Ethereum simulations run in the simulation execution mode, which
+// skips the sender-is-EOA check (EIP-3607) in both validation modes.
+TEST(EthCallFixtureNoDb, eth_simulate_v1_ethereum_contract_sender)
+{
+    static constexpr Address sender =
+        0x000000000000000000000000000000000000c0de_address;
+    static constexpr Address recipient =
+        0x00000000000000000000000000000000feedface_address;
+    std::vector<uint8_t> const stop_code{0x00};
+    bytes32_t const balance = store_be_as<bytes32_t>(uint256_t{1_ether});
+
+    auto *const executor = create_executor_without_db();
+    auto *const state_overrides = monad_state_override_vec_create(1);
+    add_override_address_at(
+        state_overrides, 0, sender.bytes, sizeof(sender.bytes));
+    set_override_balance_at(
+        state_overrides,
+        0,
+        sender.bytes,
+        sizeof(sender.bytes),
+        balance.bytes,
+        sizeof(balance.bytes));
+    set_override_code_at(
+        state_overrides,
+        0,
+        sender.bytes,
+        sizeof(sender.bytes),
+        stop_code.data(),
+        stop_code.size());
+    auto *const block_overrides = monad_block_override_vec_create(1);
+    Transaction const tx{
+        .gas_limit = 100'000, .value = uint256_t{1'000}, .to = recipient};
+    auto const rlp_senders = to_vec(rlp::encode_list2(
+        rlp::encode_list2(rlp::encode_address(std::make_optional(sender)))));
+    auto const rlp_calls = to_vec(rlp::encode_list2(
+        rlp::encode_list2(rlp::encode_string2(rlp::encode_transaction(tx)))));
+    BlockHeader const header{.gas_limit = 200'000'000};
+    auto const rlp_header = to_vec(rlp::encode_block_header(header));
+    auto const rlp_block_id = to_vec(rlp_finalized_id);
+
+    // The executor may still be completing a context's promise after
+    // the waiter wakes, so contexts outlive the executor.
+    std::vector<std::unique_ptr<callback_context>> contexts;
+    for (bool const validation : {true, false}) {
+        SCOPED_TRACE(std::format("validation={}", validation));
+        auto config = default_simulate_config(CHAIN_CONFIG_ETHEREUM_MAINNET);
+        config.revision = std::to_underlying(EvmRevision::Cancun);
+        config.validation = validation;
+        auto &ctx =
+            *contexts.emplace_back(std::make_unique<callback_context>());
+        boost::fibers::future<void> f = ctx.promise.get_future();
+        monad_executor_eth_simulate_submit(
+            executor,
+            &config,
+            to_byte_view(rlp_senders),
+            to_byte_view(rlp_calls),
+            header.number,
+            to_byte_view(rlp_header),
+            to_byte_view(rlp_block_id),
+            to_byte_view(rlp_finalized_id),
+            state_overrides,
+            block_overrides,
+            complete_callback,
+            (void *)&ctx);
+        f.get();
+        ASSERT_EQ(
+            ctx.result->status_code, std::to_underlying(CallStatus::Success));
+        nlohmann::json const output = nlohmann::json::from_cbor(
+            ctx.result->encoded_trace,
+            ctx.result->encoded_trace + ctx.result->encoded_trace_len);
+        ASSERT_EQ(output.size(), 1);
+        ASSERT_EQ(output[0]["calls"].size(), 1);
+        EXPECT_EQ(output[0]["calls"][0]["status"], "0x1");
+    }
+
+    monad_block_override_vec_destroy(block_overrides);
+    monad_state_override_vec_destroy(state_overrides);
+    monad_executor_destroy(executor);
+}
+
+// EthSimulateBlockHashBuffer only retains 256 simulated block hashes,
+// so a larger max_blocks is rejected as a misconfiguration even when
+// the request itself would fit.
 TEST(EthCallFixtureNoDb, eth_simulate_v1_rejects_unsupported_max_blocks)
 {
     static constexpr Address sender =
@@ -11058,23 +11232,19 @@ TEST(EthCallFixtureNoDb, eth_simulate_v1_rejects_unsupported_max_blocks)
 
     callback_context ctx;
     auto future = ctx.promise.get_future();
+    auto config = default_simulate_config(CHAIN_CONFIG_MONAD_DEVNET);
+    config.max_blocks = simulate_max_blocks + 1;
     monad_executor_eth_simulate_submit(
         executor,
-        CHAIN_CONFIG_MONAD_DEVNET,
+        &config,
         to_byte_view(rlp_senders),
         to_byte_view(rlp_calls),
         header.number,
         to_byte_view(rlp_header),
         to_byte_view(rlp_block_id),
         to_byte_view(rlp_finalized_id),
-        simulate_gas_limit,
-        simulate_max_blocks + 1,
-        simulate_max_output_size,
         state_overrides,
         block_overrides,
-        true, // validation
-        false, // emit_native_transfer_logs
-        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     future.get();
@@ -11137,23 +11307,25 @@ TEST_F(EthCallFixture, eth_simulate_v1_validation_modes_match_for_eoa)
         auto &ctx =
             *contexts.emplace_back(std::make_unique<callback_context>());
         auto future = ctx.promise.get_future();
+        monad_eth_simulate_config const config{
+            .chain_config = CHAIN_CONFIG_MONAD_DEVNET,
+            .revision = MONAD_ETH_SIMULATE_REVISION_DEFAULT,
+            .gas_limit = simulate_gas_limit,
+            .max_blocks = simulate_max_blocks,
+            .max_output_size = simulate_max_output_size,
+            .validation = validation,
+            .emit_native_transfer_logs = false};
         monad_executor_eth_simulate_submit(
             executor,
-            CHAIN_CONFIG_MONAD_DEVNET,
+            &config,
             to_byte_view(rlp_senders),
             to_byte_view(rlp_calls),
             1,
             to_byte_view(rlp_header),
             to_byte_view(rlp_block_id),
             to_byte_view(rlp_finalized_id),
-            simulate_gas_limit,
-            simulate_max_blocks,
-            simulate_max_output_size,
             state_overrides,
             block_overrides,
-            validation,
-            false,
-            nullptr, // event_record_opts
             complete_callback,
             (void *)&ctx);
         future.get();
@@ -11225,10 +11397,10 @@ TEST_F(
         char const *error;
     };
 
-    // Monad only requires the sender's balance to cover the gas fee at the
-    // effective gas price. A value transfer that exceeds the remaining balance
-    // fails during execution instead. Relaxed validation must not reject what
-    // strict validation accepts.
+    // Monad only requires the sender's balance to cover the gas fee at
+    // the effective gas price. A value transfer that exceeds the
+    // remaining balance fails during execution instead. Relaxed
+    // validation must not reject what strict validation accepts.
     auto const test_cases = std::array{
         TestCase{
             "value exceeds balance",
@@ -11285,23 +11457,25 @@ TEST_F(
             auto &ctx =
                 *contexts.emplace_back(std::make_unique<callback_context>());
             auto future = ctx.promise.get_future();
+            monad_eth_simulate_config const config{
+                .chain_config = CHAIN_CONFIG_MONAD_DEVNET,
+                .revision = MONAD_ETH_SIMULATE_REVISION_DEFAULT,
+                .gas_limit = simulate_gas_limit,
+                .max_blocks = simulate_max_blocks,
+                .max_output_size = simulate_max_output_size,
+                .validation = validation,
+                .emit_native_transfer_logs = false};
             monad_executor_eth_simulate_submit(
                 executor,
-                CHAIN_CONFIG_MONAD_DEVNET,
+                &config,
                 to_byte_view(rlp_senders),
                 to_byte_view(rlp_calls),
                 1,
                 to_byte_view(rlp_header),
                 to_byte_view(rlp_block_id),
                 to_byte_view(rlp_finalized_id),
-                simulate_gas_limit,
-                simulate_max_blocks,
-                simulate_max_output_size,
                 state_overrides,
                 block_overrides,
-                validation,
-                false,
-                nullptr, // event_record_opts
                 complete_callback,
                 (void *)&ctx);
             future.get();
@@ -11385,8 +11559,8 @@ TEST_F(EthCallFixture, eth_simulate_v1_relaxed_sender_validation)
 
     std::vector<std::unique_ptr<callback_context>> contexts;
     contexts.reserve(5);
-    // Per the eth_simulateV1 spec, neither validation mode rejects a contract
-    // sender.
+    // Per the eth_simulateV1 spec, neither validation mode rejects a
+    // contract sender.
     for (auto const &test_case :
          {TestCase{true, 100'000, 0, 0, nullptr},
           TestCase{false, 100'000, 0, 0, nullptr},
@@ -11394,7 +11568,8 @@ TEST_F(EthCallFixture, eth_simulate_v1_relaxed_sender_validation)
           TestCase{false, 38'000, 0, 1'000, "intrinsic gas greater than limit"},
           TestCase{false, 100'000, 1, 0, "insufficient balance for fee"}}) {
         SCOPED_TRACE(std::format(
-            "validation={}, gas_limit={}, max_fee_per_gas={}, data_size={}",
+            "validation={}, gas_limit={}, max_fee_per_gas={}, "
+            "data_size={}",
             test_case.validation,
             test_case.gas_limit,
             test_case.max_fee_per_gas,
@@ -11411,23 +11586,25 @@ TEST_F(EthCallFixture, eth_simulate_v1_relaxed_sender_validation)
         auto &ctx =
             *contexts.emplace_back(std::make_unique<callback_context>());
         auto future = ctx.promise.get_future();
+        monad_eth_simulate_config const config{
+            .chain_config = CHAIN_CONFIG_MONAD_DEVNET,
+            .revision = MONAD_ETH_SIMULATE_REVISION_DEFAULT,
+            .gas_limit = simulate_gas_limit,
+            .max_blocks = simulate_max_blocks,
+            .max_output_size = simulate_max_output_size,
+            .validation = test_case.validation,
+            .emit_native_transfer_logs = false};
         monad_executor_eth_simulate_submit(
             executor,
-            CHAIN_CONFIG_MONAD_DEVNET,
+            &config,
             to_byte_view(rlp_senders),
             to_byte_view(rlp_calls),
             1,
             to_byte_view(rlp_header),
             to_byte_view(rlp_block_id),
             to_byte_view(rlp_finalized_id),
-            simulate_gas_limit,
-            simulate_max_blocks,
-            simulate_max_output_size,
             state_overrides,
             block_overrides,
-            test_case.validation,
-            false,
-            nullptr, // event_record_opts
             complete_callback,
             (void *)&ctx);
         future.get();
@@ -11449,7 +11626,8 @@ TEST_F(EthCallFixture, eth_simulate_v1_relaxed_sender_validation)
         EXPECT_EQ(output[0]["calls"][0]["status"], "0x1");
         EXPECT_EQ(
             output[0]["calls"][0]["returnData"],
-            "0x00000000000000000000000000000000000000000000000000000000dead"
+            "0x00000000000000000000000000000000000000000000000000000000"
+            "dead"
             "beef");
     }
 
@@ -11524,9 +11702,10 @@ TEST_F(EthCallFixture, eth_simulate_v1_validation_false_matches_eth_call)
         char const *error;
     };
 
-    // Balance failures are excluded: eth_call applies Ethereum's balance rule,
-    // whereas eth_simulateV1 applies the chain's rule in both validation modes
-    // (see eth_simulate_v1_validation_modes_match_for_monad_balance_rules).
+    // Balance failures are excluded: eth_call applies Ethereum's
+    // balance rule, whereas eth_simulateV1 applies the chain's rule in
+    // both validation modes (see
+    // eth_simulate_v1_validation_modes_match_for_monad_balance_rules).
     auto const test_cases = std::array{
         TestCase{
             "contract sender",
@@ -11560,8 +11739,8 @@ TEST_F(EthCallFixture, eth_simulate_v1_validation_false_matches_eth_call)
             nullptr},
         TestCase{
             "intrinsic gas",
-            99,
             20'999,
+            0,
             0,
             0,
             0,
@@ -11628,23 +11807,25 @@ TEST_F(EthCallFixture, eth_simulate_v1_validation_false_matches_eth_call)
         auto &simulate_ctx =
             *contexts.emplace_back(std::make_unique<callback_context>());
         auto simulate_future = simulate_ctx.promise.get_future();
+        monad_eth_simulate_config const config{
+            .chain_config = CHAIN_CONFIG_MONAD_DEVNET,
+            .revision = MONAD_ETH_SIMULATE_REVISION_DEFAULT,
+            .gas_limit = simulate_gas_limit,
+            .max_blocks = simulate_max_blocks,
+            .max_output_size = simulate_max_output_size,
+            .validation = false,
+            .emit_native_transfer_logs = false};
         monad_executor_eth_simulate_submit(
             executor,
-            CHAIN_CONFIG_MONAD_DEVNET,
+            &config,
             to_byte_view(rlp_senders),
             to_byte_view(rlp_calls),
             base_header.number,
             to_byte_view(rlp_base_header),
             to_byte_view(rlp_block_id),
             to_byte_view(rlp_finalized_id),
-            simulate_gas_limit,
-            simulate_max_blocks,
-            simulate_max_output_size,
             state_overrides,
             block_overrides,
-            false, // validation
-            false,
-            nullptr, // event_record_opts
             complete_callback,
             &simulate_ctx);
         simulate_future.get();
@@ -11692,7 +11873,8 @@ TEST_F(EthCallFixture, eth_simulate_v1_validation_false_matches_eth_call)
             EXPECT_EQ(
                 simulated_call["returnData"],
                 std::format(
-                    "0x00000000000000000000000000000000000000000000000000000000"
+                    "0x000000000000000000000000000000000000000000000000"
+                    "00000000"
                     "deadbeef{:064x}",
                     test_case.value));
             EXPECT_FALSE(simulated_call.contains("error"));
@@ -11701,7 +11883,8 @@ TEST_F(EthCallFixture, eth_simulate_v1_validation_false_matches_eth_call)
         else {
             EXPECT_EQ(
                 simulated_call["returnData"],
-                "0x000000000000000000000000000000000000000000000000000000000000"
+                "0x0000000000000000000000000000000000000000000000000000"
+                "00000000"
                 "002a");
             EXPECT_TRUE(simulated_call.contains("error"));
         }
@@ -11797,23 +11980,25 @@ TEST_F(EthCallFixture, eth_simulate_v1_max_sender_nonce_differs_from_eth_call)
 
     callback_context simulate_ctx;
     auto simulate_future = simulate_ctx.promise.get_future();
+    monad_eth_simulate_config const config{
+        .chain_config = CHAIN_CONFIG_MONAD_DEVNET,
+        .revision = MONAD_ETH_SIMULATE_REVISION_DEFAULT,
+        .gas_limit = simulate_gas_limit,
+        .max_blocks = simulate_max_blocks,
+        .max_output_size = simulate_max_output_size,
+        .validation = false,
+        .emit_native_transfer_logs = false};
     monad_executor_eth_simulate_submit(
         executor,
-        CHAIN_CONFIG_MONAD_DEVNET,
+        &config,
         to_byte_view(rlp_senders),
         to_byte_view(rlp_calls),
         base_header.number,
         to_byte_view(rlp_base_header),
         to_byte_view(rlp_block_id),
         to_byte_view(rlp_finalized_id),
-        simulate_gas_limit,
-        simulate_max_blocks,
-        simulate_max_output_size,
         state_overrides,
         block_overrides,
-        false, // validation
-        false,
-        nullptr, // event_record_opts
         complete_callback,
         &simulate_ctx);
     simulate_future.get();
@@ -11824,7 +12009,8 @@ TEST_F(EthCallFixture, eth_simulate_v1_max_sender_nonce_differs_from_eth_call)
     EXPECT_EQ(
         to_hex(byte_string_view{
             call_ctx.result->output_data, call_ctx.result->output_data_len}),
-        "00000000000000000000000000000000000000000000000000000000deadbeef");
+        "00000000000000000000000000000000000000000000000000000000deadbe"
+        "ef");
     EXPECT_EQ(
         simulate_ctx.result->status_code,
         std::to_underlying(CallStatus::Rejected));
@@ -11872,9 +12058,9 @@ TEST_F(EthCallFixture, eth_simulate_v1_validation_false_bounds_sender_nonce)
     auto const rlp_header = to_vec(rlp::encode_block_header(header));
     auto const rlp_block_id = to_vec(rlp_finalized_id);
 
-    // The sender runs its own code, whose CREATE raises the sender's nonce to
-    // 2^64 - 1. The nonces assigned to the calls before execution do not
-    // account for this.
+    // The sender runs its own code, whose CREATE raises the sender's
+    // nonce to 2^64 - 1. The nonces assigned to the calls before
+    // execution do not account for this.
     Transaction const bump_nonce{.gas_limit = 100'000, .to = sender};
     Transaction const call{.gas_limit = 100'000, .to = recipient};
 
@@ -11908,23 +12094,25 @@ TEST_F(EthCallFixture, eth_simulate_v1_validation_false_bounds_sender_nonce)
         auto &ctx =
             *contexts.emplace_back(std::make_unique<callback_context>());
         auto future = ctx.promise.get_future();
+        monad_eth_simulate_config const config{
+            .chain_config = CHAIN_CONFIG_MONAD_DEVNET,
+            .revision = MONAD_ETH_SIMULATE_REVISION_DEFAULT,
+            .gas_limit = simulate_gas_limit,
+            .max_blocks = simulate_max_blocks,
+            .max_output_size = simulate_max_output_size,
+            .validation = false,
+            .emit_native_transfer_logs = false};
         monad_executor_eth_simulate_submit(
             executor,
-            CHAIN_CONFIG_MONAD_DEVNET,
+            &config,
             to_byte_view(rlp_senders),
             to_byte_view(rlp_calls),
             1,
             to_byte_view(rlp_header),
             to_byte_view(rlp_block_id),
             to_byte_view(rlp_finalized_id),
-            simulate_gas_limit,
-            simulate_max_blocks,
-            simulate_max_output_size,
             state_overrides,
             block_overrides,
-            false, // validation
-            false,
-            nullptr, // event_record_opts
             complete_callback,
             (void *)&ctx);
         future.get();
@@ -11955,12 +12143,13 @@ TEST_F(EthCallFixture, eth_simulate_v1_validation_false_bounds_sender_nonce)
     monad_executor_destroy(executor);
 }
 
-// Simulation skips the check that the sender's state nonce equals `tx.nonce`,
-// so it bounds the state nonce separately: a sender can reach
-// 2^64-1 inside a simulated block. Here contract C starts at 2^64-2, call 0
-// runs C's CREATE (C -> 2^64-1), and call 1 is an unfunded top-level CREATE
-// from C. Monad's balance rule admits call 1, so without the bound it would
-// reach execute_create_message and fail MONAD_ASSERT(nonce != UINT64_MAX).
+// Simulation skips the check that the sender's state nonce equals
+// `tx.nonce`, so it bounds the state nonce separately: a sender can
+// reach 2^64-1 inside a simulated block. Here contract C starts at
+// 2^64-2, call 0 runs C's CREATE (C -> 2^64-1), and call 1 is an
+// unfunded top-level CREATE from C. Monad's balance rule admits call 1,
+// so without the bound it would reach execute_create_message and fail
+// MONAD_ASSERT(nonce != UINT64_MAX).
 TEST_F(
     EthCallFixture,
     eth_simulate_v1_validation_false_unfunded_create_at_max_nonce)
@@ -12013,23 +12202,25 @@ TEST_F(
 
     callback_context ctx;
     auto future = ctx.promise.get_future();
+    monad_eth_simulate_config const config{
+        .chain_config = CHAIN_CONFIG_MONAD_DEVNET,
+        .revision = MONAD_ETH_SIMULATE_REVISION_DEFAULT,
+        .gas_limit = simulate_gas_limit,
+        .max_blocks = simulate_max_blocks,
+        .max_output_size = simulate_max_output_size,
+        .validation = false,
+        .emit_native_transfer_logs = false};
     monad_executor_eth_simulate_submit(
         executor,
-        CHAIN_CONFIG_MONAD_DEVNET,
+        &config,
         to_byte_view(rlp_senders),
         to_byte_view(rlp_calls),
         1,
         to_byte_view(rlp_header),
         to_byte_view(rlp_block_id),
         to_byte_view(rlp_finalized_id),
-        simulate_gas_limit,
-        simulate_max_blocks,
-        simulate_max_output_size,
         state_overrides,
         block_overrides,
-        false, // validation
-        false,
-        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     future.get();
@@ -12043,18 +12234,19 @@ TEST_F(
     monad_executor_destroy(executor);
 }
 
-// An earlier call's 7702 authorization moves a later sender's nonce. The nonce
-// pre-pass in eth_simulate_impl patches call 1 with the authority's pre-block
-// nonce (0), but it is 1 by the time call 1 runs. Simulation does not check
-// sender nonces, so both validation modes succeed, as in geth, which fills
-// each nonce when the call runs.
+// An earlier call's 7702 authorization moves a later sender's nonce.
+// The nonce pre-pass in eth_simulate_impl patches call 1 with the
+// authority's pre-block nonce (0), but it is 1 by the time call 1 runs.
+// Simulation does not check sender nonces, so both validation modes
+// succeed, as in geth, which fills each nonce when the call runs.
 TEST_F(EthCallFixture, eth_simulate_v1_nonce_moved_by_earlier_authorization)
 {
     static constexpr Address sender =
         0x00000000000000000000000000000000deadbeef_address;
     static constexpr Address recipient =
         0x00000000000000000000000000000000feedface_address;
-    // The pre-signed authorization from eth_simulate_v1_typed_transaction_7702.
+    // The pre-signed authorization from
+    // eth_simulate_v1_typed_transaction_7702.
     AuthorizationEntry const auth{
         .sc =
             {
@@ -12132,23 +12324,25 @@ TEST_F(EthCallFixture, eth_simulate_v1_nonce_moved_by_earlier_authorization)
         auto &ctx =
             *contexts.emplace_back(std::make_unique<callback_context>());
         auto future = ctx.promise.get_future();
+        monad_eth_simulate_config const config{
+            .chain_config = CHAIN_CONFIG_MONAD_DEVNET,
+            .revision = MONAD_ETH_SIMULATE_REVISION_DEFAULT,
+            .gas_limit = simulate_gas_limit,
+            .max_blocks = simulate_max_blocks,
+            .max_output_size = simulate_max_output_size,
+            .validation = validation,
+            .emit_native_transfer_logs = false};
         monad_executor_eth_simulate_submit(
             executor,
-            CHAIN_CONFIG_MONAD_DEVNET,
+            &config,
             to_byte_view(rlp_senders),
             to_byte_view(rlp_calls),
             1,
             to_byte_view(rlp_header),
             to_byte_view(rlp_block_id),
             to_byte_view(rlp_finalized_id),
-            simulate_gas_limit,
-            simulate_max_blocks,
-            simulate_max_output_size,
             state_overrides,
             block_overrides,
-            validation,
-            false,
-            nullptr, // event_record_opts
             complete_callback,
             (void *)&ctx);
         future.get();
@@ -12168,9 +12362,9 @@ TEST_F(EthCallFixture, eth_simulate_v1_nonce_moved_by_earlier_authorization)
 }
 
 // An earlier call's 7702 authorization raises the authority's nonce to
-// 2^64 - 1. Simulation does not check sender nonces, so without the state nonce
-// bound call 1 would run and wrap the authority's nonce to 0. Both validation
-// modes report "nonce exceeds max", as geth does.
+// 2^64 - 1. Simulation does not check sender nonces, so without the
+// state nonce bound call 1 would run and wrap the authority's nonce to
+// 0. Both validation modes report "nonce exceeds max", as geth does.
 TEST_F(EthCallFixture, eth_simulate_v1_authorization_raises_sender_nonce_to_max)
 {
     static constexpr Address sender =
@@ -12242,23 +12436,25 @@ TEST_F(EthCallFixture, eth_simulate_v1_authorization_raises_sender_nonce_to_max)
         auto &ctx =
             *contexts.emplace_back(std::make_unique<callback_context>());
         auto future = ctx.promise.get_future();
+        monad_eth_simulate_config const config{
+            .chain_config = CHAIN_CONFIG_MONAD_DEVNET,
+            .revision = MONAD_ETH_SIMULATE_REVISION_DEFAULT,
+            .gas_limit = simulate_gas_limit,
+            .max_blocks = simulate_max_blocks,
+            .max_output_size = simulate_max_output_size,
+            .validation = validation,
+            .emit_native_transfer_logs = false};
         monad_executor_eth_simulate_submit(
             executor,
-            CHAIN_CONFIG_MONAD_DEVNET,
+            &config,
             to_byte_view(rlp_senders),
             to_byte_view(rlp_calls),
             1,
             to_byte_view(rlp_header),
             to_byte_view(rlp_block_id),
             to_byte_view(rlp_finalized_id),
-            simulate_gas_limit,
-            simulate_max_blocks,
-            simulate_max_output_size,
             state_overrides,
             block_overrides,
-            validation,
-            false, // emit_native_transfer_logs
-            nullptr, // event_record_opts
             complete_callback,
             (void *)&ctx);
         future.get();
@@ -12276,10 +12472,10 @@ TEST_F(EthCallFixture, eth_simulate_v1_authorization_raises_sender_nonce_to_max)
     monad_executor_destroy(executor);
 }
 
-// Following Geth, `validation: true` gives a simulated block without a base fee
-// override its parent's base fee, meaning calls must cover it, whereas
-// `validation: false` uses a base fee of 0. Synthetic blocks follow the same
-// rule.
+// Following Geth, `validation: true` gives a simulated block without a
+// base fee override its parent's base fee, meaning calls must cover it,
+// whereas `validation: false` uses a base fee of 0. Synthetic blocks
+// follow the same rule.
 TEST_F(EthCallFixture, eth_simulate_v1_validation_controls_base_fee)
 {
     static constexpr Address sender =
@@ -12412,23 +12608,25 @@ TEST_F(EthCallFixture, eth_simulate_v1_validation_controls_base_fee)
         auto &ctx =
             *contexts.emplace_back(std::make_unique<callback_context>());
         auto future = ctx.promise.get_future();
+        monad_eth_simulate_config const config{
+            .chain_config = CHAIN_CONFIG_MONAD_DEVNET,
+            .revision = MONAD_ETH_SIMULATE_REVISION_DEFAULT,
+            .gas_limit = simulate_gas_limit,
+            .max_blocks = simulate_max_blocks,
+            .max_output_size = simulate_max_output_size,
+            .validation = test_case.validation,
+            .emit_native_transfer_logs = false};
         monad_executor_eth_simulate_submit(
             executor,
-            CHAIN_CONFIG_MONAD_DEVNET,
+            &config,
             to_byte_view(rlp_senders),
             to_byte_view(rlp_calls),
             header.number,
             to_byte_view(rlp_header),
             to_byte_view(rlp_block_id),
             to_byte_view(rlp_finalized_id),
-            simulate_gas_limit,
-            simulate_max_blocks,
-            simulate_max_output_size,
             state_overrides,
             block_overrides,
-            test_case.validation,
-            false, // emit_native_transfer_logs
-            nullptr, // event_record_opts
             complete_callback,
             (void *)&ctx);
         future.get();
@@ -12444,6 +12642,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_validation_controls_base_fee)
         }
         ASSERT_EQ(
             ctx.result->status_code, std::to_underlying(CallStatus::Success));
+
         auto const output = nlohmann::json::from_cbor(
             ctx.result->encoded_trace,
             ctx.result->encoded_trace + ctx.result->encoded_trace_len);
@@ -12455,4 +12654,816 @@ TEST_F(EthCallFixture, eth_simulate_v1_validation_controls_base_fee)
     }
 
     monad_executor_destroy(executor);
+}
+
+// Port of GeneralStateTests/stChainId/chainId.json::chainId. The
+// fixture's `pre` accounts become state overrides and its `env` becomes
+// block overrides on top of an empty world; zero-valued `pre` fields
+// need no override. The simulation output omits storage, so a second
+// block swaps in code that reads back the slot written by the fixture
+// transaction. Mainnet would derive a pre-Berlin fork from the
+// fixture's block 1 at timestamp 1000, so the fixture's fork is pinned.
+TEST(EthCallFixtureNoDb, eth_simulate_v1_chain_id)
+{
+    using namespace monad::vm::utils;
+
+    static constexpr Address coinbase =
+        0x2adc25665018aa1fe0e6bc666dac8fc2697ff9ba_address;
+    static constexpr Address contract =
+        0x1000000000000000000000000000000000000000_address;
+    static constexpr Address sender =
+        0xa94f5374fce5edbc8e2a8697c15331677e6ebf0b_address;
+    static constexpr bytes32_t prev_randao =
+        0x0000000000000000000000000000000000000000000000000000000000020000_bytes32;
+    static constexpr uint64_t block_gas_limit = 0x02540be400;
+    static constexpr uint64_t block_timestamp = 0x03e8;
+    static constexpr uint64_t tx_gas_limit = 0x05f5e100;
+
+    // CHAINID PUSH1 0x01 SSTORE STOP
+    auto const chain_id_code = from_hex("0x4660015500").value();
+
+    // Returns the value of storage slot 1.
+    auto const eb = evm_as::latest()
+                        .push(1)
+                        .sload()
+                        .push0()
+                        .mstore()
+                        .push(32)
+                        .push0()
+                        .return_();
+    ASSERT_TRUE(evm_as::validate(eb));
+    std::vector<uint8_t> read_slot_code{};
+    evm_as::compile(eb, read_slot_code);
+
+    bytes32_t const sender_balance =
+        store_be_as<bytes32_t>(0x3635c9adc5dea00000_u256);
+    bytes32_t const base_fee = store_be_as<bytes32_t>(uint256_t{0x0a});
+
+    auto *const executor = create_executor_without_db();
+
+    Transaction const chain_id_tx{
+        .max_fee_per_gas = 0x0a,
+        .gas_limit = tx_gas_limit,
+        .to = contract,
+    };
+    // Strict validation inherits the fixture block's base fee.
+    Transaction const read_slot_tx{
+        .max_fee_per_gas = 0x0a, .gas_limit = 100'000, .to = contract};
+
+    auto const enc_sender = rlp::encode_address(std::make_optional(sender));
+    auto const rlp_senders = to_vec(rlp::encode_list2(
+        rlp::encode_list2(enc_sender), rlp::encode_list2(enc_sender)));
+
+    auto const rlp_calls = to_vec(rlp::encode_list2(
+        rlp::encode_list2(
+            rlp::encode_string2(rlp::encode_transaction(chain_id_tx))),
+        rlp::encode_list2(
+            rlp::encode_string2(rlp::encode_transaction(read_slot_tx)))));
+
+    // The fixture block is block 1, so simulate on top of block 0.
+    BlockHeader const header{};
+    auto const rlp_header = to_vec(rlp::encode_block_header(header));
+    auto const rlp_block_id = to_vec(rlp_finalized_id);
+
+    auto *const so = monad_state_override_vec_create(2);
+    add_override_address_at(so, 0, contract.bytes, sizeof(contract.bytes));
+    set_override_code_at(
+        so,
+        0,
+        contract.bytes,
+        sizeof(contract.bytes),
+        chain_id_code.data(),
+        chain_id_code.size());
+    add_override_address_at(so, 0, sender.bytes, sizeof(sender.bytes));
+    set_override_balance_at(
+        so,
+        0,
+        sender.bytes,
+        sizeof(sender.bytes),
+        sender_balance.bytes,
+        sizeof(sender_balance.bytes));
+    add_override_address_at(so, 1, contract.bytes, sizeof(contract.bytes));
+    set_override_code_at(
+        so,
+        1,
+        contract.bytes,
+        sizeof(contract.bytes),
+        read_slot_code.data(),
+        read_slot_code.size());
+
+    auto *const bo = monad_block_override_vec_create(2);
+    set_block_override_number_at(bo, 0, 1);
+    set_block_override_time_at(bo, 0, block_timestamp);
+    set_block_override_gas_limit_at(bo, 0, block_gas_limit);
+    set_block_override_fee_recipient_at(
+        bo, 0, coinbase.bytes, sizeof(coinbase.bytes));
+    set_block_override_prev_randao_at(
+        bo, 0, prev_randao.bytes, sizeof(prev_randao.bytes));
+    set_block_override_base_fee_per_gas_at(
+        bo, 0, base_fee.bytes, sizeof(base_fee.bytes));
+
+    struct callback_context ctx;
+    boost::fibers::future<void> f = ctx.promise.get_future();
+
+    monad_eth_simulate_config const config{
+        .chain_config = CHAIN_CONFIG_ETHEREUM_MAINNET,
+        .revision = std::to_underlying(EvmRevision::Cancun),
+        .gas_limit = simulate_gas_limit,
+        .max_blocks = simulate_max_blocks,
+        .max_output_size = simulate_max_output_size,
+        .validation = true,
+        .emit_native_transfer_logs = false};
+    monad_executor_eth_simulate_submit(
+        executor,
+        &config,
+        to_byte_view(rlp_senders),
+        to_byte_view(rlp_calls),
+        header.number,
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_block_id),
+        to_byte_view(rlp_finalized_id),
+        so,
+        bo,
+        complete_callback,
+        (void *)&ctx);
+    f.get();
+
+    ASSERT_EQ(ctx.result->status_code, std::to_underlying(CallStatus::Success));
+    ASSERT_TRUE(ctx.result->encoded_trace_len > 0);
+
+    nlohmann::json const output = nlohmann::json::from_cbor(
+        ctx.result->encoded_trace,
+        ctx.result->encoded_trace + ctx.result->encoded_trace_len);
+
+    ASSERT_EQ(output.size(), 2);
+
+    auto const &block = output[0];
+    EXPECT_EQ(block["number"], "0x1");
+    EXPECT_EQ(block["timestamp"], std::format("0x{:x}", block_timestamp));
+    EXPECT_EQ(block["gasLimit"], std::format("0x{:x}", block_gas_limit));
+    EXPECT_EQ(block["miner"], std::format("0x{}", to_hex(coinbase)));
+    EXPECT_EQ(block["mixHash"], std::format("0x{}", to_hex(prev_randao)));
+    EXPECT_EQ(block["baseFeePerGas"], "0xa");
+
+    ASSERT_EQ(block["calls"].size(), 1);
+    auto const &call = block["calls"][0];
+    EXPECT_EQ(call["status"], "0x1");
+    EXPECT_EQ(call["returnData"], "0x");
+    // Intrinsic 21000 + CHAINID 2 + PUSH1 3 + cold zero-to-nonzero
+    // SSTORE 22100.
+    EXPECT_EQ(call["gasUsed"], std::format("0x{:x}", 43'105));
+    EXPECT_TRUE(call["logs"].empty());
+
+    // The header is a complete Cancun header; only the state root is
+    // not computed in simulation. The simulated transaction carries the
+    // chain id and the placeholder signature that the simulator
+    // assigns.
+    EthereumMainnet const mainnet;
+    auto const hex = [](bytes32_t const &bytes) {
+        return std::format("0x{}", to_hex(bytes));
+    };
+    Transaction simulated_tx = chain_id_tx;
+    simulated_tx.sc.chain_id = mainnet.get_chain_id();
+    simulated_tx.sc.signature.r = 1;
+    simulated_tx.sc.signature.s = 1;
+    byte_string const encoded_tx = rlp::encode_transaction(simulated_tx);
+    ASSERT_EQ(block["transactions"].size(), 1);
+    EXPECT_EQ(block["transactions"][0], hex(to_bytes(keccak256(encoded_tx))));
+    BlockHeader const expected_header{
+        .parent_hash = to_bytes(keccak256(rlp::encode_block_header(header))),
+        .transactions_root = ordered_trie_root(std::array{encoded_tx}),
+        .receipts_root = ordered_trie_root(std::array{
+            rlp::encode_receipt(Receipt{.status = 1, .gas_used = 43'105})}),
+        .prev_randao = prev_randao,
+        .number = 1,
+        .gas_limit = block_gas_limit,
+        .gas_used = 43'105,
+        .timestamp = block_timestamp,
+        .beneficiary = coinbase,
+        .base_fee_per_gas = uint256_t{0x0a},
+        .withdrawals_root = NULL_ROOT,
+        .blob_gas_used = 0,
+        .excess_blob_gas = 0,
+        .parent_beacon_block_root = bytes32_t{},
+    };
+    EXPECT_EQ(block["parentHash"], hex(expected_header.parent_hash));
+    EXPECT_EQ(block["sha3Uncles"], hex(NULL_LIST_HASH));
+    EXPECT_EQ(
+        block["transactionsRoot"], hex(expected_header.transactions_root));
+    EXPECT_EQ(block["receiptsRoot"], hex(expected_header.receipts_root));
+    EXPECT_EQ(block["withdrawalsRoot"], hex(NULL_ROOT));
+    EXPECT_EQ(
+        block["hash"],
+        hex(to_bytes(keccak256(rlp::encode_block_header(expected_header)))));
+
+    // CHAINID reports the chain the simulation runs on.
+    auto const expected_chain_id = std::format(
+        "0x{}", to_hex(store_be_as<bytes32_t>(mainnet.get_chain_id())));
+    ASSERT_EQ(output[1]["calls"].size(), 1);
+    EXPECT_EQ(output[1]["calls"][0]["status"], "0x1");
+    EXPECT_EQ(output[1]["calls"][0]["returnData"], expected_chain_id);
+
+    monad_block_override_vec_destroy(bo);
+    monad_state_override_vec_destroy(so);
+    monad_executor_destroy(executor);
+}
+
+TEST(EthCallFixtureNoDb, eth_simulate_v1_pinned_revision_validation)
+{
+    auto *const executor = create_executor_without_db();
+
+    // A single block without calls.
+    auto const rlp_senders =
+        to_vec(rlp::encode_list2(rlp::encode_list2(byte_string{})));
+    auto const rlp_calls =
+        to_vec(rlp::encode_list2(rlp::encode_list2(byte_string{})));
+    BlockHeader const header{};
+    auto const rlp_header = to_vec(rlp::encode_block_header(header));
+    auto const rlp_block_id = to_vec(rlp_finalized_id);
+    auto *const so = monad_state_override_vec_create(1);
+    auto *const bo = monad_block_override_vec_create(1);
+
+    // The executor may still be completing a context's promise after
+    // the waiter wakes, so contexts outlive the executor.
+    std::vector<std::unique_ptr<callback_context>> contexts;
+    auto const simulate = [&](monad_chain_config const chain_config,
+                              int32_t const revision) {
+        auto &ctx =
+            *contexts.emplace_back(std::make_unique<callback_context>());
+        boost::fibers::future<void> f = ctx.promise.get_future();
+        monad_eth_simulate_config const config{
+            .chain_config = chain_config,
+            .revision = revision,
+            .gas_limit = simulate_gas_limit,
+            .max_blocks = simulate_max_blocks,
+            .max_output_size = simulate_max_output_size,
+            .validation = true,
+            .emit_native_transfer_logs = false};
+        monad_executor_eth_simulate_submit(
+            executor,
+            &config,
+            to_byte_view(rlp_senders),
+            to_byte_view(rlp_calls),
+            header.number,
+            to_byte_view(rlp_header),
+            to_byte_view(rlp_block_id),
+            to_byte_view(rlp_finalized_id),
+            so,
+            bo,
+            complete_callback,
+            (void *)&ctx);
+        f.get();
+        return std::make_pair(
+            ctx.result->status_code,
+            std::string{
+                ctx.result->message == nullptr ? "" : ctx.result->message});
+    };
+
+    EXPECT_EQ(
+        simulate(CHAIN_CONFIG_MONAD_DEVNET, MONAD_ETH_SIMULATE_REVISION_DEFAULT)
+            .first,
+        std::to_underlying(CallStatus::Success));
+
+    auto const [monad_status, monad_message] = simulate(
+        CHAIN_CONFIG_MONAD_DEVNET, std::to_underlying(EvmRevision::Cancun));
+    EXPECT_EQ(monad_status, std::to_underlying(CallStatus::InternalError));
+    EXPECT_EQ(
+        monad_message, "revision pinning is only supported on Ethereum chains");
+
+    for (int32_t const rev :
+         {std::to_underlying(EvmRevision::Istanbul),
+          std::to_underlying(EvmRevision::Experimental),
+          1000}) {
+        auto const [status, message] =
+            simulate(CHAIN_CONFIG_ETHEREUM_MAINNET, rev);
+        EXPECT_EQ(status, std::to_underlying(CallStatus::InternalError)) << rev;
+        EXPECT_EQ(message, "pinned revision is not supported") << rev;
+    }
+
+    monad_block_override_vec_destroy(bo);
+    monad_state_override_vec_destroy(so);
+    monad_executor_destroy(executor);
+}
+
+// A simulated Ethereum block carries exactly the header fields of its
+// fork, so its hash is that of the fork's canonical header, and it
+// reports exactly those fields. The state root is not computed in
+// simulation. The request system contracts are
+// stubs that return no requests, so blocks from Prague onwards carry
+// the hash of an empty request list.
+TEST(EthCallFixtureNoDb, eth_simulate_v1_ethereum_header_fields)
+{
+    auto *const executor = create_executor_without_db();
+
+    // A single block without calls.
+    auto const rlp_senders =
+        to_vec(rlp::encode_list2(rlp::encode_list2(byte_string{})));
+    auto const rlp_calls =
+        to_vec(rlp::encode_list2(rlp::encode_list2(byte_string{})));
+    BlockHeader const header{};
+    auto const rlp_header = to_vec(rlp::encode_block_header(header));
+    auto const rlp_block_id = to_vec(rlp_finalized_id);
+    auto *const so = monad_state_override_vec_create(1);
+    std::vector<uint8_t> const stop_code{0x00};
+    set_code_override_at(so, 0, withdrawal_request_address, stop_code);
+    set_code_override_at(so, 0, consolidation_request_address, stop_code);
+    auto *const bo = monad_block_override_vec_create(1);
+
+    BlockHeader const berlin{
+        .parent_hash = to_bytes(keccak256(rlp::encode_block_header(header))),
+        .number = 1,
+        .timestamp = 1,
+    };
+    BlockHeader london = berlin;
+    london.base_fee_per_gas = 0;
+    BlockHeader shanghai = london;
+    shanghai.withdrawals_root = NULL_ROOT;
+    BlockHeader cancun = shanghai;
+    cancun.blob_gas_used = 0;
+    cancun.excess_blob_gas = 0;
+    cancun.parent_beacon_block_root = bytes32_t{};
+    BlockHeader prague = cancun;
+    // sha256 of the empty request list.
+    prague.requests_hash =
+        0xe3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855_bytes32;
+    BlockHeader amsterdam = prague;
+    amsterdam.block_access_list_hash = bytes32_t{};
+    amsterdam.slot_number = 0;
+
+    struct TestCase
+    {
+        EvmRevision revision;
+        BlockHeader expected;
+    };
+
+    std::array const test_cases{
+        TestCase{EvmRevision::Berlin, berlin},
+        TestCase{EvmRevision::London, london},
+        TestCase{EvmRevision::Paris, london},
+        TestCase{EvmRevision::Shanghai, shanghai},
+        TestCase{EvmRevision::Cancun, cancun},
+        TestCase{EvmRevision::Prague, prague},
+        TestCase{EvmRevision::Osaka, prague},
+        TestCase{EvmRevision::Amsterdam, amsterdam},
+    };
+
+    // The executor may still be completing a context's promise after
+    // the waiter wakes, so contexts outlive the executor.
+    std::vector<std::unique_ptr<callback_context>> contexts;
+    for (auto const &test_case : test_cases) {
+        SCOPED_TRACE(to_string(test_case.revision));
+        auto config = default_simulate_config(CHAIN_CONFIG_ETHEREUM_MAINNET);
+        config.revision = std::to_underlying(test_case.revision);
+        auto &ctx =
+            *contexts.emplace_back(std::make_unique<callback_context>());
+        boost::fibers::future<void> f = ctx.promise.get_future();
+        monad_executor_eth_simulate_submit(
+            executor,
+            &config,
+            to_byte_view(rlp_senders),
+            to_byte_view(rlp_calls),
+            header.number,
+            to_byte_view(rlp_header),
+            to_byte_view(rlp_block_id),
+            to_byte_view(rlp_finalized_id),
+            so,
+            bo,
+            complete_callback,
+            (void *)&ctx);
+        f.get();
+
+        ASSERT_EQ(
+            ctx.result->status_code, std::to_underlying(CallStatus::Success));
+        nlohmann::json const output = nlohmann::json::from_cbor(
+            ctx.result->encoded_trace,
+            ctx.result->encoded_trace + ctx.result->encoded_trace_len);
+        ASSERT_EQ(output.size(), 1);
+        EXPECT_EQ(
+            output[0]["hash"],
+            std::format(
+                "0x{}",
+                to_hex(to_bytes(
+                    keccak256(rlp::encode_block_header(test_case.expected))))));
+        // The reported fields are exactly those of the hashed header.
+        EXPECT_EQ(header_from_json(output[0]), test_case.expected);
+    }
+
+    monad_block_override_vec_destroy(bo);
+    monad_state_override_vec_destroy(so);
+    monad_executor_destroy(executor);
+}
+
+// Simulation processes EIP-7685 requests without validating the
+// header's requests hash, and the simulated header carries the computed
+// hash.
+TEST(EthCallFixtureNoDb, eth_simulate_v1_ethereum_requests_hash)
+{
+    auto *const executor = create_executor_without_db();
+
+    // A single block without calls.
+    auto const rlp_senders =
+        to_vec(rlp::encode_list2(rlp::encode_list2(byte_string{})));
+    auto const rlp_calls =
+        to_vec(rlp::encode_list2(rlp::encode_list2(byte_string{})));
+    BlockHeader const header{};
+    auto const rlp_header = to_vec(rlp::encode_block_header(header));
+    auto const rlp_block_id = to_vec(rlp_finalized_id);
+
+    // The withdrawal request contract returns the single byte 0x2a as
+    // its request data: PUSH1 0x2a PUSH1 0 MSTORE8 PUSH1 1 PUSH1 0
+    // RETURN.
+    std::vector<uint8_t> const withdrawal_request_code{
+        0x60, 0x2a, 0x60, 0x00, 0x53, 0x60, 0x01, 0x60, 0x00, 0xf3};
+    std::vector<uint8_t> const stop_code{0x00};
+    auto *const so = monad_state_override_vec_create(1);
+    set_code_override_at(
+        so, 0, withdrawal_request_address, withdrawal_request_code);
+    set_code_override_at(so, 0, consolidation_request_address, stop_code);
+    auto *const bo = monad_block_override_vec_create(1);
+
+    std::array<BlockRequest, 1> const requests{
+        BlockRequest{.type = 0x01, .data = byte_string{0x2a}}};
+    bytes32_t const requests_hash = compute_requests_hash(requests);
+    ASSERT_NE(requests_hash, compute_requests_hash({}));
+    BlockHeader const expected{
+        .parent_hash = to_bytes(keccak256(rlp::encode_block_header(header))),
+        .number = 1,
+        .timestamp = 1,
+        .base_fee_per_gas = 0,
+        .withdrawals_root = NULL_ROOT,
+        .blob_gas_used = 0,
+        .excess_blob_gas = 0,
+        .parent_beacon_block_root = bytes32_t{},
+        .requests_hash = requests_hash,
+    };
+
+    auto config = default_simulate_config(CHAIN_CONFIG_ETHEREUM_MAINNET);
+    config.revision = std::to_underlying(EvmRevision::Prague);
+    struct callback_context ctx;
+    boost::fibers::future<void> f = ctx.promise.get_future();
+    monad_executor_eth_simulate_submit(
+        executor,
+        &config,
+        to_byte_view(rlp_senders),
+        to_byte_view(rlp_calls),
+        header.number,
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_block_id),
+        to_byte_view(rlp_finalized_id),
+        so,
+        bo,
+        complete_callback,
+        (void *)&ctx);
+    f.get();
+    monad_executor_destroy(executor);
+
+    ASSERT_EQ(ctx.result->status_code, std::to_underlying(CallStatus::Success))
+        << ctx.result->message;
+    nlohmann::json const output = nlohmann::json::from_cbor(
+        ctx.result->encoded_trace,
+        ctx.result->encoded_trace + ctx.result->encoded_trace_len);
+    ASSERT_EQ(output.size(), 1);
+    EXPECT_EQ(
+        output[0]["hash"],
+        std::format(
+            "0x{}",
+            to_hex(to_bytes(keccak256(rlp::encode_block_header(expected))))));
+
+    monad_block_override_vec_destroy(bo);
+    monad_state_override_vec_destroy(so);
+}
+
+// Simulated withdrawals are reported with the field names of the
+// execution-apis `Withdrawal` schema, which geth also uses.
+TEST(EthCallFixtureNoDb, eth_simulate_v1_ethereum_withdrawals)
+{
+    static constexpr Address recipient =
+        0x00000000000000000000000000000000feedface_address;
+
+    auto *const executor = create_executor_without_db();
+
+    // A single block without calls.
+    auto const rlp_senders =
+        to_vec(rlp::encode_list2(rlp::encode_list2(byte_string{})));
+    auto const rlp_calls =
+        to_vec(rlp::encode_list2(rlp::encode_list2(byte_string{})));
+    BlockHeader const header{};
+    auto const rlp_header = to_vec(rlp::encode_block_header(header));
+    auto const rlp_block_id = to_vec(rlp_finalized_id);
+
+    auto *const so = monad_state_override_vec_create(1);
+    auto *const bo = monad_block_override_vec_create(1);
+    add_block_override_withdrawal_at(
+        bo, 0, 1, 2, 3, recipient.bytes, sizeof(recipient.bytes));
+
+    // Shanghai is the first fork with withdrawals (EIP-4895).
+    auto config = default_simulate_config(CHAIN_CONFIG_ETHEREUM_MAINNET);
+    config.revision = std::to_underlying(EvmRevision::Shanghai);
+    struct callback_context ctx;
+    boost::fibers::future<void> f = ctx.promise.get_future();
+    monad_executor_eth_simulate_submit(
+        executor,
+        &config,
+        to_byte_view(rlp_senders),
+        to_byte_view(rlp_calls),
+        header.number,
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_block_id),
+        to_byte_view(rlp_finalized_id),
+        so,
+        bo,
+        complete_callback,
+        (void *)&ctx);
+    f.get();
+    monad_executor_destroy(executor);
+
+    ASSERT_EQ(ctx.result->status_code, std::to_underlying(CallStatus::Success))
+        << ctx.result->message;
+    nlohmann::json const output = nlohmann::json::from_cbor(
+        ctx.result->encoded_trace,
+        ctx.result->encoded_trace + ctx.result->encoded_trace_len);
+    ASSERT_EQ(output.size(), 1);
+    nlohmann::json const expected_withdrawal{
+        {"index", "0x1"},
+        {"validatorIndex", "0x2"},
+        {"amount", "0x3"},
+        {"address", std::format("0x{}", to_hex(recipient))},
+    };
+    ASSERT_EQ(output[0]["withdrawals"].size(), 1);
+    EXPECT_EQ(output[0]["withdrawals"][0], expected_withdrawal);
+
+    monad_block_override_vec_destroy(bo);
+    monad_state_override_vec_destroy(so);
+}
+
+// Simulation rejects a block whose blob gas exceeds the maximum of the
+// pinned fork's blob schedule (EIP-4844, raised by EIP-7691 in Prague).
+// `execute_block` does not check this limit, so the simulated header
+// preparation must.
+TEST(EthCallFixtureNoDb, eth_simulate_v1_ethereum_blob_gas_above_limit)
+{
+    static constexpr Address sender =
+        0x00000000000000000000000000000000deadbeef_address;
+    static constexpr Address recipient =
+        0x00000000000000000000000000000000feedface_address;
+    // A versioned hash carrying the KZG version byte.
+    static constexpr bytes32_t blob_hash =
+        0x0100000000000000000000000000000000000000000000000000000000000000_bytes32;
+    static constexpr uint64_t cancun_max_blobs =
+        CANCUN_BLOB_SCHEDULE.max_blobs_per_block;
+    static constexpr uint64_t prague_max_blobs =
+        PRAGUE_BLOB_SCHEDULE.max_blobs_per_block;
+    // Each of two such transactions is within the limit, but their sum
+    // is not.
+    static constexpr uint64_t cancun_split_blobs = cancun_max_blobs / 2 + 1;
+
+    struct TestCase
+    {
+        char const *name;
+        EvmRevision revision;
+        // The number of blobs carried by each transaction in the block.
+        std::vector<uint64_t> blobs_per_tx;
+        bool rejected;
+    };
+
+    std::array const test_cases{
+        TestCase{
+            "Cancun at limit", EvmRevision::Cancun, {cancun_max_blobs}, false},
+        TestCase{
+            "Cancun above limit",
+            EvmRevision::Cancun,
+            {cancun_max_blobs + 1},
+            true},
+        TestCase{
+            "Cancun above limit across transactions",
+            EvmRevision::Cancun,
+            {cancun_split_blobs, cancun_split_blobs},
+            true},
+        TestCase{
+            "Prague at limit", EvmRevision::Prague, {prague_max_blobs}, false},
+        TestCase{
+            "Prague above limit",
+            EvmRevision::Prague,
+            {prague_max_blobs + 1},
+            true},
+    };
+
+    BlockHeader const header{.gas_limit = 200'000'000};
+    auto const rlp_header = to_vec(rlp::encode_block_header(header));
+    auto const rlp_block_id = to_vec(rlp_finalized_id);
+    auto const encoded_sender = rlp::encode_address(std::make_optional(sender));
+
+    auto *const executor = create_executor_without_db();
+    auto *const so = monad_state_override_vec_create(1);
+    bytes32_t const balance = store_be_as<bytes32_t>(uint256_t{1_ether});
+    add_override_address_at(so, 0, sender.bytes, sizeof(sender.bytes));
+    set_override_balance_at(
+        so,
+        0,
+        sender.bytes,
+        sizeof(sender.bytes),
+        balance.bytes,
+        sizeof(balance.bytes));
+    std::vector<uint8_t> const stop_code{0x00};
+    set_code_override_at(so, 0, withdrawal_request_address, stop_code);
+    set_code_override_at(so, 0, consolidation_request_address, stop_code);
+    auto *const bo = monad_block_override_vec_create(1);
+
+    // The executor may still be completing a context's promise after
+    // the waiter wakes, so contexts outlive the executor.
+    std::vector<std::unique_ptr<callback_context>> contexts;
+    for (auto const &test_case : test_cases) {
+        SCOPED_TRACE(test_case.name);
+
+        byte_string encoded_senders;
+        byte_string encoded_calls;
+        for (uint64_t const num_blobs : test_case.blobs_per_tx) {
+            Transaction const tx{
+                .gas_limit = 100'000,
+                .to = recipient,
+                .type = TransactionType::eip4844,
+                .max_fee_per_blob_gas = 1,
+                .blob_versioned_hashes =
+                    std::vector<bytes32_t>(num_blobs, blob_hash),
+            };
+            encoded_senders += encoded_sender;
+            encoded_calls += rlp::encode_string2(rlp::encode_transaction(tx));
+        }
+        auto const rlp_senders =
+            to_vec(rlp::encode_list2(rlp::encode_list2(encoded_senders)));
+        auto const rlp_calls =
+            to_vec(rlp::encode_list2(rlp::encode_list2(encoded_calls)));
+
+        auto config = default_simulate_config(CHAIN_CONFIG_ETHEREUM_MAINNET);
+        config.revision = std::to_underlying(test_case.revision);
+        auto &ctx =
+            *contexts.emplace_back(std::make_unique<callback_context>());
+        boost::fibers::future<void> f = ctx.promise.get_future();
+        monad_executor_eth_simulate_submit(
+            executor,
+            &config,
+            to_byte_view(rlp_senders),
+            to_byte_view(rlp_calls),
+            header.number,
+            to_byte_view(rlp_header),
+            to_byte_view(rlp_block_id),
+            to_byte_view(rlp_finalized_id),
+            so,
+            bo,
+            complete_callback,
+            (void *)&ctx);
+        f.get();
+
+        if (test_case.rejected) {
+            EXPECT_EQ(
+                ctx.result->status_code,
+                std::to_underlying(CallStatus::Rejected));
+            EXPECT_STREQ(ctx.result->message, "gas above limit");
+            continue;
+        }
+        ASSERT_EQ(
+            ctx.result->status_code, std::to_underlying(CallStatus::Success))
+            << ctx.result->message;
+        nlohmann::json const output = nlohmann::json::from_cbor(
+            ctx.result->encoded_trace,
+            ctx.result->encoded_trace + ctx.result->encoded_trace_len);
+        ASSERT_EQ(output.size(), 1);
+        auto const &calls = output[0]["calls"];
+        ASSERT_EQ(calls.size(), test_case.blobs_per_tx.size());
+        for (auto const &call : calls) {
+            EXPECT_EQ(call["status"], "0x1");
+        }
+    }
+
+    monad_block_override_vec_destroy(bo);
+    monad_state_override_vec_destroy(so);
+    monad_executor_destroy(executor);
+}
+
+// A synthetic block that fills a block number gap is prepared under its
+// own fork, which may differ from the base block's. Here the base block
+// and the first simulated block are Shanghai blocks on Ethereum mainnet,
+// and the synthetic block after them is the first Cancun block, so it
+// must carry a parent beacon block root (EIP-4788).
+TEST(EthCallFixtureNoDb, eth_simulate_v1_synthetic_block_crosses_fork)
+{
+    static constexpr uint64_t cancun = eth_forks::CANCUN_ACTIVATION_TIMESTAMP;
+    static constexpr Address beacon_roots =
+        0x000F3df6D732807Ef1319fB7B8bB8522d0Beac02_address;
+
+    BlockHeader const header{
+        .number = 1, .gas_limit = 200'000'000, .timestamp = cancun - 2};
+    auto const rlp_header = to_vec(rlp::encode_block_header(header));
+    auto const rlp_block_id = to_vec(rlp_finalized_id);
+    // Two blocks without calls.
+    auto const rlp_empty_blocks = to_vec(rlp::encode_list2(
+        rlp::encode_list2(byte_string{}), rlp::encode_list2(byte_string{})));
+
+    auto *const executor = create_executor_without_db();
+    // The beacon root is only stored when the EIP-4788 contract exists.
+    // State overrides apply after the synthetic blocks preceding their
+    // block, so the contract is deployed by the first block.
+    auto *const so = monad_state_override_vec_create(2);
+    std::vector<uint8_t> const stop_code{0x00};
+    set_code_override_at(so, 0, beacon_roots, stop_code);
+    // Skipping a block number after the first block inserts one synthetic
+    // block.
+    auto *const bo = monad_block_override_vec_create(2);
+    set_block_override_number_at(bo, 1, header.number + 3);
+
+    auto const config = default_simulate_config(CHAIN_CONFIG_ETHEREUM_MAINNET);
+    struct callback_context ctx;
+    boost::fibers::future<void> f = ctx.promise.get_future();
+    monad_executor_eth_simulate_submit(
+        executor,
+        &config,
+        to_byte_view(rlp_empty_blocks),
+        to_byte_view(rlp_empty_blocks),
+        header.number,
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_block_id),
+        to_byte_view(rlp_finalized_id),
+        so,
+        bo,
+        complete_callback,
+        (void *)&ctx);
+    f.get();
+    monad_executor_destroy(executor);
+
+    ASSERT_EQ(ctx.result->status_code, std::to_underlying(CallStatus::Success))
+        << ctx.result->message;
+    nlohmann::json const output = nlohmann::json::from_cbor(
+        ctx.result->encoded_trace,
+        ctx.result->encoded_trace + ctx.result->encoded_trace_len);
+    ASSERT_EQ(output.size(), 3);
+    EXPECT_EQ(output[0]["timestamp"], std::format("0x{:x}", cancun - 1));
+    EXPECT_EQ(output[1]["number"], "0x3");
+    EXPECT_EQ(output[1]["timestamp"], std::format("0x{:x}", cancun));
+    EXPECT_EQ(output[2]["number"], "0x4");
+
+    monad_block_override_vec_destroy(bo);
+    monad_state_override_vec_destroy(so);
+}
+
+// Like a real Monad block, every simulated Monad block, synthetic or
+// user-defined, carries an empty withdrawal list, whose root is
+// `NULL_ROOT`. Each block reports exactly the fields of its hashed
+// header, and its parent hash is the hash reported for its predecessor.
+TEST(EthCallFixtureNoDb, eth_simulate_v1_monad_withdrawals_root)
+{
+    BlockHeader const header{.number = 1, .gas_limit = 200'000'000};
+    auto const rlp_header = to_vec(rlp::encode_block_header(header));
+    auto const rlp_block_id = to_vec(rlp_finalized_id);
+    // A single block without calls.
+    auto const rlp_empty_blocks =
+        to_vec(rlp::encode_list2(rlp::encode_list2(byte_string{})));
+
+    auto *const executor = create_executor_without_db();
+    auto *const so = monad_state_override_vec_create(1);
+    // Skipping two block numbers inserts two synthetic blocks.
+    auto *const bo = monad_block_override_vec_create(1);
+    set_block_override_number_at(bo, 0, header.number + 3);
+
+    auto const config = default_simulate_config(CHAIN_CONFIG_MONAD_DEVNET);
+    struct callback_context ctx;
+    boost::fibers::future<void> f = ctx.promise.get_future();
+    monad_executor_eth_simulate_submit(
+        executor,
+        &config,
+        to_byte_view(rlp_empty_blocks),
+        to_byte_view(rlp_empty_blocks),
+        header.number,
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_block_id),
+        to_byte_view(rlp_finalized_id),
+        so,
+        bo,
+        complete_callback,
+        (void *)&ctx);
+    f.get();
+    monad_executor_destroy(executor);
+
+    ASSERT_EQ(ctx.result->status_code, std::to_underlying(CallStatus::Success))
+        << ctx.result->message;
+    nlohmann::json const output = nlohmann::json::from_cbor(
+        ctx.result->encoded_trace,
+        ctx.result->encoded_trace + ctx.result->encoded_trace_len);
+    ASSERT_EQ(output.size(), 3);
+    std::string const null_root = std::format("0x{}", to_hex(NULL_ROOT));
+    for (size_t i = 0; i < output.size(); ++i) {
+        SCOPED_TRACE(std::format("block {}", i));
+        EXPECT_EQ(output[i]["withdrawalsRoot"], null_root);
+        EXPECT_EQ(
+            output[i]["hash"],
+            std::format(
+                "0x{}",
+                to_hex(to_bytes(keccak256(
+                    rlp::encode_block_header(header_from_json(output[i])))))));
+        if (i > 0) {
+            EXPECT_EQ(output[i]["parentHash"], output[i - 1]["hash"]);
+        }
+    }
+
+    monad_block_override_vec_destroy(bo);
+    monad_state_override_vec_destroy(so);
 }

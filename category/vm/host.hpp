@@ -25,15 +25,19 @@
 #include <category/vm/evm/result.hpp>
 #include <category/vm/evm/storage_status.hpp>
 #include <category/vm/evm/tx_context.hpp>
-#include <category/vm/runtime/types.hpp>
+#include <category/vm/runtime/deadline.hpp>
 
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <exception>
 #include <optional>
 #include <span>
+
+namespace monad::vm::runtime
+{
+    struct Context;
+}
 
 namespace monad::vm
 {
@@ -44,7 +48,9 @@ namespace monad::vm
         friend class VM;
 
     public:
-        virtual ~Host() = default;
+        // Not `= default`: a constexpr virtual destructor makes clang
+        // instantiate every override of a derived class template.
+        virtual ~Host() {} // NOLINT(modernize-use-equals-default)
 
         virtual bool account_exists(Address const &) const = 0;
 
@@ -115,34 +121,6 @@ namespace monad::vm
             return deadline_ns_;
         }
 
-        /// Capture `std::current_exception()`.
-        /// IMPORTANT: Make sure to call this from inside a `catch` block.
-        void capture_current_exception() const noexcept
-        {
-            active_exception_ = std::current_exception();
-        }
-
-        /// Propagate a previously captured exception through the most recent
-        /// VM stack frame(s). The VM will re-throw the exception after
-        /// unwinding the stack. IMPORTANT: Do not call this from a `catch`
-        /// block, because it does not return. This can otherwise cause memory
-        /// leaks due to missing deallocation of the current active exception.
-        /// IMPORTANT: Since `stack_unwind` never returns, make sure there are
-        /// no stack objects with uninvoked destructor.
-        [[noreturn]] void stack_unwind() const
-        {
-            MONAD_ASSERT(active_exception_);
-            // rethrow exceptions when running outside of vm execution context
-            // (i.e. when runtime_context_ is unset)
-            if (runtime_context_ == nullptr) {
-                auto e = active_exception_;
-                active_exception_ = std::exception_ptr{};
-                std::rethrow_exception(std::move(e));
-            }
-
-            runtime_context_->stack_unwind();
-        }
-
         std::optional<Address> resolve_delegation(Address const &addr) const
         {
             // Copy up to |code_size| bytes of the bytecode. Then test
@@ -171,16 +149,6 @@ namespace monad::vm
 
     private:
         [[gnu::always_inline]]
-        void rethrow_on_active_exception()
-        {
-            if (MONAD_UNLIKELY(active_exception_)) {
-                auto e = active_exception_;
-                active_exception_ = std::exception_ptr{};
-                std::rethrow_exception(std::move(e));
-            }
-        }
-
-        [[gnu::always_inline]]
         runtime::Context *
         set_runtime_context(runtime::Context *const ctx) noexcept
         {
@@ -190,7 +158,6 @@ namespace monad::vm
         }
 
         runtime::Context *runtime_context_{nullptr};
-        mutable std::exception_ptr active_exception_;
         int64_t deadline_ns_{runtime::Deadline::no_deadline};
     };
 }

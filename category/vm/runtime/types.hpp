@@ -27,6 +27,7 @@
 #include <category/vm/evm/tx_context.hpp>
 #include <category/vm/runtime/bin.hpp>
 #include <category/vm/runtime/deadline.hpp>
+#include <category/vm/runtime/engine_timer.hpp>
 #include <category/vm/runtime/exit.hpp>
 #include <category/vm/runtime/transmute.hpp>
 
@@ -256,6 +257,7 @@ namespace monad::vm::runtime
         bool is_stack_unwinding_active = false;
 
         Deadline deadline{};
+        EngineTimer engine_timer{};
 
         [[gnu::always_inline]]
         constexpr void check_deadline() noexcept

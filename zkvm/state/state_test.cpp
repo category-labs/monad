@@ -13,10 +13,8 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-// The guest State over witness blobs: what a row answers for an address or
-// slot the witness proves present, proves absent, or cannot prove at all.
-// Blobs are built with the production node writers, as in
-// test_partial_trie_db.cpp.
+// The guest State over witness blobs: accounts and slots the witness proves
+// present, proves absent, or cannot prove.
 
 #include <zkvm/state/account_state.hpp>
 #include <zkvm/state/slot_map.hpp>

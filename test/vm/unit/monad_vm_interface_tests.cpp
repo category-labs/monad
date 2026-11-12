@@ -333,7 +333,7 @@ TEST(MonadVmInterface, compile)
     auto entry1 = ncode1->entrypoint();
     ASSERT_NE(entry1, nullptr);
 
-    test::TestContext ctx1;
+    test::TestContext ctx1([](auto &ctx) { ctx.gas_remaining = 100; });
     entry1(&*ctx1, nullptr);
 
     ASSERT_EQ(load_le<uint256_t>(ctx1->result.size), 0);
@@ -353,7 +353,7 @@ TEST(MonadVmInterface, cached_compile)
     auto entry1 = ncode1->entrypoint();
     ASSERT_NE(entry1, nullptr);
 
-    test::TestContext ctx1;
+    test::TestContext ctx1([](auto &ctx) { ctx.gas_remaining = 100; });
     entry1(&*ctx1, nullptr);
 
     ASSERT_EQ(load_le<uint256_t>(ctx1->result.size), 0);
@@ -384,7 +384,7 @@ TEST(MonadVmInterface, async_compile)
         auto entry1 = (*vcode1)->nativecode()->entrypoint();
         if (mode == VM::Dual) {
             ASSERT_NE(entry1, nullptr);
-            test::TestContext ctx1;
+            test::TestContext ctx1([](auto &ctx) { ctx.gas_remaining = 100; });
             entry1(&*ctx1, nullptr);
             ASSERT_EQ(load_le<uint256_t>(ctx1->result.size), 0);
             ASSERT_EQ(load_le<uint256_t>(ctx1->result.offset), 1);

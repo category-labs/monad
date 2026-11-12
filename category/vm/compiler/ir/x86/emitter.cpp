@@ -639,7 +639,6 @@ namespace monad::vm::compiler::native
         , bytecode_size_{codesize}
         , rodata_{as_.newNamedLabel("ROD")}
         , exponential_constant_fold_counter_{0}
-        , accumulated_static_work_{0}
         , touched_memory_end_{0}
         , final_stack_dep_counts_{
               std::make_unique_for_overwrite<int32_t[]>(1024)}
@@ -1063,19 +1062,8 @@ namespace monad::vm::compiler::native
         return block_prologue(b);
     }
 
-    void Emitter::gas_decrement_static_work(int64_t const gas)
+    void Emitter::gas_decrement_and_check(int64_t const gas)
     {
-        if (gas) {
-            gas_decrement_no_check(gas);
-            if (!accumulate_static_work(gas)) {
-                as_.jl(error_label_);
-            }
-        }
-    }
-
-    void Emitter::gas_decrement_unbounded_work(int64_t const gas)
-    {
-        accumulated_static_work_ = 0;
         if (gas) {
             gas_decrement_no_check(gas);
             as_.jl(error_label_);
@@ -1316,24 +1304,6 @@ namespace monad::vm::compiler::native
         as_.sub(
             x86::qword_ptr(reg_context, runtime::context_offset_gas_remaining),
             gas);
-    }
-
-    bool Emitter::accumulate_static_work(int64_t const work)
-    {
-        MONAD_DEBUG_ASSERT(work >= 0);
-        MONAD_DEBUG_ASSERT(
-            work <= std::numeric_limits<int64_t>::max() -
-                        STATIC_WORK_GAS_CHECK_THRESHOLD + 1);
-        MONAD_DEBUG_ASSERT(
-            accumulated_static_work_ < STATIC_WORK_GAS_CHECK_THRESHOLD);
-
-        accumulated_static_work_ += work;
-
-        if (accumulated_static_work_ >= STATIC_WORK_GAS_CHECK_THRESHOLD) {
-            accumulated_static_work_ = 0;
-            return false;
-        }
-        return true;
     }
 
     bool Emitter::block_prologue(basic_blocks::Block const &b)
@@ -8416,7 +8386,7 @@ namespace monad::vm::compiler::native
 
         auto const exponent_byte_size = count_significant_bytes(exp);
         // The static work cost of EXP is already sufficient to cover for
-        // the accumulated static work by an optimized EXP, so no gas check:
+        // the work of an optimized EXP, so no gas check:
         auto const gas = static_cast<int32_t>(exponent_byte_size * gas_factor);
         if (gas) {
             gas_decrement_no_check(gas);

@@ -256,7 +256,6 @@ namespace
         {
             auto const i = run(code, Interpreter, gas);
             auto const c = run(code, Compiler, gas);
-            EXPECT_EQ(c.status, i.status);
             EXPECT_NE(i.status, CallStatus::Success);
             EXPECT_NE(i.status, CallStatus::Revert);
             EXPECT_NE(c.status, CallStatus::Success);

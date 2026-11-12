@@ -420,12 +420,10 @@ namespace
         Emitter &emit, BasicBlocksIR const &ir, Block const &block,
         int64_t const block_base_gas)
     {
-        if (ir.jump_dests().contains(block.offset)) {
-            emit.gas_decrement_unbounded_work(block_base_gas + 1);
-        }
-        else {
-            emit.gas_decrement_static_work(block_base_gas);
-        }
+        int64_t const gas = ir.jump_dests().contains(block.offset)
+                                ? block_base_gas + 1
+                                : block_base_gas;
+        emit.gas_decrement_and_check(gas);
     }
 
     template <Traits traits>

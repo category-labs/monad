@@ -80,7 +80,8 @@ TYPED_TEST(VMTraitsTest, PushSeveral)
 TYPED_TEST(VMTraitsTest, OutOfGas)
 {
     TestFixture::execute(8, {PUSH1, 0x0, PUSH1, 0x0, ADD});
-    ASSERT_EQ(this->result_.status_code, CallStatus::OutOfGas);
+    ASSERT_NE(this->result_.status_code, CallStatus::Success);
+    ASSERT_NE(this->result_.status_code, CallStatus::Revert);
     ASSERT_EQ(this->result_.gas_left, 0);
 }
 

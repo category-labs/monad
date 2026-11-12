@@ -931,119 +931,13 @@ TEST(Emitter, invalid_instruction)
     ASSERT_EQ(ret.status, runtime::StatusCode::Error);
 }
 
-TEST(Emitter, gas_decrement_static_work_no_check_1)
+TEST(Emitter, gas_decrement_and_check)
 {
     asmjit::JitRuntime rt;
     TestEmitter emit{rt, code_size_t{}};
-    emit.gas_decrement_static_work(2);
-    emit.gas_decrement_static_work(2);
-    emit.stop();
-
-    entrypoint_t entry = emit.finish_contract(rt);
-    TxContext tx_context{};
-    auto ctx = test_context(&tx_context, 5);
-    auto const &ret = ctx->result;
-
-    entry(&*ctx, nullptr);
-
-    ASSERT_EQ(ctx->gas_remaining, 1);
-    ASSERT_EQ(ret.status, runtime::StatusCode::Success);
-}
-
-TEST(Emitter, gas_decrement_static_work_no_check_2)
-{
-    asmjit::JitRuntime rt;
-    TestEmitter emit{rt, code_size_t{}};
-    emit.gas_decrement_static_work(
-        Emitter::STATIC_WORK_GAS_CHECK_THRESHOLD - 1);
-    emit.gas_decrement_static_work(1);
-    emit.stop();
-
-    entrypoint_t entry = emit.finish_contract(rt);
-    TxContext tx_context{};
-    auto ctx =
-        test_context(&tx_context, Emitter::STATIC_WORK_GAS_CHECK_THRESHOLD - 1);
-    auto const &ret = ctx->result;
-
-    entry(&*ctx, nullptr);
-
-    ASSERT_EQ(ctx->gas_remaining, -1);
-    ASSERT_EQ(ret.status, runtime::StatusCode::Error);
-}
-
-TEST(Emitter, gas_decrement_static_work_check_non_negative_1)
-{
-    asmjit::JitRuntime rt;
-    TestEmitter emit{rt, code_size_t{}};
-    emit.gas_decrement_static_work(Emitter::STATIC_WORK_GAS_CHECK_THRESHOLD);
-    emit.gas_decrement_static_work(1);
-    emit.stop();
-
-    entrypoint_t entry = emit.finish_contract(rt);
-    TxContext tx_context{};
-    auto ctx =
-        test_context(&tx_context, Emitter::STATIC_WORK_GAS_CHECK_THRESHOLD);
-    auto const &ret = ctx->result;
-
-    entry(&*ctx, nullptr);
-
-    ASSERT_EQ(ctx->gas_remaining, -1);
-    ASSERT_EQ(ret.status, runtime::StatusCode::Success);
-}
-
-TEST(Emitter, gas_decrement_static_work_check_non_negative_2)
-{
-    asmjit::JitRuntime rt;
-    TestEmitter emit{rt, code_size_t{}};
-    emit.gas_decrement_static_work(Emitter::STATIC_WORK_GAS_CHECK_THRESHOLD);
-    emit.gas_decrement_static_work(1);
-    emit.stop();
-
-    entrypoint_t entry = emit.finish_contract(rt);
-    TxContext tx_context{};
-    auto ctx =
-        test_context(&tx_context, Emitter::STATIC_WORK_GAS_CHECK_THRESHOLD + 1);
-    auto const &ret = ctx->result;
-
-    entry(&*ctx, nullptr);
-
-    ASSERT_EQ(ctx->gas_remaining, 0);
-    ASSERT_EQ(ret.status, runtime::StatusCode::Success);
-}
-
-TEST(Emitter, gas_decrement_static_work_check_non_negative_3)
-{
-    asmjit::JitRuntime rt;
-    TestEmitter emit{rt, code_size_t{}};
-    emit.gas_decrement_static_work(
-        Emitter::STATIC_WORK_GAS_CHECK_THRESHOLD - 1);
-    emit.gas_decrement_static_work(
-        Emitter::STATIC_WORK_GAS_CHECK_THRESHOLD - 1);
-    emit.gas_decrement_static_work(
-        Emitter::STATIC_WORK_GAS_CHECK_THRESHOLD - 1);
-    emit.gas_decrement_static_work(13);
-    emit.gas_decrement_static_work(Emitter::STATIC_WORK_GAS_CHECK_THRESHOLD);
-    emit.stop();
-
-    entrypoint_t entry = emit.finish_contract(rt);
-    TxContext tx_context{};
-    auto ctx =
-        test_context(&tx_context, 4 * Emitter::STATIC_WORK_GAS_CHECK_THRESHOLD);
-    auto const &ret = ctx->result;
-
-    entry(&*ctx, nullptr);
-
-    ASSERT_EQ(ctx->gas_remaining, -10);
-    ASSERT_EQ(ret.status, runtime::StatusCode::Error);
-}
-
-TEST(Emitter, gas_decrement_unbounded_work)
-{
-    asmjit::JitRuntime rt;
-    TestEmitter emit{rt, code_size_t{}};
-    emit.gas_decrement_unbounded_work(5);
-    emit.gas_decrement_unbounded_work(1);
-    emit.gas_decrement_unbounded_work(1);
+    emit.gas_decrement_and_check(5);
+    emit.gas_decrement_and_check(1);
+    emit.gas_decrement_and_check(1);
     emit.stop();
 
     entrypoint_t entry = emit.finish_contract(rt);

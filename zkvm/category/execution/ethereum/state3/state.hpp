@@ -84,7 +84,8 @@ class State : public StateBase<State>
             FlagTouched,
             FlagDestructed,
             FlagAccessed,
-            // undo_words_[payload_index]: appended warm-slot key.
+            // No payload, and payload_index is 0: the warm slot to remove is
+            // the row's last.
             WarmSlot,
             // undo_slots_[payload_index]
             Slot,
@@ -139,7 +140,7 @@ class State : public StateBase<State>
     journal_code_hash(Address const &address, bytes32_t const &previous_value);
     void journal_nonce(Address const &address, std::uint64_t previous_value);
     void journal_flag(Address const &address, Undo::Kind kind);
-    void journal_warm_slot(Address const &address, bytes32_t const &key);
+    void journal_warm_slot(Address const &address);
     void journal_slot(
         Address const &address, bytes32_t const &key,
         bytes32_t const *previous_value);

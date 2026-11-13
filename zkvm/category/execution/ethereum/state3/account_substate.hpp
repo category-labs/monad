@@ -165,14 +165,13 @@ public:
         accessed_ = false;
     }
 
-    // Warm slots are appended; reverse replay must remove the last key.
-    void undo_warm_slot(bytes32_t const &key)
+    // Warm slots are appended; reverse replay must remove the last key. The
+    // journal does not keep the key: accessed_storage_ grows only by a
+    // push_back that a warm-slot record follows whenever a frame is open, and
+    // shrinks only here, so reverse replay always finds its key last.
+    void undo_warm_slot()
     {
         MONAD_ASSERT(!accessed_storage_.empty());
-        MONAD_ASSERT(
-            __builtin_memcmp(
-                accessed_storage_.back().bytes, key.bytes, sizeof(key.bytes)) ==
-            0);
         accessed_storage_.pop_back();
         warm_slot_index_.reset();
     }

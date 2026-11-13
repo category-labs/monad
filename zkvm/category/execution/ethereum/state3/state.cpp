@@ -208,13 +208,15 @@ void State::journal_flag(Address const &address, Undo::Kind const kind)
     undo_.emplace_back(address, kind, 0);
 }
 
-void State::journal_warm_slot(Address const &address, bytes32_t const &key)
+// No key and no payload: the row's last warm slot is the one to remove (see
+// AccountSubstate::undo_warm_slot), and a constant payload_index keeps the
+// record from reading undo_words_'s size.
+void State::journal_warm_slot(Address const &address)
 {
     if (!journalling()) {
         return;
     }
-    undo_.emplace_back(address, Undo::Kind::WarmSlot, undo_words_.size());
-    undo_words_.push_back(key);
+    undo_.emplace_back(address, Undo::Kind::WarmSlot, 0);
 }
 
 // Reuse the caller's lookup to save the old value without another probe.
@@ -433,7 +435,8 @@ void State::pop_reject()
             break;
 
         case Undo::Kind::WarmSlot:
-            row.undo_warm_slot(undo_words_[undo_record.payload_index]);
+            // No payload: see journal_warm_slot.
+            row.undo_warm_slot();
             // Original values survive rollback; their warmth does not.
             row.original_state_->cached_slots_may_be_cold_ = 1;
             break;
@@ -805,7 +808,7 @@ template <bool page>
 {
     auto const slot_status = account_state.access_storage(key);
     if (slot_status == AccessStatus::Cold) {
-        journal_warm_slot(address, key);
+        journal_warm_slot(address);
     }
     if constexpr (page) {
         journal_pages(address, account_state);
@@ -849,7 +852,7 @@ AccessStatus State::sload_cold(
     bool const can_pay_cold_access, uint256_t &out, AccountState &account_state)
 {
     account_state.add_accessed_storage(key);
-    journal_warm_slot(address, key);
+    journal_warm_slot(address);
     if (can_pay_cold_access) {
         current_storage_into(account_state, address, key, out);
     }
@@ -862,7 +865,7 @@ AccessStatus State::sload_cold_uncached(
     bool const can_pay_cold_access, uint256_t &out, AccountState &account_state)
 {
     account_state.add_accessed_storage(key);
-    journal_warm_slot(address, key);
+    journal_warm_slot(address);
     if (can_pay_cold_access) {
         OriginalAccountState &original_state = *account_state.original_state_;
         bytes32_t const &value = block_state_.read_storage(

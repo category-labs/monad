@@ -64,6 +64,11 @@ class State : public StateBase<State>
     // Replay mutations backward to the frame mark; acceptance retains them
     // for parent rollback. payload_index selects the previous-value vector.
     // Store addresses because erasing rows can invalidate pointers.
+    //
+    // Every append to a payload vector comes with its own record, whose
+    // payload_index is the vector's size before the append: pop_reject finds
+    // each vector's size at the frame mark in the payload_index of the
+    // frame's earliest record of a kind that uses it.
     struct Undo
     {
         enum class Kind : unsigned char
@@ -161,43 +166,28 @@ class State : public StateBase<State>
     std::vector<SlotUndo> undo_slots_{};
     std::vector<PageTracker> undo_pages_{};
 
-    // Saved sizes of the journal vectors, in bytes; rollback converts them
-    // to element counts.
+    // Save undo_ and logs_ byte offsets for each frame. Rollback recovers
+    // payload-vector sizes from payload_index instead of saving them here.
     struct UndoMark
     {
         size_t undo_position;
-        size_t account_position;
-        size_t word_position;
-        size_t nonce_position;
-        size_t slot_position;
-        size_t page_position;
-        // Power-of-two size for cheaper vector::size(), as in Undo.
-        // Padding is never read. Initialize only the six saved positions
-        // to avoid zeroing the entire mark on every frame.
-        size_t pad_[2];
+        size_t log_position;
 
-        UndoMark(
-            size_t const undo_at, size_t const account_at, size_t const word_at,
-            size_t const nonce_at, size_t const slot_at, size_t const page_at)
+        // Built through a constructor, as SlotUndo is: an aggregate mark would
+        // be zeroed whole before its fields are written.
+        UndoMark(size_t const undo_at, size_t const log_at)
             : undo_position{undo_at}
-            , account_position{account_at}
-            , word_position{word_at}
-            , nonce_position{nonce_at}
-            , slot_position{slot_at}
-            , page_position{page_at}
+            , log_position{log_at}
         {
         }
     };
 
-    static_assert(sizeof(UndoMark) == 64);
+    static_assert(sizeof(UndoMark) == 16);
 
     std::vector<UndoMark> undo_marks_{};
 
     // Append-only logs; frame marks let rollback discard the appended suffix.
     std::vector<Receipt::Log> logs_{};
-    // Saved log sizes in bytes; convert to counts only on rollback.
-    // log_marks_.size() == version_.
-    std::vector<size_t> log_marks_{};
 
     Map<bytes32_t, vm::SharedVarcode> code_{};
 
@@ -328,7 +318,7 @@ public:
     Map<bytes32_t, vm::SharedVarcode> const &code() const;
 
     void push();
-    // Grow both mark vectors, then retry push with enough capacity.
+    // Grow the mark vector, then retry push with enough capacity.
     [[gnu::noinline, gnu::cold]] void push_after_growing();
 
     void pop_accept();

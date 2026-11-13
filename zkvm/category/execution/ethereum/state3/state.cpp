@@ -290,7 +290,6 @@ State::State(
     undo_slots_.reserve(INITIAL_SLOT_CAPACITY);
     undo_marks_.reserve(INITIAL_CAPACITY);
     logs_.reserve(INITIAL_CAPACITY);
-    log_marks_.reserve(INITIAL_CAPACITY);
 }
 
 State::Map<Address, OriginalAccountState> const &State::original() const
@@ -311,16 +310,13 @@ State::Map<bytes32_t, vm::SharedVarcode> const &State::code() const
 void State::push_after_growing()
 {
     undo_marks_.reserve(2 * undo_marks_.capacity() + 1);
-    log_marks_.reserve(2 * log_marks_.capacity() + 1);
     push();
 }
 
 void State::push()
 {
     // Keep growth calls and their register saves out of the usual push path.
-    if (MONAD_UNLIKELY(
-            undo_marks_.size() == undo_marks_.capacity() ||
-            log_marks_.size() == log_marks_.capacity())) {
+    if (MONAD_UNLIKELY(undo_marks_.size() == undo_marks_.capacity())) {
         return push_after_growing();
     }
     MONAD_ASSERT(undo_marks_.size() == version_);
@@ -328,16 +324,10 @@ void State::push()
         !rb_.tracking_enabled(), "reserve tracking requires dirty accounts");
 
     ++version_;
-    // Construct the mark in place to avoid copying a 64-byte temporary.
-    // Save byte offsets; convert to element counts only when rolling back.
-    undo_marks_.emplace_back(
-        bytes_of(undo_),
-        bytes_of(undo_accounts_),
-        bytes_of(undo_words_),
-        bytes_of(undo_u64_),
-        bytes_of(undo_slots_),
-        bytes_of(undo_pages_));
-    log_marks_.push_back(bytes_of(logs_));
+    // Construct the frame mark in place.
+    // Save byte offsets without computing element counts on every push.
+    // Rollback recovers payload sizes from the undo records (see UndoMark).
+    undo_marks_.emplace_back(bytes_of(undo_), bytes_of(logs_));
 }
 
 void State::pop_accept()
@@ -358,8 +348,8 @@ void State::pop_accept()
         undo_pages_.clear();
     }
 
-    // Accepted: the frame's logs stay where they are, only its watermark goes.
-    log_marks_.pop_back();
+    // Accepted: the frame's logs stay where they are; their watermark went
+    // with the frame's UndoMark.
 
     --version_;
 }
@@ -372,8 +362,7 @@ void State::pop_reject()
         !rb_.tracking_enabled(), "reserve tracking requires dirty accounts");
 
     // Rejected: drop exactly what this frame appended.
-    logs_.resize(log_marks_.back() / sizeof(Receipt::Log));
-    log_marks_.pop_back();
+    logs_.resize(undo_marks_.back().log_position / sizeof(Receipt::Log));
 
     // Rollback may erase and move map entries, invalidating the cached
     // pointer.
@@ -382,6 +371,16 @@ void State::pop_reject()
     // Replay backwards to restore the earliest values last.
     UndoMark const mark = undo_marks_.back();
     undo_marks_.pop_back();
+    // Each payload vector's size at the mark: the payload_index of the frame's
+    // earliest record that appended to it, which the backward replay meets
+    // last. A vector's records index its entries in order: an accepted inner
+    // frame left its records in place, and a rejected one removed them with
+    // their entries. A vector the frame did not append to keeps its size.
+    size_t account_payload_count = undo_accounts_.size();
+    size_t word_payload_count = undo_words_.size();
+    size_t nonce_payload_count = undo_u64_.size();
+    size_t slot_payload_count = undo_slots_.size();
+    size_t page_payload_count = undo_pages_.size();
     while (bytes_of(undo_) > mark.undo_position) {
         Undo &undo_record = undo_.back();
         if (undo_record.kind == Undo::Kind::Created) {
@@ -400,6 +399,7 @@ void State::pop_reject()
 
         case Undo::Kind::AccountWhole:
             row.account_ = std::move(undo_accounts_[undo_record.payload_index]);
+            account_payload_count = undo_record.payload_index;
             break;
 
         case Undo::Kind::Balance:
@@ -410,16 +410,19 @@ void State::pop_reject()
                 &row.account_->balance,
                 undo_words_[undo_record.payload_index].bytes,
                 sizeof(undo_words_[undo_record.payload_index].bytes));
+            word_payload_count = undo_record.payload_index;
             break;
 
         case Undo::Kind::CodeHash:
             MONAD_ASSERT(row.account_.has_value());
             row.account_->code_hash = undo_words_[undo_record.payload_index];
+            word_payload_count = undo_record.payload_index;
             break;
 
         case Undo::Kind::Nonce:
             MONAD_ASSERT(row.account_.has_value());
             row.account_->nonce = undo_u64_[undo_record.payload_index];
+            nonce_payload_count = undo_record.payload_index;
             break;
 
         case Undo::Kind::FlagTouched:
@@ -449,6 +452,7 @@ void State::pop_reject()
             else {
                 row.storage_.erase(slot_undo.key);
             }
+            slot_payload_count = undo_record.payload_index;
             break;
         }
 
@@ -460,22 +464,23 @@ void State::pop_reject()
             else {
                 row.transient_storage_.erase(slot_undo.key);
             }
+            slot_payload_count = undo_record.payload_index;
             break;
         }
 
         case Undo::Kind::Pages:
             row.page_tracker_ =
                 std::move(undo_pages_[undo_record.payload_index]);
+            page_payload_count = undo_record.payload_index;
             break;
         }
         undo_.pop_back();
     }
-    undo_accounts_.resize(
-        mark.account_position / sizeof(std::optional<Account>));
-    undo_words_.resize(mark.word_position / sizeof(bytes32_t));
-    undo_u64_.resize(mark.nonce_position / sizeof(std::uint64_t));
-    undo_slots_.resize(mark.slot_position / sizeof(SlotUndo));
-    undo_pages_.resize(mark.page_position / sizeof(PageTracker));
+    undo_accounts_.resize(account_payload_count);
+    undo_words_.resize(word_payload_count);
+    undo_u64_.resize(nonce_payload_count);
+    undo_slots_.resize(slot_payload_count);
+    undo_pages_.resize(page_payload_count);
     if (undo_marks_.empty()) {
         undo_.clear();
         undo_accounts_.clear();

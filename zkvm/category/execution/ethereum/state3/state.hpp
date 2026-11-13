@@ -156,7 +156,10 @@ class State : public StateBase<State>
     // True when a frame is open, i.e. when anything could still roll back.
     [[nodiscard]] bool journalling() const
     {
-        return !undo_marks_.empty();
+        // One load where the vector test is two: push and both pops assert
+        // undo_marks_.size() == version_, and no journal is written between
+        // a pop's mark and its decrement.
+        return version_ != 0;
     }
 
     std::vector<Undo> undo_{};

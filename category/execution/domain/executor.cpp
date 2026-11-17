@@ -94,6 +94,13 @@ PrivateDomainExecutor::PrivateDomainExecutor(
         l1_chain_id_);
 }
 
+bytes32_t PrivateDomainExecutor::latest_block_hash()
+{
+    MONAD_ASSERT(next_block_ > 0);
+    db_.set_block_and_prefix(next_block_ - 1);
+    return to_bytes(keccak256(rlp::encode_block_header(db_.read_eth_header())));
+}
+
 template <Traits traits>
     requires is_monad_trait_v<traits>
 Result<void>

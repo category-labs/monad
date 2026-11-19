@@ -64,7 +64,7 @@ void dispatch_updates_impl_(
 
 void mismatch_handler_(
     UpdateAux &, StateMachine &, UpdateTNode &parent, ChildData &,
-    Node::SharedPtr old, Requests &, NibblesView path,
+    Node::SharedPtr old, bool old_held, Requests &, NibblesView path,
     unsigned old_prefix_index, unsigned prefix_index, timeline_id tid);
 
 void create_new_trie_(
@@ -77,10 +77,11 @@ void create_new_trie_from_requests_(
     std::optional<byte_string_view> opt_leaf_data, int64_t version,
     timeline_id tid);
 
+// `old_held`: `old` was in memory beside siblings before this upsert.
 void upsert_(
     UpdateAux &, StateMachine &, UpdateTNode &parent, ChildData &,
-    Node::SharedPtr old, chunk_offset_t offset, UpdateList &&, timeline_id tid,
-    unsigned prefix_index = 0, unsigned old_prefix_index = 0);
+    Node::SharedPtr old, bool old_held, chunk_offset_t offset, UpdateList &&,
+    timeline_id tid, unsigned prefix_index = 0, unsigned old_prefix_index = 0);
 
 void create_node_compute_data_possibly_async(
     UpdateAux &, StateMachine &, UpdateTNode &parent, ChildData &,
@@ -220,6 +221,7 @@ Node::SharedPtr upsert(
                 *sentinel,
                 entry,
                 std::move(old),
+                false,
                 INVALID_OFFSET,
                 std::move(updates),
                 tid);
@@ -657,7 +659,8 @@ void create_node_compute_data_possibly_async(
     MONAD_ASSERT(entry.branch < 16);
     if (node) {
         parent.version = std::max(parent.version, node->version);
-        entry.finalize(std::move(node), sm.get_compute(), sm.cache());
+        bool const keep = aux.keep_written_node(sm, *node, tid);
+        entry.finalize(std::move(node), sm.get_compute(), keep);
         if (sm.auto_expire()) {
             MONAD_ASSERT(
                 entry.subtrie_min_version >=
@@ -824,7 +827,8 @@ void create_new_trie_from_requests_(
         aux, sm, mask, mask, children, path, opt_leaf_data, version, tid);
     MONAD_ASSERT(node);
     parent_version = std::max(parent_version, node->version);
-    entry.finalize(std::move(node), sm.get_compute(), sm.cache());
+    bool const keep = aux.keep_written_node(sm, *node, tid);
+    entry.finalize(std::move(node), sm.get_compute(), keep);
     if (sm.auto_expire()) {
         MONAD_ASSERT(
             entry.subtrie_min_version >=
@@ -838,8 +842,9 @@ void create_new_trie_from_requests_(
 
 void upsert_(
     UpdateAux &aux, StateMachine &sm, UpdateTNode &parent, ChildData &entry,
-    Node::SharedPtr old, chunk_offset_t const old_offset, UpdateList &&updates,
-    timeline_id const tid, unsigned prefix_index, unsigned old_prefix_index)
+    Node::SharedPtr old, bool const old_held, chunk_offset_t const old_offset,
+    UpdateList &&updates, timeline_id const tid, unsigned prefix_index,
+    unsigned old_prefix_index)
 {
     MONAD_ASSERT(!updates.empty());
     // Variable-length tables support only a one-time insert; no deletions or
@@ -864,6 +869,7 @@ void upsert_(
                     *parent,
                     *entry,
                     std::move(read_node),
+                    false,
                     INVALID_OFFSET,
                     std::move(updates),
                     tid,
@@ -933,6 +939,7 @@ void upsert_(
             parent,
             entry,
             std::move(old),
+            old_held,
             requests,
             path,
             old_prefix_index,
@@ -987,13 +994,17 @@ void dispatch_updates_impl_(
             children[index].branch = branch;
             sm.down(branch);
             if ((1 << branch) & old->mask) {
+                unsigned const old_index = old->to_child_index(branch);
+                bool const held = old->next(old_index) != nullptr &&
+                                  old->number_of_children() > 1;
                 upsert_(
                     aux,
                     sm,
                     *tnode,
                     children[index],
-                    old->move_next(old->to_child_index(branch)),
-                    old->fnext(old->to_child_index(branch)),
+                    old->move_next(old_index),
+                    held,
+                    old->fnext(old_index),
                     std::move(requests[branch]),
                     tid,
                     prefix_index + 1);
@@ -1035,9 +1046,9 @@ void dispatch_updates_impl_(
 // prefix_index to `requests`, which can have 1 or more sublists.
 void mismatch_handler_(
     UpdateAux &aux, StateMachine &sm, UpdateTNode &parent, ChildData &entry,
-    Node::SharedPtr const old_ptr, Requests &requests, NibblesView const path,
-    unsigned const old_prefix_index, unsigned const prefix_index,
-    timeline_id const tid)
+    Node::SharedPtr const old_ptr, bool const old_held, Requests &requests,
+    NibblesView const path, unsigned const old_prefix_index,
+    unsigned const prefix_index, timeline_id const tid)
 {
     MONAD_ASSERT(old_ptr);
     Node &old = *old_ptr;
@@ -1066,6 +1077,7 @@ void mismatch_handler_(
                     *tnode,
                     children[index],
                     old_ptr,
+                    old_held,
                     INVALID_OFFSET,
                     std::move(requests[branch]),
                     tid,
@@ -1094,10 +1106,10 @@ void mismatch_handler_(
             auto &child = children[index];
             child.branch = branch;
             // Updated node inherits the version number directly from old node
-            child.finalize(
-                make_node(old, path_suffix, old.opt_value(), old.version),
-                sm.get_compute(),
-                sm.cache());
+            auto moved =
+                make_node(old, path_suffix, old.opt_value(), old.version);
+            bool const keep = aux.keep_moved_node(sm, *moved, old_held, tid);
+            child.finalize(std::move(moved), sm.get_compute(), keep);
             MONAD_ASSERT(child.offset == INVALID_OFFSET);
             // Note that it is possible that we recreate this node later after
             // done expiring all subtries under it

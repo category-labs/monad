@@ -26,6 +26,7 @@
 #include <category/mpt/detail/timeline.hpp>
 #include <category/mpt/node.hpp>
 #include <category/mpt/node_cursor.hpp>
+#include <category/mpt/recent_node_cache.hpp>
 #include <category/mpt/state_machine.hpp>
 #include <category/mpt/update.hpp>
 #include <category/mpt/upward_tnode.hpp>
@@ -174,6 +175,14 @@ write_new_root_node(UpdateAux &, Node &root, uint64_t version, timeline_id tid);
 node_writer_unique_ptr_type
 replace_node_writer(UpdateAux &, node_writer_unique_ptr_type const &);
 
+// What a find does with the nodes it loads.
+struct FindRecording
+{
+    bool attach{true};
+    // Where the recent-node window records the find's key.
+    std::optional<RecentFindSlot> slot{};
+};
+
 // \class Auxiliaries for triedb update
 class UpdateAux
 {
@@ -242,6 +251,20 @@ class UpdateAux
     // Not owned; outlives this aux when set.
     DbStatsPublisher *stats_publisher_{nullptr};
 
+    RecentNodeCache recent_node_cache_;
+
+    // Upsert keeps a node's only child in memory whatever its position, so
+    // keeping the node keeps that child too; a child also kept in its own
+    // right counts twice.
+    static size_t kept_bytes(Node const &node)
+    {
+        size_t bytes = node.get_mem_size();
+        if (node.number_of_children() == 1 && node.next(0)) {
+            bytes += node.next(0)->get_mem_size();
+        }
+        return bytes;
+    }
+
 public:
     // Allocate the first cnv chunk for db metadata copies
     static constexpr unsigned cnv_chunks_for_db_metadata = 1;
@@ -304,6 +327,67 @@ public:
     void set_stats_publisher(DbStatsPublisher *const publisher) noexcept
     {
         stats_publisher_ = publisher;
+    }
+
+    void configure_recent_node_cache(RecentNodeCacheConfig const &config)
+    {
+        recent_node_cache_.configure(config);
+    }
+
+    // Whether `node`, just written at sm's position, stays in memory.
+    bool keep_written_node(
+        StateMachine const &sm, Node const &node, timeline_id const tid)
+    {
+        if (sm.cache()) {
+            return true;
+        }
+        // Only the primary timeline records the keys that bound the window.
+        return tid == timeline_id::primary && sm.cache_recent() &&
+               recent_node_cache_.keep(kept_bytes(node));
+    }
+
+    // Whether `node`, a copy of an existing node that the upsert moved below
+    // a new branch, stays in memory. Outside cache(), only the window holds a
+    // node in memory beside siblings, by a recorded key that runs through the
+    // node's whole path and so reaches the copy; a node read from disk may lie
+    // on no recorded key, such as one written before the db was reopened.
+    bool keep_moved_node(
+        StateMachine const &sm, Node const &node, bool const original_held,
+        timeline_id const tid)
+    {
+        if (sm.cache()) {
+            return true;
+        }
+        return original_held && keep_written_node(sm, node, tid);
+    }
+
+    // Only the key of a find from a primary-timeline version's root can be
+    // recorded, as only that timeline's upserts walk recorded keys; with the
+    // window on, other finds attach nothing.
+    FindRecording
+    record_recent_find(bool const start_is_primary_root, NibblesView const key)
+    {
+        if (!recent_node_cache_.enabled()) {
+            return {};
+        }
+        if (!start_is_primary_root) {
+            return {.attach = false};
+        }
+        std::optional<RecentFindSlot> const slot =
+            recent_node_cache_.record_find(key);
+        return {.attach = slot.has_value(), .slot = slot};
+    }
+
+    // A find stopped inside the path of a node it reached, `unmatched`
+    // nibbles short of the end of its key, with `rest` of that path left.
+    void recent_find_stopped_inside_node(
+        FindRecording const &recording, size_t const unmatched,
+        NibblesView const rest)
+    {
+        if (recording.slot.has_value()) {
+            recent_node_cache_.find_stopped_inside_node(
+                *recording.slot, unmatched, rest);
+        }
     }
 
     // collect and print trie update stats
@@ -404,7 +488,8 @@ public:
 };
 
 static_assert(
-    sizeof(UpdateAux) == 128 + 3 * sizeof(detail::TrieUpdateCollectedStats));
+    sizeof(UpdateAux) == 128 + sizeof(RecentNodeCache) +
+                             3 * sizeof(detail::TrieUpdateCollectedStats));
 static_assert(alignof(UpdateAux) == 8);
 
 template <receiver Receiver>
@@ -505,6 +590,9 @@ struct fiber_find_request_t
     ::boost::fibers::promise<find_cursor_result_type> promise{};
     NodeCursor start{};
     NibblesView key{};
+    // `start` is a primary-timeline version's root, so `key` is the full
+    // path there.
+    bool start_is_primary_root{false};
 };
 #ifdef __GNUC__
     #pragma GCC diagnostic pop
@@ -530,7 +618,8 @@ is not race-free.
 */
 void find_notify_fiber_future(
     UpdateAux &, ::boost::fibers::promise<find_cursor_result_type>,
-    NodeCursor const &start, NibblesView key);
+    NodeCursor const &start, NibblesView key,
+    FindRecording const &recording = {});
 
 // rodb
 void find_owning_notify_fiber_future(

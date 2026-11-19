@@ -55,14 +55,17 @@ namespace
         unsigned bytes_to_read; // required for sender too
         uint16_t buffer_off;
         unsigned const branch_index;
+        bool const attach;
 
         find_receiver(
             std::move_only_function<result<void>(NodeCursor const &)> cont_,
-            Node::SharedPtr parent_, unsigned char const branch)
+            Node::SharedPtr parent_, unsigned char const branch,
+            bool const attach_)
             : cont(std::move(cont_))
             , parent(std::move(parent_))
             , rd_offset(0, 0)
             , branch_index(parent->to_child_index(branch))
+            , attach(attach_)
         {
             chunk_offset_t const offset = parent->fnext(branch_index);
             auto const num_pages_to_load_node =
@@ -86,7 +89,9 @@ namespace
             if (node == nullptr) {
                 node = detail::deserialize_node_from_receiver_result(
                     std::move(buffer_), buffer_off, io_state);
-                parent->set_next(branch_index, node);
+                if (attach) {
+                    parent->set_next(branch_index, node);
+                }
             }
             MONAD_ASSERT(cont(NodeCursor{node}));
         }
@@ -184,7 +189,8 @@ namespace
 
 void find_notify_fiber_future(
     UpdateAux &aux, ::boost::fibers::promise<find_cursor_result_type> promise,
-    NodeCursor const &root, NibblesView const key)
+    NodeCursor const &root, NibblesView const key,
+    FindRecording const &recording)
 {
     if (!root.is_valid()) {
         promise.set_value(
@@ -196,17 +202,17 @@ void find_notify_fiber_future(
     auto node = root.node;
     for (; node_prefix_index < node->path_nibbles_len();
          ++node_prefix_index, ++prefix_index) {
-        if (prefix_index >= key.nibble_size()) {
+        bool const key_ended = prefix_index >= key.nibble_size();
+        if (key_ended || key.get(prefix_index) !=
+                             node->path_nibble_view().get(node_prefix_index)) {
+            aux.recent_find_stopped_inside_node(
+                recording,
+                key.nibble_size() - prefix_index,
+                node->path_nibble_view().substr(node_prefix_index));
             promise.set_value(
                 {NodeCursor{node, node_prefix_index},
-                 find_result::key_ends_earlier_than_node_failure});
-            return;
-        }
-        if (key.get(prefix_index) !=
-            node->path_nibble_view().get(node_prefix_index)) {
-            promise.set_value(
-                {NodeCursor{node, node_prefix_index},
-                 find_result::key_mismatch_failure});
+                 key_ended ? find_result::key_ends_earlier_than_node_failure
+                           : find_result::key_mismatch_failure});
             return;
         }
     }
@@ -222,7 +228,8 @@ void find_notify_fiber_future(
             key.substr(static_cast<unsigned char>(prefix_index) + 1u);
         auto const child_index = node->to_child_index(branch);
         if (auto const &next = node->next(child_index); next != nullptr) {
-            find_notify_fiber_future(aux, std::move(promise), next, next_key);
+            find_notify_fiber_future(
+                aux, std::move(promise), next, next_key, recording);
             return;
         }
         if (aux.io->owning_thread_id() != get_tl_tid()) {
@@ -231,12 +238,14 @@ void find_notify_fiber_future(
                  find_result::need_to_continue_in_io_thread});
             return;
         }
-        auto cont = [&aux, p = std::move(promise), next_key](
+        auto cont = [&aux, p = std::move(promise), next_key, recording](
                         NodeCursor const &node_cursor) mutable -> result<void> {
-            find_notify_fiber_future(aux, std::move(p), node_cursor, next_key);
+            find_notify_fiber_future(
+                aux, std::move(p), node_cursor, next_key, recording);
             return success();
         };
-        find_receiver receiver(std::move(cont), std::move(node), branch);
+        find_receiver receiver(
+            std::move(cont), std::move(node), branch, recording.attach);
         detail::initiate_async_read_update(
             *aux.io, std::move(receiver), receiver.bytes_to_read);
     }

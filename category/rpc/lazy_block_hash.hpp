@@ -17,11 +17,13 @@
 
 #include <category/core/bytes.hpp>
 #include <category/core/config.hpp>
-#include <category/core/lru/static_lru_cache.hpp>
 #include <category/execution/ethereum/block_hash_buffer.hpp>
 #include <category/mpt/db.hpp>
 
+#include <array>
+#include <atomic>
 #include <cstdint>
+#include <mutex>
 
 MONAD_NAMESPACE_BEGIN
 
@@ -29,17 +31,17 @@ MONAD_NAMESPACE_BEGIN
 // which lazily loads the block header from the DB and computes BLOCKHASH.
 // historical can always query from the finalized prefix.
 //
-// A thread-safe LRU is not needed. Each submitted call to the executor pool
-// creates its own LazyBlockHash instance.
-//
 // A null `db` means no database is attached, thus looking up a block hash then
 // throws.
 class LazyBlockHash : public BlockHashBuffer
 {
     mpt::RODb const *const db_;
     uint64_t const n_;
-    using Cache = static_lru_cache<uint64_t, bytes32_t>;
-    mutable Cache blockhash_cache_;
+    mutable std::array<bytes32_t, N> hashes_;
+    mutable std::array<std::atomic<bool>, N> ready_{};
+    // This mutex is used to serialize publishing loaded hashes. It must never
+    // be held across a DB read.
+    mutable std::mutex publish_mutex_;
 
 public:
     using BlockHashBuffer::N;
@@ -48,6 +50,7 @@ public:
     ~LazyBlockHash() override = default;
 
     uint64_t n() const override;
+
     bytes32_t const &get(uint64_t const n) const override;
 };
 

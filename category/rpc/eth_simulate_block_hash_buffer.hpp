@@ -51,6 +51,8 @@ public:
 
     bytes32_t const &get(uint64_t const) const override;
 
+    // SAFETY: This method is not thread-safe. Therefore it must not run
+    // concurrently with `get`, i.e. only call it between simulated blocks.
     void advance(bytes32_t const &);
 };
 

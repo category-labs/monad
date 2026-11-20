@@ -2693,6 +2693,168 @@ TEST_F(EthCallFixture, trace_block_slot_number)
     monad_executor_destroy(executor);
 }
 
+// The transactions of a traced block execute on fibers spread across the
+// trace thread pool, and share a single lazy block hash buffer, so BLOCKHASH
+// lookups must be safe to perform concurrently. Run under TSAN to detect races.
+TEST_F(EthCallFixture, trace_block_concurrent_blockhash)
+{
+    static constexpr Address ADDR_A =
+        0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa_address;
+    // Block 255 is the parent of the traced block, whose hash EIP-2935 serves
+    // from state, so it is excluded to force every lookup through the buffer.
+    static constexpr uint64_t num_blockhash_blocks = 255;
+    static constexpr size_t num_transactions = 32;
+
+    // Stores XOR(BLOCKHASH(0), ..., BLOCKHASH(254)) under the CALLER key.
+    using namespace monad::vm::utils;
+    auto eb = evm_as::latest();
+    eb.push0();
+    for (uint64_t b = 0; b < num_blockhash_blocks; ++b) {
+        eb.push(b).blockhash().xor_();
+    }
+    eb.caller().sstore().stop();
+    std::vector<uint8_t> compiled{};
+    ASSERT_TRUE(evm_as::validate(eb));
+    evm_as::compile(eb, compiled);
+
+    byte_string const contract_code{compiled.data(), compiled.size()};
+    auto const contract_code_hash = to_bytes(keccak256(contract_code));
+    auto const contract_icode = vm::make_shared_intercode(contract_code);
+
+    commit_sequential(
+        tdb,
+        StateDeltas(
+            {{ADDR_A,
+              StateDelta{
+                  .account =
+                      {std::nullopt,
+                       Account{
+                           .balance = 0, .code_hash = contract_code_hash}}}}}),
+        Code{{contract_code_hash, contract_icode}},
+        BlockHeader{.number = 0});
+
+    for (uint64_t i = 1; i < 255; ++i) {
+        commit_sequential(tdb, StateDeltas({}), {}, BlockHeader{.number = i});
+    }
+
+    MonadDevnet const devnet;
+    std::vector<Transaction> transactions;
+    std::vector<Address> senders;
+    StateDeltas senders_state{};
+    for (size_t i = 0; i < num_transactions; ++i) {
+        Transaction tx;
+        tx.gas_limit = 1'000'000u;
+        tx.nonce = i + 1;
+        tx.to = ADDR_A;
+        tx.sc = SignatureAndChain{{1, 1, 1}, devnet.get_chain_id()};
+        auto const sender = recover_sender(tx);
+        ASSERT_TRUE(sender.has_value());
+        senders_state.emplace(
+            *sender,
+            StateDelta{
+                .account = {
+                    std::nullopt,
+                    Account{
+                        .balance = std::numeric_limits<uint256_t>::max(),
+                        .nonce = tx.nonce}}});
+        senders.push_back(*sender);
+        transactions.push_back(std::move(tx));
+    }
+    ASSERT_EQ(senders_state.size(), num_transactions);
+
+    commit_sequential(
+        tdb,
+        StateDeltas(std::move(senders_state)),
+        {},
+        BlockHeader{.number = 255});
+
+    BlockHeader const header{.number = 256};
+    std::vector<Receipt> const receipts(
+        num_transactions, Receipt{.status = 1, .gas_used = 20000u});
+    std::vector<std::vector<CallFrame>> const call_frames(num_transactions);
+    commit_sequential(
+        tdb,
+        StateDeltas({}),
+        {},
+        header,
+        receipts,
+        call_frames,
+        senders,
+        transactions);
+
+    bytes32_t expected{};
+    for (uint64_t b = 0; b < num_blockhash_blocks; ++b) {
+        tdb.set_block_and_prefix(b);
+        bytes32_t const h = to_bytes(
+            keccak256(rlp::encode_block_header(tdb.read_eth_header())));
+        for (size_t j = 0; j < sizeof(bytes32_t); ++j) {
+            expected.bytes[j] ^= h.bytes[j];
+        }
+    }
+
+    auto const rlp_header = to_vec(rlp::encode_block_header(header));
+    auto const rlp_block_id = to_vec(rlp_finalized_id);
+    auto const rlp_parent_id = to_vec(rlp::encode_bytes32(bytes32_t{255}));
+    auto const rlp_grandparent_id = to_vec(rlp::encode_bytes32(bytes32_t{254}));
+
+    // Several trace threads, so that transaction fibers run in parallel.
+    monad_executor_pool_config const conf = {1, 2, max_timeout, 1000};
+    monad_executor_pool_config const block_conf = {4, 2, max_timeout, 1000};
+    auto *executor = monad_executor_create(
+        conf,
+        conf,
+        block_conf,
+        /*tx_exec_num_fibers=*/16,
+        node_lru_max_mem,
+        dbname.c_str());
+
+    struct callback_context ctx;
+    boost::fibers::future<void> f = ctx.promise.get_future();
+    monad_executor_run_transactions(
+        executor,
+        CHAIN_CONFIG_MONAD_DEVNET,
+        rlp_header.data(),
+        rlp_header.size(),
+        header.number,
+        rlp_block_id.data(),
+        rlp_block_id.size(),
+        rlp_parent_id.data(),
+        rlp_parent_id.size(),
+        rlp_grandparent_id.data(),
+        rlp_grandparent_id.size(),
+        -1,
+        complete_callback,
+        (void *)&ctx,
+        STATEDIFF_TRACER);
+    f.get();
+
+    ASSERT_EQ(ctx.result->status_code, std::to_underlying(CallStatus::Success));
+
+    std::vector<uint8_t> const encoded_trace(
+        ctx.result->encoded_trace,
+        ctx.result->encoded_trace + ctx.result->encoded_trace_len);
+    auto const trace_json = nlohmann::json::from_cbor(encoded_trace);
+
+    ASSERT_EQ(trace_json.size(), num_transactions);
+    for (size_t i = 0; i < num_transactions; ++i) {
+        auto const &storage =
+            trace_json[i]["result"]["post"]
+                      ["0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]["storage"];
+        ASSERT_EQ(storage.size(), 1);
+        bytes32_t expected_key{};
+        std::memcpy(
+            expected_key.bytes + sizeof(bytes32_t) - sizeof(Address),
+            senders[i].bytes,
+            sizeof(Address));
+        EXPECT_EQ(from_hex<bytes32_t>(storage.begin().key()), expected_key);
+        EXPECT_EQ(
+            from_hex<bytes32_t>(storage.begin().value().get<std::string>()),
+            expected);
+    }
+
+    monad_executor_destroy(executor);
+}
+
 TEST_F(EthCallFixture, trace_transaction_with_prestate)
 {
     static constexpr Address ADDR_A =

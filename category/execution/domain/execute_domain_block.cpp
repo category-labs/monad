@@ -19,6 +19,7 @@
 #include <category/core/bytes.hpp>
 #include <category/core/fiber/priority_pool.hpp>
 #include <category/core/int.hpp>
+#include <category/core/monad_exception.hpp>
 #include <category/core/result.hpp>
 #include <category/execution/domain/config.hpp>
 #include <category/execution/domain/derive_domain_block.hpp>
@@ -58,6 +59,9 @@ DomainChain::DomainChain(
     : l1_chain_{l1_chain}
     , domain_chain_id_{domain_chain_id}
 {
+    MONAD_ASSERT_THROW(
+        domain_chain_id != l1_chain.get_chain_id(),
+        "domain chain ID must differ from L1 chain ID");
 }
 
 uint256_t DomainChain::get_chain_id() const

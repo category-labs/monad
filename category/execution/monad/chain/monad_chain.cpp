@@ -19,6 +19,7 @@
 #include <category/execution/ethereum/chain/blob_schedule.hpp>
 #include <category/execution/ethereum/chain/chain.hpp>
 #include <category/execution/monad/chain/monad_chain.hpp>
+#include <category/execution/monad/domain_spoke.hpp>
 #include <category/execution/monad/system_sender.hpp>
 #include <category/vm/evm/explicit_traits.hpp>
 #include <category/vm/evm/revision.hpp>
@@ -89,6 +90,14 @@ bool is_domain_system_relayer(
 }
 
 EXPLICIT_MONAD_TRAITS(is_domain_system_relayer);
+
+template <Traits traits>
+Address const *domain_access_spoke(ChainContext<traits> const &ctx)
+{
+    return private_domain(ctx.mode) ? &DOMAIN_SPOKE : nullptr;
+}
+
+EXPLICIT_MONAD_TRAITS(domain_access_spoke);
 
 ankerl::unordered_dense::segmented_set<Address> combine_senders_and_authorities(
     std::span<Address const> const senders,

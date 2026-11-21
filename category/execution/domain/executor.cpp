@@ -26,6 +26,7 @@
 #include <category/execution/ethereum/block_hash_buffer.hpp>
 #include <category/execution/ethereum/core/rlp/block_rlp.hpp>
 #include <category/execution/ethereum/core/withdrawal.hpp>
+#include <category/execution/ethereum/db/util.hpp>
 #include <category/execution/ethereum/execute_block.hpp>
 #include <category/execution/ethereum/state2/block_state.hpp>
 #include <category/execution/ethereum/state3/state.hpp>
@@ -33,6 +34,7 @@
 #include <category/execution/monad/chain/monad_chain.hpp>
 #include <category/execution/monad/db/commit_block.hpp>
 #include <category/mpt/db.hpp>
+#include <category/mpt/nibbles_view.hpp>
 #include <category/mpt/util.hpp>
 #include <category/vm/evm/switch_traits.hpp>
 #include <category/vm/evm/traits.hpp>
@@ -73,6 +75,7 @@ PrivateDomainExecutor::PrivateDomainExecutor(
     , domain_chain_id_{domain_chain_id}
     , l1_chain_id_{static_cast<uint64_t>(l1_chain.get_chain_id())}
     , hub_{hub}
+    , mpt_db_{db}
     , tdb_{db, /*enable_multiblock_cache=*/true}
     , vm_{vm}
     , priority_pool_{priority_pool}
@@ -100,6 +103,20 @@ bytes32_t PrivateDomainExecutor::latest_block_hash()
     tdb_.set_block_and_prefix(next_block_ - 1);
     return to_bytes(
         keccak256(rlp::encode_block_header(tdb_.read_eth_header())));
+}
+
+std::optional<bytes32_t>
+PrivateDomainExecutor::block_hash(uint64_t const number) const
+{
+    MONAD_ASSERT(number < next_block_);
+    // The db stores the block's header as the encoding the hash is of.
+    auto const header = mpt_db_.find(
+        mpt::concat(FINALIZED_NIBBLE, mpt::NibblesView{block_header_nibbles}),
+        number);
+    if (header.has_error()) {
+        return std::nullopt;
+    }
+    return to_bytes(keccak256(header.value().node->value()));
 }
 
 template <Traits traits>

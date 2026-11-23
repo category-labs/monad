@@ -47,8 +47,10 @@ MONAD_ANONYMOUS_NAMESPACE_BEGIN
 
 unsigned const sq_thread_cpu = 7;
 quill::LogLevel const log_level = quill::LogLevel::Info;
-unsigned const nthreads = 4;
-unsigned const nfibers = 256;
+//unsigned const nthreads = 4;
+//unsigned const nfibers = 256;
+unsigned const nthreads = 1;
+unsigned const nfibers = 1;
 
 unsigned const mainnet_chain_id = 143;
 unsigned const devnet_chain_id = 20143;

@@ -147,10 +147,13 @@ std::optional<Account> TrieDb::read_account(Address const &addr)
         total_count += 1;
         if (total_count % 1000 == 0) {
             uint64_t avg = total_time / total_count;
-            std::cout <<
-                "account avg_time ns = " << avg << ", "
-                "account best_time ns = " << best_time << ", "
-                "account worst_time ns = " << worst_time << std::endl;
+            //std::cout <<
+            //    "account avg_time ns = " << avg << ", "
+            //    "account best_time ns = " << best_time << ", "
+            //    "account worst_time ns = " << worst_time << std::endl;
+            (void)avg;
+            (void)best_time;
+            (void)worst_time;
         }
     }
     return result;
@@ -232,10 +235,13 @@ storage_page_t TrieDb::load_storage_page(
         total_count += 1;
         if (total_count % 1000 == 0) {
             uint64_t avg = total_time / total_count;
-            std::cout <<
-                "page load avg_time ns = " << avg << ", "
-                "page load best_time ns = " << best_time << ", "
-                "page load worst_time ns = " << worst_time << std::endl;
+            //std::cout <<
+            //    "page load avg_time ns = " << avg << ", "
+            //    "page load best_time ns = " << best_time << ", "
+            //    "page load worst_time ns = " << worst_time << std::endl;
+            (void)avg;
+            (void)best_time;
+            (void)worst_time;
         }
     }
     return page;
@@ -259,7 +265,7 @@ vm::SharedIntercode TrieDb::read_code(bytes32_t const &code_hash)
     {
         uint64_t t = static_cast<uint64_t>((end_time - start_time).count());
         size_t sz = res.value().node->value().size();
-        std::cout << "code size " << sz << " time ns = " << t << std::endl;
+        std::cout << "READ_CODE: code_size=" << sz << " time_ns=" << t << std::endl;
     }
     return vm::make_shared_intercode(res.value().node->value());
 }

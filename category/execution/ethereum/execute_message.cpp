@@ -451,7 +451,9 @@ vm::Result execute_call_message(
                       call_tracer,
                       frame,
                       host->log_native_transfers_,
-                      &host->chain_ctx_)
+                      &host->chain_ctx_,
+                      host->get_tx_context(),
+                      &host->tx_)
                 : check_call_precompile<traits>(
                       state, call_tracer, frame, host->log_native_transfers_);
         maybe_result.has_value()) {

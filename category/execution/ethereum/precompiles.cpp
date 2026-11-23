@@ -207,7 +207,7 @@ EXPLICIT_EVM_TRAITS(is_domain_precompile);
 template <Traits traits>
 std::optional<vm::Result> check_call_domain_precompile(
     State &, CallTracerBase &, vm::Message const &msg, bool,
-    ChainContext<traits> const *)
+    ChainContext<traits> const *, vm::TxContext const *, Transaction const *)
 {
     return check_call_eth_precompile<traits>(msg);
 }

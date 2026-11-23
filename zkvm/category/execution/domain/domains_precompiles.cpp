@@ -29,7 +29,7 @@ EXPLICIT_MONAD_TRAITS(is_domain_precompile);
 template <Traits traits>
 std::optional<vm::Result> check_call_domain_precompile(
     State &, CallTracerBase &, vm::Message const &, bool,
-    ChainContext<traits> const *)
+    ChainContext<traits> const *, vm::TxContext const *, Transaction const *)
 {
     // The guest executes public blocks and has no private-domain crypto.
     return vm::Result{CallStatus::Rejected};

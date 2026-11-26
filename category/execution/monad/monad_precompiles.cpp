@@ -22,7 +22,6 @@
 #include <category/execution/monad/staking/util/constants.hpp>
 #include <category/vm/evm/call_status.hpp>
 #include <category/execution/monad/graph_eval/graph_eval.hpp>
-#include <category/execution/monad/graph_eval/interpreter.hpp>
 #include <category/vm/evm/explicit_traits.hpp>
 #include <category/vm/evm/message.hpp>
 #include <category/vm/evm/result.hpp>

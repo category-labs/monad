@@ -28,7 +28,7 @@ EXPLICIT_MONAD_TRAITS(is_domain_precompile);
 
 template <Traits traits>
 std::optional<vm::Result> check_call_domain_precompile(
-    State &, CallTracerBase &, vm::Message const &, bool,
+    State &, CallTracerBase &, vm::Message const &, bool, uint64_t,
     ChainContext<traits> const *, vm::TxContext const *, Transaction const *)
 {
     // The guest executes public blocks and has no private-domain crypto.

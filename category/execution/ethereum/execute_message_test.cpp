@@ -23,6 +23,7 @@
 #include <category/execution/ethereum/chain/chain.hpp>
 #include <category/execution/ethereum/chain/ethereum_mainnet.hpp>
 #include <category/execution/ethereum/core/account.hpp>
+#include <category/execution/ethereum/core/units.hpp>
 #include <category/execution/ethereum/create_contract_address.hpp>
 #include <category/execution/ethereum/db/trie_db.hpp>
 #include <category/execution/ethereum/db/util.hpp>
@@ -31,6 +32,7 @@
 #include <category/execution/ethereum/state2/state_deltas.hpp>
 #include <category/execution/ethereum/state3/state.hpp>
 #include <category/execution/ethereum/state_host.hpp>
+#include <category/execution/ethereum/trace/call_frame.hpp>
 #include <category/execution/ethereum/trace/call_tracer.hpp>
 #include <category/execution/ethereum/trace/state_tracer.hpp>
 #include <category/execution/ethereum/tx_context.hpp>
@@ -39,6 +41,7 @@
 #include <category/vm/evm/access_status.hpp>
 #include <category/vm/evm/call_status.hpp>
 #include <category/vm/evm/message.hpp>
+#include <category/vm/evm/monad/revision.h>
 #include <category/vm/evm/opcodes.hpp>
 #include <category/vm/evm/result.hpp>
 #include <category/vm/evm/revision.hpp>
@@ -52,6 +55,8 @@
 
 #include <monad/test/traits_test.hpp>
 #include <test_resource_data.h>
+
+#include <ankerl/unordered_dense.h>
 
 #include <nlohmann/json.hpp>
 
@@ -1574,6 +1579,240 @@ TEST(ExecuteMessage, CallFailuresDoNotReadUnresolvedCalleeCode)
             EXPECT_EQ(host.recorded_account_accesses.size(), warm ? 2 : 1);
             EXPECT_TRUE(host.accounts.empty());
         }
+    }
+}
+
+namespace
+{
+    struct ReserveDipEnv
+    {
+        using Trait = MonadTraits<MONAD_NINE>;
+        static_assert(Trait::reserve_balance_active());
+        static_assert(Trait::eip_7702_active());
+
+        static constexpr auto sender =
+            0x0000000000000000000000000000000011111111_address;
+        static constexpr auto delegated_eoa =
+            0x0000000000000000000000000000000022222222_address;
+        static constexpr auto contract =
+            0x0000000000000000000000000000000033333333_address;
+        static constexpr auto recipient =
+            0x0000000000000000000000000000000044444444_address;
+        static constexpr int64_t msg_gas = 200'000;
+
+        static byte_string revert_payload()
+        {
+            return from_hex("0xdeadbeef").value();
+        }
+
+        static byte_string
+        compile(vm::utils::evm_as::EvmBuilder<Trait> const &eb)
+        {
+            EXPECT_TRUE(vm::utils::evm_as::validate(eb));
+            std::vector<uint8_t> bytes{};
+            vm::utils::evm_as::compile(eb, bytes);
+            return byte_string{bytes.data(), bytes.size()};
+        }
+
+        static void append_outcome(
+            vm::utils::evm_as::EvmBuilder<Trait> &eb, CallStatus const outcome)
+        {
+            if (outcome == CallStatus::Revert) {
+                eb.push(uint64_t{0xdeadbeef}).push0().mstore().revert(28, 4);
+            }
+            else if (outcome == CallStatus::OutOfGas) {
+                eb.jumpdest("oog").jump("oog");
+            }
+            else {
+                eb.stop();
+            }
+        }
+
+        static void verify_outcome(
+            vm::Result const &result, std::vector<CallFrame> const &call_frames,
+            CallStatus const outcome)
+        {
+            EXPECT_EQ(result.gas_refund, 0);
+            ASSERT_FALSE(call_frames.empty());
+            if (outcome == CallStatus::Success) {
+                EXPECT_EQ(
+                    result.status_code, CallStatus::ReserveBalanceViolation);
+                EXPECT_GT(result.gas_left, 0);
+                EXPECT_LT(result.gas_left, msg_gas);
+                EXPECT_EQ(
+                    call_frames[0].status, CallStatus::ReserveBalanceViolation);
+                EXPECT_EQ(
+                    call_frames[0].gas_used,
+                    static_cast<uint64_t>(msg_gas - result.gas_left));
+            }
+            else if (outcome == CallStatus::Revert) {
+                auto const payload = revert_payload();
+                EXPECT_EQ(result.status_code, CallStatus::Revert);
+                EXPECT_GT(result.gas_left, 0);
+                EXPECT_LT(result.gas_left, msg_gas);
+                EXPECT_EQ(
+                    (byte_string_view{result.output_data, result.output_size}),
+                    byte_string_view{payload});
+                EXPECT_EQ(call_frames[0].status, CallStatus::Revert);
+                EXPECT_EQ(call_frames[0].output, payload);
+            }
+            else {
+                EXPECT_EQ(result.status_code, CallStatus::OutOfGas);
+                EXPECT_EQ(result.gas_left, 0);
+                EXPECT_EQ(call_frames[0].status, CallStatus::OutOfGas);
+                EXPECT_EQ(
+                    call_frames[0].gas_used, static_cast<uint64_t>(msg_gas));
+            }
+        }
+
+        mpt::Db db{std::make_unique<InMemoryMachine>()};
+        db_t tdb{db};
+        vm::VM vm;
+        BlockHashBufferFinalized block_hash_buffer;
+        std::vector<Address> senders{sender};
+        std::vector<std::vector<std::optional<Address>>> authorities{{}};
+        ankerl::unordered_dense::segmented_set<Address> empty_set{};
+        ankerl::unordered_dense::segmented_set<Address> senders_and_authorities{
+            sender};
+        ChainContext<Trait> chain_ctx{
+            .grandparent_senders_and_authorities = empty_set,
+            .parent_senders_and_authorities = empty_set,
+            .senders_and_authorities = senders_and_authorities,
+            .senders = senders,
+            .authorities = authorities};
+
+        explicit ReserveDipEnv(byte_string const &contract_code)
+        {
+            auto const delegated_code =
+                from_hex("0xef01000000000000000000000000000000000033333333")
+                    .value();
+            auto const delegated_hash = to_bytes(keccak256(delegated_code));
+            auto const contract_hash = to_bytes(keccak256(contract_code));
+            commit_sequential(
+                tdb,
+                StateDeltas{
+                    {sender,
+                     StateDelta{
+                         .account =
+                             {std::nullopt, Account{.balance = 100_ether}}}},
+                    {delegated_eoa,
+                     StateDelta{
+                         .account =
+                             {std::nullopt,
+                              Account{
+                                  .balance = 7_ether,
+                                  .code_hash = delegated_hash}}}},
+                    {contract,
+                     StateDelta{
+                         .account =
+                             {std::nullopt,
+                              Account{.code_hash = contract_hash}}}},
+                    {recipient,
+                     StateDelta{.account = {std::nullopt, Account{}}}}},
+                Code{
+                    {delegated_hash, vm::make_shared_intercode(delegated_code)},
+                    {contract_hash, vm::make_shared_intercode(contract_code)}},
+                BlockHeader{});
+        }
+
+        void run_and_verify(
+            vm::CallKind const kind, byte_string const &initcode,
+            CallStatus const outcome)
+        {
+            BlockState bs{tdb, vm};
+            State state{bs, Incarnation{0, 1}};
+            Transaction const tx{
+                .gas_limit = static_cast<uint64_t>(msg_gas),
+                .to = kind == vm::CallKind::Call
+                          ? std::optional<Address>{delegated_eoa}
+                          : std::nullopt,
+                .data = initcode};
+            std::vector<CallFrame> call_frames;
+            CallTracer call_tracer{tx, call_frames};
+            trace::StateTracer noop_state_tracer = std::monostate{};
+            uint256_t const base_fee{0};
+            StateHost<Trait> host{
+                call_tracer,
+                noop_state_tracer,
+                EMPTY_TX_CONTEXT,
+                block_hash_buffer,
+                state,
+                tx,
+                base_fee,
+                0,
+                chain_ctx};
+            init_rb_for_test<Trait>(state, host, sender);
+
+            auto msg_memory = vm.message_memory_ref();
+            vm::Message const msg{
+                .kind = kind,
+                .flags = kind == vm::CallKind::Call
+                             ? std::to_underlying(vm::CallFlags::Delegated)
+                             : uint32_t{0},
+                .depth = 0,
+                .gas = msg_gas,
+                .recipient =
+                    kind == vm::CallKind::Call ? delegated_eoa : Address{},
+                .sender = sender,
+                .input_data = initcode.empty() ? nullptr : initcode.data(),
+                .input_size = initcode.size(),
+                .code_address =
+                    kind == vm::CallKind::Call ? contract : Address{},
+                .memory_handle = msg_memory.get(),
+                .memory = msg_memory.get(),
+                .memory_capacity = vm.message_memory_capacity()};
+
+            auto const result =
+                kind == vm::CallKind::Call
+                    ? execute_call_message<Trait>(&host, state, msg)
+                    : execute_create_message<Trait>(&host, state, msg);
+            verify_outcome(result, call_frames, outcome);
+            EXPECT_EQ(state.get_balance(delegated_eoa), 7_ether);
+            EXPECT_EQ(state.get_balance(recipient), 0);
+            if (kind == vm::CallKind::Create) {
+                EXPECT_FALSE(
+                    state.account_exists(create_contract_address(sender, 0)));
+            }
+        }
+    };
+}
+
+// A depth-0 CALL that dips a delegated EOA below reserve (7 -> 2 MON) triggers
+// ReserveBalanceViolation on Success, but preserves Revert (with payload and
+// gas_left) and OutOfGas (with gas_left == 0) when the frame fails.
+TEST(ExecuteMessage, DepthZeroCallReserveDip)
+{
+    for (auto const outcome :
+         {CallStatus::Success, CallStatus::Revert, CallStatus::OutOfGas}) {
+        SCOPED_TRACE(static_cast<int>(outcome));
+        vm::utils::evm_as::EvmBuilder<ReserveDipEnv::Trait> eb;
+        eb.call(100'000, ReserveDipEnv::recipient, 5_ether, 0, 0, 0, 0).pop();
+        ReserveDipEnv::append_outcome(eb, outcome);
+        ReserveDipEnv env{ReserveDipEnv::compile(eb)};
+        env.run_and_verify(vm::CallKind::Call, {}, outcome);
+    }
+}
+
+// A depth-0 CREATE that dips a delegated EOA below reserve (7 -> 2 MON)
+// triggers ReserveBalanceViolation with gas_left preserved on Success, and
+// preserves Revert (with payload and gas_left) and OutOfGas on failure.
+TEST(ExecuteMessage, DepthZeroCreateReserveDip)
+{
+    auto const dip_contract = ReserveDipEnv::compile(
+        vm::utils::evm_as::EvmBuilder<ReserveDipEnv::Trait>{}
+            .call(100'000, ReserveDipEnv::recipient, 5_ether, 0, 0, 0, 0)
+            .pop()
+            .stop());
+    ReserveDipEnv env{dip_contract};
+
+    for (auto const outcome :
+         {CallStatus::Success, CallStatus::Revert, CallStatus::OutOfGas}) {
+        SCOPED_TRACE(static_cast<int>(outcome));
+        vm::utils::evm_as::EvmBuilder<ReserveDipEnv::Trait> eb;
+        eb.call(100'000, ReserveDipEnv::delegated_eoa, 0, 0, 0, 0, 0).pop();
+        ReserveDipEnv::append_outcome(eb, outcome);
+        env.run_and_verify(
+            vm::CallKind::Create, ReserveDipEnv::compile(eb), outcome);
     }
 }
 

@@ -5260,6 +5260,182 @@ TEST_F(EthCallFixture, eth_call_reserve_balance)
     monad_state_override_destroy(state_override);
 }
 
+// End-to-end eth_call + CallTracer coverage for depth-0 reserve dips:
+// - CALL and CREATE frames that dip a delegated EOA below reserve and REVERT
+//   preserve CallStatus::Revert, gas_used < gas_limit, and the revert payload.
+// - A CREATE frame that succeeds and triggers ReserveBalanceViolation preserves
+//   gas_left (gas_used < gas_limit), matching CALL.
+TEST_F(EthCallFixture, eth_call_reserve_balance_dip_revert_and_create_gas)
+{
+    using namespace monad::vm::utils;
+
+    for (uint64_t i = 0; i < 256; ++i) {
+        commit_sequential(tdb, StateDeltas({}), {}, BlockHeader{.number = i});
+    }
+
+    static constexpr auto sender =
+        0x0000000000000000000000000000000011111111_address;
+    static constexpr auto delegated_eoa =
+        0x0000000000000000000000000000000022222222_address;
+    static constexpr auto contract =
+        0x0000000000000000000000000000000033333333_address;
+    static constexpr auto recipient =
+        0x0000000000000000000000000000000044444444_address;
+
+    auto const expected_revert_payload = 0xdeadbeef_bytes;
+    auto const delegated_eoa_code =
+        0xef01000000000000000000000000000000000033333333_bytes;
+    auto const delegated_eoa_code_hash =
+        to_bytes(keccak256(delegated_eoa_code));
+    auto const delegated_eoa_icode =
+        vm::make_shared_intercode(delegated_eoa_code);
+    EXPECT_TRUE(vm::evm::is_delegated(delegated_eoa_code));
+
+    // Dips delegated_eoa from 7 -> 2 MON by sending 5 MON to recipient.
+    // With empty calldata (depth-0 CALL), REVERTs with 0xdeadbeef; with
+    // non-empty calldata (from CREATE initcode), STOPs so CREATE decides.
+    auto contract_eb = evm_as::latest();
+    contract_eb.call(100'000, recipient, 5_ether, 0, 0, 0, 0)
+        .pop()
+        .calldatasize()
+        .jumpi("done")
+        .push(uint64_t{0xdeadbeef})
+        .push0()
+        .mstore()
+        .revert(28, 4)
+        .jumpdest("done")
+        .stop();
+    auto const contract_bytes = evm_as::assemble(contract_eb);
+    byte_string_view const contract_view{
+        contract_bytes.data(), contract_bytes.size()};
+    auto const contract_code_hash = to_bytes(keccak256(contract_view));
+    auto const contract_icode = vm::make_shared_intercode(contract_view);
+
+    auto create_revert_eb = evm_as::latest();
+    create_revert_eb.call(100'000, delegated_eoa, 0, 0, 1, 0, 0)
+        .pop()
+        .push(uint64_t{0xdeadbeef})
+        .push0()
+        .mstore()
+        .revert(28, 4);
+    auto const create_revert_initcode = evm_as::assemble(create_revert_eb);
+
+    auto create_dip_eb = evm_as::latest();
+    create_dip_eb.call(100'000, delegated_eoa, 0, 0, 1, 0, 0).pop().stop();
+    auto const create_dip_initcode = evm_as::assemble(create_dip_eb);
+
+    BlockHeader const header{.number = 256};
+    commit_sequential(
+        tdb,
+        StateDeltas({
+            {sender,
+             StateDelta{
+                 .account = {std::nullopt, Account{.balance = 100_ether}}}},
+            {delegated_eoa,
+             StateDelta{
+                 .account =
+                     {std::nullopt,
+                      Account{
+                          .balance = 7_ether,
+                          .code_hash = delegated_eoa_code_hash}}}},
+            {contract,
+             StateDelta{
+                 .account =
+                     {std::nullopt, Account{.code_hash = contract_code_hash}}}},
+            {recipient, StateDelta{.account = {std::nullopt, Account{}}}},
+        }),
+        Code{
+            {contract_code_hash, contract_icode},
+            {delegated_eoa_code_hash, delegated_eoa_icode},
+        },
+        header);
+
+    auto const rlp_header = to_vec(rlp::encode_block_header(header));
+    auto const rlp_sender =
+        to_vec(rlp::encode_address(std::make_optional(sender)));
+    auto const rlp_block_id = to_vec(rlp_finalized_id);
+
+    auto *executor = create_executor(dbname.string());
+    auto *state_override = monad_state_override_create();
+
+    // Keep callback contexts alive until monad_executor_destroy joins worker
+    // threads that may still be finishing promise.set_value().
+    std::deque<callback_context> contexts;
+
+    auto run = [&](Transaction const &tx,
+                   CallStatus const expected_status,
+                   byte_string_view const expected_output) {
+        auto const rlp_tx = to_vec(rlp::encode_transaction(tx));
+        auto &ctx = contexts.emplace_back();
+        boost::fibers::future<void> f = ctx.promise.get_future();
+
+        monad_executor_eth_call_submit(
+            executor,
+            CHAIN_CONFIG_MONAD_DEVNET,
+            to_byte_view(rlp_tx),
+            to_byte_view(rlp_header),
+            to_byte_view(rlp_sender),
+            header.number,
+            to_byte_view(rlp_block_id),
+            state_override,
+            complete_callback,
+            (void *)&ctx,
+            CALL_TRACER,
+            call_tracer_max_size,
+            prestate_tracer_config);
+        f.get();
+
+        EXPECT_EQ(ctx.result->status_code, std::to_underlying(expected_status));
+        EXPECT_GT(ctx.result->gas_used, 0);
+        EXPECT_LT(ctx.result->gas_used, static_cast<int64_t>(tx.gas_limit));
+        EXPECT_EQ(ctx.result->gas_refund, 0);
+        if (expected_output.empty()) {
+            EXPECT_EQ(ctx.result->output_data_len, 0u);
+        }
+        else {
+            EXPECT_EQ(
+                (byte_string_view{
+                    ctx.result->output_data, ctx.result->output_data_len}),
+                expected_output);
+        }
+
+        byte_string const rlp_call_frames(
+            ctx.result->encoded_trace, ctx.result->encoded_trace_len);
+        byte_string_view view(rlp_call_frames);
+        auto const call_frames = rlp::decode_call_frames(view);
+        ASSERT_TRUE(call_frames.has_value());
+        ASSERT_FALSE(call_frames.value().empty());
+        EXPECT_EQ(call_frames.value()[0].status, expected_status);
+        EXPECT_EQ(
+            byte_string_view{call_frames.value()[0].output}, expected_output);
+    };
+
+    auto const to_byte_string = [](std::vector<uint8_t> const &v) {
+        return byte_string{v.data(), v.size()};
+    };
+    Transaction const call_tx{
+        .gas_limit = 300'000u,
+        .to = delegated_eoa,
+    };
+    Transaction const create_revert_tx{
+        .gas_limit = 300'000u,
+        .to = std::nullopt,
+        .data = to_byte_string(create_revert_initcode),
+    };
+    Transaction const create_dip_tx{
+        .gas_limit = 300'000u,
+        .to = std::nullopt,
+        .data = to_byte_string(create_dip_initcode),
+    };
+
+    run(call_tx, CallStatus::Revert, expected_revert_payload);
+    run(create_revert_tx, CallStatus::Revert, expected_revert_payload);
+    run(create_dip_tx, CallStatus::ReserveBalanceViolation, {});
+
+    monad_executor_destroy(executor);
+    monad_state_override_destroy(state_override);
+}
+
 // Check that simulated transactions are permitted to be emptying (the sender of
 // the simulated transaction is allowed to decrease its balance below the
 // reserve threshold).

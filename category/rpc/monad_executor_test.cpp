@@ -4492,6 +4492,493 @@ TEST_F(EthCallFixture, eth_call_reserve_balance)
     monad_state_override_destroy(state_override);
 }
 
+// Regression test: a depth-0 CALL that temporarily dips a delegated EOA below
+// reserve and hits OutOfGas in low_gas_pool_ must preserve OutOfGas (not
+// overwrite it with ReserveBalanceViolation) so eth_call retries on
+// high_gas_pool_ and succeeds once the balance is restored.
+TEST_F(EthCallFixture, eth_call_reserve_balance_oog_retries_high_gas_pool)
+{
+    using namespace monad::vm::utils;
+
+    for (uint64_t i = 0; i < 256; ++i) {
+        commit_sequential(tdb, StateDeltas({}), {}, BlockHeader{.number = i});
+    }
+
+    static constexpr auto sender =
+        0x0000000000000000000000000000000011111111_address;
+    static constexpr auto delegated_eoa =
+        0x0000000000000000000000000000000022222222_address;
+    static constexpr auto contract =
+        0x0000000000000000000000000000000033333333_address;
+    static constexpr auto helper =
+        0x0000000000000000000000000000000044444444_address;
+
+    // 50 iterations of KECCAK256(0, 1 MiB) burn ~9.83M gas (50 * (30 +
+    // 6 * 32768)): exceeds MONAD_ETH_CALL_LOW_GAS_LIMIT (8,100,000) while
+    // fitting comfortably inside high_gas_limit (20,000,000) and Monad's 8 MiB
+    // MIP-3 memory cap.
+    static constexpr uint64_t high_gas_limit = 20'000'000;
+    static constexpr uint64_t keccak_size = 0x100000;
+    static constexpr uint64_t keccak_iters = 50;
+    static_assert(MONAD_ETH_CALL_LOW_GAS_LIMIT < 9'831'900);
+    static_assert(9'831'900 < high_gas_limit - 1'000'000);
+
+    // Delegate delegated_eoa to contract.
+    auto const delegated_eoa_code =
+        0xef01000000000000000000000000000000000033333333_bytes;
+    auto const delegated_eoa_code_hash =
+        to_bytes(keccak256(delegated_eoa_code));
+    auto const delegated_eoa_icode =
+        vm::make_shared_intercode(delegated_eoa_code);
+    EXPECT_TRUE(vm::evm::is_delegated(delegated_eoa_code));
+
+    // helper: if called with empty calldata, accept ETH; otherwise repay 5 MON
+    // to delegated_eoa.
+    auto const helper_eb =
+        evm_as::latest()
+            .calldatasize()
+            .jumpi("repay")
+            .stop()
+            .jumpdest("repay")
+            .call(100'000, delegated_eoa, 5_ether, 0, 0, 0, 0)
+            .pop()
+            .stop();
+    ASSERT_TRUE(evm_as::validate(helper_eb));
+    std::vector<uint8_t> helper_bytes{};
+    evm_as::compile(helper_eb, helper_bytes);
+    byte_string_view const helper_view{
+        helper_bytes.data(), helper_bytes.size()};
+    auto const helper_code_hash = to_bytes(keccak256(helper_view));
+    auto const helper_icode = vm::make_shared_intercode(helper_view);
+
+    // contract (executed as delegated_eoa):
+    // - On non-zero CALLVALUE (repayment from helper), accept and STOP.
+    // - Otherwise send 5 MON to helper (dipping delegated_eoa from 7 -> 2 MON),
+    //   burn ~9.83M gas via KECCAK256 (OOG in low_gas_pool_, succeeds in
+    //   high_gas_pool_), then call helper with 1 byte of calldata to repay
+    //   5 MON and restore delegated_eoa to 7 MON.
+    auto const contract_eb = evm_as::latest()
+                                 .callvalue()
+                                 .jumpi("accept")
+                                 .call(100'000, helper, 5_ether, 0, 0, 0, 0)
+                                 .pop()
+                                 .push(keccak_iters)
+                                 .jumpdest("burn")
+                                 .push(keccak_size)
+                                 .push0()
+                                 .sha3()
+                                 .pop()
+                                 .push(1)
+                                 .swap1()
+                                 .sub()
+                                 .dup1()
+                                 .jumpi("burn")
+                                 .pop()
+                                 .call(100'000, helper, 0, 0, 1, 0, 0)
+                                 .pop()
+                                 .jumpdest("accept")
+                                 .stop();
+    ASSERT_TRUE(evm_as::validate(contract_eb));
+    std::vector<uint8_t> contract_bytes{};
+    evm_as::compile(contract_eb, contract_bytes);
+    byte_string_view const contract_view{
+        contract_bytes.data(), contract_bytes.size()};
+    auto const contract_code_hash = to_bytes(keccak256(contract_view));
+    auto const contract_icode = vm::make_shared_intercode(contract_view);
+
+    BlockHeader const header{.number = 256};
+
+    commit_sequential(
+        tdb,
+        StateDeltas({
+            {sender,
+             StateDelta{
+                 .account =
+                     {std::nullopt,
+                      Account{
+                          .balance = 100_ether,
+                          .code_hash = NULL_HASH,
+                          .nonce = 0}}}},
+            {delegated_eoa,
+             StateDelta{
+                 .account =
+                     {std::nullopt,
+                      Account{
+                          .balance = 7_ether,
+                          .code_hash = delegated_eoa_code_hash,
+                          .nonce = 0}}}},
+            {contract,
+             StateDelta{
+                 .account =
+                     {std::nullopt,
+                      Account{
+                          .balance = 0,
+                          .code_hash = contract_code_hash,
+                          .nonce = 0}}}},
+            {helper,
+             StateDelta{
+                 .account =
+                     {std::nullopt,
+                      Account{
+                          .balance = 10_ether,
+                          .code_hash = helper_code_hash,
+                          .nonce = 0}}}},
+        }),
+        Code{
+            {contract_code_hash, contract_icode},
+            {delegated_eoa_code_hash, delegated_eoa_icode},
+            {helper_code_hash, helper_icode},
+        },
+        header);
+
+    Transaction const tx{
+        .gas_limit = high_gas_limit,
+        .to = delegated_eoa,
+    };
+
+    auto const rlp_tx = to_vec(rlp::encode_transaction(tx));
+    auto const rlp_header = to_vec(rlp::encode_block_header(header));
+    auto const rlp_sender =
+        to_vec(rlp::encode_address(std::make_optional(sender)));
+    auto const rlp_block_id = to_vec(rlp_finalized_id);
+
+    auto *executor = create_executor(dbname.string());
+    auto *state_override = monad_state_override_create();
+
+    struct callback_context ctx;
+    boost::fibers::future<void> f = ctx.promise.get_future();
+
+    monad_executor_eth_call_submit(
+        executor,
+        CHAIN_CONFIG_MONAD_DEVNET,
+        to_byte_view(rlp_tx),
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_sender),
+        header.number,
+        to_byte_view(rlp_block_id),
+        state_override,
+        complete_callback,
+        (void *)&ctx,
+        NOOP_TRACER,
+        call_tracer_max_size,
+        false);
+    f.get();
+
+    EXPECT_EQ(ctx.result->status_code, std::to_underlying(CallStatus::Success));
+
+    monad_executor_destroy(executor);
+    monad_state_override_destroy(state_override);
+}
+
+// Regression test: a depth-0 CREATE that temporarily dips a delegated EOA below
+// reserve and hits OutOfGas in low_gas_pool_ must also preserve OutOfGas so
+// eth_call retries on high_gas_pool_ and succeeds once the balance is restored.
+TEST_F(
+    EthCallFixture, eth_call_create_reserve_balance_oog_retries_high_gas_pool)
+{
+    using namespace monad::vm::utils;
+
+    for (uint64_t i = 0; i < 256; ++i) {
+        commit_sequential(tdb, StateDeltas({}), {}, BlockHeader{.number = i});
+    }
+
+    static constexpr auto sender =
+        0x0000000000000000000000000000000011111111_address;
+    static constexpr auto delegated_eoa =
+        0x0000000000000000000000000000000022222222_address;
+    static constexpr auto contract =
+        0x0000000000000000000000000000000033333333_address;
+    static constexpr auto helper =
+        0x0000000000000000000000000000000044444444_address;
+
+    static constexpr uint64_t high_gas_limit = 20'000'000;
+    static constexpr uint64_t keccak_size = 0x100000;
+    static constexpr uint64_t keccak_iters = 50;
+
+    auto const delegated_eoa_code =
+        0xef01000000000000000000000000000000000033333333_bytes;
+    auto const delegated_eoa_code_hash =
+        to_bytes(keccak256(delegated_eoa_code));
+    auto const delegated_eoa_icode =
+        vm::make_shared_intercode(delegated_eoa_code);
+    EXPECT_TRUE(vm::evm::is_delegated(delegated_eoa_code));
+
+    auto const helper_eb =
+        evm_as::latest()
+            .calldatasize()
+            .jumpi("repay")
+            .stop()
+            .jumpdest("repay")
+            .call(100'000, delegated_eoa, 5_ether, 0, 0, 0, 0)
+            .pop()
+            .stop();
+    ASSERT_TRUE(evm_as::validate(helper_eb));
+    std::vector<uint8_t> helper_bytes{};
+    evm_as::compile(helper_eb, helper_bytes);
+    byte_string_view const helper_view{
+        helper_bytes.data(), helper_bytes.size()};
+    auto const helper_code_hash = to_bytes(keccak256(helper_view));
+    auto const helper_icode = vm::make_shared_intercode(helper_view);
+
+    // contract (delegated_eoa target): accept repayment when CALLVALUE != 0;
+    // otherwise send 5 MON to helper.
+    auto const contract_eb = evm_as::latest()
+                                 .callvalue()
+                                 .jumpi("accept")
+                                 .call(100'000, helper, 5_ether, 0, 0, 0, 0)
+                                 .pop()
+                                 .jumpdest("accept")
+                                 .stop();
+    ASSERT_TRUE(evm_as::validate(contract_eb));
+    std::vector<uint8_t> contract_bytes{};
+    evm_as::compile(contract_eb, contract_bytes);
+    byte_string_view const contract_view{
+        contract_bytes.data(), contract_bytes.size()};
+    auto const contract_code_hash = to_bytes(keccak256(contract_view));
+    auto const contract_icode = vm::make_shared_intercode(contract_view);
+
+    // Initcode: dip delegated_eoa, burn ~9.83M gas (OOG in low_gas_pool_),
+    // repay delegated_eoa via helper, then deploy empty runtime code.
+    auto const initcode_eb = evm_as::latest()
+                                 .call(100'000, delegated_eoa, 0, 0, 0, 0, 0)
+                                 .pop()
+                                 .push(keccak_iters)
+                                 .jumpdest("burn")
+                                 .push(keccak_size)
+                                 .push0()
+                                 .sha3()
+                                 .pop()
+                                 .push(1)
+                                 .swap1()
+                                 .sub()
+                                 .dup1()
+                                 .jumpi("burn")
+                                 .pop()
+                                 .call(100'000, helper, 0, 0, 1, 0, 0)
+                                 .pop()
+                                 .stop();
+    ASSERT_TRUE(evm_as::validate(initcode_eb));
+    std::vector<uint8_t> initcode_bytes{};
+    evm_as::compile(initcode_eb, initcode_bytes);
+
+    BlockHeader const header{.number = 256};
+
+    commit_sequential(
+        tdb,
+        StateDeltas({
+            {sender,
+             StateDelta{
+                 .account =
+                     {std::nullopt,
+                      Account{
+                          .balance = 100_ether,
+                          .code_hash = NULL_HASH,
+                          .nonce = 0}}}},
+            {delegated_eoa,
+             StateDelta{
+                 .account =
+                     {std::nullopt,
+                      Account{
+                          .balance = 7_ether,
+                          .code_hash = delegated_eoa_code_hash,
+                          .nonce = 0}}}},
+            {contract,
+             StateDelta{
+                 .account =
+                     {std::nullopt,
+                      Account{
+                          .balance = 0,
+                          .code_hash = contract_code_hash,
+                          .nonce = 0}}}},
+            {helper,
+             StateDelta{
+                 .account =
+                     {std::nullopt,
+                      Account{
+                          .balance = 10_ether,
+                          .code_hash = helper_code_hash,
+                          .nonce = 0}}}},
+        }),
+        Code{
+            {contract_code_hash, contract_icode},
+            {delegated_eoa_code_hash, delegated_eoa_icode},
+            {helper_code_hash, helper_icode},
+        },
+        header);
+
+    Transaction const tx{
+        .gas_limit = high_gas_limit,
+        .to = std::nullopt,
+        .data = byte_string{initcode_bytes.data(), initcode_bytes.size()},
+    };
+
+    auto const rlp_tx = to_vec(rlp::encode_transaction(tx));
+    auto const rlp_header = to_vec(rlp::encode_block_header(header));
+    auto const rlp_sender =
+        to_vec(rlp::encode_address(std::make_optional(sender)));
+    auto const rlp_block_id = to_vec(rlp_finalized_id);
+
+    auto *executor = create_executor(dbname.string());
+    auto *state_override = monad_state_override_create();
+
+    struct callback_context ctx;
+    boost::fibers::future<void> f = ctx.promise.get_future();
+
+    monad_executor_eth_call_submit(
+        executor,
+        CHAIN_CONFIG_MONAD_DEVNET,
+        to_byte_view(rlp_tx),
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_sender),
+        header.number,
+        to_byte_view(rlp_block_id),
+        state_override,
+        complete_callback,
+        (void *)&ctx,
+        NOOP_TRACER,
+        call_tracer_max_size,
+        false);
+    f.get();
+
+    EXPECT_EQ(ctx.result->status_code, std::to_underlying(CallStatus::Success));
+
+    monad_executor_destroy(executor);
+    monad_state_override_destroy(state_override);
+}
+
+// Regression test: a depth-0 CREATE that triggers ReserveBalanceViolation must
+// preserve remaining gas_left (so gas_used < gas_limit), matching
+// execute_call_message and post_call.
+TEST_F(EthCallFixture, eth_call_create_reserve_balance_preserves_gas_left)
+{
+    using namespace monad::vm::utils;
+
+    for (uint64_t i = 0; i < 256; ++i) {
+        commit_sequential(tdb, StateDeltas({}), {}, BlockHeader{.number = i});
+    }
+
+    static constexpr auto sender =
+        0x0000000000000000000000000000000011111111_address;
+    static constexpr auto delegated_eoa =
+        0x0000000000000000000000000000000022222222_address;
+    static constexpr auto contract =
+        0x0000000000000000000000000000000033333333_address;
+    static constexpr auto recipient =
+        0x0000000000000000000000000000000044444444_address;
+
+    auto const delegated_eoa_code =
+        0xef01000000000000000000000000000000000033333333_bytes;
+    auto const delegated_eoa_code_hash =
+        to_bytes(keccak256(delegated_eoa_code));
+    auto const delegated_eoa_icode =
+        vm::make_shared_intercode(delegated_eoa_code);
+    EXPECT_TRUE(vm::evm::is_delegated(delegated_eoa_code));
+
+    // Transfer 5 MON to recipient.
+    auto const contract_code =
+        from_hex("0x5f5f5f5f674563918244f40000730000000000000000000000000"
+                 "0000000444444445af1")
+            .value();
+    auto const contract_code_hash = to_bytes(keccak256(contract_code));
+    auto const contract_icode = vm::make_shared_intercode(contract_code);
+
+    // Initcode: call delegated_eoa (dipping it from 7 -> 2 MON) and deploy
+    // empty runtime code.
+    auto const initcode_eb = evm_as::latest()
+                                 .call(100'000, delegated_eoa, 0, 0, 0, 0, 0)
+                                 .pop()
+                                 .stop();
+    ASSERT_TRUE(evm_as::validate(initcode_eb));
+    std::vector<uint8_t> initcode_bytes{};
+    evm_as::compile(initcode_eb, initcode_bytes);
+
+    BlockHeader const header{.number = 256};
+
+    commit_sequential(
+        tdb,
+        StateDeltas({
+            {sender,
+             StateDelta{
+                 .account =
+                     {std::nullopt,
+                      Account{
+                          .balance = 100_ether,
+                          .code_hash = NULL_HASH,
+                          .nonce = 0}}}},
+            {delegated_eoa,
+             StateDelta{
+                 .account =
+                     {std::nullopt,
+                      Account{
+                          .balance = 7_ether,
+                          .code_hash = delegated_eoa_code_hash,
+                          .nonce = 0}}}},
+            {contract,
+             StateDelta{
+                 .account =
+                     {std::nullopt,
+                      Account{
+                          .balance = 0,
+                          .code_hash = contract_code_hash,
+                          .nonce = 0}}}},
+            {recipient,
+             StateDelta{
+                 .account =
+                     {std::nullopt,
+                      Account{
+                          .balance = 0, .code_hash = NULL_HASH, .nonce = 0}}}},
+        }),
+        Code{
+            {contract_code_hash, contract_icode},
+            {delegated_eoa_code_hash, delegated_eoa_icode},
+        },
+        header);
+
+    Transaction const tx{
+        .gas_limit = 200000u,
+        .to = std::nullopt,
+        .data = byte_string{initcode_bytes.data(), initcode_bytes.size()},
+    };
+
+    auto const rlp_tx = to_vec(rlp::encode_transaction(tx));
+    auto const rlp_header = to_vec(rlp::encode_block_header(header));
+    auto const rlp_sender =
+        to_vec(rlp::encode_address(std::make_optional(sender)));
+    auto const rlp_block_id = to_vec(rlp_finalized_id);
+
+    auto *executor = create_executor(dbname.string());
+    auto *state_override = monad_state_override_create();
+
+    struct callback_context ctx;
+    boost::fibers::future<void> f = ctx.promise.get_future();
+
+    monad_executor_eth_call_submit(
+        executor,
+        CHAIN_CONFIG_MONAD_DEVNET,
+        to_byte_view(rlp_tx),
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_sender),
+        header.number,
+        to_byte_view(rlp_block_id),
+        state_override,
+        complete_callback,
+        (void *)&ctx,
+        NOOP_TRACER,
+        call_tracer_max_size,
+        true);
+    f.get();
+
+    EXPECT_EQ(
+        ctx.result->status_code,
+        std::to_underlying(CallStatus::ReserveBalanceViolation));
+    EXPECT_GT(ctx.result->gas_used, 0);
+    EXPECT_LT(ctx.result->gas_used, static_cast<int64_t>(tx.gas_limit));
+    EXPECT_EQ(ctx.result->gas_refund, 0);
+
+    monad_executor_destroy(executor);
+    monad_state_override_destroy(state_override);
+}
+
 // Check that simulated transactions are permitted to be emptying (the sender of
 // the simulated transaction is allowed to decrease its balance below the
 // reserve threshold).

@@ -282,7 +282,7 @@ vm::Result execute_create_message(
             state, contract_address, std::move(result));
     }
 
-    if (msg.depth == 0) {
+    if (msg.depth == 0 && result.status_code == CallStatus::Success) {
         if (revert_transaction<traits>(
                 msg.sender,
                 host->tx_,
@@ -300,7 +300,8 @@ vm::Result execute_create_message(
     }
     else {
         result.gas_refund = 0;
-        if (result.status_code != CallStatus::Revert) {
+        if (result.status_code != CallStatus::Revert &&
+            result.status_code != CallStatus::ReserveBalanceViolation) {
             result.gas_left = 0;
         }
         reject_frame(*host, state);
@@ -342,7 +343,7 @@ vm::Result execute_call_message(
         result = state.vm().execute<traits>(*host, &msg, hash, code);
     }
 
-    if (msg.depth == 0) {
+    if (msg.depth == 0 && result.status_code == CallStatus::Success) {
         if (revert_transaction<traits>(
                 msg.sender,
                 host->tx_,

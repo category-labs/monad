@@ -331,17 +331,24 @@ Result<byte_string> ApplicationEncryptionContract::precompile_seal(
         return ApplicationEncryptionError::ValueNonZero;
     }
 
-    // Skip blob offset: sequential read will obtain the length dynamically
-    BOOST_OUTCOME_TRY(abi_decode_fixed<u256_be>(input));
+    auto const input_size = input.size();
+    BOOST_OUTCOME_TRY(auto const blob_offset, abi_decode_fixed<u256_be>(input));
 
     BOOST_OUTCOME_TRY(auto const dest_domain, abi_decode_fixed<u64_be>(input));
     BOOST_OUTCOME_TRY(auto const to_addr, abi_decode_fixed<Address>(input));
 
-    // Likewise skip app ctx offset
-    BOOST_OUTCOME_TRY(abi_decode_fixed<u256_be>(input));
+    BOOST_OUTCOME_TRY(
+        auto const app_ctx_offset, abi_decode_fixed<u256_be>(input));
 
+    // Require offsets to match the tails consumed in argument order.
+    if (blob_offset.native() != input_size - input.size()) {
+        return AbiDecodeError::InvalidEncoding;
+    }
     BOOST_OUTCOME_TRY(
         byte_string_view const blob, abi_decode_dynamic_bytes_tail(input));
+    if (app_ctx_offset.native() != input_size - input.size()) {
+        return AbiDecodeError::InvalidEncoding;
+    }
     BOOST_OUTCOME_TRY(
         byte_string_view const app_ctx, abi_decode_dynamic_bytes_tail(input));
 

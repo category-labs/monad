@@ -621,6 +621,52 @@ TEST_F(ApplicationEncryptionContractTest, seal_rejects_truncated_arguments)
     }
 }
 
+TEST_F(ApplicationEncryptionContractTest, seal_rejects_invalid_offsets)
+{
+    state.set_nonce(SPOKE_CA, 1);
+    state.set_storage(SPOKE_CA, DESTINATION_KEY_SLOT, RECIPIENT_KEY);
+    auto const encoded =
+        seal_input(byte_string(33, 0xab), byte_string(65, 0xcd));
+
+    // The four-word head ends at 128; the context tail starts at 224,
+    // after the blob's length word and 64 bytes of padded payload.
+    struct TestCase
+    {
+        char const *name;
+        size_t word_index;
+        uint256_t offset;
+    };
+
+    for (auto const &test_case : {
+             TestCase{"zero blob offset", 0, 0},
+             TestCase{"blob inside head", 0, 96},
+             TestCase{"unaligned blob", 0, 129},
+             TestCase{"blob after context", 0, 224},
+             TestCase{"blob past input", 0, encoded.size() + 32},
+             TestCase{"blob offset high bits", 0, (uint256_t{1} << 200) | 128},
+             TestCase{"zero context offset", 3, 0},
+             TestCase{"context aliases blob", 3, 128},
+             TestCase{"context inside blob", 3, 192},
+             TestCase{"unaligned context", 3, 225},
+             TestCase{"context gap", 3, 256},
+             TestCase{"context past input", 3, encoded.size() + 32},
+             TestCase{
+                 "context offset high bits", 3, (uint256_t{1} << 200) | 224},
+         }) {
+        SCOPED_TRACE(test_case.name);
+        auto input = encoded;
+        u256_be const offset{test_case.offset};
+        input.replace(
+            test_case.word_index * sizeof(offset),
+            sizeof(offset),
+            offset.bytes,
+            sizeof(offset.bytes));
+        auto const result = contract.precompile_seal(input, MESSAGE_FROM, {});
+        ASSERT_TRUE(result.has_error());
+        EXPECT_EQ(result.assume_error(), AbiDecodeError::InvalidEncoding);
+    }
+}
+
 TEST_F(ApplicationEncryptionContractTest, seal_rejects_trailing_bytes)
 {
     state.set_nonce(SPOKE_CA, 1);

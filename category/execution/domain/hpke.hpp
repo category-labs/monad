@@ -83,6 +83,11 @@ public:
     PrivateDomainKey(PrivateDomainKey &&) noexcept = default;
     PrivateDomainKey &operator=(PrivateDomainKey &&) noexcept = default;
 
+    // Opens enc || ciphertext || tag sealed to this key with ad and empty
+    // info. Returns the plaintext unchanged, including an empty plaintext.
+    [[nodiscard]] Result<byte_string>
+    open(byte_string_view payload, byte_string_view ad) const;
+
     // Opens one sequenced transaction of `domain_chain_id` sealed to this key
     // and strips its frame byte. `payload` is the 32-byte ephemeral public key
     // followed by the ciphertext and tag. The associated data is

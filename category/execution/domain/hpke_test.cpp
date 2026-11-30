@@ -267,6 +267,107 @@ TEST(PrivateDomainHpke, opens_independent_transaction_vector)
     EXPECT_EQ(result.value(), (byte_string{0x02, 0xc0}));
 }
 
+TEST(PrivateDomainHpke, open_preserves_independent_plaintexts)
+{
+    TempDirectory const directory;
+    auto const key = load_key(directory);
+    auto const ad = private_domain_transaction_ad(DOMAIN_A);
+
+    for (auto const &[payload, plaintext] :
+         {std::pair{independent_payload(), byte_string{0x01, 0x02, 0xc0}},
+          std::pair{
+              unsupported_frame_payload(), byte_string{0x02, 0x02, 0xc0}}}) {
+        auto const result = key.open(payload, ad);
+
+        ASSERT_TRUE(result.has_value());
+        EXPECT_EQ(result.value(), plaintext);
+    }
+}
+
+TEST(PrivateDomainHpke, open_binds_associated_data)
+{
+    TempDirectory const directory;
+    auto const key = load_key(directory);
+    auto const payload = independent_payload();
+
+    for (auto const &ad :
+         {byte_string{}, private_domain_transaction_ad(DOMAIN_B)}) {
+        auto const result = key.open(payload, ad);
+
+        ASSERT_TRUE(result.has_error());
+        EXPECT_EQ(
+            result.assume_error(), PrivateDomainHpkeError::DecryptionFailed);
+    }
+}
+
+TEST(PrivateDomainHpke, open_rejects_truncated_payloads)
+{
+    TempDirectory const directory;
+    auto const key = load_key(directory);
+    auto const payload = independent_payload();
+    auto const ad = private_domain_transaction_ad(DOMAIN_A);
+
+    for (size_t size = 0; size < payload.size(); ++size) {
+        SCOPED_TRACE(size);
+        auto const result =
+            key.open(byte_string_view{payload}.substr(0, size), ad);
+
+        ASSERT_TRUE(result.has_error());
+        EXPECT_EQ(
+            result.assume_error(), PrivateDomainHpkeError::DecryptionFailed);
+    }
+}
+
+TEST(PrivateDomainHpke, open_rejects_tampering_and_the_wrong_key)
+{
+    TempDirectory const directory;
+    auto const key = load_key(directory);
+    auto const payload = independent_payload();
+    auto const ad = private_domain_transaction_ad(DOMAIN_A);
+
+    for (size_t const offset : {0uz, 32uz, payload.size() - 1}) {
+        SCOPED_TRACE(offset);
+        auto tampered = payload;
+        tampered[offset] ^= 1;
+        auto const result = key.open(tampered, ad);
+
+        ASSERT_TRUE(result.has_error());
+        EXPECT_EQ(
+            result.assume_error(), PrivateDomainHpkeError::DecryptionFailed);
+    }
+
+    TempDirectory const wrong_key_directory;
+    auto const wrong_key = load_key(wrong_key_directory, X25519_PRIVATE_KEY_2);
+    auto const result = wrong_key.open(payload, ad);
+    ASSERT_TRUE(result.has_error());
+    EXPECT_EQ(result.assume_error(), PrivateDomainHpkeError::DecryptionFailed);
+
+    // A rejection must not leave an error that affects the next call.
+    EXPECT_TRUE(key.open(payload, ad).has_value());
+}
+
+TEST(PrivateDomainHpke, open_accepts_empty_plaintext_without_transaction_frame)
+{
+    TempDirectory const directory;
+    auto const key = load_key(directory);
+    TempDirectory const recipient_directory;
+    auto const recipient = load_key(recipient_directory, X25519_PRIVATE_KEY_2);
+    auto const ad = private_domain_transaction_ad(DOMAIN_A);
+    auto const sealed = key.seal({}, recipient_public_key(), ad, {});
+
+    ASSERT_TRUE(sealed.has_value());
+    EXPECT_EQ(sealed.value().size(), 32 + 16);
+    auto const opened = recipient.open(sealed.value(), ad);
+    ASSERT_TRUE(opened.has_value());
+    EXPECT_TRUE(opened.value().empty());
+
+    auto const transaction =
+        recipient.open_transaction(DOMAIN_A, sealed.value());
+    ASSERT_TRUE(transaction.has_error());
+    EXPECT_EQ(
+        transaction.assume_error(), PrivateDomainHpkeError::DecryptionFailed);
+}
+
 TEST(PrivateDomainHpke, rejects_tampering_and_the_wrong_key)
 {
     TempDirectory const directory;
@@ -318,7 +419,7 @@ TEST(PrivateDomainHpkeDeathTest, aborts_on_an_allocation_failure)
             allocations_left = 1;
             (void)key.open_transaction(DOMAIN_A, payload);
         },
-        "allocation failed while opening a private domain transaction");
+        "allocation failed while opening a private domain payload");
 }
 
 // The associated data names the domain, so a transaction sealed for one
@@ -425,6 +526,8 @@ TEST(PrivateDomainHpke, sealing_authenticates_associated_data)
 {
     TempDirectory const directory;
     auto const key = load_key(directory);
+    TempDirectory const recipient_directory;
+    auto const recipient = load_key(recipient_directory, X25519_PRIVATE_KEY_2);
     byte_string const plaintext{0xde, 0xad, 0xbe, 0xef};
     byte_string const ad{0x01, 0x02};
     byte_string const randomness_input{0xa1, 0xb2, 0xc3};
@@ -433,22 +536,11 @@ TEST(PrivateDomainHpke, sealing_authenticates_associated_data)
 
     ASSERT_TRUE(result.has_value());
     byte_string_view const payload = result.value();
-    auto const opened = detail::hpke_base_open_x25519(
-        byte_string(32, 0x22),
-        payload.substr(0, 32),
-        {},
-        ad,
-        payload.substr(32));
+    auto const opened = recipient.open(payload, ad);
     ASSERT_TRUE(opened.has_value());
     EXPECT_EQ(opened.value(), plaintext);
     EXPECT_EQ(
-        detail::hpke_base_open_x25519(
-            byte_string(32, 0x22),
-            payload.substr(0, 32),
-            {},
-            {},
-            payload.substr(32))
-            .assume_error(),
+        recipient.open(payload, {}).assume_error(),
         PrivateDomainHpkeError::DecryptionFailed);
 }
 
@@ -524,17 +616,14 @@ TEST(PrivateDomainHpke, seals_empty_plaintext)
 {
     TempDirectory const directory;
     auto const key = load_key(directory);
+    TempDirectory const recipient_directory;
+    auto const recipient = load_key(recipient_directory, X25519_PRIVATE_KEY_2);
     auto const sealed = key.seal({}, recipient_public_key(), {}, {});
 
     ASSERT_TRUE(sealed.has_value());
     EXPECT_EQ(sealed.value().size(), 32 + 16);
     byte_string_view const payload = sealed.value();
-    auto const opened = detail::hpke_base_open_x25519(
-        byte_string(32, 0x22),
-        payload.substr(0, 32),
-        {},
-        {},
-        payload.substr(32));
+    auto const opened = recipient.open(payload, {});
     ASSERT_TRUE(opened.has_value());
     EXPECT_TRUE(opened.value().empty());
 }

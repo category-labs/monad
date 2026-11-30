@@ -106,7 +106,7 @@ namespace
 
     constexpr size_t KEY_SIZE = 32; // X25519 private and public keys
     constexpr size_t TAG_SIZE = 16;
-    constexpr size_t MIN_PAYLOAD_SIZE = KEY_SIZE + 1 + TAG_SIZE;
+    constexpr size_t MIN_PAYLOAD_SIZE = KEY_SIZE + TAG_SIZE;
 
     // AWS-LC reads 0 as an empty password, so refuse with a negative value.
     int reject_password(char *, int, int, void *)
@@ -115,9 +115,8 @@ namespace
     }
 
     // Reports a failed AWS-LC call as a decryption failure, unless the call
-    // ran out of memory. That says nothing about the payload, and derivation
-    // drops a transaction that does not open, so a node that carried on would
-    // derive a different block than the others from the same L1 inputs.
+    // ran out of memory. Treating that as invalid ciphertext could change
+    // execution or cause derivation to drop a valid transaction.
     Result<byte_string> decryption_failed()
     {
         // Invalid keys and tags are attacker-controlled. Draining the
@@ -125,7 +124,7 @@ namespace
         while (uint32_t const error = ERR_get_error()) {
             MONAD_ASSERT(
                 ERR_GET_REASON(error) != ERR_R_MALLOC_FAILURE,
-                "allocation failed while opening a private domain transaction");
+                "allocation failed while opening a private domain payload");
         }
         return PrivateDomainHpkeError::DecryptionFailed;
     }
@@ -298,22 +297,29 @@ byte_string private_domain_transaction_ad(uint64_t const domain_chain_id)
     return encoder.encode_final();
 }
 
-Result<byte_string> PrivateDomainKey::open_transaction(
-    uint64_t const domain_chain_id, byte_string_view const payload) const
+Result<byte_string> PrivateDomainKey::open(
+    byte_string_view const payload, byte_string_view const ad) const
 {
     if (MONAD_UNLIKELY(payload.size() < MIN_PAYLOAD_SIZE)) {
         return PrivateDomainHpkeError::DecryptionFailed;
     }
 
+    return hpke_base_open(
+        *key_, payload.substr(0, KEY_SIZE), {}, ad, payload.substr(KEY_SIZE));
+}
+
+Result<byte_string> PrivateDomainKey::open_transaction(
+    uint64_t const domain_chain_id, byte_string_view const payload) const
+{
+    // A transaction also needs a frame byte in its plaintext.
+    if (MONAD_UNLIKELY(payload.size() < MIN_PAYLOAD_SIZE + 1)) {
+        return PrivateDomainHpkeError::DecryptionFailed;
+    }
+
     BOOST_OUTCOME_TRY(
         auto plaintext,
-        hpke_base_open(
-            *key_,
-            payload.substr(0, KEY_SIZE),
-            {},
-            private_domain_transaction_ad(domain_chain_id),
-            payload.substr(KEY_SIZE)));
-    if (MONAD_UNLIKELY(plaintext.empty() || plaintext[0] != FRAME_VERSION)) {
+        open(payload, private_domain_transaction_ad(domain_chain_id)));
+    if (MONAD_UNLIKELY(plaintext[0] != FRAME_VERSION)) {
         OPENSSL_cleanse(plaintext.data(), plaintext.size());
         return PrivateDomainHpkeError::DecryptionFailed;
     }

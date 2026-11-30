@@ -15,6 +15,7 @@
 
 #pragma once
 
+#include <category/core/bytes.hpp>
 #include <category/core/config.hpp>
 
 #include <type_traits>
@@ -75,11 +76,14 @@ class Simulation
 
     bool strict_validation_;
     ChainKind chain_kind_;
+    bytes32_t mode_seed_;
 
     constexpr explicit Simulation(
-        bool const strict_validation, ChainKind const chain_kind)
+        bool const strict_validation, ChainKind const chain_kind,
+        bytes32_t const &mode_seed)
         : strict_validation_{strict_validation}
         , chain_kind_{chain_kind}
+        , mode_seed_{mode_seed}
     {
     }
 
@@ -93,6 +97,11 @@ public:
     {
         return chain_kind_ == ChainKind::PrivateDomain;
     }
+
+    constexpr bytes32_t const &mode_seed() const
+    {
+        return mode_seed_;
+    }
 };
 
 using ExecutionMode = std::variant<LiveExecution, Simulation>;
@@ -100,6 +109,17 @@ using ExecutionMode = std::variant<LiveExecution, Simulation>;
 //
 // Modality operations
 //
+
+// ALE seal and sealMessage use this seed to separate simulation ciphertexts
+// from live execution and other requests. Live execution and replay use zero;
+// RPC supplies a fresh seed per request and preserves it across retries.
+constexpr bytes32_t mode_seed(ExecutionMode const &execution_mode)
+{
+    if (std::holds_alternative<Simulation>(execution_mode)) {
+        return std::get<Simulation>(execution_mode).mode_seed();
+    }
+    return {};
+}
 
 // Determines whether to enforce strict or relaxed validation of transactions.
 constexpr bool strict_validation(ExecutionMode const &execution_mode)
@@ -181,6 +201,8 @@ constexpr bool private_domain(ExecutionMode const &execution_mode)
 // constructed outside of the monad executor.
 static_assert(!std::is_default_constructible_v<Simulation>);
 static_assert(!std::is_constructible_v<Simulation, bool, ChainKind>);
+static_assert(
+    !std::is_constructible_v<Simulation, bool, ChainKind, bytes32_t const &>);
 // Ensure that execution mode defaults to the live execution modality, and that
 // strict validation is enforced. It would be catastrophic if live execution
 // somehow ended up with strict validation disabled. This check and this comment
@@ -200,5 +222,6 @@ static_assert(
 static_assert(!skip_requests_hash_validation(ExecutionMode{}));
 // Execution mode defaults to the public chain's rules.
 static_assert(!private_domain(ExecutionMode{}));
+static_assert(mode_seed(ExecutionMode{}) == bytes32_t{});
 
 MONAD_NAMESPACE_END

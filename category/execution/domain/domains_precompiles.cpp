@@ -69,6 +69,7 @@ std::optional<vm::Result> check_call_domain_contract(
         tx_context->tx_origin,
         transaction->nonce,
         call_sequence,
+        mode_seed(chain_context->mode),
         log_native_transfers};
     auto const res = (contract.*method)(input, msg.sender, msg.value);
     if (MONAD_LIKELY(res.has_value())) {

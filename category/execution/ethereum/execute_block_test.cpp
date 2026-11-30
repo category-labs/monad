@@ -56,6 +56,7 @@
 #include <category/vm/evm/revision.hpp>
 #include <category/vm/vm.hpp>
 #include <monad/test/config.hpp>
+#include <monad/test/simulation.hpp>
 #include <monad/test/traits_test.hpp>
 
 #include <test_resource_data.h>
@@ -83,18 +84,6 @@ using namespace monad;
 using namespace monad::test;
 
 using db_t = TrieDb;
-
-MONAD_TEST_NAMESPACE_BEGIN
-
-struct SimulationTestAccess
-{
-    static constexpr Simulation make(bool const strict_validation)
-    {
-        return Simulation{strict_validation, ChainKind::Public};
-    }
-};
-
-MONAD_TEST_NAMESPACE_END
 
 namespace
 {

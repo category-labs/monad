@@ -13,6 +13,9 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+// AWS-LC's libcrypto symbols are prefixed; rename before any OpenSSL headers.
+#pragma redefine_extname RAND_bytes AWS_RAND_bytes
+
 #include <category/rpc/monad_executor.h>
 #include <category/rpc/overrides.hpp>
 
@@ -98,6 +101,8 @@
 #include <boost/fiber/future/promise.hpp>
 #include <boost/outcome/try.hpp>
 #include <boost/scope_exit.hpp>
+
+#include <openssl/rand.h>
 
 #include <algorithm>
 #include <atomic>
@@ -1851,6 +1856,15 @@ struct monad_executor
     monad_executor(monad_executor const &) = delete;
     monad_executor &operator=(monad_executor const &) = delete;
 
+    Simulation make_simulation(bool const strict_validation) const
+    {
+        bytes32_t seed;
+        MONAD_ASSERT(
+            RAND_bytes(seed.bytes, sizeof(seed.bytes)) == 1,
+            "failed to generate the simulation seed");
+        return Simulation{strict_validation, chain_kind(), seed};
+    }
+
     void execute_eth_call(
         monad_chain_config const chain_config, Transaction const &txn,
         BlockHeader const &block_header, Address const &sender,
@@ -1882,6 +1896,7 @@ struct monad_executor
             gas_specified,
             std::chrono::steady_clock::now(),
             call_seq_no_.fetch_add(1, std::memory_order_relaxed),
+            make_simulation(false),
             result,
             *pool);
     }
@@ -1895,8 +1910,8 @@ struct monad_executor
         monad_tracer_config const tracer_config,
         size_t const call_tracer_max_size, bool const gas_specified,
         std::chrono::steady_clock::time_point const call_begin,
-        uint64_t const eth_call_seq_no, monad_executor_result *const result,
-        Pool &active_pool)
+        uint64_t const eth_call_seq_no, Simulation const &execution_mode,
+        monad_executor_result *const result, Pool &active_pool)
     {
         if (!active_pool.try_enqueue()) {
             result->status_code = std::to_underlying(CallStatus::Rejected);
@@ -1925,7 +1940,7 @@ struct monad_executor
              call_tracer_max_size = call_tracer_max_size,
              tracer_config = tracer_config,
              gas_specified = gas_specified,
-             execution_mode = Simulation{false, chain_kind()},
+             execution_mode = execution_mode,
              active_pool = &active_pool] {
                 active_pool->queued_count.fetch_sub(
                     1, std::memory_order_relaxed);
@@ -2063,6 +2078,7 @@ struct monad_executor
                             call_tracer_max_size,
                             call_begin,
                             eth_call_seq_no,
+                            execution_mode,
                             result);
                         return;
                     }
@@ -2164,7 +2180,8 @@ struct monad_executor
         monad_tracer_config const tracer_config,
         size_t const call_tracer_max_size,
         std::chrono::steady_clock::time_point const call_begin,
-        auto const eth_call_seq_no, monad_executor_result *const result)
+        auto const eth_call_seq_no, Simulation const &execution_mode,
+        monad_executor_result *const result)
     {
         // retry in high gas limit pool
         MONAD_ASSERT_THROW(
@@ -2186,6 +2203,7 @@ struct monad_executor
             false /* gas_specified */,
             call_begin,
             eth_call_seq_no,
+            execution_mode,
             result,
             high_gas_pool_);
     }
@@ -2478,7 +2496,7 @@ struct monad_executor
              grandparent_id = grandparent_id,
              config = *config,
              db = select_db(block_number),
-             execution_mode = Simulation{config->validation, ChainKind::Public},
+             execution_mode = make_simulation(config->validation),
              fiber_group = &trace_block_group_,
              tx_exec_group = &trace_tx_exec_group_,
              &vm = vm_,

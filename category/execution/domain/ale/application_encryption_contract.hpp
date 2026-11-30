@@ -41,11 +41,12 @@ byte_string sealed_blob_ad(
 
 // abi.encode("monad-precompile-randomness-v1", address tx_origin,
 // uint64 tx_nonce, uint64 call_sequence, address caller, bytes destination_key,
-// bytes ad, bytes blob).
+// bytes ad, bytes blob, bytes mode_seed).
+// mode_seed contains 32 bytes: zero for live execution, fresh per simulation.
 byte_string sealed_blob_randomness_input(
     Address const &tx_origin, uint64_t tx_nonce, uint64_t call_sequence,
     Address const &caller, bytes32_t const &destination_key,
-    byte_string_view ad, byte_string_view blob);
+    byte_string_view ad, byte_string_view blob, bytes32_t const &mode_seed);
 
 // abi.encode("monad-cross-domain-encryption-v1", uint64 source_domain,
 // uint64 destination_domain, uint256 sequence_number).
@@ -55,13 +56,13 @@ byte_string sealed_message_ad(
 
 // abi.encode("monad-cross-domain-randomness-v1", uint256 sequence_number,
 // address from, address tx_origin, uint64 tx_nonce, uint64 call_sequence,
-// bytes destination_key, bytes ad, bytes plaintext). `from` is the original
-// sender in the plaintext.
+// bytes destination_key, bytes ad, bytes plaintext, bytes mode_seed).
+// `from` is the original sender in the plaintext.
 byte_string sealed_message_randomness_input(
     uint256_t const &sequence_number, Address const &from,
     Address const &tx_origin, uint64_t tx_nonce, uint64_t call_sequence,
     bytes32_t const &destination_key, byte_string_view ad,
-    byte_string_view plaintext);
+    byte_string_view plaintext, bytes32_t const &mode_seed);
 
 // Read a destination public key from the spoke's storage. The spoke address
 // and mapping slot must come from trusted execution configuration.
@@ -78,6 +79,7 @@ class ApplicationEncryptionContract
     Address const tx_origin_;
     uint64_t const tx_nonce_;
     uint64_t const call_sequence_;
+    bytes32_t const mode_seed_;
 
 public:
     static constexpr uint256_t SPOKE_VIEWING_KEYS_SLOT{7};
@@ -85,7 +87,7 @@ public:
     ApplicationEncryptionContract(
         State &, CallTracerBase &, ApplicationEncryptionContext const &,
         Address const &tx_origin, uint64_t tx_nonce, uint64_t call_sequence,
-        bool log_native_transfers = false);
+        bytes32_t const &mode_seed, bool log_native_transfers = false);
 
     using PrecompileFunc =
         Result<byte_string> (ApplicationEncryptionContract::*)(

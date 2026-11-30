@@ -145,6 +145,9 @@ public:
     Db &operator=(Db &&) noexcept;
     ~Db();
 
+    uint64_t total_reads_submitted() const noexcept;
+    uint64_t total_bytes_read() const noexcept;
+
     // `block_id` is both the version to read and the validity check.
     // These calls may block on a fiber future and read from this Db's
     // bound timeline.

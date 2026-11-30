@@ -65,7 +65,7 @@ class DbCache final
 
     static constexpr uint32_t STORAGE_CACHE_MAX_BYTES = 256u * 1024 * 1024;
 
-    AccountsCache accounts_{10'000'000};
+    AccountsCache accounts_{500'000};
     StorageCache storage_{STORAGE_CACHE_MAX_BYTES};
     Proposals proposals_;
 

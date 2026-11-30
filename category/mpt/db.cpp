@@ -1253,6 +1253,18 @@ Db::Db(Db &&) noexcept = default;
 Db &Db::operator=(Db &&) noexcept = default;
 Db::~Db() = default;
 
+uint64_t Db::total_reads_submitted() const noexcept
+{
+    auto *io = impl_->aux().io;
+    return io != nullptr ? io->total_reads_submitted() : 0;
+}
+
+uint64_t Db::total_bytes_read() const noexcept
+{
+    auto *io = impl_->aux().io;
+    return io != nullptr ? io->total_bytes_read() : 0;
+}
+
 Result<NodeCursor> Db::find(
     NodeCursor const &root, NibblesView const key,
     uint64_t const block_id) const

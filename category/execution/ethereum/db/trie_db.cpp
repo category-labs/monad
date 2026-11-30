@@ -112,6 +112,8 @@ std::optional<Account> TrieDb::read_account(Address const &addr)
     if (status == CacheReadStatus::Hit) {
         return result;
     }
+    auto const reads_before = db_.total_reads_submitted();
+    auto const bytes_before = db_.total_bytes_read();
     auto start_time = std::chrono::steady_clock::now();
     auto const res = db_.find(
         curr_root_,
@@ -133,28 +135,20 @@ std::optional<Account> TrieDb::read_account(Address const &addr)
         cache_->insert_account(addr, result);
     }
     auto end_time = std::chrono::steady_clock::now();
+    auto const reads_after = db_.total_reads_submitted();
+    auto const bytes_after = db_.total_bytes_read();
+    auto const reads_issued = reads_after - reads_before;
+    auto const bytes_requested = bytes_after - bytes_before;
     {
-        static uint64_t best_time;
-        static uint64_t worst_time;
-        static uint64_t total_time;
-        static uint64_t total_count;
-        static std::mutex time_mtx;
-        std::lock_guard<std::mutex> lock(time_mtx);
         uint64_t t = static_cast<uint64_t>((end_time - start_time).count());
-        best_time = std::min(best_time, t);
-        worst_time = std::max(worst_time, t);
-        total_time += t;
-        total_count += 1;
-        if (total_count % 1000 == 0) {
-            uint64_t avg = total_time / total_count;
-            //std::cout <<
-            //    "account avg_time ns = " << avg << ", "
-            //    "account best_time ns = " << best_time << ", "
-            //    "account worst_time ns = " << worst_time << std::endl;
-            (void)avg;
-            (void)best_time;
-            (void)worst_time;
-        }
+        //std::cout << "READ_ACCOUNT:"
+        //    << " time_ns=" << t
+        //    << " num_db_reads=" << reads_issued
+        //    << " db_read_size=" << bytes_requested
+        //    << std::endl;
+        (void)t;
+        (void)reads_issued;
+        (void)bytes_requested;
     }
     return result;
 }
@@ -226,8 +220,6 @@ storage_page_t TrieDb::load_storage_page(
         static uint64_t worst_time;
         static uint64_t total_time;
         static uint64_t total_count;
-        static std::mutex time_mtx;
-        std::lock_guard<std::mutex> lock(time_mtx);
         uint64_t t = static_cast<uint64_t>((end_time - start_time).count());
         best_time = std::min(best_time, t);
         worst_time = std::max(worst_time, t);
@@ -249,6 +241,8 @@ storage_page_t TrieDb::load_storage_page(
 
 vm::SharedIntercode TrieDb::read_code(bytes32_t const &code_hash)
 {
+    auto const reads_before = db_.total_reads_submitted();
+    auto const bytes_before = db_.total_bytes_read();
     auto start_time = std::chrono::steady_clock::now();
     // TODO read intercode object
     auto const res = db_.find(
@@ -262,10 +256,25 @@ vm::SharedIntercode TrieDb::read_code(bytes32_t const &code_hash)
         return vm::make_shared_intercode({});
     }
     auto end_time = std::chrono::steady_clock::now();
+    auto const reads_after = db_.total_reads_submitted();
+    auto const bytes_after = db_.total_bytes_read();
+    auto const reads_issued = reads_after - reads_before;
+    auto const bytes_requested = bytes_after - bytes_before;
     {
         uint64_t t = static_cast<uint64_t>((end_time - start_time).count());
         size_t sz = res.value().node->value().size();
-        std::cout << "READ_CODE: code_size=" << sz << " time_ns=" << t << std::endl;
+        /*
+        std::cout << "READ_CODE:"
+            << " time_ns=" << t
+            << " code_size=" << sz
+            << " num_db_reads=" << reads_issued
+            << " db_read_size=" << bytes_requested
+            << std::endl;
+        */
+        (void)t;
+        (void)sz;
+        (void)reads_issued;
+        (void)bytes_requested;
     }
     return vm::make_shared_intercode(res.value().node->value());
 }

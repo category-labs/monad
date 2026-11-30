@@ -28,6 +28,7 @@ struct Address;
 struct Block;
 struct CallFrame;
 struct Receipt;
+struct TransferLogs;
 struct bytes32_t;
 
 // Given a requested maximum size, this function returns a slightly larger size
@@ -90,6 +91,7 @@ namespace rpc::eth_simulateV1
     // Estimates the in-memory contribution of one eth_simulateV1 output entry.
     size_t log_entry_size(
         Block const &block, std::vector<Receipt> const &receipts,
+        std::vector<TransferLogs> const &transfer_logs,
         std::span<std::vector<CallFrame> const> const call_frames,
         bytes32_t const &block_hash,
         std::span<bytes32_t const> const txn_hashes);

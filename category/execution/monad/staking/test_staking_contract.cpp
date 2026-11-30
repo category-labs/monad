@@ -33,7 +33,6 @@
 #include <category/execution/ethereum/core/contract/storage_array.hpp>
 #include <category/execution/ethereum/core/fmt/address_fmt.hpp>
 #include <category/execution/ethereum/core/fmt/int_fmt.hpp>
-#include <category/execution/ethereum/core/receipt.hpp>
 #include <category/execution/ethereum/core/transaction.hpp>
 #include <category/execution/ethereum/db/trie_db.hpp>
 #include <category/execution/ethereum/db/util.hpp>
@@ -58,6 +57,7 @@
 #include <category/mpt/db.hpp>
 #include <category/vm/evm/monad/revision.h>
 #include <category/vm/vm.hpp>
+#include <monad/test/recording_call_tracer.hpp>
 #include <monad/test/traits_test.hpp>
 
 #include <test_resource_data.h>
@@ -5114,9 +5114,9 @@ TYPED_TEST(StakeAllRevisions, events)
     }
 }
 
-// Through ExecuteTransaction: the payout's Transfer log lands in the receipt
-// and in the call frame.
-TYPED_TEST(StakeAllRevisions, withdraw_transfer_logs_in_receipt)
+// Through ExecuteTransaction: the payout is reported to the call tracer, and
+// from EIP-7708 on its Transfer log lands in the receipt and the call frame.
+TYPED_TEST(StakeAllRevisions, withdraw_reports_payout)
 {
     using Trait = typename TestFixture::Trait;
     if constexpr (!Trait::staking_active()) {
@@ -5129,7 +5129,6 @@ TYPED_TEST(StakeAllRevisions, withdraw_transfer_logs_in_receipt)
     auto const val = res.value();
     this->skip_to_next_epoch();
     ASSERT_FALSE(this->undelegate(val.id, auth, 1, 50 * MON).has_error());
-    ASSERT_FALSE(this->undelegate(val.id, auth, 2, 10 * MON).has_error());
     this->skip_to_next_epoch();
     this->skip_to_next_epoch();
     this->state.add_to_balance(auth, 100 * MON);
@@ -5141,8 +5140,8 @@ TYPED_TEST(StakeAllRevisions, withdraw_transfer_logs_in_receipt)
     BlockMetrics metrics;
     trace::StateTracer state_tracer = std::monostate{};
     // Reserve-balance tracking indexes the block's senders by tx position.
-    std::vector<Address> const senders{auth, auth};
-    std::vector<std::vector<std::optional<Address>>> const authorities{{}, {}};
+    std::vector<Address> const senders{auth};
+    std::vector<std::vector<std::optional<Address>>> const authorities{{}};
     ankerl::unordered_dense::segmented_set<Address> const no_addresses;
     ankerl::unordered_dense::segmented_set<Address> const
         senders_and_authorities{auth};
@@ -5153,102 +5152,76 @@ TYPED_TEST(StakeAllRevisions, withdraw_transfer_logs_in_receipt)
         .senders = senders,
         .authorities = authorities};
 
-    auto const run = [&](uint64_t const nonce,
-                         u8_be const withdrawal_id,
-                         bool const trace_transfers,
-                         std::vector<CallFrame> &frames) {
-        Transaction const tx{
-            .sc =
-                {
-                    .signature =
-                        {
-                            .r =
-                                0x5fd883bb01a10915ebc06621b925bd6d624cb6768976b73c0d468b31f657d15b_u256,
-                            .s =
-                                0x121d855c539a23aadf6f06ac21165db1ad5efd261842e82a719c9863ca4ac04c_u256,
-                        },
-                },
-            .nonce = nonce,
-            .max_fee_per_gas = 1,
-            .gas_limit = 1'000'000,
-            .value = 0,
-            .to = STAKING_CA,
-            .data = with_selector(
-                WITHDRAW_SELECTOR, craft_withdraw_input(val.id, withdrawal_id)),
-        };
-        CallTracer call_tracer{tx, frames};
-        boost::fibers::promise<void> prev_promise{};
-        auto prev = prev_promise.get_future();
-        prev_promise.set_value();
-        return ExecuteTransaction<Trait>(
-            MonadDevnet{},
-            nonce,
-            tx,
-            auth,
-            {},
-            header,
-            block_hash_buffer,
-            this->bs,
-            metrics,
-            prev,
-            call_tracer,
-            state_tracer,
-            chain_ctx,
-            /*exec_recorder=*/nullptr,
-            trace_transfers)();
+    Transaction const tx{
+        .sc =
+            {
+                .signature =
+                    {
+                        .r =
+                            0x5fd883bb01a10915ebc06621b925bd6d624cb6768976b73c0d468b31f657d15b_u256,
+                        .s =
+                            0x121d855c539a23aadf6f06ac21165db1ad5efd261842e82a719c9863ca4ac04c_u256,
+                    },
+            },
+        .nonce = 0,
+        .max_fee_per_gas = 1,
+        .gas_limit = 1'000'000,
+        .value = 0,
+        .to = STAKING_CA,
+        .data =
+            with_selector(WITHDRAW_SELECTOR, craft_withdraw_input(val.id, 1)),
     };
+    std::vector<CallFrame> frames;
+    RecordingCallTracer call_tracer{tx, frames};
+    boost::fibers::promise<void> prev_promise{};
+    auto prev = prev_promise.get_future();
+    prev_promise.set_value();
+    auto const receipt = ExecuteTransaction<Trait>(
+        MonadDevnet{},
+        0,
+        tx,
+        auth,
+        {},
+        header,
+        block_hash_buffer,
+        this->bs,
+        metrics,
+        prev,
+        call_tracer,
+        state_tracer,
+        chain_ctx,
+        /*exec_recorder=*/nullptr)();
+    ASSERT_TRUE(receipt.has_value());
+    EXPECT_EQ(receipt.value().status, 1u);
+    auto const &logs = receipt.value().logs;
 
-    // Simulated (traceTransfers) withdraw of the 50 MON request.
-    {
-        std::vector<CallFrame> frames;
-        auto const receipt = run(0, 1, true, frames);
-        ASSERT_TRUE(receipt.has_value());
-        EXPECT_EQ(receipt.value().status, 1u);
-        auto const &logs = receipt.value().logs;
+    NativeTransfer const payout{
+        .from = STAKING_CA, .to = auth, .value = 50 * MON};
+    if constexpr (Trait::eip_7708_active()) {
         ASSERT_EQ(logs.size(), 2);
-        EXPECT_EQ(
-            logs[0].address,
-            Trait::eip_7708_active() ? ETH_SYSTEM_ADDRESS
-                                     : SIMULATE_NATIVE_TOKEN_LOG_ADDRESS);
-        EXPECT_EQ(logs[1].address, STAKING_CA);
+        EXPECT_EQ(logs[0].address, ETH_SYSTEM_ADDRESS);
         ASSERT_EQ(logs[0].topics.size(), 3);
         EXPECT_EQ(logs[0].topics[0], TRANSFER_SIGNATURE);
         EXPECT_EQ(logs[0].topics[1], abi_encode_address(STAKING_CA));
         EXPECT_EQ(logs[0].topics[2], abi_encode_address(auth));
         EXPECT_EQ(
             logs[0].data, byte_string{abi_encode_uint(u256_be{50 * MON})});
-        ASSERT_EQ(frames.size(), 1);
-        ASSERT_TRUE(frames[0].logs.has_value());
-        ASSERT_EQ(frames[0].logs->size(), logs.size());
-        for (size_t i = 0; i < logs.size(); ++i) {
-            EXPECT_EQ(frames[0].logs->at(i).log.address, logs[i].address);
-        }
+        EXPECT_EQ(logs[1].address, STAKING_CA);
+        EXPECT_EQ(
+            call_tracer.events,
+            (std::vector<TracedEvent>{payout, logs[0], logs[1]}));
     }
-
-    // Consensus withdraw of the 10 MON request: no synthetic log.
-    {
-        std::vector<CallFrame> frames;
-        auto const receipt = run(1, 2, false, frames);
-        ASSERT_TRUE(receipt.has_value());
-        EXPECT_EQ(receipt.value().status, 1u);
-        auto const &logs = receipt.value().logs;
-        if constexpr (Trait::eip_7708_active()) {
-            ASSERT_EQ(logs.size(), 2);
-            EXPECT_EQ(logs[0].address, ETH_SYSTEM_ADDRESS);
-            EXPECT_EQ(logs[1].address, STAKING_CA);
-            ASSERT_EQ(logs[0].topics.size(), 3);
-            EXPECT_EQ(logs[0].topics[1], abi_encode_address(STAKING_CA));
-            EXPECT_EQ(logs[0].topics[2], abi_encode_address(auth));
-            EXPECT_EQ(
-                logs[0].data, byte_string{abi_encode_uint(u256_be{10 * MON})});
-        }
-        else {
-            ASSERT_EQ(logs.size(), 1);
-            EXPECT_EQ(logs[0].address, STAKING_CA);
-        }
-        ASSERT_EQ(frames.size(), 1);
-        ASSERT_TRUE(frames[0].logs.has_value());
-        EXPECT_EQ(frames[0].logs->size(), logs.size());
+    else {
+        ASSERT_EQ(logs.size(), 1);
+        EXPECT_EQ(logs[0].address, STAKING_CA);
+        EXPECT_EQ(
+            call_tracer.events, (std::vector<TracedEvent>{payout, logs[0]}));
+    }
+    ASSERT_EQ(frames.size(), 1);
+    ASSERT_TRUE(frames[0].logs.has_value());
+    ASSERT_EQ(frames[0].logs->size(), logs.size());
+    for (size_t i = 0; i < logs.size(); ++i) {
+        EXPECT_EQ(frames[0].logs->at(i).log, logs[i]);
     }
 }
 

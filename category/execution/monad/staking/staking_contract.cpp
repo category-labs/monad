@@ -34,6 +34,7 @@
 #include <category/execution/ethereum/core/receipt.hpp>
 #include <category/execution/ethereum/native_transfer_log.hpp>
 #include <category/execution/ethereum/state3/state.hpp>
+#include <category/execution/ethereum/trace/call_tracer.hpp>
 #include <category/execution/monad/staking/config.hpp>
 #include <category/execution/monad/staking/staking_contract.hpp>
 #include <category/execution/monad/staking/traits.hpp>
@@ -386,11 +387,9 @@ MONAD_STAKING_ANONYMOUS_NAMESPACE_END
 
 MONAD_STAKING_NAMESPACE_BEGIN
 
-StakingContract::StakingContract(
-    State &state, CallTracerBase &call_tracer, bool const log_native_transfers)
+StakingContract::StakingContract(State &state, CallTracerBase &call_tracer)
     : state_{state}
     , call_tracer_{call_tracer}
-    , log_native_transfers_{log_native_transfers}
     , vars{state}
 {
 }
@@ -578,8 +577,8 @@ void StakingContract::send_tokens(Address const &to, uint256_t const &amount)
 {
     state_.add_to_balance(to, amount);
     state_.subtract_from_balance(STAKING_CA, amount);
-    emit_native_transfer_logs<traits>(
-        state_, call_tracer_, STAKING_CA, to, amount, log_native_transfers_);
+    report_native_transfer<traits>(
+        state_, call_tracer_, STAKING_CA, to, amount);
 }
 
 EXPLICIT_MONAD_TRAITS_MEMBER(StakingContract::send_tokens);

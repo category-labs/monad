@@ -36,8 +36,7 @@ MONAD_ANONYMOUS_NAMESPACE_BEGIN
 
 template <Traits traits, typename Contract, Address contract_address>
 std::optional<vm::Result> check_call_monad_precompile(
-    State &state, CallTracerBase &call_tracer, vm::Message const &msg,
-    bool const log_native_transfers)
+    State &state, CallTracerBase &call_tracer, vm::Message const &msg)
 {
 
     if (msg.code_address != contract_address) {
@@ -55,7 +54,7 @@ std::optional<vm::Result> check_call_monad_precompile(
         return vm::Result{CallStatus::OutOfGas};
     }
 
-    Contract contract = Contract{state, call_tracer, log_native_transfers};
+    Contract contract = Contract{state, call_tracer};
     auto const res = (contract.*method)(input, msg.sender, msg.value);
     if (MONAD_LIKELY(res.has_value())) {
         int64_t const gas_left = msg.gas - static_cast<int64_t>(cost);
@@ -94,8 +93,7 @@ EXPLICIT_MONAD_TRAITS(is_precompile);
 
 template <Traits traits>
 std::optional<vm::Result> check_call_precompile(
-    State &state, CallTracerBase &call_tracer, vm::Message const &msg,
-    bool const log_native_transfers)
+    State &state, CallTracerBase &call_tracer, vm::Message const &msg)
 {
     if (auto maybe_result = check_call_eth_precompile<traits>(msg)) {
         return maybe_result;
@@ -106,7 +104,7 @@ std::optional<vm::Result> check_call_precompile(
         if constexpr ((cond)) {                                                \
             if (auto maybe_result =                                            \
                     check_call_monad_precompile<traits, contract, addr>(       \
-                        state, call_tracer, msg, log_native_transfers)) {      \
+                        state, call_tracer, msg)) {                            \
                 return maybe_result;                                           \
             }                                                                  \
         }                                                                      \

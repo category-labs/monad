@@ -32,6 +32,8 @@ add_library(
   "overrides.cpp" 
   "overrides.h" 
   "overrides.hpp"
+  "simulate_call_tracer.cpp"
+  "simulate_call_tracer.hpp"
   "simulation_error.cpp"
   "simulation_error.hpp"
   # rpc/utils

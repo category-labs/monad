@@ -187,6 +187,14 @@ Result<void> ExecuteSystemTransaction<traits>::execute(State &state)
     call_tracer_.on_exit(vm::Result{CallStatus::Success});
     state.pop_accept();
 
+    // syscallDistribute() empties the distribution account; remove it as dead
+    // (EIP-161). Limited to distribute so the existing syscalls' state
+    // effects are unchanged.
+    if (load_be_unsafe<uint32_t>(tx_.data.data()) ==
+        staking::selector::DISTRIBUTE) {
+        state.destruct_touched_dead();
+    }
+
     return success();
 }
 
@@ -232,6 +240,11 @@ Result<void> ExecuteSystemTransaction<traits>::execute_staking_syscall(
         return contract.syscall_snapshot(calldata, value);
     case staking::selector::ON_EPOCH_CHANGE:
         return contract.syscall_on_epoch_change(calldata, value);
+    case staking::selector::DISTRIBUTE:
+        if constexpr (traits::mip_11_active()) {
+            return contract.syscall_distribute(calldata, value);
+        }
+        [[fallthrough]];
     default:
         return staking::StakingError::MethodNotSupported;
     }

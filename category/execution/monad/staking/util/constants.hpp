@@ -35,8 +35,10 @@ using namespace monad::literals;
 // staking contract address
 inline constexpr Address STAKING_CA{0x1000};
 
-inline constexpr Address PRIORITY_FEE_DIST_ADDRESS{
-    0xfee5fee5fee5fee5fee5fee5fee5fee5fee5fee5_address};
+// MIP-11 distribution account: accumulates priority fees (and any other
+// transfers) during a block, drained by the trailing `syscallDistribute()`
+// system transaction.
+inline constexpr Address PRIORITY_FEE_DIST_ADDRESS{0x1003};
 
 // MON has the same 18-decimal denomination as ether
 inline constexpr uint256_t MON{ETHER};
@@ -121,6 +123,7 @@ namespace selector
     inline constexpr uint32_t REWARD = 0x791bdcf3;
     inline constexpr uint32_t SNAPSHOT = 0x157eeb21;
     inline constexpr uint32_t ON_EPOCH_CHANGE = 0x1d4e9f02;
+    inline constexpr uint32_t DISTRIBUTE = 0x2fafeb17;
 }
 
 // sanity check: commission rate doesn't exceed 100% (1e18)

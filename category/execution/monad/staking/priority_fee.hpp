@@ -27,6 +27,4 @@ MONAD_STAKING_NAMESPACE_BEGIN
 
 void collect_priority_fee(State &, uint256_t const &);
 
-void distribute_priority_fees(State &);
-
 MONAD_STAKING_NAMESPACE_END

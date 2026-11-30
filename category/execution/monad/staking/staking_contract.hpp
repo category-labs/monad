@@ -625,6 +625,8 @@ public:
 
     Result<void> syscall_snapshot(byte_string_view, uint256_t const &);
 
+    Result<void> syscall_distribute(byte_string_view, uint256_t const &);
+
     /////////////////////////////////
     //  In-protocol functionality  //
     /////////////////////////////////

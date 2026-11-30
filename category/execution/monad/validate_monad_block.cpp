@@ -19,6 +19,7 @@
 #include <category/core/int.hpp>
 #include <category/core/likely.h>
 #include <category/core/result.hpp>
+#include <category/execution/ethereum/core/transaction.hpp>
 #include <category/execution/monad/core/monad_block.hpp>
 #include <category/execution/monad/staking/util/constants.hpp>
 #include <category/execution/monad/system_sender.hpp>
@@ -51,8 +52,28 @@ enum class SyscallKind : uint8_t
     Snapshot = 0,
     OnEpochChange = 1,
     Reward = 2,
-    Other = 3,
+    Distribute = 3,
+    Other = 4,
 };
+
+SyscallKind classify(Transaction const &tx)
+{
+    if (MONAD_UNLIKELY(tx.data.size() < 4)) {
+        return SyscallKind::Other;
+    }
+    switch (load_be_unsafe<uint32_t>(tx.data.data())) {
+    case staking::selector::SNAPSHOT:
+        return SyscallKind::Snapshot;
+    case staking::selector::ON_EPOCH_CHANGE:
+        return SyscallKind::OnEpochChange;
+    case staking::selector::REWARD:
+        return SyscallKind::Reward;
+    case staking::selector::DISTRIBUTE:
+        return SyscallKind::Distribute;
+    default:
+        return SyscallKind::Other;
+    }
+}
 
 MONAD_ANONYMOUS_NAMESPACE_END
 
@@ -91,13 +112,31 @@ EXPLICIT_MONAD_CONSENSUS_BLOCK_HEADER(static_validate_consensus_header);
 
 template <Traits traits>
 Result<void> static_validate_monad_body(
-    std::span<Address const> const senders,
-    std::span<Transaction const> const txns)
+    std::span<Address const> senders, std::span<Transaction const> txns)
 {
     MONAD_ASSERT(senders.size() == txns.size());
 
     if constexpr (!traits::staking_active()) {
         return outcome::success();
+    }
+
+    std::array<bool, 4> seen{};
+
+    // MIP-11: every block ends with exactly one syscallDistribute() system
+    // txn. It is the sole exception to the leading-prefix rule below, so peel
+    // it off and validate the remainder of the block normally.
+    if constexpr (traits::mip_11_active()) {
+        if (MONAD_UNLIKELY(
+                txns.empty() || senders.back() != SYSTEM_SENDER ||
+                classify(txns.back()) != SyscallKind::Distribute)) {
+            return MonadBlockError::MissingDistributionTransaction;
+        }
+        if (MONAD_UNLIKELY(txns.back().value != 0)) {
+            return MonadBlockError::InvalidDistributionValue;
+        }
+        seen[static_cast<uint8_t>(SyscallKind::Distribute)] = true;
+        senders = senders.first(senders.size() - 1);
+        txns = txns.first(txns.size() - 1);
     }
 
     // Find the first user txn.
@@ -116,28 +155,14 @@ Result<void> static_validate_monad_body(
     auto const end_system_txn =
         txns.begin() + std::distance(senders.begin(), first_user_sender);
 
-    auto const classify = [](Transaction const &tx) -> SyscallKind {
-        if (MONAD_UNLIKELY(tx.data.size() < 4)) {
-            return SyscallKind::Other;
-        }
-        switch (load_be_unsafe<uint32_t>(tx.data.data())) {
-        case staking::selector::SNAPSHOT:
-            return SyscallKind::Snapshot;
-        case staking::selector::ON_EPOCH_CHANGE:
-            return SyscallKind::OnEpochChange;
-        case staking::selector::REWARD:
-            return SyscallKind::Reward;
-        default:
-            return SyscallKind::Other;
-        }
-    };
-
-    std::array<bool, 3> seen{};
     std::optional<SyscallKind> last_kind;
     for (auto it = txns.begin(); it != end_system_txn; ++it) {
         auto const kind = classify(*it);
         if (MONAD_UNLIKELY(kind == SyscallKind::Other)) {
             return MonadBlockError::UnknownSystemTransaction;
+        }
+        if (MONAD_UNLIKELY(kind == SyscallKind::Distribute)) {
+            return MonadBlockError::DistributionTransactionNotLast;
         }
 
         if (MONAD_UNLIKELY(seen[static_cast<uint8_t>(kind)])) {
@@ -155,6 +180,13 @@ Result<void> static_validate_monad_body(
                 it->value > staking::limits::maximum_block_reward())) {
             return MonadBlockError::InvalidRewardValue;
         }
+    }
+
+    // syscallDistribute() credits the proposer recorded by syscallReward().
+    if (MONAD_UNLIKELY(
+            seen[static_cast<uint8_t>(SyscallKind::Distribute)] &&
+            !seen[static_cast<uint8_t>(SyscallKind::Reward)])) {
+        return MonadBlockError::MissingRewardTransaction;
     }
 
     return outcome::success();
@@ -190,6 +222,18 @@ quick_status_code_from_enum<monad::MonadBlockError>::value_mappings()
          "unknown system transaction",
          {}},
         {MonadBlockError::InvalidRewardValue, "invalid reward value", {}},
+        {MonadBlockError::MissingDistributionTransaction,
+         "missing distribution transaction",
+         {}},
+        {MonadBlockError::DistributionTransactionNotLast,
+         "distribution transaction not last in block",
+         {}},
+        {MonadBlockError::InvalidDistributionValue,
+         "invalid distribution value",
+         {}},
+        {MonadBlockError::MissingRewardTransaction,
+         "missing reward transaction",
+         {}},
     };
 
     return v;

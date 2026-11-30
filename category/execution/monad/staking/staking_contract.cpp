@@ -1871,12 +1871,33 @@ Result<void> StakingContract::syscall_snapshot(
     return outcome::success();
 }
 
+Result<void> StakingContract::syscall_distribute(
+    byte_string_view const input, uint256_t const &value)
+{
+    if (MONAD_UNLIKELY(value != 0)) {
+        return StakingError::ValueNonZero;
+    }
+    if (MONAD_UNLIKELY(!input.empty())) {
+        return StakingError::InvalidInput;
+    }
+
+    uint256_t const fees = state_.get_balance(PRIORITY_FEE_DIST_ADDRESS);
+    if (fees == 0) {
+        return outcome::success();
+    }
+
+    state_.subtract_from_balance(PRIORITY_FEE_DIST_ADDRESS, fees);
+    state_.add_to_balance(STAKING_CA, fees);
+    return distribute_priority_fees(fees);
+}
+
 Result<void> StakingContract::distribute_priority_fees(uint256_t const &fees)
 {
     // 1. Validate the proposer is in the consensus set.
     u64_be const val_id = vars.proposer_val_id.load();
     auto const val_execution = vars.val_execution(val_id);
     if (MONAD_UNLIKELY(!val_execution.exists())) {
+        // this error can only happen during speculative execution
         return StakingError::UnknownValidator;
     }
     auto consensus_view = vars.this_epoch_view(val_id);

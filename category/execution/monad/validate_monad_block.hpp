@@ -47,6 +47,10 @@ enum class MonadBlockError
     UnknownSystemTransaction,
     InvalidRewardValue,
     SlotNumberMismatch,
+    MissingDistributionTransaction,
+    DistributionTransactionNotLast,
+    InvalidDistributionValue,
+    MissingRewardTransaction,
 };
 
 template <class MonadConsensusBlockHeader>

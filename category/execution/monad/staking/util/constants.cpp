@@ -30,4 +30,7 @@ static_assert(
     selector::ON_EPOCH_CHANGE ==
     abi_encode_selector("syscallOnEpochChange(uint64)"));
 
+static_assert(
+    selector::DISTRIBUTE == abi_encode_selector("syscallDistribute()"));
+
 MONAD_STAKING_NAMESPACE_END

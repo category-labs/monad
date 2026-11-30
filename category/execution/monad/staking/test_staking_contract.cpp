@@ -251,6 +251,13 @@ struct StakeTraits : public MonadTraitsTest<MonadRevisionT>
         return post_call(res);
     }
 
+    Result<void> syscall_distribute()
+    {
+        state.push();
+        auto res = contract.syscall_distribute({}, 0);
+        return post_call(res);
+    }
+
     Result<ValResult> add_validator(
         Address const &auth_address, uint256_t const &stake,
         uint256_t const &commission = 0,
@@ -704,6 +711,9 @@ TEST_F(StakeLatest, nonpayable_functions_revert)
         StakingError::ValueNonZero);
     EXPECT_EQ(
         contract.syscall_on_epoch_change({}, 5 * MON).assume_error(),
+        StakingError::ValueNonZero);
+    EXPECT_EQ(
+        contract.syscall_distribute({}, 5 * MON).assume_error(),
         StakingError::ValueNonZero);
 
     // precompiles
@@ -2075,10 +2085,21 @@ TEST_F(StakeLatest, validator_external_rewards_uniform_reward_pool)
 // priority fee tests
 /////////////////////
 
+TEST_F(StakeLatest, priority_fee_distribution_rejects_input)
+{
+    constexpr uint256_t fees = 10 * MON;
+    collect_priority_fee(state, fees);
+    byte_string const input{0x00};
+    auto const res = contract.syscall_distribute(input, 0);
+    ASSERT_TRUE(res.has_error());
+    EXPECT_EQ(res.error(), StakingError::InvalidInput);
+    EXPECT_EQ(get_balance(PRIORITY_FEE_DIST_ADDRESS), fees);
+}
+
 TEST_F(StakeLatest, priority_fee_distribution_empty_block)
 {
     uint256_t const staking_ca_before = get_balance(STAKING_CA);
-    distribute_priority_fees(state);
+    EXPECT_FALSE(syscall_distribute().has_error());
     EXPECT_EQ(get_balance(PRIORITY_FEE_DIST_ADDRESS), 0);
     EXPECT_EQ(get_balance(STAKING_CA), staking_ca_before);
 }
@@ -2105,7 +2126,7 @@ TEST_F(StakeLatest, priority_fee_distribution_e2e)
     uint256_t const total_fees = num_txs * tx_fee;
     EXPECT_EQ(get_balance(PRIORITY_FEE_DIST_ADDRESS), total_fees);
 
-    distribute_priority_fees(state);
+    EXPECT_FALSE(syscall_distribute().has_error());
 
     EXPECT_EQ(get_balance(PRIORITY_FEE_DIST_ADDRESS), 0);
     EXPECT_EQ(get_balance(STAKING_CA), staking_ca_before + REWARD + total_fees);
@@ -2137,7 +2158,7 @@ TEST_F(StakeLatest, priority_fee_distribution_above_max_external_reward)
 
     uint256_t const huge_fees = MAX_EXTERNAL_REWARD + MON;
     collect_priority_fee(state, huge_fees);
-    distribute_priority_fees(state);
+    EXPECT_FALSE(syscall_distribute().has_error());
 
     EXPECT_EQ(get_balance(PRIORITY_FEE_DIST_ADDRESS), 0);
     EXPECT_EQ(get_balance(STAKING_CA), staking_ca_before + huge_fees);
@@ -2147,7 +2168,7 @@ TEST_F(StakeLatest, priority_fee_distribution_above_max_external_reward)
         huge_fees);
 }
 
-TEST_F(StakeLatest, priority_fee_distribution_no_reward_txn_burns)
+TEST_F(StakeLatest, priority_fee_distribution_requires_reward)
 {
     auto const auth_address = 0xdeadbeef_address;
     auto const val_res = add_validator(auth_address, ACTIVE_VALIDATOR_STAKE);
@@ -2156,48 +2177,22 @@ TEST_F(StakeLatest, priority_fee_distribution_no_reward_txn_burns)
     skip_to_next_epoch();
 
     // Deliberately skip syscall_reward — proposer_val_id stays at its
-    // default of 0. val_id 0 is never assigned (first validator id is 1),
-    // so apply_external_reward returns UnknownValidator and the
-    // accumulator update reverts.
+    // default of 0, which is never assigned to a validator.
     uint256_t const staking_ca_before = get_balance(STAKING_CA);
     constexpr uint256_t total_fees = 10 * MON;
     collect_priority_fee(state, total_fees);
 
-    distribute_priority_fees(state);
+    auto const res = syscall_distribute();
+    ASSERT_TRUE(res.has_error());
+    EXPECT_EQ(res.error(), StakingError::UnknownValidator);
 
-    // apply_external_reward returns UnknownValidator, so the credit to
-    // STAKING_CA and the accumulator update both revert. The dist-address
-    // subtract is outside the push, so fees are removed from total supply.
-    EXPECT_EQ(get_balance(PRIORITY_FEE_DIST_ADDRESS), 0);
+    // The failed syscall leaves state untouched.
+    EXPECT_EQ(get_balance(PRIORITY_FEE_DIST_ADDRESS), total_fees);
     EXPECT_EQ(get_balance(STAKING_CA), staking_ca_before);
     pull_delegator_up_to_date(val.id, auth_address);
     EXPECT_EQ(
         contract.vars.delegator(val.id, auth_address).rewards().load().native(),
         0);
-}
-
-TEST_F(StakeLatest, priority_fee_distribution_throw)
-{
-    auto const auth_address = 0xdeadbeef_address;
-    auto const val_res = add_validator(auth_address, ACTIVE_VALIDATOR_STAKE);
-    ASSERT_FALSE(val_res.has_error());
-    auto const val = val_res.value();
-    skip_to_next_epoch();
-
-    EXPECT_FALSE(
-        syscall_reward(val.sign_address, 0 /* isolate priority-fee path */)
-            .has_error());
-
-    // force an accumulator error. viz. any error that is not unknown validator
-    auto proposer =
-        contract.vars.val_execution(contract.vars.proposer_val_id.load());
-    proposer.accumulated_reward_per_token().store(
-        std::numeric_limits<uint256_t>::max());
-
-    // no eligible validator is the only error we handle gracefully
-    constexpr uint256_t fees = 10 * MON;
-    collect_priority_fee(state, fees);
-    EXPECT_THROW(distribute_priority_fees(state), MonadException);
 }
 
 TEST_F(StakeLatest, priority_fee_distribution_one_hundred_percent_commission)
@@ -2218,7 +2213,7 @@ TEST_F(StakeLatest, priority_fee_distribution_one_hundred_percent_commission)
 
     uint256_t const staking_ca_before = get_balance(STAKING_CA);
     collect_priority_fee(state, fees);
-    distribute_priority_fees(state);
+    EXPECT_FALSE(syscall_distribute().has_error());
 
     EXPECT_EQ(get_balance(PRIORITY_FEE_DIST_ADDRESS), 0);
     EXPECT_EQ(get_balance(STAKING_CA), staking_ca_before + fees);
@@ -2250,7 +2245,7 @@ TEST_F(StakeLatest, priority_fee_distribution_when_delegator_share_is_dust)
 
     uint256_t const staking_ca_before = get_balance(STAKING_CA);
     collect_priority_fee(state, fees);
-    distribute_priority_fees(state);
+    EXPECT_FALSE(syscall_distribute().has_error());
 
     EXPECT_EQ(get_balance(PRIORITY_FEE_DIST_ADDRESS), 0);
     EXPECT_EQ(get_balance(STAKING_CA), staking_ca_before + auth_share);
@@ -2289,7 +2284,7 @@ TEST_F(StakeLatest, priority_fee_distribution_uniform_pool)
     constexpr uint256_t total_fees = 10 * MON;
     collect_priority_fee(state, total_fees);
 
-    distribute_priority_fees(state);
+    EXPECT_FALSE(syscall_distribute().has_error());
 
     for (auto const &d : delegators) {
         pull_delegator_up_to_date(val.id, d);

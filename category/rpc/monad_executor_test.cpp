@@ -10837,13 +10837,11 @@ TEST(EthCallFixtureNoDb, trace_is_rejected)
 
 namespace
 {
-    // Puts a spoke that admits every call frame of a private domain, or none,
-    // where a domain's spoke is.
-    void
-    add_spoke(monad_state_override *const state_override, bool const admits)
+    // Bytecode of a spoke stub that admits every call frame (or none).
+    byte_string stub_spoke_code(bool const admits)
     {
         // PUSH1 admits PUSH0 MSTORE PUSH1 32 PUSH0 RETURN
-        std::vector<uint8_t> const code{
+        return byte_string{
             0x60,
             static_cast<uint8_t>(admits ? 1 : 0),
             0x5f,
@@ -10852,55 +10850,68 @@ namespace
             0x20,
             0x5f,
             0xf3};
-        add_override_address(
-            state_override,
-            domain::DOMAIN_SPOKE.bytes,
-            sizeof(domain::DOMAIN_SPOKE.bytes));
-        set_override_code(
-            state_override,
-            domain::DOMAIN_SPOKE.bytes,
-            sizeof(domain::DOMAIN_SPOKE.bytes),
-            code.data(),
-            code.size());
     }
 
-    // Adds a contract that returns CHAINID to `state_override`.
-    void add_chain_id_contract(
-        monad_state_override *const state_override, Address const &contract)
+    // Contract that returns CHAINID.
+    byte_string const CHAIN_ID_CONTRACT_CODE{
+        0x46, 0x5f, 0x52, 0x60, 0x20, 0x5f, 0xf3};
+
+    // Contract taking a 32-byte ABI-encoded target address and returning
+    // 96 bytes: [EXTCODESIZE(target) | EXTCODEHASH(target) | EXTCODECOPY(0..32)].
+    byte_string const EXTCODE_INSPECTOR_CODE{
+        0x5f, 0x35,
+        0x80, 0x3b, 0x5f, 0x52,
+        0x80, 0x3f, 0x60, 0x20, 0x52,
+        0x5f, 0x19, 0x60, 0x40, 0x52,
+        0x60, 0x20, 0x5f, 0x60, 0x40, 0x83, 0x3c,
+        0x60, 0x60, 0x5f, 0xf3};
+
+    bytes32_t domain_policy_slot(Address const &target)
     {
-        // CHAINID PUSH0 MSTORE PUSH1 32 PUSH0 RETURN
-        std::vector<uint8_t> const code{
-            0x46, 0x5f, 0x52, 0x60, 0x20, 0x5f, 0xf3};
-        add_override_address(
-            state_override, contract.bytes, sizeof(contract.bytes));
-        set_override_code(
-            state_override,
-            contract.bytes,
-            sizeof(contract.bytes),
-            code.data(),
-            code.size());
+        std::array<uint8_t, 64> encoded{};
+        std::copy_n(target.bytes, sizeof(target.bytes), encoded.data() + 12);
+        encoded[63] = 3;
+        return to_bytes(keccak256({encoded.data(), encoded.size()}));
+    }
+
+    void add_contract_delta(
+        StateDeltas &deltas, Code &code, Address const &address,
+        byte_string const &bytes,
+        StorageDeltas storage = {})
+    {
+        auto const hash = to_bytes(keccak256(bytes));
+        deltas.emplace(
+            address,
+            StateDelta{
+                .account = {std::nullopt, Account{.code_hash = hash}},
+                .storage = std::move(storage)});
+        code.emplace(hash, vm::make_shared_intercode(bytes));
     }
 }
 
-TEST(EthCallFixtureNoDb, private_domain_call_executes_as_the_domain)
+TEST_F(EthCallFixture, private_domain_call_executes_as_the_domain)
 {
     static constexpr Address sender =
         0x00000000000000000000000000000000deadbeef_address;
     static constexpr Address contract =
         0xcccccccccccccccccccccccccccccccccccccccc_address;
 
+    StateDeltas deltas;
+    Code code;
+    add_contract_delta(deltas, code, contract, CHAIN_ID_CONTRACT_CODE);
+    add_contract_delta(deltas, code, domain::DOMAIN_SPOKE, stub_spoke_code(true));
+    commit_sequential(tdb, deltas, code, BlockHeader{.number = 0});
+
     for (uint64_t const domain_chain_id : {uint64_t{0}, PRIVATE_DOMAIN}) {
         SCOPED_TRACE(domain_chain_id);
-        auto *const executor = create_executor_without_db(domain_chain_id);
+        auto *const executor = create_executor(dbname.string(), domain_chain_id);
         auto *const state_override = monad_state_override_create();
-        add_chain_id_contract(state_override, contract);
-        add_spoke(state_override, true);
 
         callback_context ctx;
         run_eth_call(
             executor,
             Transaction{.gas_limit = 100'000, .to = contract},
-            BlockHeader{.number = 1000},
+            BlockHeader{.number = 0},
             sender,
             state_override,
             ctx);
@@ -10924,26 +10935,30 @@ TEST(EthCallFixtureNoDb, private_domain_call_executes_as_the_domain)
 
 // A private domain charges nothing for gas, so a sender without a balance can
 // offer any gas price there.
-TEST(EthCallFixtureNoDb, private_domain_call_is_gasless)
+TEST_F(EthCallFixture, private_domain_call_is_gasless)
 {
     static constexpr Address sender =
         0x00000000000000000000000000000000deadbeef_address;
     static constexpr Address contract =
         0xcccccccccccccccccccccccccccccccccccccccc_address;
     BlockHeader const header{
-        .number = 1000, .base_fee_per_gas = uint256_t{50'000'000'000}};
+        .number = 0, .base_fee_per_gas = uint256_t{50'000'000'000}};
     Transaction const tx{
         .max_fee_per_gas = uint256_t{50'000'000'000},
         .gas_limit = 100'000,
         .to = contract,
         .type = TransactionType::eip1559};
 
+    StateDeltas deltas;
+    Code code;
+    add_contract_delta(deltas, code, contract, CHAIN_ID_CONTRACT_CODE);
+    add_contract_delta(deltas, code, domain::DOMAIN_SPOKE, stub_spoke_code(true));
+    commit_sequential(tdb, deltas, code, BlockHeader{.number = 0});
+
     for (uint64_t const domain_chain_id : {uint64_t{0}, PRIVATE_DOMAIN}) {
         SCOPED_TRACE(domain_chain_id);
-        auto *const executor = create_executor_without_db(domain_chain_id);
+        auto *const executor = create_executor(dbname.string(), domain_chain_id);
         auto *const state_override = monad_state_override_create();
-        add_chain_id_contract(state_override, contract);
-        add_spoke(state_override, true);
 
         callback_context ctx;
         run_eth_call(executor, tx, header, sender, state_override, ctx);
@@ -10965,28 +10980,28 @@ TEST(EthCallFixtureNoDb, private_domain_call_is_gasless)
     }
 }
 
-// A private domain has no native token, so a call cannot carry value even
-// from a sender whose balance is overridden.
-TEST(EthCallFixtureNoDb, private_domain_call_with_value_is_rejected)
+// A private domain has no native token, so a call cannot carry value even if
+// the sender has a balance in state.
+TEST_F(EthCallFixture, private_domain_call_with_value_is_rejected)
 {
     static constexpr Address sender =
         0x00000000000000000000000000000000deadbeef_address;
     static constexpr Address recipient =
         0x00000000000000000000000000000000feedface_address;
-    bytes32_t const balance = store_be_as<bytes32_t>(uint256_t{1_ether});
+
+    commit_sequential(
+        tdb,
+        StateDeltas{
+            {sender,
+             StateDelta{
+                 .account = {std::nullopt, Account{.balance = 1_ether}}}}},
+        {},
+        BlockHeader{.number = 0});
 
     for (uint64_t const domain_chain_id : {uint64_t{0}, PRIVATE_DOMAIN}) {
         SCOPED_TRACE(domain_chain_id);
-        auto *const executor = create_executor_without_db(domain_chain_id);
+        auto *const executor = create_executor(dbname.string(), domain_chain_id);
         auto *const state_override = monad_state_override_create();
-        add_override_address(
-            state_override, sender.bytes, sizeof(sender.bytes));
-        set_override_balance(
-            state_override,
-            sender.bytes,
-            sizeof(sender.bytes),
-            balance.bytes,
-            sizeof(balance.bytes));
 
         callback_context ctx;
         run_eth_call(
@@ -10996,7 +11011,7 @@ TEST(EthCallFixtureNoDb, private_domain_call_with_value_is_rejected)
                 .value = uint256_t{1'000},
                 .to = recipient,
                 .type = TransactionType::eip1559},
-            BlockHeader{.number = 1000},
+            BlockHeader{.number = 0},
             sender,
             state_override,
             ctx);
@@ -11020,37 +11035,184 @@ TEST(EthCallFixtureNoDb, private_domain_call_with_value_is_rejected)
 
 // A call's frames are checked against the domain's spoke, as a transaction's
 // are.
-TEST(EthCallFixtureNoDb, private_domain_call_is_checked_by_the_spoke)
+TEST_F(EthCallFixture, private_domain_call_admitted_by_the_spoke)
 {
     static constexpr Address sender =
         0x00000000000000000000000000000000deadbeef_address;
     static constexpr Address contract =
         0xcccccccccccccccccccccccccccccccccccccccc_address;
 
-    for (bool const admits : {true, false}) {
-        SCOPED_TRACE(admits);
-        auto *const executor = create_executor_without_db(PRIVATE_DOMAIN);
-        auto *const state_override = monad_state_override_create();
-        add_chain_id_contract(state_override, contract);
-        add_spoke(state_override, admits);
+    StateDeltas deltas;
+    Code code;
+    add_contract_delta(deltas, code, contract, CHAIN_ID_CONTRACT_CODE);
+    add_contract_delta(deltas, code, domain::DOMAIN_SPOKE, stub_spoke_code(true));
+    commit_sequential(tdb, deltas, code, BlockHeader{.number = 0});
 
+    auto *const executor = create_executor(dbname.string(), PRIVATE_DOMAIN);
+    auto *const state_override = monad_state_override_create();
+
+    callback_context ctx;
+    run_eth_call(
+        executor,
+        Transaction{.gas_limit = 100'000, .to = contract},
+        BlockHeader{.number = 0},
+        sender,
+        state_override,
+        ctx);
+
+    EXPECT_EQ(ctx.result->status_code, std::to_underlying(CallStatus::Success));
+
+    monad_state_override_destroy(state_override);
+    monad_executor_destroy(executor);
+}
+
+TEST_F(EthCallFixture, private_domain_call_denied_by_the_spoke)
+{
+    static constexpr Address sender =
+        0x00000000000000000000000000000000deadbeef_address;
+    static constexpr Address contract =
+        0xcccccccccccccccccccccccccccccccccccccccc_address;
+
+    StateDeltas deltas;
+    Code code;
+    add_contract_delta(deltas, code, contract, CHAIN_ID_CONTRACT_CODE);
+    add_contract_delta(
+        deltas, code, domain::DOMAIN_SPOKE, stub_spoke_code(false));
+    commit_sequential(tdb, deltas, code, BlockHeader{.number = 0});
+
+    auto *const executor = create_executor(dbname.string(), PRIVATE_DOMAIN);
+    auto *const state_override = monad_state_override_create();
+
+    callback_context ctx;
+    run_eth_call(
+        executor,
+        Transaction{.gas_limit = 100'000, .to = contract},
+        BlockHeader{.number = 0},
+        sender,
+        state_override,
+        ctx);
+
+    EXPECT_EQ(ctx.result->status_code, std::to_underlying(CallStatus::Revert));
+
+    monad_state_override_destroy(state_override);
+    monad_executor_destroy(executor);
+}
+
+// Private domain eth_call rejects non-empty state overrides so callers cannot
+// replace DomainSpoke or contract policies during simulation.
+TEST(EthCallFixtureNoDb, private_domain_eth_call_state_overrides_are_rejected)
+{
+    static constexpr Address sender =
+        0x00000000000000000000000000000000deadbeef_address;
+    static constexpr Address contract =
+        0xcccccccccccccccccccccccccccccccccccccccc_address;
+
+    auto *const executor = create_executor_without_db(PRIVATE_DOMAIN);
+    auto *const state_override = monad_state_override_create();
+    auto const spoke_code = stub_spoke_code(true);
+    add_override_address(
+        state_override,
+        domain::DOMAIN_SPOKE.bytes,
+        sizeof(domain::DOMAIN_SPOKE.bytes));
+    set_override_code(
+        state_override,
+        domain::DOMAIN_SPOKE.bytes,
+        sizeof(domain::DOMAIN_SPOKE.bytes),
+        spoke_code.data(),
+        spoke_code.size());
+
+    callback_context ctx;
+    run_eth_call(
+        executor,
+        Transaction{.gas_limit = 100'000, .to = contract},
+        BlockHeader{.number = 1000},
+        sender,
+        state_override,
+        ctx);
+
+    EXPECT_EQ(
+        ctx.result->status_code, std::to_underlying(CallStatus::Rejected));
+    EXPECT_STREQ(
+        ctx.result->message,
+        "state overrides are not supported on a private domain");
+
+    monad_state_override_destroy(state_override);
+    monad_executor_destroy(executor);
+}
+
+// Private domain eth_call hides EXTCODE* on policied contracts while exposing
+// real code metadata on unpolicied contracts.
+TEST_F(EthCallFixture, private_domain_call_hides_policied_extcode)
+{
+    static constexpr Address sender =
+        0x00000000000000000000000000000000deadbeef_address;
+    static constexpr Address inspector =
+        0x1111111111111111111111111111111111111111_address;
+    static constexpr Address open_contract =
+        0x2222222222222222222222222222222222222222_address;
+    static constexpr Address policied_contract =
+        0x3333333333333333333333333333333333333333_address;
+
+    StateDeltas deltas;
+    Code code;
+    add_contract_delta(deltas, code, inspector, EXTCODE_INSPECTOR_CODE);
+    add_contract_delta(deltas, code, open_contract, CHAIN_ID_CONTRACT_CODE);
+    add_contract_delta(deltas, code, policied_contract, CHAIN_ID_CONTRACT_CODE);
+    StorageDeltas spoke_storage{
+        {domain_policy_slot(policied_contract),
+         {bytes32_t{}, bytes32_t{0xa0}}}};
+    add_contract_delta(
+        deltas,
+        code,
+        domain::DOMAIN_SPOKE,
+        stub_spoke_code(true),
+        std::move(spoke_storage));
+    commit_sequential(tdb, deltas, code, BlockHeader{.number = 0});
+
+    auto *const executor = create_executor(dbname.string(), PRIVATE_DOMAIN);
+    auto *const state_override = monad_state_override_create();
+
+    auto const inspect = [&](Address const &target) {
+        byte_string calldata(32, 0);
+        std::copy_n(target.bytes, sizeof(target.bytes), calldata.data() + 12);
         callback_context ctx;
         run_eth_call(
             executor,
-            Transaction{.gas_limit = 100'000, .to = contract},
-            BlockHeader{.number = 1000},
+            Transaction{
+                .gas_limit = 200'000, .to = inspector, .data = calldata},
+            BlockHeader{.number = 0},
             sender,
             state_override,
             ctx);
-
         EXPECT_EQ(
-            ctx.result->status_code,
-            std::to_underlying(
-                admits ? CallStatus::Success : CallStatus::Revert));
+            ctx.result->status_code, std::to_underlying(CallStatus::Success));
+        EXPECT_EQ(ctx.result->output_data_len, 96u);
+        std::array<bytes32_t, 3> out{};
+        if (ctx.result->output_data_len == 96u) {
+            std::memcpy(out[0].bytes, ctx.result->output_data, 32);
+            std::memcpy(out[1].bytes, ctx.result->output_data + 32, 32);
+            std::memcpy(out[2].bytes, ctx.result->output_data + 64, 32);
+        }
+        return out;
+    };
 
-        monad_state_override_destroy(state_override);
-        monad_executor_destroy(executor);
-    }
+    auto const open_res = inspect(open_contract);
+    EXPECT_EQ(open_res[0], bytes32_t{CHAIN_ID_CONTRACT_CODE.size()});
+    EXPECT_EQ(open_res[1], to_bytes(keccak256(CHAIN_ID_CONTRACT_CODE)));
+    bytes32_t expected_open_copy{};
+    std::copy_n(
+        CHAIN_ID_CONTRACT_CODE.data(),
+        CHAIN_ID_CONTRACT_CODE.size(),
+        expected_open_copy.bytes);
+    EXPECT_EQ(open_res[2], expected_open_copy);
+
+    auto const policied_res = inspect(policied_contract);
+    EXPECT_EQ(policied_res[0], bytes32_t{1});
+    EXPECT_EQ(policied_res[1], bytes32_t{});
+    EXPECT_EQ(policied_res[2], bytes32_t{});
+
+    monad_state_override_destroy(state_override);
+    monad_executor_destroy(executor);
 }
 
 TEST(EthCallFixtureNoDb, private_domain_rejects_an_ethereum_chain_config)

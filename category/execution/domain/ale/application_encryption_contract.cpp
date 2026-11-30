@@ -106,7 +106,7 @@ byte_string sealed_blob_randomness_input(
     Address const &tx_origin, uint64_t const tx_nonce,
     uint64_t const call_sequence, Address const &caller,
     bytes32_t const &destination_key, byte_string_view const ad,
-    byte_string_view const blob)
+    byte_string_view const blob, bytes32_t const &mode_seed)
 {
     AbiEncoder encoder;
     encoder.add_string(SEALED_BLOB_RANDOMNESS_LABEL);
@@ -117,6 +117,7 @@ byte_string sealed_blob_randomness_input(
     encoder.add_bytes({destination_key.bytes, sizeof(destination_key.bytes)});
     encoder.add_bytes(ad);
     encoder.add_bytes(blob);
+    encoder.add_bytes(mode_seed);
     return encoder.encode_final();
 }
 
@@ -136,7 +137,8 @@ byte_string sealed_message_randomness_input(
     uint256_t const &sequence_number, Address const &from,
     Address const &tx_origin, uint64_t const tx_nonce,
     uint64_t const call_sequence, bytes32_t const &destination_key,
-    byte_string_view const ad, byte_string_view const plaintext)
+    byte_string_view const ad, byte_string_view const plaintext,
+    bytes32_t const &mode_seed)
 {
     AbiEncoder encoder;
     encoder.add_string(SEALED_MESSAGE_RANDOMNESS_LABEL);
@@ -148,6 +150,7 @@ byte_string sealed_message_randomness_input(
     encoder.add_bytes({destination_key.bytes, sizeof(destination_key.bytes)});
     encoder.add_bytes(ad);
     encoder.add_bytes(plaintext);
+    encoder.add_bytes(mode_seed);
     return encoder.encode_final();
 }
 
@@ -176,7 +179,8 @@ ApplicationEncryptionContract::ApplicationEncryptionContract(
     State &state, CallTracerBase &tracer,
     ApplicationEncryptionContext const &encryption_context,
     Address const &tx_origin, uint64_t const tx_nonce,
-    uint64_t const call_sequence, bool const log_native_transfers)
+    uint64_t const call_sequence, bytes32_t const &mode_seed,
+    bool const log_native_transfers)
     : state_{state}
     , call_tracer_{tracer}
     , log_native_transfers_{log_native_transfers}
@@ -184,6 +188,7 @@ ApplicationEncryptionContract::ApplicationEncryptionContract(
     , tx_origin_{tx_origin}
     , tx_nonce_{tx_nonce}
     , call_sequence_{call_sequence}
+    , mode_seed_{mode_seed}
 {
 }
 
@@ -275,7 +280,8 @@ Result<byte_string> ApplicationEncryptionContract::precompile_seal_message(
         call_sequence_,
         destination_key,
         ad,
-        plaintext);
+        plaintext,
+        mode_seed_);
 
     auto const ciphertext = encryption_context_.key.seal(
         plaintext, destination_key, ad, randomness_input);
@@ -332,7 +338,8 @@ Result<byte_string> ApplicationEncryptionContract::precompile_seal(
         msg_sender,
         destination_key,
         ad,
-        blob);
+        blob,
+        mode_seed_);
 
     auto const ciphertext = encryption_context_.key.seal(
         blob, destination_key, ad, randomness_input);

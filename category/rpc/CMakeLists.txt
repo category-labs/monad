@@ -42,6 +42,6 @@ add_library(
 target_include_directories(monad_rpc PUBLIC ${CATEGORY_MAIN_DIR})
 
 monad_compile_options(monad_rpc)
-target_link_libraries(monad_rpc PRIVATE monad_execution_native)
+target_link_libraries(monad_rpc PRIVATE monad_execution_native aws_lc::crypto)
 
 monad_add_test_folder(".")

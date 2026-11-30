@@ -33,7 +33,7 @@
 #include <category/execution/ethereum/validate_transaction.hpp>
 #include <category/execution/ethereum/validate_transaction_error.hpp>
 #include <category/vm/evm/revision.hpp>
-#include <monad/test/config.hpp>
+#include <monad/test/simulation.hpp>
 #include <monad/test/traits_test.hpp>
 
 #include <gtest/gtest.h>
@@ -45,18 +45,6 @@
 #include <vector>
 
 using namespace monad;
-
-MONAD_TEST_NAMESPACE_BEGIN
-
-struct SimulationTestAccess
-{
-    static constexpr Simulation make(bool const strict_validation)
-    {
-        return Simulation{strict_validation};
-    }
-};
-
-MONAD_TEST_NAMESPACE_END
 
 namespace
 {

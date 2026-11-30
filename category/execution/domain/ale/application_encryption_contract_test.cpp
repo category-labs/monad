@@ -29,10 +29,12 @@
 #include <category/execution/ethereum/core/contract/abi_encode.hpp>
 #include <category/execution/ethereum/db/trie_db.hpp>
 #include <category/execution/ethereum/db/util.hpp>
+#include <category/execution/ethereum/execution_modalities.hpp>
 #include <category/execution/ethereum/precompiles.hpp>
 #include <category/execution/ethereum/state2/block_state.hpp>
 #include <category/execution/ethereum/state3/state.hpp>
 #include <category/execution/ethereum/state_host.hpp>
+#include <category/execution/ethereum/trace/call_frame.hpp>
 #include <category/execution/ethereum/trace/call_tracer.hpp>
 #include <category/execution/ethereum/trace/state_tracer.hpp>
 #include <category/execution/ethereum/tx_context.hpp>
@@ -48,6 +50,7 @@
 #include <category/vm/evm/result.hpp>
 #include <category/vm/evm/traits.hpp>
 #include <category/vm/vm.hpp>
+#include <monad/test/simulation.hpp>
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
@@ -128,7 +131,7 @@ struct ApplicationEncryptionContractTest : public ::testing::Test
     ApplicationEncryptionContext const encryption_context{
         SOURCE_DOMAIN, key, SPOKE_CA};
     ApplicationEncryptionContract contract{
-        state, call_tracer, encryption_context, TX_ORIGIN, TX_NONCE, 0};
+        state, call_tracer, encryption_context, TX_ORIGIN, TX_NONCE, 0, {}};
 
     ChainContext<traits> chain_ctx = ChainContext<traits>::debug_empty();
     BlockHashBufferFinalized const block_hashes;
@@ -380,14 +383,14 @@ TEST_F(
     // Python cryptography 50.0.2, RFC 9180 labeled HKDF and independently
     // encoded ABI inputs: private key 0x11 * 32, TX_ORIGIN, TX_NONCE, call
     // sequence 7, caller 0x4321, DESTINATION_KEY, destination 0x510000004eaf,
-    // recipient 0x1234, app context 0xcd and plaintext 0xab. The return is ABI
-    // bytes.
+    // recipient 0x1234, app context 0xcd, plaintext 0xab and zero mode seed.
+    // The return is ABI bytes.
     auto const expected =
         from_hex(
             "0000000000000000000000000000000000000000000000000000000000000020"
             "0000000000000000000000000000000000000000000000000000000000000031"
-            "c01aa8e09b4db03f5956ff9b8803eef6da11382f020db816637b5f0b343ef252"
-            "596eee1d791f07e68fd9761fa563356368000000000000000000000000000000")
+            "d159565fd81b09245845abe520de3a1d156d7f514c64b7114b6127aad5ed7f30"
+            "4913442d44bc0d5d9ed60890793db19f92000000000000000000000000000000")
             .value();
     EXPECT_EQ(
         (byte_string_view{result.output_data, result.output_size}), expected);
@@ -632,6 +635,86 @@ TEST_F(
 
 TEST_F(
     ApplicationEncryptionContractTest,
+    simulation_seed_separates_requests_and_survives_retry)
+{
+    state.set_nonce(SPOKE_CA, 1);
+    state.set_storage(SPOKE_CA, DESTINATION_KEY_SLOT, RECIPIENT_KEY);
+    auto const plaintext = message_plaintext(byte_string{0xab});
+
+    struct TestCase
+    {
+        std::string_view name;
+        byte_string input;
+        byte_string plaintext;
+        byte_string ad;
+    };
+
+    for (auto const &test_case : {
+             TestCase{
+                 "seal",
+                 seal_calldata(),
+                 byte_string{0xab},
+                 sealed_blob_ad(
+                     DESTINATION_DOMAIN, Address{0x1234}, byte_string{0xcd})},
+             TestCase{
+                 "sealMessage",
+                 byte_string{0x57, 0x60, 0xb0, 0x4f} +
+                     seal_message_input(plaintext),
+                 plaintext,
+                 sealed_message_ad(
+                     SOURCE_DOMAIN, DESTINATION_DOMAIN, MESSAGE_SEQUENCE)},
+         }) {
+        SCOPED_TRACE(test_case.name);
+        auto execute = [&](ExecutionMode const &mode) {
+            chain_ctx.mode = mode;
+            // Hold transaction identity and call sequence fixed across
+            // requests.
+            host.call_sequence_ = 0;
+            return execute_message(seal_call(test_case.input, SPOKE_CA));
+        };
+        ExecutionMode const first_request{
+            monad::test::SimulationTestAccess::make(false, bytes32_t{1})};
+        auto const retry_mode = first_request;
+        ExecutionMode const second_request{
+            monad::test::SimulationTestAccess::make(false, bytes32_t{2})};
+
+        auto const live = execute(LiveExecution{});
+        auto const first = execute(first_request);
+        auto const second = execute(second_request);
+        auto const retry = execute(retry_mode);
+        auto const replay = execute(LiveExecution{});
+        for (auto const *result : {&live, &first, &second, &retry, &replay}) {
+            ASSERT_EQ(result->status_code, CallStatus::Success);
+        }
+        auto const output = [](vm::Result const &result) {
+            return byte_string_view{result.output_data, result.output_size};
+        };
+        EXPECT_NE(output(live), output(first));
+        EXPECT_NE(output(first), output(second));
+        EXPECT_EQ(output(first), output(retry));
+        EXPECT_EQ(output(live), output(replay));
+
+        // Open needs the original AD, without the simulation seed.
+        byte_string_view encoded = output(first);
+        auto const offset = abi_decode_fixed<u256_be>(encoded);
+        ASSERT_TRUE(offset.has_value());
+        EXPECT_EQ(offset.value().native(), 32);
+        auto const decoded = abi_decode_dynamic_bytes_tail(encoded);
+        ASSERT_TRUE(decoded.has_value());
+        auto const payload = decoded.value();
+        auto const opened = domain::detail::hpke_base_open_x25519(
+            byte_string(32, 0x22),
+            payload.substr(0, 32),
+            {},
+            test_case.ad,
+            payload.substr(32));
+        ASSERT_TRUE(opened.has_value());
+        EXPECT_EQ(opened.value(), test_case.plaintext);
+    }
+}
+
+TEST_F(
+    ApplicationEncryptionContractTest,
     seal_message_dispatches_solidity_selector)
 {
     auto const arguments =
@@ -705,18 +788,18 @@ TEST_F(
     // input with HMAC-SHA256, and applying RFC 9180 labeled HKDF.
     // Python cryptography 50.0.2 supplies X25519 and AES-GCM.
     // Call sequence is 1. Source and recipient private keys are 0x11 * 32 and
-    // 0x22 * 32.
+    // 0x22 * 32. The mode seed is zero.
     auto const expected =
         from_hex(
             "0000000000000000000000000000000000000000000000000000000000000020"
             "00000000000000000000000000000000000000000000000000000000000000d0"
-            "a51b2cfd4632d81d220c158d80ba542d5361aa809fd2886ab777f3ec42e6d346"
-            "f30a8910f6e3b9598bfa65abee04a2c76701befd9aa5537a18673bef3a9f59cd"
-            "885c4425e2649c75c75949cd073f25653648057005ca343b17fe9220101f0ddb"
-            "6b9b44ca0a37f2d7f0969f024029d1e9203c17d91d9e633d410e3482c6a460d8"
-            "fa77de8591449623fe61dd4137f3efa3e579508cba55b0a60790219cf12fffd9"
-            "37c0c90060f9bcb1164f222985d5e5adc55aaaf9a89127415ad1dd9c667c10bd"
-            "47f104c7dd12362ff278db60e52855af00000000000000000000000000000000")
+            "2f387b0554938d523875f12f749af838820747a18c8af2f4f7adbe57422c5501"
+            "62ea1c39d67cd058bccf144c4aab53e22a16147f08b516bc01f6330829c86ca1"
+            "91548e93648f9741f38b4b3b9aebc75ff544a8e88ac681204567c76d8746e996"
+            "84734b8802e192a6b9449ce481537614d3dc09e2e0006280e7d0bb541e8a5461"
+            "ba8ec8f147aeb9cde0dcd4a7a2784f2d74155b93a03b5a377fc6191ca6b92222"
+            "fd6c368f19243e8c36982d762752094003ad44846f16c820a605c3fc5e49607a"
+            "334030fc8c398682022e7888d9c6db7700000000000000000000000000000000")
             .value();
     EXPECT_EQ(
         (byte_string_view{result.output_data, result.output_size}), expected);
@@ -838,15 +921,16 @@ TEST(ApplicationEncryptionMessageEncoding, matches_abi_fixtures)
     // The original sender and transaction origin occupy distinct head words.
     auto const expected_randomness_input =
         from_hex(
-            "0000000000000000000000000000000000000000000000000000000000000120"
+            "0000000000000000000000000000000000000000000000000000000000000140"
             "0000000000000100000000000000000000000000000000000000000000000007"
             "0000000000000000000000000000000000000000000000000000000000004321"
             "00000000000000000000000089abcdef0123456789abcdef0123456789abcdef"
             "000000000000000000000000000000000000000000000000fedcba9876543210"
             "0000000000000000000000000000000000000000000000000000000100000007"
-            "0000000000000000000000000000000000000000000000000000000000000160"
-            "00000000000000000000000000000000000000000000000000000000000001a0"
-            "00000000000000000000000000000000000000000000000000000000000001e0"
+            "0000000000000000000000000000000000000000000000000000000000000180"
+            "00000000000000000000000000000000000000000000000000000000000001c0"
+            "0000000000000000000000000000000000000000000000000000000000000200"
+            "0000000000000000000000000000000000000000000000000000000000000240"
             "0000000000000000000000000000000000000000000000000000000000000020"
             "6d6f6e61642d63726f73732d646f6d61696e2d72616e646f6d6e6573732d7631"
             "0000000000000000000000000000000000000000000000000000000000000020"
@@ -854,7 +938,9 @@ TEST(ApplicationEncryptionMessageEncoding, matches_abi_fixtures)
             "0000000000000000000000000000000000000000000000000000000000000002"
             "0102000000000000000000000000000000000000000000000000000000000000"
             "0000000000000000000000000000000000000000000000000000000000000002"
-            "0003000000000000000000000000000000000000000000000000000000000000")
+            "0003000000000000000000000000000000000000000000000000000000000000"
+            "0000000000000000000000000000000000000000000000000000000000000020"
+            "0000000000000000000000000000000000000000000000000000000000000001")
             .value();
     EXPECT_EQ(
         sealed_message_randomness_input(
@@ -865,7 +951,8 @@ TEST(ApplicationEncryptionMessageEncoding, matches_abi_fixtures)
             0x100000007,
             DESTINATION_KEY,
             byte_string{0x01, 0x02},
-            byte_string{0x00, 0x03}),
+            byte_string{0x00, 0x03},
+            bytes32_t{1}),
         expected_randomness_input);
 }
 
@@ -913,19 +1000,20 @@ TEST(ApplicationEncryptionRandomnessInput, binary_fields_match_abi_fixture)
         from_hex("000102030405060708090a0b0c0d0e0f101112131415161718"
                  "191a1b1c1d1e1f20")
             .value();
-    // Independently encoded in Python from the eight-word ABI head and
+    // Independently encoded in Python from the nine-word ABI head and
     // length-prefixed tails. The nonce and call sequence exceed uint32_t; the
     // blob spans two words and the public key contains a leading zero byte.
     auto const expected =
         from_hex(
-            "0000000000000000000000000000000000000000000000000000000000000100"
+            "0000000000000000000000000000000000000000000000000000000000000120"
             "00000000000000000000000089abcdef0123456789abcdef0123456789abcdef"
             "000000000000000000000000000000000000000000000000fedcba9876543210"
             "0000000000000000000000000000000000000000000000000000000100000007"
             "0000000000000000000000000123456789abcdef0123456789abcdef01234567"
-            "0000000000000000000000000000000000000000000000000000000000000140"
-            "0000000000000000000000000000000000000000000000000000000000000180"
-            "00000000000000000000000000000000000000000000000000000000000001c0"
+            "0000000000000000000000000000000000000000000000000000000000000160"
+            "00000000000000000000000000000000000000000000000000000000000001a0"
+            "00000000000000000000000000000000000000000000000000000000000001e0"
+            "0000000000000000000000000000000000000000000000000000000000000240"
             "000000000000000000000000000000000000000000000000000000000000001e"
             "6d6f6e61642d707265636f6d70696c652d72616e646f6d6e6573732d76310000"
             "0000000000000000000000000000000000000000000000000000000000000020"
@@ -934,7 +1022,9 @@ TEST(ApplicationEncryptionRandomnessInput, binary_fields_match_abi_fixture)
             "0102000000000000000000000000000000000000000000000000000000000000"
             "0000000000000000000000000000000000000000000000000000000000000021"
             "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
-            "2000000000000000000000000000000000000000000000000000000000000000")
+            "2000000000000000000000000000000000000000000000000000000000000000"
+            "0000000000000000000000000000000000000000000000000000000000000020"
+            "0000000000000000000000000000000000000000000000000000000000000001")
             .value();
 
     EXPECT_EQ(
@@ -945,7 +1035,8 @@ TEST(ApplicationEncryptionRandomnessInput, binary_fields_match_abi_fixture)
             0x0123456789abcdef0123456789abcdef01234567_address,
             DESTINATION_KEY,
             byte_string{0x01, 0x02},
-            blob),
+            blob,
+            bytes32_t{1}),
         expected);
 }
 
@@ -960,7 +1051,8 @@ TEST(ApplicationEncryptionRandomnessInput, separates_dynamic_fields)
         Address{1},
         DESTINATION_KEY,
         byte_string{0x01},
-        byte_string{0x02});
+        byte_string{0x02},
+        {});
     auto const second = sealed_blob_randomness_input(
         TX_ORIGIN,
         TX_NONCE,
@@ -968,6 +1060,7 @@ TEST(ApplicationEncryptionRandomnessInput, separates_dynamic_fields)
         Address{1},
         DESTINATION_KEY,
         byte_string{0x01, 0x02},
+        {},
         {});
 
     EXPECT_NE(first, second);
@@ -1091,7 +1184,7 @@ TEST_P(
     // Compare this mode's next Seal with the same direct sequence-8 reference.
     // Calls inside the discarded frame must not affect the ciphertext.
     ApplicationEncryptionContract direct{
-        state, call_tracer, encryption_context, TX_ORIGIN, TX_NONCE, 8};
+        state, call_tracer, encryption_context, TX_ORIGIN, TX_NONCE, 8, {}};
     auto const expected =
         direct.precompile_seal(seal_input(), Address{0x4321}, {});
     ASSERT_TRUE(expected.has_value());

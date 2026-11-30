@@ -18,6 +18,7 @@
 #include <category/core/assert.h>
 #include <category/core/bytes.hpp>
 #include <category/core/config.hpp>
+#include <category/core/likely.h>
 #include <category/core/throw.hpp>
 #include <category/execution/ethereum/chain/chain.hpp>
 #include <category/execution/ethereum/execute_message.hpp>
@@ -56,6 +57,13 @@ protected:
     vm::TxContext const &tx_context_;
     State &state_;
     CallTracerBase &call_tracer_;
+
+    bool has_domain_access_policy(
+        Address const &spoke, Address const &address) const;
+    size_t get_code_size_impl(Address const &) const;
+    bytes32_t get_code_hash_impl(Address const &) const;
+    size_t copy_code_impl(
+        Address const &, size_t offset, uint8_t *data, size_t size) const;
 
 public:
     bool const log_native_transfers_;
@@ -135,6 +143,67 @@ struct StateHost final : public StateHostBase
         BlockHashBuffer const &, State &, Transaction const &,
         std::optional<uint256_t>, uint64_t, ChainContext<traits> const &&,
         bool = false) = delete;
+
+    bool hides_code(Address const &address) const
+    {
+        if (MONAD_UNLIKELY(is_private_domain(chain_ctx_))) {
+            if (auto const *const spoke = domain_access_spoke(chain_ctx_);
+                spoke != nullptr) {
+                return has_domain_access_policy(*spoke, address);
+            }
+        }
+        return false;
+    }
+
+    virtual size_t get_code_size(Address const &address) const override
+    {
+        MONAD_TRY
+        {
+            if (MONAD_UNLIKELY(hides_code(address))) {
+                return 1;
+            }
+            return get_code_size_impl(address);
+        }
+        MONAD_CATCH(...)
+        {
+            capture_current_exception();
+        }
+        stack_unwind();
+    }
+
+    virtual bytes32_t get_code_hash(Address const &address) const override
+    {
+        MONAD_TRY
+        {
+            if (MONAD_UNLIKELY(hides_code(address))) {
+                return bytes32_t{};
+            }
+            return get_code_hash_impl(address);
+        }
+        MONAD_CATCH(...)
+        {
+            capture_current_exception();
+        }
+        stack_unwind();
+    }
+
+    virtual size_t copy_code(
+        Address const &address, size_t const offset, uint8_t *const data,
+        size_t const size) const override
+    {
+        MONAD_TRY
+        {
+            if (MONAD_UNLIKELY(hides_code(address))) {
+                return 0;
+            }
+            return copy_code_impl(address, offset, data, size);
+        }
+        MONAD_CATCH(...)
+        {
+            capture_current_exception();
+        }
+        stack_unwind();
+    }
 
     virtual bool account_exists(Address const &address) const override
     {

@@ -18,6 +18,7 @@
 #include <category/core/bytes.hpp>
 #include <category/core/config.hpp>
 #include <category/core/int.hpp>
+#include <category/core/keccak.hpp>
 #include <category/core/likely.h>
 #include <category/core/throw.hpp>
 #include <category/execution/ethereum/block_hash_buffer.hpp>
@@ -30,6 +31,8 @@
 #include <category/vm/evm/storage_status.hpp>
 #include <category/vm/evm/tx_context.hpp>
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <utility>
@@ -90,21 +93,74 @@ uint256_t StateHostBase::get_balance(Address const &address) const
     stack_unwind();
 }
 
+namespace
+{
+    // Storage slot of DomainSpoke.accessPolicies[address]: the mapping is the
+    // contract's fourth storage variable (slot 3).
+    bytes32_t domain_access_policy_slot(Address const &address) noexcept
+    {
+        std::array<uint8_t, 64> encoded{};
+        std::copy_n(address.bytes, sizeof(address.bytes), encoded.data() + 12);
+        encoded[63] = 3;
+        return to_bytes(keccak256({encoded.data(), encoded.size()}));
+    }
+}
+
+bool StateHostBase::has_domain_access_policy(
+    Address const &spoke, Address const &address) const
+{
+    if (!state_.account_exists(spoke)) {
+        return false;
+    }
+    return state_.get_storage(spoke, domain_access_policy_slot(address)) !=
+           bytes32_t{};
+}
+
+size_t StateHostBase::get_code_size_impl(Address const &address) const
+{
+    if (MONAD_UNLIKELY(trace::is_code_tracer(state_tracer_))) {
+        bytes32_t const hash = state_.get_code_hash(address);
+        if (hash == NULL_HASH) {
+            return 0;
+        }
+        auto const vcode = state_.read_code(hash);
+        MONAD_ASSERT(vcode);
+        trace::on_read_code(state_tracer_, hash, vcode->intercode());
+        return vcode->intercode()->size();
+    }
+    return state_.get_code_size(address);
+}
+
+bytes32_t StateHostBase::get_code_hash_impl(Address const &address) const
+{
+    if (state_.account_is_dead(address)) {
+        return bytes32_t{};
+    }
+    return state_.get_code_hash(address);
+}
+
+size_t StateHostBase::copy_code_impl(
+    Address const &address, size_t const offset, uint8_t *const data,
+    size_t const size) const
+{
+    if (MONAD_UNLIKELY(trace::is_code_tracer(state_tracer_))) {
+        bytes32_t const hash = state_.get_code_hash(address);
+        if (hash != NULL_HASH) {
+            auto const vcode = state_.read_code(hash);
+            MONAD_ASSERT(vcode);
+            trace::on_read_code(state_tracer_, hash, vcode->intercode());
+            return vcode->intercode()->copy_code(offset, data, size);
+        }
+        return 0;
+    }
+    return state_.copy_code(address, offset, data, size);
+}
+
 size_t StateHostBase::get_code_size(Address const &address) const
 {
     MONAD_TRY
     {
-        if (MONAD_UNLIKELY(trace::is_code_tracer(state_tracer_))) {
-            bytes32_t const hash = state_.get_code_hash(address);
-            if (hash == NULL_HASH) {
-                return 0;
-            }
-            auto const vcode = state_.read_code(hash);
-            MONAD_ASSERT(vcode);
-            trace::on_read_code(state_tracer_, hash, vcode->intercode());
-            return vcode->intercode()->size();
-        }
-        return state_.get_code_size(address);
+        return get_code_size_impl(address);
     }
     MONAD_CATCH(...)
     {
@@ -117,10 +173,7 @@ bytes32_t StateHostBase::get_code_hash(Address const &address) const
 {
     MONAD_TRY
     {
-        if (state_.account_is_dead(address)) {
-            return bytes32_t{};
-        }
-        return state_.get_code_hash(address);
+        return get_code_hash_impl(address);
     }
     MONAD_CATCH(...)
     {
@@ -135,17 +188,7 @@ size_t StateHostBase::copy_code(
 {
     MONAD_TRY
     {
-        if (MONAD_UNLIKELY(trace::is_code_tracer(state_tracer_))) {
-            bytes32_t const hash = state_.get_code_hash(address);
-            if (hash != NULL_HASH) {
-                auto const vcode = state_.read_code(hash);
-                MONAD_ASSERT(vcode);
-                trace::on_read_code(state_tracer_, hash, vcode->intercode());
-                return vcode->intercode()->copy_code(offset, data, size);
-            }
-            return 0;
-        }
-        return state_.copy_code(address, offset, data, size);
+        return copy_code_impl(address, offset, data, size);
     }
     MONAD_CATCH(...)
     {

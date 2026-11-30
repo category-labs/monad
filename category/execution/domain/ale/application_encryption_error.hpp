@@ -34,7 +34,6 @@ enum class ApplicationEncryptionError
     Success = 0,
     MethodNotSupported,
     ValueNonZero,
-    NotImplemented,
     UnsealFailed,
     SpokeNotFound,
     DestinationKeyNotFound,

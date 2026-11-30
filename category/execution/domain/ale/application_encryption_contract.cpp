@@ -64,8 +64,8 @@ static_assert(PrecompileSelector::SEAL_MESSAGE == 0x5760b04f);
 static_assert(PrecompileSelector::SEAL_BLOB == 0x607c42c9);
 static_assert(PrecompileSelector::UNSEAL_BLOB == 0x8f5b97f5);
 
-// TODO: Specify the actual costs, including input-length pricing for
-// message and blob encryption, before registering.
+// TODO: Replace these placeholder costs with the agreed gas schedule,
+// including input-length pricing.
 constexpr uint64_t SEAL_MESSAGE_OP_COST = 100;
 constexpr uint64_t SEAL_BLOB_OP_COST = 100;
 constexpr uint64_t UNSEAL_BLOB_OP_COST = 100;
@@ -84,6 +84,35 @@ uint64_t seal_blob_gas_cost(byte_string_view const)
 uint64_t unseal_blob_gas_cost(byte_string_view const)
 {
     return UNSEAL_BLOB_OP_COST;
+}
+
+Result<byte_string> unseal_blob(
+    ApplicationEncryptionContext const &context, Address const &to,
+    byte_string_view input)
+{
+    auto const input_size = input.size();
+    BOOST_OUTCOME_TRY(auto const blob_offset, abi_decode_fixed<u256_be>(input));
+    BOOST_OUTCOME_TRY(
+        auto const app_ctx_offset, abi_decode_fixed<u256_be>(input));
+
+    // Require offsets to match the tails consumed in argument order.
+    if (blob_offset.native() != input_size - input.size()) {
+        return AbiDecodeError::InvalidEncoding;
+    }
+    BOOST_OUTCOME_TRY(
+        byte_string_view const sealed_blob,
+        abi_decode_dynamic_bytes_tail(input));
+    if (app_ctx_offset.native() != input_size - input.size()) {
+        return AbiDecodeError::InvalidEncoding;
+    }
+    BOOST_OUTCOME_TRY(
+        byte_string_view const app_ctx, abi_decode_dynamic_bytes_tail(input));
+    if (!input.empty()) {
+        return AbiDecodeError::InputTooLong;
+    }
+
+    return context.key.open(
+        sealed_blob, sealed_blob_ad(context.domain_chain_id, to, app_ctx));
 }
 
 MONAD_ANONYMOUS_NAMESPACE_END
@@ -352,34 +381,21 @@ Result<byte_string> ApplicationEncryptionContract::precompile_seal(
 }
 
 Result<byte_string> ApplicationEncryptionContract::precompile_unseal(
-    byte_string_view input, Address const &msg_sender,
+    byte_string_view const input, Address const &msg_sender,
     uint256_be_t const &msg_value)
 {
     if (std::ranges::any_of(
             msg_value.bytes, [](uint8_t const byte) { return byte != 0; })) {
-        return ApplicationEncryptionError::ValueNonZero;
+        return ApplicationEncryptionError::UnsealFailed;
     }
 
-    // Skip the offsets and read the two tails in argument order.
-    BOOST_OUTCOME_TRY(abi_decode_fixed<u256_be>(input));
-    BOOST_OUTCOME_TRY(abi_decode_fixed<u256_be>(input));
-
-    BOOST_OUTCOME_TRY(
-        [[maybe_unused]] byte_string_view const sealed_blob,
-        abi_decode_dynamic_bytes_tail(input));
-    BOOST_OUTCOME_TRY(
-        byte_string_view const app_ctx, abi_decode_dynamic_bytes_tail(input));
-
-    // Unseal (sealed_blob, app_ctx) for msg_sender on the executing domain.
-    // TODO: Specify the length-based gas schedule. Input excludes the selector.
-
-    [[maybe_unused]] auto const ad = sealed_blob_ad(
-        encryption_context_.domain_chain_id, msg_sender, app_ctx);
-    // TODO: Open with encryption_context_.key and ad, then encode the
-    // plaintext. Do not increment the Seal index.
-    // TODO: Enforce empty revert data for every unseal failure and the
-    // specified length-based gas charge in the wrapper before registration.
-    return ApplicationEncryptionError::NotImplemented;
+    auto const blob = unseal_blob(encryption_context_, msg_sender, input);
+    if (blob.has_error()) {
+        return ApplicationEncryptionError::UnsealFailed;
+    }
+    AbiEncoder encoder;
+    encoder.add_bytes(blob.value());
+    return encoder.encode_final();
 }
 
 Result<byte_string> ApplicationEncryptionContract::precompile_fallback(

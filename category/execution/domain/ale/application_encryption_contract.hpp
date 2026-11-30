@@ -109,6 +109,9 @@ public:
         byte_string_view input, Address const &msg_sender,
         uint256_be_t const &msg_value);
 
+    // unseal(bytes,bytes) -> bytes, bound to msg_sender on the executing
+    // domain. Returns ABI bytes containing the plaintext; failures revert with
+    // empty data.
     Result<byte_string> precompile_unseal(
         byte_string_view input, Address const &msg_sender,
         uint256_be_t const &msg_value);

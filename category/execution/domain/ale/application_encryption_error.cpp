@@ -37,12 +37,9 @@ quick_status_code_from_enum<monad::ApplicationEncryptionError>::value_mappings()
          "method not supported",
          {}},
         {ApplicationEncryptionError::ValueNonZero, "value is nonzero", {}},
-        {ApplicationEncryptionError::NotImplemented,
-         "application encryption is not implemented",
-         {}},
-        {ApplicationEncryptionError::UnsealFailed,
-         "application decryption failed",
-         {}},
+        // The dispatcher returns this message as revert data. Unseal failures
+        // must revert with no data.
+        {ApplicationEncryptionError::UnsealFailed, "", {}},
         {ApplicationEncryptionError::SealFailed,
          "application encryption failed",
          {}},

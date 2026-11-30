@@ -83,8 +83,22 @@ namespace
     constexpr auto TX_ORIGIN =
         0x89abcdef0123456789abcdef0123456789abcdef_address;
     constexpr uint64_t TX_NONCE = 0xfedcba9876543210;
+    constexpr auto ENCODING_ADDRESS =
+        0x0123456789abcdef0123456789abcdef01234567_address;
 
-    domain::PrivateDomainKey load_test_key()
+    constexpr std::string_view DOMAIN_PRIVATE_KEY =
+        R"(-----BEGIN PRIVATE KEY-----
+MC4CAQAwBQYDK2VuBCIEIBERERERERERERERERERERERERERERERERERERERERER
+-----END PRIVATE KEY-----
+)";
+    constexpr std::string_view RECIPIENT_PRIVATE_KEY =
+        R"(-----BEGIN PRIVATE KEY-----
+MC4CAQAwBQYDK2VuBCIEICIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIi
+-----END PRIVATE KEY-----
+)";
+
+    domain::PrivateDomainKey
+    load_test_key(std::string_view const private_key = DOMAIN_PRIVATE_KEY)
     {
         std::string path = "/tmp/monad-ale-key-XXXXXX";
         int const fd = ::mkstemp(path.data());
@@ -92,10 +106,7 @@ namespace
         ::close(fd);
         {
             std::ofstream stream{path, std::ios::binary};
-            stream << R"(-----BEGIN PRIVATE KEY-----
-MC4CAQAwBQYDK2VuBCIEIBERERERERERERERERERERERERERERERERERERERERER
------END PRIVATE KEY-----
-)";
+            stream << private_key;
             EXPECT_TRUE(stream.good());
         }
         auto key = domain::PrivateDomainKey::load(path);
@@ -116,6 +127,10 @@ MC4CAQAwBQYDK2VuBCIEIBERERERERERERERERERERERERERERERERERERERERER
     // Public key for the raw X25519 private key 0x22 * 32.
     constexpr auto RECIPIENT_KEY =
         0x0faa684ed28867b97f4a6a2dee5df8ce974e76b7018e3f22a1c4cf2678570f20_bytes32;
+
+    // Public key for load_test_key(), whose raw private key is 0x11 * 32.
+    constexpr auto DOMAIN_PUBLIC_KEY =
+        0x7b4e909bbe7ffe44c465a220037d608ee35897d31ef972f07f74892cb0f73f13_bytes32;
 }
 
 struct ApplicationEncryptionContractTest : public ::testing::Test
@@ -168,7 +183,7 @@ struct ApplicationEncryptionContractTest : public ::testing::Test
         AbiEncoder encoder;
         encoder.add_bytes(blob);
         encoder.add_uint(u64_be{DESTINATION_DOMAIN});
-        encoder.add_address(Address{0x1234});
+        encoder.add_address(MESSAGE_TO);
         encoder.add_bytes(app_ctx);
         return encoder.encode_final();
     }
@@ -176,6 +191,29 @@ struct ApplicationEncryptionContractTest : public ::testing::Test
     byte_string seal_calldata()
     {
         return byte_string{0x60, 0x7c, 0x42, 0xc9} + seal_input();
+    }
+
+    byte_string sealed_blob(
+        byte_string_view const blob = byte_string{0xab},
+        byte_string_view const app_ctx = byte_string{0xcd})
+    {
+        return key
+            .seal(
+                blob,
+                DOMAIN_PUBLIC_KEY,
+                sealed_blob_ad(SOURCE_DOMAIN, MESSAGE_TO, app_ctx),
+                {})
+            .value();
+    }
+
+    static byte_string unseal_input(
+        byte_string_view const payload,
+        byte_string_view const app_ctx = byte_string{0xcd})
+    {
+        AbiEncoder encoder;
+        encoder.add_bytes(payload);
+        encoder.add_bytes(app_ctx);
+        return encoder.encode_final();
     }
 
     static byte_string message_plaintext(byte_string_view const body)
@@ -196,8 +234,8 @@ struct ApplicationEncryptionContractTest : public ::testing::Test
         return encoder.encode_final();
     }
 
-    static vm::Message seal_call(
-        byte_string_view const input, Address const &sender = Address{0x4321})
+    static vm::Message precompile_call(
+        byte_string_view const input, Address const &sender = MESSAGE_FROM)
     {
         return {
             .kind = vm::CallKind::Call,
@@ -213,7 +251,7 @@ struct ApplicationEncryptionContractTest : public ::testing::Test
     vm::Result execute_seal()
     {
         auto const input = seal_calldata();
-        return execute_message(seal_call(input));
+        return execute_message(precompile_call(input));
     }
 
     vm::Result execute_seal_message(
@@ -221,7 +259,17 @@ struct ApplicationEncryptionContractTest : public ::testing::Test
     {
         auto const input =
             byte_string{0x57, 0x60, 0xb0, 0x4f} + seal_message_input(plaintext);
-        return execute_message(seal_call(input, sender));
+        return execute_message(precompile_call(input, sender));
+    }
+
+    vm::Result execute_unseal(
+        byte_string_view const input, Address const &sender = MESSAGE_TO,
+        bytes32_t const &value = {})
+    {
+        auto const calldata = byte_string{0x8f, 0x5b, 0x97, 0xf5} + input;
+        auto message = precompile_call(calldata, sender);
+        message.value = value;
+        return execute_message(message);
     }
 
     vm::Result execute_message(vm::Message message)
@@ -247,7 +295,7 @@ TEST(ApplicationEncryptionPrecompile, domain_availability)
     EXPECT_TRUE(is_domain_precompile<traits>(ALE_CA));
     EXPECT_FALSE(is_domain_precompile<traits>(staking::STAKING_CA));
     EXPECT_FALSE(is_domain_precompile<traits>(RESERVE_BALANCE_CA));
-    EXPECT_FALSE(is_domain_precompile<traits>(Address{0x1234}));
+    EXPECT_FALSE(is_domain_precompile<traits>(MESSAGE_TO));
     EXPECT_FALSE(is_domain_precompile<MonadTraits<MONAD_TEN>>(ALE_CA));
     EXPECT_FALSE(
         is_domain_precompile<MonadTraits<MONAD_THREE>>(staking::STAKING_CA));
@@ -321,7 +369,7 @@ TEST_F(
 {
     using traits = MonadTraits<MONAD_NEXT>;
     auto const input = seal_calldata();
-    auto const msg = seal_call(input);
+    auto const msg = precompile_call(input);
 
     auto const missing_context =
         check_call_domain_precompile<traits>(state, call_tracer, msg, false, 0);
@@ -329,7 +377,7 @@ TEST_F(
     EXPECT_EQ(missing_context->status_code, CallStatus::Rejected);
 
     auto unrelated_msg = msg;
-    unrelated_msg.recipient = Address{0x1234};
+    unrelated_msg.recipient = MESSAGE_TO;
     unrelated_msg.code_address = unrelated_msg.recipient;
     EXPECT_FALSE(check_call_domain_precompile<traits>(
                      state, call_tracer, unrelated_msg, false, 0)
@@ -499,22 +547,20 @@ TEST_F(ApplicationEncryptionContractTest, seal_reads_destination_key)
 {
     auto const input = seal_input();
 
-    auto const absent_spoke =
-        contract.precompile_seal(input, Address{0x4321}, {});
+    auto const absent_spoke = contract.precompile_seal(input, MESSAGE_FROM, {});
     ASSERT_TRUE(absent_spoke.has_error());
     EXPECT_EQ(
         absent_spoke.assume_error(), ApplicationEncryptionError::SpokeNotFound);
 
     state.set_nonce(SPOKE_CA, 1);
-    auto const absent_key =
-        contract.precompile_seal(input, Address{0x4321}, {});
+    auto const absent_key = contract.precompile_seal(input, MESSAGE_FROM, {});
     ASSERT_TRUE(absent_key.has_error());
     EXPECT_EQ(
         absent_key.assume_error(),
         ApplicationEncryptionError::DestinationKeyNotFound);
 
     state.set_storage(SPOKE_CA, DESTINATION_KEY_SLOT, DESTINATION_KEY);
-    auto const installed = contract.precompile_seal(input, Address{0x4321}, {});
+    auto const installed = contract.precompile_seal(input, MESSAGE_FROM, {});
     ASSERT_TRUE(installed.has_value());
 }
 
@@ -536,7 +582,7 @@ TEST_F(ApplicationEncryptionContractTest, seal_encrypts_dynamic_arguments)
         byte_string const blob(blob_size, 0xab);
         byte_string const app_ctx(ctx_size, 0xcd);
         auto const result = contract.precompile_seal(
-            seal_input(blob, app_ctx), Address{0x4321}, {});
+            seal_input(blob, app_ctx), MESSAGE_FROM, {});
         ASSERT_TRUE(result.has_value());
 
         byte_string_view output = result.value();
@@ -553,7 +599,7 @@ TEST_F(ApplicationEncryptionContractTest, seal_encrypts_dynamic_arguments)
             byte_string(32, 0x22),
             payload.substr(0, 32),
             {},
-            sealed_blob_ad(DESTINATION_DOMAIN, Address{0x1234}, app_ctx),
+            sealed_blob_ad(DESTINATION_DOMAIN, MESSAGE_TO, app_ctx),
             payload.substr(32));
         ASSERT_TRUE(opened.has_value());
         EXPECT_EQ(opened.value(), blob);
@@ -569,7 +615,7 @@ TEST_F(ApplicationEncryptionContractTest, seal_rejects_truncated_arguments)
     for (size_t size = 0; size < encoded.size(); ++size) {
         SCOPED_TRACE(size);
         auto const result = contract.precompile_seal(
-            byte_string_view{encoded}.substr(0, size), Address{0x4321}, {});
+            byte_string_view{encoded}.substr(0, size), MESSAGE_FROM, {});
         ASSERT_TRUE(result.has_error());
         EXPECT_EQ(result.assume_error(), AbiDecodeError::InputTooShort);
     }
@@ -587,8 +633,8 @@ TEST_F(ApplicationEncryptionContractTest, seal_rejects_trailing_bytes)
              byte_string(33, 0xab),
          }) {
         SCOPED_TRACE(suffix.size());
-        auto const result = contract.precompile_seal(
-            seal_input() + suffix, Address{0x4321}, {});
+        auto const result =
+            contract.precompile_seal(seal_input() + suffix, MESSAGE_FROM, {});
         ASSERT_TRUE(result.has_error());
         EXPECT_EQ(result.assume_error(), AbiDecodeError::InputTooLong);
     }
@@ -597,7 +643,7 @@ TEST_F(ApplicationEncryptionContractTest, seal_rejects_trailing_bytes)
 TEST_F(ApplicationEncryptionContractTest, seal_rejects_nonzero_value)
 {
     auto const result =
-        contract.precompile_seal({}, Address{0x4321}, bytes32_t{1});
+        contract.precompile_seal({}, MESSAGE_FROM, bytes32_t{1});
     ASSERT_TRUE(result.has_error());
     EXPECT_EQ(result.assume_error(), ApplicationEncryptionError::ValueNonZero);
 }
@@ -655,7 +701,7 @@ TEST_F(
                  seal_calldata(),
                  byte_string{0xab},
                  sealed_blob_ad(
-                     DESTINATION_DOMAIN, Address{0x1234}, byte_string{0xcd})},
+                     DESTINATION_DOMAIN, MESSAGE_TO, byte_string{0xcd})},
              TestCase{
                  "sealMessage",
                  byte_string{0x57, 0x60, 0xb0, 0x4f} +
@@ -670,7 +716,7 @@ TEST_F(
             // Hold transaction identity and call sequence fixed across
             // requests.
             host.call_sequence_ = 0;
-            return execute_message(seal_call(test_case.input, SPOKE_CA));
+            return execute_message(precompile_call(test_case.input, SPOKE_CA));
         };
         ExecutionMode const first_request{
             monad::test::SimulationTestAccess::make(false, bytes32_t{1})};
@@ -956,41 +1002,221 @@ TEST(ApplicationEncryptionMessageEncoding, matches_abi_fixtures)
         expected_randomness_input);
 }
 
-TEST_F(ApplicationEncryptionContractTest, unseal_decodes_dynamic_arguments)
+TEST_F(
+    ApplicationEncryptionContractTest, seal_unseal_round_trip_between_domains)
+{
+    state.set_nonce(SPOKE_CA, 1);
+    state.set_storage(SPOKE_CA, DESTINATION_KEY_SLOT, RECIPIENT_KEY);
+    auto const recipient_key = load_test_key(RECIPIENT_PRIVATE_KEY);
+    ApplicationEncryptionContext const destination_context{
+        DESTINATION_DOMAIN, recipient_key, SPOKE_CA};
+    byte_string const blob(33, 0xab);
+    byte_string const app_ctx(65, 0xcd);
+    auto const calldata =
+        byte_string{0x60, 0x7c, 0x42, 0xc9} + seal_input(blob, app_ctx);
+    auto const sealed =
+        execute_message(precompile_call(calldata, MESSAGE_FROM));
+    ASSERT_EQ(sealed.status_code, CallStatus::Success);
+
+    byte_string_view output{sealed.output_data, sealed.output_size};
+    auto const offset = abi_decode_fixed<u256_be>(output);
+    ASSERT_TRUE(offset.has_value());
+    EXPECT_EQ(offset.value().native(), 32);
+    auto const payload = abi_decode_dynamic_bytes_tail(output);
+    ASSERT_TRUE(payload.has_value());
+    EXPECT_TRUE(output.empty());
+
+    chain_ctx.encryption_context = &destination_context;
+    auto const opened = execute_unseal(unseal_input(payload.value(), app_ctx));
+    ASSERT_EQ(opened.status_code, CallStatus::Success);
+
+    AbiEncoder encoder;
+    encoder.add_bytes(blob);
+    EXPECT_EQ(
+        (byte_string_view{opened.output_data, opened.output_size}),
+        encoder.encode_final());
+}
+
+TEST_F(ApplicationEncryptionContractTest, unseal_opens_dynamic_arguments)
 {
     for (auto const &[blob_size, ctx_size] : {
              std::pair{0uz, 0uz},
-             std::pair{33uz, 1uz},
-             std::pair{1uz, 33uz},
+             std::pair{1uz, 1uz},
+             std::pair{31uz, 32uz},
+             std::pair{32uz, 31uz},
              std::pair{33uz, 65uz},
+             std::pair{65uz, 33uz},
          }) {
         SCOPED_TRACE(blob_size);
         SCOPED_TRACE(ctx_size);
-        AbiEncoder encoder;
-        encoder.add_bytes(byte_string(blob_size, 0xAB));
-        encoder.add_bytes(byte_string(ctx_size, 0xCD));
-        auto const input = encoder.encode_final();
+        byte_string const blob(blob_size, 0xab);
+        byte_string const app_ctx(ctx_size, 0xcd);
+        auto const input = unseal_input(sealed_blob(blob, app_ctx), app_ctx);
 
-        auto const result = contract.precompile_unseal(input, Address{}, {});
-        ASSERT_TRUE(result.has_error());
+        AbiEncoder encoder;
+        encoder.add_bytes(blob);
+        auto const expected = encoder.encode_final();
+        auto const result = contract.precompile_unseal(input, MESSAGE_TO, {});
+        ASSERT_TRUE(result.has_value());
+        EXPECT_EQ(result.value(), expected);
+
+        auto const dispatched = execute_unseal(input);
+        ASSERT_EQ(dispatched.status_code, CallStatus::Success);
+        EXPECT_EQ(dispatched.gas_left, 900);
+        EXPECT_EQ(dispatched.gas_refund, 0);
         EXPECT_EQ(
-            result.assume_error(), ApplicationEncryptionError::NotImplemented);
+            (byte_string_view{dispatched.output_data, dispatched.output_size}),
+            expected);
     }
+}
+
+TEST_F(
+    ApplicationEncryptionContractTest,
+    unseal_opens_independent_ciphertext_vector)
+{
+    auto const app_ctx =
+        from_hex("000102030405060708090a0b0c0d0e0f101112131415161718"
+                 "191a1b1c1d1e1f20")
+            .value();
+    // Python cryptography 50.0.2 and RFC 9180 labeled HKDF operations:
+    // recipient private key 0x11 * 32, ephemeral private input 0x33 * 32,
+    // empty info, and independently encoded AD for SOURCE_DOMAIN,
+    // MESSAGE_TO and app_ctx above. Plaintext starts with 0x00, not a
+    // transaction frame byte.
+    auto const payload =
+        from_hex(
+            "7b0d47d93427f8311160781c7c733fd89f88970aef490d8aa0ee19a4cb8a1b144"
+            "d34384a882d45f99a6d79d008a95684cf065f4672")
+            .value();
+    auto const result = execute_unseal(unseal_input(payload, app_ctx));
+
+    ASSERT_EQ(result.status_code, CallStatus::Success);
+    auto const expected =
+        from_hex(
+            "0000000000000000000000000000000000000000000000000000000000000020"
+            "0000000000000000000000000000000000000000000000000000000000000005"
+            "00deadbeef000000000000000000000000000000000000000000000000000000")
+            .value();
+    EXPECT_EQ(
+        (byte_string_view{result.output_data, result.output_size}), expected);
 }
 
 TEST_F(ApplicationEncryptionContractTest, unseal_rejects_truncated_arguments)
 {
-    AbiEncoder encoder;
-    encoder.add_bytes(byte_string(33, 0xAB));
-    encoder.add_bytes(byte_string(65, 0xCD));
-    auto const encoded = encoder.encode_final();
+    byte_string const app_ctx(65, 0xcd);
+    auto const encoded =
+        unseal_input(sealed_blob(byte_string(33, 0xab), app_ctx), app_ctx);
 
     for (size_t size = 0; size < encoded.size(); ++size) {
         SCOPED_TRACE(size);
         auto const input = byte_string_view{encoded}.substr(0, size);
-        auto const result = contract.precompile_unseal(input, Address{}, {});
+        auto const result = contract.precompile_unseal(input, MESSAGE_TO, {});
         ASSERT_TRUE(result.has_error());
-        EXPECT_EQ(result.assume_error(), AbiDecodeError::InputTooShort);
+        EXPECT_EQ(
+            result.assume_error(), ApplicationEncryptionError::UnsealFailed);
+
+        auto const dispatched = execute_unseal(input);
+        EXPECT_EQ(dispatched.status_code, CallStatus::Revert);
+        EXPECT_EQ(dispatched.gas_left, 0);
+        EXPECT_EQ(dispatched.gas_refund, 0);
+        EXPECT_EQ(dispatched.output_size, 0);
+    }
+}
+
+TEST_F(ApplicationEncryptionContractTest, unseal_failures_revert_without_data)
+{
+    auto const payload = sealed_blob();
+    auto const input = unseal_input(payload);
+    auto tampered_enc = payload;
+    tampered_enc[0] ^= 1;
+    auto tampered_ciphertext = payload;
+    tampered_ciphertext[32] ^= 1;
+    auto tampered_tag = payload;
+    tampered_tag.back() ^= 1;
+    auto invalid_blob_offset = input;
+    invalid_blob_offset[31] = 0;
+    auto invalid_ctx_offset = input;
+    invalid_ctx_offset[63] = 64;
+    auto invalid_length = input;
+    invalid_length[64] = 1;
+    auto const wrong_key_payload =
+        key.seal(
+               byte_string{0xab},
+               RECIPIENT_KEY,
+               sealed_blob_ad(SOURCE_DOMAIN, MESSAGE_TO, byte_string{0xcd}),
+               {})
+            .value();
+    ApplicationEncryptionContext const other_domain{
+        DESTINATION_DOMAIN, key, SPOKE_CA};
+
+    struct TestCase
+    {
+        std::string_view name;
+        byte_string input;
+        Address sender = MESSAGE_TO;
+        bytes32_t value{};
+        bool other_domain = false;
+    };
+
+    for (auto const &test_case : {
+             TestCase{"tampered enc", unseal_input(tampered_enc)},
+             TestCase{"tampered ciphertext", unseal_input(tampered_ciphertext)},
+             TestCase{"tampered tag", unseal_input(tampered_tag)},
+             TestCase{"wrong key", unseal_input(wrong_key_payload)},
+             TestCase{"wrong recipient", input, MESSAGE_FROM},
+             TestCase{
+                 "wrong context", unseal_input(payload, byte_string{0xce})},
+             TestCase{"wrong domain", input, MESSAGE_TO, {}, true},
+             TestCase{"empty blob", unseal_input({})},
+             TestCase{"short blob", unseal_input(payload.substr(0, 47))},
+             TestCase{"zero enc", unseal_input(byte_string(48, 0))},
+             TestCase{"trailing byte", input + byte_string{0}},
+             TestCase{"invalid blob offset", invalid_blob_offset},
+             TestCase{"invalid context offset", invalid_ctx_offset},
+             TestCase{"oversized length", invalid_length},
+             TestCase{"nonzero value", input, MESSAGE_TO, bytes32_t{1}},
+         }) {
+        SCOPED_TRACE(test_case.name);
+        auto const &context =
+            test_case.other_domain ? other_domain : encryption_context;
+        ApplicationEncryptionContract target{
+            state, call_tracer, context, TX_ORIGIN, TX_NONCE, 0, {}};
+        auto const result = target.precompile_unseal(
+            test_case.input, test_case.sender, test_case.value);
+        ASSERT_TRUE(result.has_error());
+        EXPECT_EQ(
+            result.assume_error(), ApplicationEncryptionError::UnsealFailed);
+
+        chain_ctx.encryption_context = &context;
+        state.add_to_balance(test_case.sender, 1);
+        auto const dispatched =
+            execute_unseal(test_case.input, test_case.sender, test_case.value);
+        EXPECT_EQ(dispatched.status_code, CallStatus::Revert);
+        EXPECT_EQ(dispatched.gas_left, 0);
+        EXPECT_EQ(dispatched.gas_refund, 0);
+        EXPECT_EQ(dispatched.output_size, 0);
+        EXPECT_EQ(dispatched.output_data, nullptr);
+    }
+}
+
+TEST_F(ApplicationEncryptionContractTest, unseal_rejects_unsupported_call_modes)
+{
+    auto const calldata =
+        byte_string{0x8f, 0x5b, 0x97, 0xf5} + unseal_input(sealed_blob());
+    for (auto const &[kind, flags] : {
+             std::pair{vm::CallKind::DelegateCall, 0u},
+             std::pair{vm::CallKind::CallCode, 0u},
+             std::pair{
+                 vm::CallKind::Call, std::to_underlying(vm::CallFlags::Static)},
+         }) {
+        auto message = precompile_call(calldata, MESSAGE_TO);
+        message.kind = kind;
+        message.flags = flags;
+        auto const result = execute_message(message);
+
+        EXPECT_EQ(result.status_code, CallStatus::Rejected);
+        EXPECT_EQ(result.gas_left, 0);
+        EXPECT_EQ(result.output_size, 0);
     }
 }
 
@@ -1032,7 +1258,7 @@ TEST(ApplicationEncryptionRandomnessInput, binary_fields_match_abi_fixture)
             TX_ORIGIN,
             TX_NONCE,
             0x100000007,
-            0x0123456789abcdef0123456789abcdef01234567_address,
+            ENCODING_ADDRESS,
             DESTINATION_KEY,
             byte_string{0x01, 0x02},
             blob,
@@ -1089,7 +1315,7 @@ struct ApplicationEncryptionCallSequenceTest
         state.set_nonce(CALLER, 1);
         state.set_code(CALLER, code);
         auto const input = seal_calldata();
-        auto message = seal_call(input);
+        auto message = precompile_call(input);
         message.recipient = CALLER;
         message.code_address = CALLER;
         message.gas = 100'000;
@@ -1158,7 +1384,7 @@ TEST_P(
         chain_ctx};
     traced_host.call_sequence_ = 7;
     auto const input = seal_calldata();
-    auto message = seal_call(input);
+    auto message = precompile_call(input);
     message.recipient = CALLER;
     message.code_address = CALLER;
     message.gas = 100'000;
@@ -1177,7 +1403,7 @@ TEST_P(
     }
     EXPECT_EQ(traced_host.call_sequence_, 7);
 
-    auto const next = execute_message(seal_call(input), traced_host);
+    auto const next = execute_message(precompile_call(input), traced_host);
     ASSERT_EQ(next.status_code, CallStatus::Success);
     EXPECT_EQ(traced_host.call_sequence_, 8);
 
@@ -1186,7 +1412,7 @@ TEST_P(
     ApplicationEncryptionContract direct{
         state, call_tracer, encryption_context, TX_ORIGIN, TX_NONCE, 8, {}};
     auto const expected =
-        direct.precompile_seal(seal_input(), Address{0x4321}, {});
+        direct.precompile_seal(seal_input(), MESSAGE_FROM, {});
     ASSERT_TRUE(expected.has_value());
     EXPECT_EQ(
         (byte_string_view{next.output_data, next.output_size}),
@@ -1199,7 +1425,7 @@ TEST_P(ApplicationEncryptionCallSequenceTest, create_initcode_shares_counter)
     auto const initcode = from_hex("5f5f5f5f5f60045af1505f5ff3").value();
     for (auto const kind : {vm::CallKind::Create, vm::CallKind::Create2}) {
         SCOPED_TRACE(static_cast<int>(kind));
-        auto message = seal_call(initcode);
+        auto message = precompile_call(initcode);
         message.kind = kind;
         message.gas = 100'000;
         auto const previous = host.call_sequence_;
@@ -1218,7 +1444,7 @@ TEST_P(
     auto const initcode = from_hex("5f5f5f5f5f60045af1506104005ff3").value();
     for (auto const kind : {vm::CallKind::Create, vm::CallKind::Create2}) {
         SCOPED_TRACE(static_cast<int>(kind));
-        auto message = seal_call(initcode);
+        auto message = precompile_call(initcode);
         message.kind = kind;
         message.gas = 100'000;
         auto const previous = host.call_sequence_;
@@ -1284,10 +1510,7 @@ TEST(ApplicationEncryptionAd, binary_context_spans_two_words)
             .value();
 
     EXPECT_EQ(
-        sealed_blob_ad(
-            0x510000004eaf,
-            0x0123456789abcdef0123456789abcdef01234567_address,
-            app_ctx),
+        sealed_blob_ad(DESTINATION_DOMAIN, ENCODING_ADDRESS, app_ctx),
         expected);
 }
 
@@ -1305,9 +1528,5 @@ TEST(ApplicationEncryptionAd, empty_context)
             .value();
 
     EXPECT_EQ(
-        sealed_blob_ad(
-            0x510000004eaf,
-            0x0123456789abcdef0123456789abcdef01234567_address,
-            {}),
-        expected);
+        sealed_blob_ad(DESTINATION_DOMAIN, ENCODING_ADDRESS, {}), expected);
 }

@@ -30,6 +30,24 @@ add_library(
 target_link_libraries(monad_domain_rules PUBLIC monad_execution_native)
 monad_compile_options(monad_domain_rules)
 
+# HPKE is shared by domain derivation and the ALE precompile.
+add_library(monad_domain_crypto OBJECT "hpke.cpp" "hpke.hpp")
+target_link_libraries(monad_domain_crypto PUBLIC monad_execution_native
+                     PRIVATE aws_lc::crypto)
+monad_compile_options(monad_domain_crypto)
+
+add_library(
+  monad_domain_precompiles OBJECT
+  "domains_precompiles.cpp"
+  "ale/application_encryption_contract.cpp"
+  "ale/application_encryption_contract.hpp"
+  "ale/application_encryption_context.hpp"
+  "ale/application_encryption_error.cpp"
+  "ale/application_encryption_error.hpp")
+target_link_libraries(monad_domain_precompiles PUBLIC monad_execution_native
+                     PRIVATE monad_domain_crypto aws_lc::crypto)
+monad_compile_options(monad_domain_precompiles)
+
 add_library(
   monad_domain_execution OBJECT
   # domain
@@ -41,8 +59,6 @@ add_library(
   "deriver.hpp"
   "executor.cpp"
   "executor.hpp"
-  "hpke.cpp"
-  "hpke.hpp"
   "hub_storage.hpp"
   "inputs.hpp"
   "l1_source.cpp"
@@ -56,8 +72,7 @@ add_library(
 
 target_link_libraries(
   monad_domain_execution
-  PUBLIC monad_execution_native
-  PRIVATE aws_lc::crypto)
+  PUBLIC monad_execution_native monad_domain_crypto)
 monad_compile_options(monad_domain_execution)
 
 file(GLOB_RECURSE domain_tests CONFIGURE_DEPENDS *_test.cpp)

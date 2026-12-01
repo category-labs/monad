@@ -313,6 +313,8 @@ target_link_libraries(
          monad_async
          monad_trie
          monad_domain_rules
+         monad_domain_crypto
+         monad_domain_precompiles
          monad_execution_ethereum
          monad_execution_native
          monad_execution_runloop

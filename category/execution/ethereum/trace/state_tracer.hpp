@@ -96,7 +96,8 @@ namespace trace
         AccessListTracer(
             nlohmann::json &storage, Address const &sender,
             Address const &beneficiary, std::optional<Address> const &to,
-            std::span<std::optional<Address> const> authorities);
+            std::span<std::optional<Address> const> authorities,
+            bool private_domain = false);
 
         template <Traits traits>
         void encode(State &);
@@ -119,6 +120,7 @@ namespace trace
         nlohmann::json &storage_;
         Set<Address> excluded_addresses_{};
         Map<Address, Set<bytes32_t>> accesses_{};
+        bool private_domain_;
 
         template <Traits traits>
         bool should_exclude_address(Address const &) const;

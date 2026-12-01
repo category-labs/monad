@@ -522,6 +522,9 @@ if(DEFINED MONAD_ZKVM_GUEST_TARGET)
         magic_enum::magic_enum
         PkgConfig::secp256k1
         quill::quill)
+    # Domain dispatch in the host depends on ALE and HPKE; the guest rejects it.
+    target_sources(monad_execution_native PRIVATE
+        "${MONAD_ROOT}/zkvm/category/execution/domain/domains_precompiles.cpp")
     monad_riscv_compile_options(monad_execution_native)
 
     # ---- Final guest static archive ----

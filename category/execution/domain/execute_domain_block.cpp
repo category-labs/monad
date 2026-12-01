@@ -21,6 +21,7 @@
 #include <category/core/int.hpp>
 #include <category/core/monad_exception.hpp>
 #include <category/core/result.hpp>
+#include <category/execution/domain/ale/application_encryption_context.hpp>
 #include <category/execution/domain/chain_id.hpp>
 #include <category/execution/domain/config.hpp>
 #include <category/execution/domain/derive_domain_block.hpp>
@@ -89,7 +90,8 @@ ChainContext<traits> domain_chain_context(
         &senders_and_authorities,
     std::vector<Address> const &senders,
     std::vector<std::vector<std::optional<Address>>> const &authorities,
-    ExecutionMode const &mode)
+    ExecutionMode const &mode,
+    ApplicationEncryptionContext const *const encryption_context)
 {
     // Reserve balance checks, the only users of the earlier blocks' sender
     // sets, are off in a private domain.
@@ -102,6 +104,7 @@ ChainContext<traits> domain_chain_context(
         .authorities = authorities,
         .private_domain = true,
         .domain_spoke = DOMAIN_SPOKE,
+        .encryption_context = encryption_context,
         .mode = mode};
 }
 
@@ -173,8 +176,12 @@ template <Traits traits>
 Result<std::vector<Receipt>> execute_domain_block(
     DomainChain const &chain, DerivedDomainBlock const &derived,
     BlockHeader const &header, BlockState &block_state,
-    BlockHashBuffer const &block_hashes, fiber::PriorityPool &priority_pool)
+    BlockHashBuffer const &block_hashes, fiber::PriorityPool &priority_pool,
+    ApplicationEncryptionContext const *const encryption_context)
 {
+    MONAD_ASSERT(
+        encryption_context == nullptr ||
+        chain.get_chain_id() == encryption_context->domain_chain_id);
     auto const &transactions = derived.transactions;
     MONAD_ASSERT(derived.senders.size() == transactions.size());
 
@@ -184,7 +191,11 @@ Result<std::vector<Receipt>> execute_domain_block(
     auto const senders_and_authorities =
         combine_senders_and_authorities(derived.senders, authorities);
     auto const chain_ctx = domain_chain_context<traits>(
-        senders_and_authorities, derived.senders, authorities);
+        senders_and_authorities,
+        derived.senders,
+        authorities,
+        {},
+        encryption_context);
 
     std::vector<std::unique_ptr<CallTracerBase>> call_tracers{
         transactions.size()};

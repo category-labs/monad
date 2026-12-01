@@ -1725,7 +1725,8 @@ struct monad_executor
                                 sender,
                                 block_header.beneficiary,
                                 transaction.to,
-                                authorities};
+                                authorities,
+                                chain.private_domain()};
                         }
                         MONAD_ASSERT(false);
                     }();

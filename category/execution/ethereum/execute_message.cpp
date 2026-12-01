@@ -446,7 +446,12 @@ vm::Result execute_call_message(
     vm::Result result;
     if (auto maybe_result =
             private_domain
-                ? check_call_domain_precompile<traits>(frame)
+                ? check_call_domain_precompile<traits>(
+                      state,
+                      call_tracer,
+                      frame,
+                      host->log_native_transfers_,
+                      &host->chain_ctx_)
                 : check_call_precompile<traits>(
                       state, call_tracer, frame, host->log_native_transfers_);
         maybe_result.has_value()) {

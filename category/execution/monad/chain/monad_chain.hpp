@@ -38,6 +38,7 @@ inline constexpr size_t MAX_INITCODE_SIZE_MONAD_FOUR =
 struct BlockHeader;
 struct Transaction;
 class AccountState;
+struct ApplicationEncryptionContext;
 
 template <typename T>
     requires is_monad_trait_v<T>
@@ -56,6 +57,8 @@ struct ChainContext<T>
     // block against the access policy the spoke holds for the frame's
     // contract. A frame the policy denies reverts its transaction.
     std::optional<Address> domain_spoke{};
+
+    ApplicationEncryptionContext const *encryption_context{nullptr};
 
     ExecutionMode mode{};
 

@@ -2251,6 +2251,7 @@ TEST_F(EthCallFixture, contract_deployment_success_with_state_trace)
                 "0xbd770416a3345f91e4b34576cb804a576fa48eb1": {
                     "balance": "0x0",
                     "code": "0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe03601600081602082378035828234f58015156039578182fd5b8082525050506014600cf3",
+                    "codeHash": "0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989",
                     "nonce": 1
                 }
             },
@@ -4084,6 +4085,7 @@ TEST_F(EthCallFixture, prestate_state_overrides)
             "0x0000000000000000000000000000000000000000": {
                 "balance": "0xffff",
                 "code": "0x0001020304",
+                "codeHash": "0xb76772ee47306482c3e219e9034bcf3f79a9bc88d6317735cd5a0e21d661acf6",
                 "nonce": 1024
             },
             "0x8f40531f4fd16955712e2a83bdc817515853b9ea": {
@@ -4132,6 +4134,7 @@ TEST_F(EthCallFixture, prestate_state_overrides)
                 "0x8f40531f4fd16955712e2a83bdc817515853b9ea":{
                     "balance": "0x0",
                     "code": "0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe03601600081602082378035828234f58015156039578182fd5b8082525050506014600cf3",
+                    "codeHash": "0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989",
                     "nonce": 1
                 }
             },
@@ -4139,6 +4142,7 @@ TEST_F(EthCallFixture, prestate_state_overrides)
                 "0x0000000000000000000000000000000000000000":{
                     "balance": "0xffff",
                     "code": "0x0001020304",
+                    "codeHash": "0xb76772ee47306482c3e219e9034bcf3f79a9bc88d6317735cd5a0e21d661acf6",
                     "nonce": 1024
                 }
             }
@@ -4302,6 +4306,7 @@ TYPED_TEST(EthCallEncodingFixture, prestate_override_state)
             "0xcccccccccccccccccccccccccccccccccccccccc": {
                 "balance": "0x0",
                 "code": "0x6001545f54015f5260205ff3",
+                "codeHash": "0x28acad9e84321ae94ea0647169731a734e648c18e2ea0588508c1a0cd56fcd41",
                 "nonce": 1,
                 "storage": {
                     "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000000",
@@ -4385,6 +4390,7 @@ TYPED_TEST(EthCallEncodingFixture, prestate_override_state)
             "0xcccccccccccccccccccccccccccccccccccccccc": {
                 "balance": "0x0",
                 "code": "0x6001545f54015f5260205ff3",
+                "codeHash": "0x28acad9e84321ae94ea0647169731a734e648c18e2ea0588508c1a0cd56fcd41",
                 "nonce": 1,
                 "storage": {
                     "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000040",

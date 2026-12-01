@@ -361,6 +361,14 @@ namespace trace
         return res;
     }
 
+    void add_code(json &account, bytes32_t const &code_hash, State &state)
+    {
+        account["codeHash"] = bytes_to_hex(code_hash.bytes);
+        auto const icode = state.read_code(code_hash)->intercode();
+        account["code"] = byte_string_to_hex(
+            byte_string_view(icode->code(), *icode->code_size()));
+    }
+
     json account_to_json(std::optional<Account> const &account, State &state)
     {
         json res = json::object();
@@ -372,10 +380,7 @@ namespace trace
             res["balance"] =
                 std::format("0x{}", to_string(account->balance, 16));
             if (account->code_hash != NULL_HASH) {
-                auto const icode =
-                    state.read_code(account->code_hash)->intercode();
-                res["code"] = byte_string_to_hex(
-                    byte_string_view(icode->code(), *icode->code_size()));
+                add_code(res, account->code_hash, state);
             }
             // nonce == 0 is not included in the output.
             if (account->nonce != 0) {
@@ -511,14 +516,11 @@ namespace trace
                     }
                     if (original_account->code_hash !=
                         current_account->code_hash) {
-                        auto const icode =
-                            state.read_code(current_account->code_hash)
-                                ->intercode();
-                        post[address_key]["code"] =
-                            byte_string_to_hex(byte_string_view(
-                                icode->code(), *icode->code_size()));
+                        add_code(
+                            post[address_key],
+                            current_account->code_hash,
+                            state);
                     }
-                    // TODO: Geth has begun including code_hash aswell.
                     if (original_account->nonce != current_account->nonce) {
                         post[address_key]["nonce"] = current_account->nonce;
                     }

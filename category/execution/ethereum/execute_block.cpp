@@ -40,6 +40,7 @@
 #include <category/execution/ethereum/execute_block.hpp>
 #include <category/execution/ethereum/execute_block_header.hpp>
 #include <category/execution/ethereum/execute_transaction.hpp>
+#include <category/execution/ethereum/execution_modalities.hpp>
 #include <category/execution/ethereum/metrics/block_metrics.hpp>
 #include <category/execution/ethereum/process_requests.hpp>
 #include <category/execution/ethereum/state2/block_state.hpp>
@@ -49,6 +50,7 @@
 #include <category/execution/ethereum/trace/state_tracer.hpp>
 #include <category/execution/ethereum/types/incarnation.hpp>
 #include <category/execution/ethereum/validate_block.hpp>
+#include <category/execution/monad/chain/monad_chain.hpp>
 #include <category/execution/monad/staking/priority_fee.hpp>
 #include <category/vm/evm/explicit_traits.hpp>
 #include <category/vm/evm/revision.hpp>
@@ -459,8 +461,10 @@ Result<std::vector<Receipt>> execute_block(
 
     execute_block_header<traits>(block_state, block.header, exec_recorder);
 
-    prefetch_access_lists(
-        block.transactions, block_state, priority_pool, block_metrics);
+    if (access_list_prefetch(chain_ctx.mode)) {
+        prefetch_access_lists(
+            block.transactions, block_state, priority_pool, block_metrics);
+    }
 
     BOOST_OUTCOME_TRY(
         auto const retvals,

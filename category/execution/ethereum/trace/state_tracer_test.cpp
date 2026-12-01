@@ -151,6 +151,7 @@ TEST(PrestateTracer, pre_state_to_json)
         "0x0000000000000000000000000000000000000100":{
             "balance":"0x3e8",
             "code":"0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff0160005500",
+            "codeHash":"0x15b81cad95d9a1bc40708726211eb3d63023f8e6e14fd7459d4c383fc75d2eef",
             "nonce":1,
             "storage":{
                 "0x00000000000000000000000000000000000000000000000000000000cafebabe":"0x0000000000000000000000000000000000000000000000000000000000000003",
@@ -229,6 +230,7 @@ TEST(PrestateTracer, state_deltas_to_json)
             "0x0000000000000000000000000000000000000100":{
                 "balance":"0x1f4",
                 "code":"0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff0160005500",
+                "codeHash":"0x15b81cad95d9a1bc40708726211eb3d63023f8e6e14fd7459d4c383fc75d2eef",
                 "nonce":1,
                 "storage":{
                     "0x00000000000000000000000000000000000000000000000000000000cafebabe":"0x0000000000000000000000000000000000000000000000000000000000000003",
@@ -269,6 +271,7 @@ TEST(PrestateTracer, statediff_account_creation)
             "0x0000000000000000000000000000000000000100":{
                 "balance":"0x1f4",
                 "code":"0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff0160005500",
+                "codeHash":"0x15b81cad95d9a1bc40708726211eb3d63023f8e6e14fd7459d4c383fc75d2eef",
                 "nonce":1
             }
         },
@@ -314,6 +317,7 @@ TEST(PrestateTracer, statediff_balance_nonce_update)
             "0x0000000000000000000000000000000000000100":{
                 "balance":"0x1f4",
                 "code":"0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff0160005500",
+                "codeHash":"0x15b81cad95d9a1bc40708726211eb3d63023f8e6e14fd7459d4c383fc75d2eef",
                 "nonce":1
             }
         }
@@ -368,6 +372,7 @@ TEST(PrestateTracer, statediff_delete_storage)
             "0x0000000000000000000000000000000000000100":{
                 "balance":"0x1f4",
                 "code":"0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff0160005500",
+                "codeHash":"0x15b81cad95d9a1bc40708726211eb3d63023f8e6e14fd7459d4c383fc75d2eef",
                 "nonce":1,
                 "storage":{
                     "0x00000000000000000000000000000000000000000000000000000000cafebabe": "0x0000000000000000000000000000000000000000000000000000000000000003"
@@ -416,6 +421,7 @@ TEST(PrestateTracer, statediff_multiple_fields_update)
             "0x0000000000000000000000000000000000000100":{
                 "balance":"0x2a",
                 "code":"0x60047fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff0160005500",
+                "codeHash":"0x88c36f24e344d409bcc42a59689a718676dcba10b9af2e2fa5e837aeb33b8cd0",
                 "nonce":2,
                 "storage":{
                     "0x00000000000000000000000000000000000000000000000000000000cafebabe":"0x0000000000000000000000000000000000000000000000000000000000000007",
@@ -427,6 +433,7 @@ TEST(PrestateTracer, statediff_multiple_fields_update)
             "0x0000000000000000000000000000000000000100":{
                 "balance":"0x1f4",
                 "code":"0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff0160005500",
+                "codeHash":"0x15b81cad95d9a1bc40708726211eb3d63023f8e6e14fd7459d4c383fc75d2eef",
                 "nonce":1,
                 "storage":{
                     "0x00000000000000000000000000000000000000000000000000000000cafebabe":"0x0000000000000000000000000000000000000000000000000000000000000003",
@@ -540,6 +547,7 @@ TEST(PrestateTracer, geth_example_prestate)
         "0xc8ba32cab1757528daf49033e3673fae77dcf05d":{
             "balance":"0x0",
             "code":"0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff0160005500",
+            "codeHash":"0x15b81cad95d9a1bc40708726211eb3d63023f8e6e14fd7459d4c383fc75d2eef",
             "nonce":1,
             "storage": {
                 "0x0000000000000000000000000000000000000000000000000000000000000000":"0x000000000000000000000000000000000000000000000000000000000024aea6",
@@ -1750,7 +1758,8 @@ TEST(PrestateTracer, prestate_retain_beneficiary_modified_code_hash)
         {
             "post": {
                 "0x0000000000000000000000000000000000000100": {
-                    "code": "0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff0160005500"
+                    "code": "0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff0160005500",
+                    "codeHash": "0x15b81cad95d9a1bc40708726211eb3d63023f8e6e14fd7459d4c383fc75d2eef"
                 }
             },
             "pre": {

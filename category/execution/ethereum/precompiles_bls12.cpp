@@ -76,10 +76,22 @@ namespace bls12
         return table[std::min(k, 128ul) - 1];
     }
 
+    // n is the order of the BLS12-381 prime-order subgroups G1 and G2
+    // (EIP-2537 calls it q, and blst calls it r). read_scalar reduces scalars
+    // mod n, and n < 2^255, so 255 bits hold every scalar passed to blst.
+    constexpr size_t reduced_scalar_bits = 255;
+
+    // EIP-2537 accepts any 32-byte scalar, including values >= n. Every
+    // point the scalar is applied to has been checked to lie in the order-n
+    // subgroup, so reducing mod n leaves the result unchanged. Reducing also
+    // keeps blst's single-point multiplication on its GLV path; blst falls
+    // back to a slower method for scalars >= n.
     blst_scalar read_scalar(uint8_t const *const in)
     {
         blst_scalar result;
-        blst_scalar_from_bendian(&result, in);
+        // The return value is false only when the reduced scalar is zero,
+        // which is a valid input.
+        blst_scalar_from_be_bytes(&result, in, 32);
         return result;
     }
 
@@ -277,7 +289,7 @@ namespace bls12
         }
 
         typename Group::Point result;
-        Group::mul(&result, &point, scalar.b, 256u);
+        Group::mul(&result, &point, scalar.b, reduced_scalar_bits);
 
         typename Group::AffinePoint affine_result;
         Group::to_affine(&affine_result, &result);
@@ -352,7 +364,7 @@ namespace bls12
                 affine_point_ptrs.data(),
                 n_points,
                 scalar_ptrs.data(),
-                256u,
+                reduced_scalar_bits,
                 reinterpret_cast<limb_t *>(scratch.get()));
 
             typename Group::AffinePoint affine_result;

@@ -384,7 +384,16 @@ namespace bls12
             return {nullptr, 0};
         }
 
-        auto result = *blst_fp12_one();
+        // Pairs with a point at infinity contribute a factor of one and are
+        // dropped. The remaining pairs go through a single multi-pairing
+        // Miller loop, which shares the Fp12 squarings across all pairs,
+        // followed by one final exponentiation.
+        auto g1_points = std::vector<blst_p1_affine>{};
+        g1_points.reserve(k);
+
+        auto g2_points = std::vector<blst_p2_affine>{};
+        g2_points.reserve(k);
+
         auto const *const end_ptr = input.data() + input.size();
 
         for (auto const *ptr = input.data(); ptr != end_ptr; ptr += pair_size) {
@@ -414,16 +423,29 @@ namespace bls12
                 continue;
             }
 
-            blst_fp12 paired;
-            blst_miller_loop(&paired, &*maybe_g2, &*maybe_g1);
-            blst_fp12_mul(&result, &result, &paired);
+            g1_points.emplace_back(*maybe_g1);
+            g2_points.emplace_back(*maybe_g2);
         }
 
-        blst_final_exp(&result, &result);
+        bool is_one = true;
+
+        if (!g1_points.empty()) {
+            // blst reads a null entry in the pointer arrays as "the next
+            // point follows the previous one in memory", so the contiguous
+            // point vectors can be passed without per-point pointer arrays.
+            blst_p1_affine const *const g1_ptrs[] = {g1_points.data(), nullptr};
+            blst_p2_affine const *const g2_ptrs[] = {g2_points.data(), nullptr};
+
+            blst_fp12 result;
+            blst_miller_loop_n(&result, g2_ptrs, g1_ptrs, g1_points.size());
+            blst_final_exp(&result, &result);
+
+            is_one = blst_fp12_is_one(&result);
+        }
 
         std::memset(out.data(), 0, 32);
 
-        if (blst_fp12_is_one(&result)) {
+        if (is_one) {
             out.data()[31] = 1;
         }
 

@@ -352,23 +352,6 @@ namespace
         return auth;
     }
 
-    nlohmann::json replace_code_with_code_hash(nlohmann::json trace)
-    {
-        if (!trace.is_structured()) {
-            return trace;
-        }
-        for (auto &value : trace) {
-            value = replace_code_with_code_hash(std::move(value));
-        }
-        if (auto const it = trace.find("code"); it != trace.end()) {
-            auto const code = from_hex(it->get<std::string>()).value();
-            trace.erase(it);
-            trace["codeHash"] =
-                std::format("0x{}", to_hex(to_bytes(keccak256(code))));
-        }
-        return trace;
-    }
-
     template <class Machine>
     void EthCallEncodingFixture<Machine>::test_transfer_call_with_trace(
         bool const gas_specified)
@@ -3143,21 +3126,33 @@ TEST_F(EthCallFixture, prestate_disable_code)
         return decode(ctx);
     };
 
-    auto const expect_code_hashes = [](nlohmann::json const &with_code,
-                                       nlohmann::json const &without_code) {
-        EXPECT_NE(without_code, with_code);
-        EXPECT_EQ(without_code, replace_code_with_code_hash(with_code));
-    };
+    auto const contract_key = std::format("0x{}", to_hex(contract));
+    auto const expected_code_hash = std::format("0x{}", to_hex(code_hash));
     for (bool const diff_mode : {false, true}) {
         monad_prestate_tracer_config const defaults{.diff_mode = diff_mode};
         monad_prestate_tracer_config const no_code{
             .diff_mode = diff_mode, .disable_code = true};
-        for (int64_t const transaction_index : {-1, 0}) {
-            expect_code_hashes(
-                run_transactions(transaction_index, defaults),
-                run_transactions(transaction_index, no_code));
-        }
-        expect_code_hashes(eth_call(defaults), eth_call(no_code));
+
+        auto const strip_tx = [&](nlohmann::json &trace) {
+            auto &account =
+                (diff_mode ? trace.at("pre") : trace).at(contract_key);
+            ASSERT_EQ(account.erase("code"), 1);
+            EXPECT_EQ(account.at("codeHash"), expected_code_hash);
+        };
+        auto const expect_tx = [&](nlohmann::json with_code,
+                                   nlohmann::json const &without_code) {
+            strip_tx(with_code);
+            EXPECT_EQ(without_code, with_code);
+        };
+
+        auto block = run_transactions(-1, defaults);
+        ASSERT_TRUE(block.is_array());
+        ASSERT_EQ(block.size(), 1);
+        strip_tx(block[0].at("result"));
+        EXPECT_EQ(run_transactions(-1, no_code), block);
+
+        expect_tx(run_transactions(0, defaults), run_transactions(0, no_code));
+        expect_tx(eth_call(defaults), eth_call(no_code));
     }
 
     monad_executor_destroy(executor);

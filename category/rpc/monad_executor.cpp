@@ -2406,21 +2406,20 @@ void monad_executor_destroy(monad_executor *const e)
 
 void monad_executor_eth_call_submit(
     monad_executor *const executor, monad_chain_config const chain_config,
-    uint8_t const *const rlp_txn, size_t const rlp_txn_len,
-    uint8_t const *const rlp_header, size_t const rlp_header_len,
-    uint8_t const *const rlp_sender, size_t const rlp_sender_len,
-    uint64_t const block_number, uint8_t const *const rlp_block_id,
-    size_t const rlp_block_id_len, monad_state_override const *const overrides,
+    monad_byte_view const rlp_txn, monad_byte_view const rlp_header,
+    monad_byte_view const rlp_sender, uint64_t const block_number,
+    monad_byte_view const rlp_block_id,
+    monad_state_override const *const overrides,
     void (*complete)(monad_executor_result *result, void *user),
     void *const user, monad_tracer_config const tracer_config,
     size_t const call_tracer_max_size, bool const gas_specified)
 {
     MONAD_ASSERT(executor);
 
-    byte_string_view rlp_tx_view({rlp_txn, rlp_txn_len});
-    byte_string_view rlp_header_view({rlp_header, rlp_header_len});
-    byte_string_view rlp_sender_view({rlp_sender, rlp_sender_len});
-    byte_string_view block_id_view({rlp_block_id, rlp_block_id_len});
+    byte_string_view rlp_tx_view{rlp_txn.data, rlp_txn.size};
+    byte_string_view rlp_header_view{rlp_header.data, rlp_header.size};
+    byte_string_view rlp_sender_view{rlp_sender.data, rlp_sender.size};
+    byte_string_view block_id_view{rlp_block_id.data, rlp_block_id.size};
 
     auto const tx_result = rlp::decode_transaction(rlp_tx_view);
     MONAD_ASSERT(!tx_result.has_error());
@@ -2471,24 +2470,23 @@ struct monad_executor_state monad_executor_get_state(monad_executor *const e)
 
 void monad_executor_run_transactions(
     struct monad_executor *const executor,
-    enum monad_chain_config const chain_config, uint8_t const *const rlp_header,
-    size_t const rlp_header_len, uint64_t const block_number,
-    uint8_t const *const rlp_block_id, size_t const rlp_block_id_len,
-    uint8_t const *const rlp_parent_block_id,
-    size_t const rlp_parent_block_id_len,
-    uint8_t const *const rlp_grandparent_block_id,
-    size_t const rlp_grandparent_block_id_len, int64_t const transaction_index,
+    enum monad_chain_config const chain_config,
+    struct monad_byte_view const rlp_header, uint64_t const block_number,
+    struct monad_byte_view const rlp_block_id,
+    struct monad_byte_view const rlp_parent_block_id,
+    struct monad_byte_view const rlp_grandparent_block_id,
+    int64_t const transaction_index,
     void (*complete)(monad_executor_result *, void *user), void *const user,
     enum monad_tracer_config const tracer_config)
 {
     MONAD_ASSERT(executor);
 
-    byte_string_view rlp_header_view({rlp_header, rlp_header_len});
-    byte_string_view block_id_view({rlp_block_id, rlp_block_id_len});
-    byte_string_view parent_id_view(
-        {rlp_parent_block_id, rlp_parent_block_id_len});
-    byte_string_view grandparent_id_view(
-        {rlp_grandparent_block_id, rlp_grandparent_block_id_len});
+    byte_string_view rlp_header_view{rlp_header.data, rlp_header.size};
+    byte_string_view block_id_view{rlp_block_id.data, rlp_block_id.size};
+    byte_string_view parent_id_view{
+        rlp_parent_block_id.data, rlp_parent_block_id.size};
+    byte_string_view grandparent_id_view{
+        rlp_grandparent_block_id.data, rlp_grandparent_block_id.size};
 
     auto const block_header_result = rlp::decode_block_header(rlp_header_view);
     MONAD_ASSERT(!block_header_result.has_error());
@@ -2585,12 +2583,11 @@ namespace
 
 void monad_executor_eth_simulate_submit(
     struct monad_executor *executor, enum monad_chain_config chain_config,
-    uint8_t const *const rlp_senders, size_t rlp_senders_len,
-    uint8_t const *const rlp_calls, size_t rlp_calls_len, uint64_t block_number,
-    uint8_t const *const rlp_header, size_t rlp_header_len,
-    uint8_t const *const rlp_block_id, size_t rlp_block_id_len,
-    uint8_t const *const rlp_grandparent_block_id,
-    size_t const rlp_grandparent_block_id_len, uint64_t gas_limit,
+    struct monad_byte_view const rlp_senders,
+    struct monad_byte_view const rlp_calls, uint64_t block_number,
+    struct monad_byte_view const rlp_header,
+    struct monad_byte_view const rlp_block_id,
+    struct monad_byte_view const rlp_grandparent_block_id, uint64_t gas_limit,
     size_t max_blocks, size_t max_output_size,
     struct monad_state_override_vec const *const state_overrides,
     struct monad_block_override_vec const *const block_overrides,
@@ -2600,21 +2597,21 @@ void monad_executor_eth_simulate_submit(
 {
 
     MONAD_ASSERT(executor);
-    MONAD_ASSERT(rlp_senders);
-    MONAD_ASSERT(rlp_calls);
-    MONAD_ASSERT(rlp_header);
-    MONAD_ASSERT(rlp_block_id);
-    MONAD_ASSERT(rlp_grandparent_block_id);
+    MONAD_ASSERT(rlp_senders.data);
+    MONAD_ASSERT(rlp_calls.data);
+    MONAD_ASSERT(rlp_header.data);
+    MONAD_ASSERT(rlp_block_id.data);
+    MONAD_ASSERT(rlp_grandparent_block_id.data);
     MONAD_ASSERT(state_overrides);
     MONAD_ASSERT(block_overrides);
 
-    byte_string_view rlp_senders_view{rlp_senders, rlp_senders_len};
+    byte_string_view rlp_senders_view{rlp_senders.data, rlp_senders.size};
     auto const maybe_senders =
         decode_nested_items<rlp::decode_address>(rlp_senders_view);
     MONAD_ASSERT(maybe_senders.has_value());
     auto const &senders = maybe_senders.assume_value();
 
-    byte_string_view rlp_calls_view{rlp_calls, rlp_calls_len};
+    byte_string_view rlp_calls_view{rlp_calls.data, rlp_calls.size};
     auto const maybe_txns =
         decode_nested_items<decode_eth_simulate_transaction>(rlp_calls_view);
     MONAD_ASSERT(maybe_txns.has_value());
@@ -2624,20 +2621,20 @@ void monad_executor_eth_simulate_submit(
     MONAD_ASSERT(state_overrides->size == txns.size());
     MONAD_ASSERT(block_overrides->size == txns.size());
 
-    byte_string_view rlp_header_view({rlp_header, rlp_header_len});
+    byte_string_view rlp_header_view{rlp_header.data, rlp_header.size};
     auto const block_header_result = rlp::decode_block_header(rlp_header_view);
     MONAD_ASSERT(!block_header_result.has_error());
     MONAD_ASSERT(rlp_header_view.empty());
     auto const &block_header = block_header_result.value();
 
-    byte_string_view block_id_view({rlp_block_id, rlp_block_id_len});
+    byte_string_view block_id_view{rlp_block_id.data, rlp_block_id.size};
     auto const block_id_result = rlp::decode_bytes32(block_id_view);
     MONAD_ASSERT(!block_id_result.has_error());
     MONAD_ASSERT(block_id_view.empty());
     auto const block_id = block_id_result.value();
 
-    byte_string_view grandparent_block_id_view(
-        {rlp_grandparent_block_id, rlp_grandparent_block_id_len});
+    byte_string_view grandparent_block_id_view{
+        rlp_grandparent_block_id.data, rlp_grandparent_block_id.size};
     auto const grandparent_block_id_result =
         rlp::decode_bytes32(grandparent_block_id_view);
     MONAD_ASSERT(!grandparent_block_id_result.has_error());

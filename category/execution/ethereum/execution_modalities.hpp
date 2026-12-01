@@ -108,6 +108,17 @@ constexpr bool inherit_base_fee(ExecutionMode const &execution_mode)
     return strict_validation(execution_mode);
 }
 
+// Determines whether to read every access-list entry of a block before
+// executing its transactions. The reads happen before any transaction is
+// validated, so they are only done when the transactions come from consensus
+// or the canonical chain. Simulated transactions are user-supplied: prefetching
+// them would let a request trigger as many database reads as fit in the
+// request, even for transactions that validation then rejects.
+constexpr bool access_list_prefetch(ExecutionMode const &execution_mode)
+{
+    return std::holds_alternative<LiveExecution>(execution_mode);
+}
+
 //
 // Safety checks
 //

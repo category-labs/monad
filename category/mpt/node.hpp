@@ -357,7 +357,8 @@ struct ChildData
     bool is_valid() const;
     void erase();
     void finalize(Node::SharedPtr, Compute &, bool cache);
-    void copy_old_child(Node *old, unsigned i);
+    // Leaves `old` its cached child when `keep_old_cache`; moves it otherwise.
+    void copy_old_child(Node *old, unsigned i, bool keep_old_cache = false);
 };
 
 static_assert(sizeof(ChildData) == 80);

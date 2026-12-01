@@ -479,11 +479,12 @@ void ChildData::finalize(
     subtrie_min_version = calc_min_version(*ptr);
 }
 
-void ChildData::copy_old_child(Node *const old, unsigned const i)
+void ChildData::copy_old_child(
+    Node *const old, unsigned const i, bool const keep_old_cache)
 {
     auto const index = old->to_child_index(i);
     if (old->next(index)) { // in memory, infers cached
-        ptr = old->move_next(index);
+        ptr = keep_old_cache ? old->next(index) : old->move_next(index);
     }
     auto const old_data = old->child_data_view(index);
     memcpy(&data, old_data.data(), old_data.size());

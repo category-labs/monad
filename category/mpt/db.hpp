@@ -33,6 +33,7 @@
 #include <category/mpt/trie.hpp>
 #include <category/mpt/update.hpp>
 
+#include <functional>
 #include <memory>
 #include <optional>
 
@@ -201,6 +202,18 @@ public:
     // This function moves trie from source to destination version in db
     // history. Only the RWDb can call this API for state sync purposes.
     void move_trie_version_forward(uint64_t src, uint64_t dest);
+
+    // Deferred compaction (OnDiskDbConfig::deferred_compaction), RW only.
+    // Upserts leave the compaction work to passes, which the worker runs on
+    // the latest version's root alongside reads. Any other request stops a
+    // running pass early, and later writes start from the root it wrote.
+    bool deferred_compaction() const;
+    // Queues a pass and returns at once; a pass with nothing to do ends
+    // without writing. A no-op without deferred compaction.
+    void request_compaction_pass();
+    // Queues a pass, calls `while_running`, then waits for the pass.
+    CompactionPassResult run_compaction_pass_unit_testing_only(
+        std::function<void()> const &while_running = {});
 
     // Load the tree of nodes in the current DB root as far as the caching
     // policy allows. RW only.

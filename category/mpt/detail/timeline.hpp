@@ -45,6 +45,11 @@ struct timeline_compaction_state
     compact_virtual_chunk_offset_t compact_offset_range_slow_{
         MIN_COMPACT_VIRTUAL_OFFSET};
     int64_t curr_upsert_auto_expire_version{0};
+    // Deferred compaction only: the offsets compaction passes work toward,
+    // and how many versions have advanced it since it was last reached.
+    compact_offset_pair compact_target{
+        MIN_COMPACT_VIRTUAL_OFFSET, MIN_COMPACT_VIRTUAL_OFFSET};
+    uint32_t versions_behind_target{0};
 };
 
 static_assert(std::is_trivially_copyable_v<timeline_compaction_state>);

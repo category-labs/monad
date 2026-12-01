@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #include <category/async/config.hpp>
+#include <category/async/detail/scope_polyfill.hpp>
 #include <category/async/storage_pool.hpp>
 #include <category/core/assert.h>
 #include <category/core/byte_string.hpp>
@@ -27,6 +28,7 @@
 #include <category/mpt/detail/db_metadata.hpp>
 #include <category/mpt/detail/timeline.hpp>
 #include <category/mpt/detail/unsigned_20.hpp>
+#include <category/mpt/node.hpp>
 #include <category/mpt/state_machine.hpp>
 #include <category/mpt/trie.hpp>
 #include <category/mpt/update.hpp>
@@ -243,6 +245,9 @@ void UpdateAux::rewind_to_match_offsets()
 
     // Reset node_writers offset to the same offsets in db_metadata
     reset_node_writers();
+    // A target accrued past the rewound writer offsets would mark nodes
+    // written from here on as due for compaction.
+    reset_deferred_compaction_targets();
 }
 
 void UpdateAux::clear_ondisk_db()
@@ -570,39 +575,25 @@ Node::SharedPtr UpdateAux::do_update(
         }
         if (!metadata_ctx_->version_is_valid_ondisk(version, tid)) {
             // only advance compaction progress for non existent version
-            advance_compact_offsets(prev_root, tid);
+            if (deferred_compaction_) {
+                advance_deferred_compaction_target(prev_root, tid);
+            }
+            else {
+                advance_compact_offsets(prev_root, tid);
+            }
         }
     }
 
-    tl(tid).curr_upsert_auto_expire_version =
-        calc_auto_expire_version(version, tid);
-    UpdateList root_updates;
-    byte_string const compact_offsets_bytes =
-        tl(tid).compact_offsets.serialize();
-    auto root_update = make_update(
-        {}, compact_offsets_bytes, false, std::move(updates), version);
-    root_updates.push_front(root_update);
-
     Stopwatch<std::chrono::microseconds> const upsert_timer;
-    auto root = upsert(
-        *this,
-        version,
-        sm,
+    auto root = upsert_and_record_offsets(
         std::move(prev_root),
-        std::move(root_updates),
+        sm,
+        std::move(updates),
+        version,
         write_root,
+        tl(tid).compact_offsets,
         tid);
-    metadata_ctx_->set_auto_expire_version_metadata(
-        tid, tl(tid).curr_upsert_auto_expire_version);
-
     auto const upsert_duration = upsert_timer.elapsed();
-    // Unconditional so that an upsert run without compaction is never folded
-    // into the next compacted upsert's figures.
-    last_upsert_stats_ = stats_.delta_since(prev_upsert_stats_);
-    prev_upsert_stats_ = stats_;
-    if (stats_publisher_ != nullptr) {
-        stats_publisher_->publish_update_stats(stats_);
-    }
     if (compaction) {
         update_disk_growth_data();
         // log stats
@@ -632,6 +623,104 @@ Node::SharedPtr UpdateAux::do_update(
         (uint32_t)tl(tid).compact_offsets.fast,
         (uint32_t)tl(tid).compact_offsets.slow);
     return root;
+}
+
+Node::SharedPtr UpdateAux::upsert_and_record_offsets(
+    Node::SharedPtr prev_root, StateMachine &sm, UpdateList &&updates,
+    uint64_t const version, bool const write_root,
+    compact_offset_pair const recorded, timeline_id const tid)
+{
+    auto &state = tl(tid);
+    state.curr_upsert_auto_expire_version =
+        calc_auto_expire_version(version, tid);
+    UpdateList root_updates;
+    byte_string const recorded_bytes = recorded.serialize();
+    auto root_update =
+        make_update({}, recorded_bytes, false, std::move(updates), version);
+    root_updates.push_front(root_update);
+
+    auto root = upsert(
+        *this,
+        version,
+        sm,
+        std::move(prev_root),
+        std::move(root_updates),
+        write_root,
+        tid);
+    metadata_ctx_->set_auto_expire_version_metadata(
+        tid, state.curr_upsert_auto_expire_version);
+
+    // Unconditional so that an upsert run without compaction is never folded
+    // into the next compacted upsert's figures.
+    last_upsert_stats_ = stats_.delta_since(prev_upsert_stats_);
+    prev_upsert_stats_ = stats_;
+    if (stats_publisher_ != nullptr) {
+        stats_publisher_->publish_update_stats(stats_);
+    }
+    return root;
+}
+
+CompactionPassResult UpdateAux::compaction_pass(
+    Node::SharedPtr root, uint64_t const version, StateMachine &sm,
+    timeline_id const tid, std::function<void()> const *const serve_reads)
+{
+    MONAD_ASSERT(is_on_disk() && deferred_compaction_);
+    MONAD_ASSERT(!in_compaction_pass_);
+    MONAD_ASSERT(version == metadata_ctx_->db_history_max_version(tid));
+    MONAD_ASSERT(root && root->has_value());
+
+    auto &state = tl(tid);
+    if (!calc_min_offsets(*root).any_below(state.compact_target)) {
+        compaction_yield_countdown_ = 0;
+        state.versions_behind_target = 0;
+        return {.root = std::move(root), .reached_target = true};
+    }
+
+    set_can_write_to_fast(true);
+    state.compact_offsets = state.compact_target;
+    in_compaction_pass_ = true;
+    compaction_pass_yielded_ = false;
+    serve_reads_during_pass_ = serve_reads;
+    auto const end_pass = monad::make_scope_exit([this]() noexcept {
+        in_compaction_pass_ = false;
+        compaction_pass_yielded_ = false;
+        compaction_yield_countdown_ = 0;
+        serve_reads_during_pass_ = nullptr;
+    });
+
+    // The pass root keeps the offsets `root` recorded, which its tree still
+    // satisfies; the next version's root records what the pass reached.
+    auto const recorded = compact_offset_pair::deserialize(root->value());
+    Stopwatch<std::chrono::microseconds> const timer;
+    auto new_root = upsert_and_record_offsets(
+        std::move(root),
+        sm,
+        UpdateList{},
+        version,
+        /*write_root=*/true,
+        recorded,
+        tid);
+    MONAD_ASSERT(new_root);
+    MONAD_ASSERT(deferred_compactions_.empty());
+    auto const reached = calc_min_offsets(*new_root);
+    bool const reached_target = !reached.any_below(state.compact_target);
+    if (reached_target) {
+        state.versions_behind_target = 0;
+    }
+
+    print_update_stats(version, tid, last_upsert_stats_);
+    LOG_INFO(
+        "Compaction pass on version {} (timeline {}) {} in {} us. Target "
+        "fast={}, slow={}; reached fast={}, slow={}",
+        version,
+        static_cast<unsigned>(tid),
+        reached_target ? "reached its target" : "yielded",
+        timer.elapsed().count(),
+        (uint32_t)state.compact_target.fast,
+        (uint32_t)state.compact_target.slow,
+        (uint32_t)reached.fast,
+        (uint32_t)reached.slow);
+    return {.root = std::move(new_root), .reached_target = reached_target};
 }
 
 void UpdateAux::release_unreferenced_chunks()
@@ -892,8 +981,79 @@ void UpdateAux::update_disk_growth_data()
     last_block_end_offset_slow_ = curr_slow_writer_offset;
 }
 
+void UpdateAux::raise_compact_offsets_to_tree(
+    Node::SharedPtr const &prev_root, timeline_id const tid)
+{
+    if (!prev_root) {
+        return;
+    }
+    auto const min_offsets = calc_min_offsets(*prev_root);
+    MONAD_ASSERT(
+        !min_offsets.any_below(tl(tid).compact_offsets),
+        "Detected referenced offsets below compaction boundary; potential "
+        "disk corruption");
+    if (min_offsets.fast != INVALID_COMPACT_VIRTUAL_OFFSET) {
+        tl(tid).compact_offsets.fast = min_offsets.fast;
+    }
+    if (min_offsets.slow != INVALID_COMPACT_VIRTUAL_OFFSET) {
+        tl(tid).compact_offsets.slow = min_offsets.slow;
+    }
+}
+
 void UpdateAux::advance_compact_offsets(
     Node::SharedPtr const prev_root, timeline_id const tid)
+{
+    raise_compact_offsets_to_tree(prev_root, tid);
+    step_compact_offsets(tid);
+}
+
+void UpdateAux::advance_deferred_compaction_target(
+    Node::SharedPtr const &prev_root, timeline_id const tid)
+{
+    auto &state = tl(tid);
+    raise_compact_offsets_to_tree(prev_root, tid);
+    auto const reached = state.compact_offsets;
+    compact_offset_pair const base{
+        std::max(reached.fast, state.compact_target.fast),
+        std::max(reached.slow, state.compact_target.slow)};
+    state.compact_offsets = base;
+    step_compact_offsets(tid);
+    state.compact_target = state.compact_offsets;
+    state.compact_offsets = reached;
+    if (!reached.any_below(state.compact_target)) {
+        state.versions_behind_target = 0;
+        return;
+    }
+    if (++state.versions_behind_target <= deferred_compaction_max_lag_) {
+        return;
+    }
+    if (state.versions_behind_target == deferred_compaction_max_lag_ + 1) {
+        LOG_INFO(
+            "Deferred compaction target not reached in {} versions (timeline "
+            "{}); commits compact their own step until a pass reaches it",
+            deferred_compaction_max_lag_,
+            static_cast<unsigned>(tid));
+    }
+    // This version's step, inline, as inline mode would take it: no commit
+    // does more than one version's work, and the debt stops growing.
+    state.compact_offsets.fast += state.compact_target.fast - base.fast;
+    state.compact_offsets.slow += state.compact_target.slow - base.slow;
+    state.compact_offsets.fast =
+        std::min(state.compact_offsets.fast, state.compact_target.fast);
+    state.compact_offsets.slow =
+        std::min(state.compact_offsets.slow, state.compact_target.slow);
+}
+
+void UpdateAux::reset_deferred_compaction_targets() noexcept
+{
+    for (auto &state : timeline_) {
+        state.compact_target = {
+            MIN_COMPACT_VIRTUAL_OFFSET, MIN_COMPACT_VIRTUAL_OFFSET};
+        state.versions_behind_target = 0;
+    }
+}
+
+void UpdateAux::step_compact_offsets(timeline_id const tid)
 {
     /* Note on ring based compaction:
     Fast list compaction is steady pace based on disk growth over recent blocks,
@@ -919,6 +1079,13 @@ void UpdateAux::advance_compact_offsets(
     block.
     */
     MONAD_ASSERT(is_on_disk());
+    if (compaction_step_unit_testing_only_ != 0) {
+        tl(tid).compact_offset_range_fast_.set_value(
+            compaction_step_unit_testing_only_);
+        tl(tid).compact_offset_range_slow_ = MIN_COMPACT_VIRTUAL_OFFSET;
+        tl(tid).compact_offsets.fast += tl(tid).compact_offset_range_fast_;
+        return;
+    }
 
     constexpr double fast_usage_limit_start_compaction = 0.1;
     constexpr unsigned fast_chunk_count_limit_start_compaction = 800;
@@ -930,20 +1097,6 @@ void UpdateAux::advance_compact_offsets(
     constexpr uint32_t min_versions_of_growth_before_compact_fast_list = 5000;
     // Small constant added to avg_disk_growth to ensure minimum progress
     constexpr uint32_t min_compaction_progress_buffer = 8;
-
-    if (prev_root) {
-        auto const min_offsets = calc_min_offsets(*prev_root);
-        MONAD_ASSERT(
-            !min_offsets.any_below(tl(tid).compact_offsets),
-            "Detected referenced offsets below compaction boundary; potential "
-            "disk corruption");
-        if (min_offsets.fast != INVALID_COMPACT_VIRTUAL_OFFSET) {
-            tl(tid).compact_offsets.fast = min_offsets.fast;
-        }
-        if (min_offsets.slow != INVALID_COMPACT_VIRTUAL_OFFSET) {
-            tl(tid).compact_offsets.slow = min_offsets.slow;
-        }
-    }
 
     auto const fast_disk_usage =
         num_chunks(chunk_list::fast) / (double)io->chunk_count();

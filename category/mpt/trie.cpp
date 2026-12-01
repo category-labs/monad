@@ -120,6 +120,24 @@ struct async_write_node_result
 // invoke at the end of each block upsert
 void flush_buffered_writes(UpdateAux &);
 
+// A compaction pass runs while reads walk the tree it started from, so it
+// changes a copy of any node something else still holds.
+Node::SharedPtr own_node_for_pass(UpdateAux const &aux, Node::SharedPtr node)
+{
+    if (aux.in_compaction_pass() && node.use_count() > 1) {
+        return make_node_copy_children(
+            *node, node->path_nibble_view(), node->opt_value(), node->version);
+    }
+    return node;
+}
+
+// A pass has no updates below the root, so it reaches the tables only by
+// compacting down through the levels above them.
+bool may_compact(UpdateAux const &aux, StateMachine const &sm)
+{
+    return aux.in_compaction_pass() || sm.compact();
+}
+
 void erase_child_from_parent(UpdateTNode &parent, ChildData &entry)
 {
     parent.mask &= static_cast<uint16_t>(~(1u << entry.branch));
@@ -135,6 +153,56 @@ void erase_child_from_parent(
         static_cast<UpdateTNode *>(&parent)->children[index].erase();
     }
     parent.child_done();
+}
+
+// Starts compacting a child, or in a pass with too many reads in flight,
+// leaves it to the pass's wait loop, which may also skip it once the pass
+// yields. Either way the child counts as pending until it is done.
+template <any_tnode Parent>
+void start_compaction(
+    UpdateAux &aux, StateMachine &sm, Parent &parent, unsigned const index,
+    Node::SharedPtr child, chunk_offset_t const child_offset,
+    bool const copy_node_for_fast_or_slow, timeline_id const tid)
+{
+    if (!aux.in_compaction_pass() || aux.compaction_pass_may_start_now()) {
+        compact_(
+            aux,
+            sm,
+            parent,
+            index,
+            std::move(child),
+            child_offset,
+            copy_node_for_fast_or_slow,
+            tid);
+        return;
+    }
+    aux.defer_compaction([aux = &aux,
+                          sm = sm.clone(),
+                          parent = &parent,
+                          index,
+                          child = std::move(child),
+                          child_offset,
+                          copy_node_for_fast_or_slow,
+                          tid](bool const start) mutable {
+        if (start) {
+            compact_(
+                *aux,
+                *sm,
+                *parent,
+                index,
+                std::move(child),
+                child_offset,
+                copy_node_for_fast_or_slow,
+                tid);
+        }
+        else {
+            if constexpr (std::same_as<Parent, UpdateTNode>) {
+                parent->children[index].ptr = std::move(child);
+            }
+            parent->child_done();
+        }
+        propagate_upward(*aux, *sm, parent, tid);
+    });
 }
 
 template <std::derived_from<UpdateExpireBase> Parent>
@@ -165,8 +233,10 @@ void maybe_expire_or_compact_child(
             tid);
         return;
     }
-    if (sm.compact() && min_offsets.any_below(aux.tl(tid).compact_offsets)) {
-        compact_(
+    if (may_compact(aux, sm) &&
+        min_offsets.any_below(aux.tl(tid).compact_offsets) &&
+        !aux.compaction_should_yield()) {
+        start_compaction(
             aux,
             sm,
             tnode,
@@ -223,7 +293,13 @@ Node::SharedPtr upsert(
                 tid);
         }
         if (sentinel->npending) {
-            aux.io->flush();
+            if (aux.in_compaction_pass()) {
+                aux.poll_serving_reads_until(
+                    [&] { return sentinel->npending == 0; });
+            }
+            else {
+                aux.io->flush();
+            }
             MONAD_ASSERT(sentinel->npending == 0);
         }
     }
@@ -574,9 +650,9 @@ Node::SharedPtr create_node_from_children_if_any(
                 MONAD_ASSERT(child_virtual_offset != INVALID_VIRTUAL_OFFSET);
                 child.min_offsets =
                     calc_min_offsets(*child.ptr, child_virtual_offset);
-                MONAD_ASSERT(!(
-                    sm.compact() &&
-                    child.min_offsets.any_below(aux.tl(tid).compact_offsets)));
+                MONAD_ASSERT(
+                    !may_compact(aux, sm) || aux.compaction_yielded() ||
+                    !child.min_offsets.any_below(aux.tl(tid).compact_offsets));
             }
             // apply cache based on state machine state, always cache node that
             // is a single child
@@ -1012,7 +1088,7 @@ void dispatch_updates_impl_(
         }
         else if ((1 << branch) & old->mask) {
             auto &child = children[index];
-            child.copy_old_child(old, branch);
+            child.copy_old_child(old, branch, aux.in_compaction_pass());
             maybe_expire_or_compact_child(
                 aux,
                 sm,
@@ -1156,6 +1232,7 @@ void expire_(
     }
     // Only create ExpireTNode when dispatching to children.
     MONAD_ASSERT(node->mask);
+    node = own_node_for_pass(aux, std::move(node));
     auto tnode = ExpireTNode::make(
         &parent,
         branch,
@@ -1297,6 +1374,7 @@ void compact_(
     }
 
     // Only create CompactTNode when dispatching to children.
+    node = own_node_for_pass(aux, std::move(node));
     auto tnode = CompactTNode::make(&parent, index, std::move(node));
     Node &compact_node = *tnode->node;
     tnode->rewrite_to_fast = rewrite_to_fast;
@@ -1315,9 +1393,10 @@ void compact_(
     for (unsigned j = 0; j < n; ++j) {
         auto child_ptr = std::exchange(ptrs[j], Node::SharedPtr{});
         compact_offset_pair const child_min_offsets{fast[j], slow[j]};
-        if (sm.compact() &&
-            child_min_offsets.any_below(aux.tl(tid).compact_offsets)) {
-            compact_(
+        if (may_compact(aux, sm) &&
+            child_min_offsets.any_below(aux.tl(tid).compact_offsets) &&
+            !aux.compaction_should_yield()) {
+            start_compaction(
                 aux,
                 sm,
                 *tnode,
@@ -1363,7 +1442,9 @@ void try_fillin_parent_with_rewritten_node(
         min_offsets.slow =
             std::min(min_offsets.slow, truncated_new_virtual_offset);
     }
-    MONAD_ASSERT(!min_offsets.any_below(aux.tl(tid).compact_offsets));
+    MONAD_ASSERT(
+        aux.compaction_yielded() ||
+        !min_offsets.any_below(aux.tl(tid).compact_offsets));
     TNodeBase *parent = tnode->parent();
     auto const index = tnode->index;
     if (parent->type == tnode_type::update) {

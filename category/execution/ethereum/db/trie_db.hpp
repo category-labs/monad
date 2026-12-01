@@ -103,6 +103,8 @@ public:
     virtual std::string print_stats() override;
     virtual uint64_t get_block_number() const override;
 
+    virtual void start_background_maintenance() override;
+
     // Storage-trie leaf lookups resolved from disk, hits and misses both,
     // accumulated since the last print_stats() reset it.
     uint64_t storage_read_count() const

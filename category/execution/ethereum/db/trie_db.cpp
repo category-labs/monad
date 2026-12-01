@@ -77,6 +77,11 @@ TrieDb::TrieDb(mpt::Db &db, bool const enable_multiblock_cache)
 
 TrieDb::~TrieDb() = default;
 
+void TrieDb::start_background_maintenance()
+{
+    db_.request_compaction_pass();
+}
+
 Node::SharedPtr TrieDb::get_root() const
 {
     return db_.load_root_for_version(block_number_);

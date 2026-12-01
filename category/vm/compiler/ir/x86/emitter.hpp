@@ -30,7 +30,9 @@
 #include <asmjit/x86/x86_assembler.h>
 
 #include <format>
+#include <initializer_list>
 #include <memory>
+#include <optional>
 #include <string_view>
 
 namespace monad::vm::compiler::native
@@ -376,7 +378,7 @@ namespace monad::vm::compiler::native
         template <typename T>
         void array_leading_zeros(std::array<T, 4> const &, Gpq256 const &);
         template <typename T, size_t N>
-        void array_byte_width(std::array<T, N> const &);
+        void array_byte_width(std::array<T, N> const &, Gpq256 const *);
 
         bool exp_optimized(int64_t, uint32_t);
 
@@ -648,6 +650,17 @@ namespace monad::vm::compiler::native
 
         template <asmjit::x86::Gp gpq>
         uint8_t volatile_gpq_index();
+
+        // Scratch register for when no general register is free: a limb,
+        // other than rcx or rdx, of a general register sharing no register
+        // with any of the excluded ones. Its value lives in a frame slot
+        // between `save_scratch_gpq` and `restore_scratch_gpq`.
+        std::optional<asmjit::x86::Gp>
+            find_scratch_gpq(std::initializer_list<Gpq256 const *>);
+        asmjit::x86::Gp
+            borrow_scratch_gpq(std::initializer_list<Gpq256 const *>);
+        void save_scratch_gpq(asmjit::x86::Gp);
+        void restore_scratch_gpq(asmjit::x86::Gp);
 
         ////////// Private move functionality //////////
 

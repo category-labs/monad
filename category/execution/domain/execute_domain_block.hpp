@@ -32,6 +32,7 @@ MONAD_NAMESPACE_BEGIN
 
 class BlockHashBuffer;
 class BlockState;
+struct ApplicationEncryptionContext;
 
 namespace fiber
 {
@@ -80,12 +81,14 @@ void execute_domain_block_header(BlockState &, BlockHeader const &header);
 // Executes a derived domain block: execute_domain_block_header, then its
 // transactions in order under the private domain rules. `block_state` holds
 // the domain's state as of the previous block and `header` is the block's
-// domain_execution_inputs. Returns one receipt per transaction.
+// domain_execution_inputs. The encryption context and its key must outlive
+// execution. Returns one receipt per transaction.
 template <Traits traits>
     requires is_monad_trait_v<traits>
 Result<std::vector<Receipt>> execute_domain_block(
     DomainChain const &chain, DerivedDomainBlock const &,
     BlockHeader const &header, BlockState &,
-    BlockHashBuffer const &block_hashes, fiber::PriorityPool &);
+    BlockHashBuffer const &block_hashes, fiber::PriorityPool &,
+    ApplicationEncryptionContext const *encryption_context = nullptr);
 
 MONAD_DOMAIN_NAMESPACE_END

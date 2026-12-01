@@ -142,6 +142,16 @@ def find_macro_usages(root_path: str) -> List[MacroUsage]:
 
             elif file.endswith(".cpp"):
                 file_usages = process_cpp_file(file_path, pattern)
+                # The guest replaces the host-only ALE dispatcher.
+                if get_relative_path(file_path, root_path) == (
+                    "zkvm/category/execution/domain/domains_precompiles.cpp"
+                ):
+                    file_usages = [
+                        usage
+                        for usage in file_usages
+                        if usage.argument
+                        not in {"is_domain_precompile", "check_call_domain_precompile"}
+                    ]
                 usages.extend(file_usages)
 
     return usages

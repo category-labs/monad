@@ -1990,7 +1990,8 @@ struct monad_executor
                                 state_trace,
                                 sender,
                                 block_header.beneficiary,
-                                transaction.to};
+                                transaction.to,
+                                execution_mode.private_domain()};
                         }
                         MONAD_ASSERT(false);
                     }();

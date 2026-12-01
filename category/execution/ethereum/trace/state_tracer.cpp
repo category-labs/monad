@@ -194,8 +194,10 @@ namespace trace
 
     AccessListTracer::AccessListTracer(
         nlohmann::json &storage, Address const &sender,
-        Address const &beneficiary, std::optional<Address> const &to)
+        Address const &beneficiary, std::optional<Address> const &to,
+        bool const private_domain)
         : storage_(storage)
+        , private_domain_(private_domain)
     {
         excluded_addresses_.insert(sender);
         excluded_addresses_.insert(beneficiary);
@@ -312,7 +314,8 @@ namespace trace
     bool AccessListTracer::should_exclude_address(Address const &addr) const
     {
         return excluded_addresses_.contains(addr) ||
-               is_precompile<traits>(addr);
+               (private_domain_ ? is_domain_precompile<traits>(addr)
+                                : is_precompile<traits>(addr));
     }
 
     EXPLICIT_TRAITS_MEMBER(AccessListTracer::should_exclude_address);

@@ -20,6 +20,7 @@
 #include <category/core/fiber/priority_pool.hpp>
 #include <category/core/int.hpp>
 #include <category/core/result.hpp>
+#include <category/execution/domain/ale/application_encryption_context.hpp>
 #include <category/execution/domain/config.hpp>
 #include <category/execution/domain/derive_domain_block.hpp>
 #include <category/execution/domain/execute_domain_block.hpp>
@@ -141,8 +142,12 @@ template <Traits traits>
 Result<std::vector<Receipt>> execute_domain_block(
     DomainChain const &chain, DerivedDomainBlock const &derived,
     BlockHeader const &header, BlockState &block_state,
-    BlockHashBuffer const &block_hashes, fiber::PriorityPool &priority_pool)
+    BlockHashBuffer const &block_hashes, fiber::PriorityPool &priority_pool,
+    ApplicationEncryptionContext const *const encryption_context)
 {
+    MONAD_ASSERT(
+        encryption_context == nullptr ||
+        chain.get_chain_id() == encryption_context->domain_chain_id);
     auto const &transactions = derived.transactions;
     MONAD_ASSERT(derived.senders.size() == transactions.size());
 
@@ -160,6 +165,7 @@ Result<std::vector<Receipt>> execute_domain_block(
         .senders_and_authorities = senders_and_authorities,
         .senders = derived.senders,
         .authorities = authorities,
+        .encryption_context = encryption_context,
         .mode = LiveExecution{ChainKind::PrivateDomain}};
 
     std::vector<std::unique_ptr<CallTracerBase>> call_tracers{

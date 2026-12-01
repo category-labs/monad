@@ -46,16 +46,13 @@ MONAD_NAMESPACE_BEGIN
 class TrieDb final : public ::monad::Db
 {
     ::monad::mpt::Db &db_;
-    // Invariants (on-disk mode):
-    //   curr_root_         whole root trie at version block_number_
-    //   prefix_            path to the proposal trie under
-    //                      proposal_block_id_, or finalized_nibbles when
-    //                      proposal_block_id_ is bytes32_t{}
+    // Invariant (on-disk mode): prefix_ is the path to the proposal trie
+    // under proposal_block_id_, or finalized_nibbles when proposal_block_id_
+    // is bytes32_t{}, and exists in db_'s trie for version block_number_.
     uint64_t block_number_;
     // bytes32_t{} represent finalized
     bytes32_t proposal_block_id_;
     ::monad::mpt::Nibbles prefix_;
-    ::monad::mpt::Node::SharedPtr curr_root_;
     // DbCache default constructor initializes two massive mempools.
     // We only want to pay that price when the cache is enabled, hence
     // the need for unique_ptr.
@@ -73,8 +70,7 @@ public:
         return page_encoded_;
     }
 
-    void reset_root(::monad::mpt::Node::SharedPtr root, uint64_t block_number);
-    ::monad::mpt::Node::SharedPtr const &get_root() const;
+    ::monad::mpt::Node::SharedPtr get_root() const;
 
     virtual std::optional<Account> read_account(Address const &) override;
     virtual bytes32_t

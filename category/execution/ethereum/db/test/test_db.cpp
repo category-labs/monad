@@ -325,8 +325,7 @@ TYPED_TEST(DBTest, read_code)
 TEST_F(OnDiskTrieDbFixture, get_proposal_block_ids)
 {
     TrieDb tdb{db};
-    tdb.reset_root(
-        load_header(tdb.get_root(), db, BlockHeader{.number = 8}), 8);
+    load_header({}, db, BlockHeader{.number = 8});
     EXPECT_TRUE(get_proposal_block_ids(db, 8).empty());
 
     tdb.set_block_and_prefix(8);
@@ -373,11 +372,9 @@ TEST_F(OnDiskTrieDbFixture, get_proposal_block_ids)
     }
 }
 
-// Tests the !is_current_block path in finalize: commit two blocks as proposals,
-// then finalize the earlier one while the in-memory trie is at the later block.
-// Verifies that the in-memory trie is preserved and that set_block_and_prefix
-// correctly reloads the finalized state from disk.
-TEST_F(OnDiskTrieDbFixture, finalize_earlier_block_preserves_in_memory_trie)
+// Finalizing block 11 while proposal 12 is current must leave proposal 12
+// readable.
+TEST_F(OnDiskTrieDbFixture, finalize_earlier_block_keeps_later_proposal)
 {
     Account const acct_10{.balance = 100};
     Account const acct_11{.balance = 200};
@@ -422,17 +419,12 @@ TEST_F(OnDiskTrieDbFixture, finalize_earlier_block_preserves_in_memory_trie)
         BlockHeader{.number = 12});
     EXPECT_EQ(tdb.get_block_number(), 12);
 
-    // Finalizing a different block (11) than current block (12) should only
-    // persist finalized state to disk without disturbing the in-memory trie for
-    // block 12.
     tdb.finalize(11, p11);
     EXPECT_EQ(tdb.get_block_number(), 12);
 
-    // The in-memory trie for block 12 is still valid
     tdb.set_block_and_prefix(12, p12);
     EXPECT_EQ(tdb.read_account(ADDR_A).value().balance, 300);
 
-    // set to finalized block 11 should reload from disk
     tdb.set_block_and_prefix(11);
     EXPECT_EQ(tdb.read_account(ADDR_A).value().balance, 200);
 }

@@ -1064,7 +1064,8 @@ TEST_F(StateSyncFixture, sync_client_has_proposals)
             OnDiskDbConfig{
                 .append = true, .dbname_path = cdbname, .chunk_capacity = 24}};
         TrieDb tdb{db};
-        tdb.reset_root(load_header({}, db, BlockHeader{.number = 0}), 0);
+        load_header({}, db, BlockHeader{.number = 0});
+        tdb.set_block_and_prefix(0);
         for (uint64_t n = 1; n <= 249; ++n) {
             commit_simple(
                 tdb,

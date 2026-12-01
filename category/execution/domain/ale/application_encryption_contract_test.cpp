@@ -83,6 +83,7 @@ namespace
     constexpr auto TX_ORIGIN =
         0x89abcdef0123456789abcdef0123456789abcdef_address;
     constexpr uint64_t TX_NONCE = 0xfedcba9876543210;
+    constexpr int64_t PRECOMPILE_GAS_LIMIT = 100'000;
     constexpr auto ENCODING_ADDRESS =
         0x0123456789abcdef0123456789abcdef01234567_address;
 
@@ -240,7 +241,7 @@ struct ApplicationEncryptionContractTest : public ::testing::Test
         return {
             .kind = vm::CallKind::Call,
             .depth = 1,
-            .gas = 1'000,
+            .gas = PRECOMPILE_GAS_LIMIT,
             .recipient = ALE_CA,
             .sender = sender,
             .input_data = input.data(),
@@ -299,6 +300,113 @@ TEST(ApplicationEncryptionPrecompile, domain_availability)
     EXPECT_FALSE(is_domain_precompile<MonadTraits<MONAD_TEN>>(ALE_CA));
     EXPECT_FALSE(
         is_domain_precompile<MonadTraits<MONAD_THREE>>(staking::STAKING_CA));
+}
+
+TEST(ApplicationEncryptionPrecompile, gas_cost_rounds_input_words)
+{
+    struct Method
+    {
+        char const *name;
+        byte_string selector;
+        bool is_unseal;
+    };
+
+    struct TestCase
+    {
+        size_t input_size;
+        uint64_t seal_cost;
+        uint64_t unseal_cost;
+    };
+
+    for (auto const &method : {
+             Method{"seal", {0x60, 0x7c, 0x42, 0xc9}, false},
+             Method{"sealMessage", {0x57, 0x60, 0xb0, 0x4f}, false},
+             Method{"unseal", {0x8f, 0x5b, 0x97, 0xf5}, true},
+         }) {
+        SCOPED_TRACE(method.name);
+        for (auto const &test_case : {
+                 TestCase{0, 26'200, 4'500},
+                 TestCase{1, 26'216, 4'506},
+                 TestCase{31, 26'216, 4'506},
+                 TestCase{32, 26'216, 4'506},
+                 TestCase{33, 26'232, 4'512},
+                 TestCase{63, 26'232, 4'512},
+                 TestCase{64, 26'232, 4'512},
+                 TestCase{65, 26'248, 4'518},
+                 TestCase{1'024, 26'712, 4'692},
+             }) {
+            SCOPED_TRACE(test_case.input_size);
+            // Pricing includes malformed ABI input and ignores its contents.
+            for (uint8_t const byte : {uint8_t{0x00}, uint8_t{0xff}}) {
+                SCOPED_TRACE(static_cast<unsigned>(byte));
+                auto const input =
+                    method.selector + byte_string(test_case.input_size, byte);
+                byte_string_view remaining{input};
+                auto const [handler, cost] =
+                    ApplicationEncryptionContract::precompile_dispatch<
+                        MonadTraits<MONAD_NEXT>>(remaining);
+                EXPECT_NE(
+                    handler,
+                    &ApplicationEncryptionContract::precompile_fallback);
+                EXPECT_EQ(
+                    cost,
+                    method.is_unseal ? test_case.unseal_cost
+                                     : test_case.seal_cost);
+                EXPECT_EQ(remaining.size(), test_case.input_size);
+            }
+        }
+    }
+}
+
+TEST_F(ApplicationEncryptionContractTest, dispatch_enforces_gas_cost)
+{
+    state.set_nonce(SPOKE_CA, 1);
+    state.set_storage(SPOKE_CA, DESTINATION_KEY_SLOT, DESTINATION_KEY);
+
+    struct TestCase
+    {
+        char const *name;
+        byte_string input;
+        Address sender;
+        int64_t cost;
+    };
+
+    // The ABI arguments occupy 8, 9 and 7 words, excluding the selector.
+    for (auto const &test_case : {
+             TestCase{"seal", seal_calldata(), MESSAGE_FROM, 26'328},
+             TestCase{
+                 "sealMessage",
+                 byte_string{0x57, 0x60, 0xb0, 0x4f} +
+                     seal_message_input(message_plaintext(byte_string{0xab})),
+                 SPOKE_CA,
+                 26'344},
+             TestCase{
+                 "unseal",
+                 byte_string{0x8f, 0x5b, 0x97, 0xf5} +
+                     unseal_input(sealed_blob()),
+                 MESSAGE_TO,
+                 4'542},
+         }) {
+        SCOPED_TRACE(test_case.name);
+        for (int64_t const gas :
+             {test_case.cost - 1, test_case.cost, test_case.cost + 1'000}) {
+            SCOPED_TRACE(gas);
+            auto message = precompile_call(test_case.input, test_case.sender);
+            message.gas = gas;
+            auto const result = execute_message(message);
+            if (gas < test_case.cost) {
+                EXPECT_EQ(result.status_code, CallStatus::OutOfGas);
+                EXPECT_EQ(result.gas_left, 0);
+                EXPECT_EQ(result.output_size, 0);
+            }
+            else {
+                ASSERT_EQ(result.status_code, CallStatus::Success);
+                EXPECT_EQ(result.gas_left, gas - test_case.cost);
+                EXPECT_GT(result.output_size, 0);
+            }
+            EXPECT_EQ(result.gas_refund, 0);
+        }
+    }
 }
 
 TEST_F(ApplicationEncryptionContractTest, domain_host_warming)
@@ -425,7 +533,7 @@ TEST_F(
     auto const result = execute_seal();
     ASSERT_EQ(result.status_code, CallStatus::Success);
     EXPECT_EQ(host.call_sequence_, 7);
-    EXPECT_EQ(result.gas_left, 900);
+    EXPECT_EQ(result.gas_left, PRECOMPILE_GAS_LIMIT - 26'328);
     EXPECT_EQ(result.gas_refund, 0);
 
     // Python cryptography 50.0.2, RFC 9180 labeled HKDF and independently
@@ -820,7 +928,7 @@ TEST_F(
             MonadTraits<MONAD_NEXT>>(remaining);
 
     EXPECT_EQ(method, &ApplicationEncryptionContract::precompile_seal_message);
-    EXPECT_EQ(cost, 100);
+    EXPECT_EQ(cost, 26'344);
     EXPECT_EQ(remaining, byte_string_view{arguments});
 }
 
@@ -1108,7 +1216,9 @@ TEST_F(ApplicationEncryptionContractTest, unseal_opens_dynamic_arguments)
 
         auto const dispatched = execute_unseal(input);
         ASSERT_EQ(dispatched.status_code, CallStatus::Success);
-        EXPECT_EQ(dispatched.gas_left, 900);
+        ASSERT_EQ(input.size() % 32, 0);
+        auto const cost = static_cast<int64_t>(4'500 + 6 * (input.size() / 32));
+        EXPECT_EQ(dispatched.gas_left, PRECOMPILE_GAS_LIMIT - cost);
         EXPECT_EQ(dispatched.gas_refund, 0);
         EXPECT_EQ(
             (byte_string_view{dispatched.output_data, dispatched.output_size}),

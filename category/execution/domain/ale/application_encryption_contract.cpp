@@ -64,26 +64,36 @@ static_assert(PrecompileSelector::SEAL_MESSAGE == 0x5760b04f);
 static_assert(PrecompileSelector::SEAL_BLOB == 0x607c42c9);
 static_assert(PrecompileSelector::UNSEAL_BLOB == 0x8f5b97f5);
 
-// TODO: Replace these placeholder costs with the agreed gas schedule,
-// including input-length pricing.
-constexpr uint64_t SEAL_MESSAGE_OP_COST = 100;
-constexpr uint64_t SEAL_BLOB_OP_COST = 100;
-constexpr uint64_t UNSEAL_BLOB_OP_COST = 100;
+// TODO: Benchmark and agree the final gas schedule.
+// Sealing includes a cold spoke account lookup and one cold storage read.
+constexpr uint64_t SEAL_MESSAGE_OP_COST = 8'000 + 10'100 + 8'100;
+constexpr uint64_t SEAL_BLOB_OP_COST = 8'000 + 10'100 + 8'100;
+constexpr uint64_t UNSEAL_BLOB_OP_COST = 4'500;
+constexpr uint64_t SEAL_WORD_COST = 16;
+constexpr uint64_t UNSEAL_WORD_COST = 6;
 constexpr uint64_t FALLBACK_COST = 100;
 
-uint64_t seal_message_gas_cost(byte_string_view const)
+uint64_t input_gas_cost(
+    byte_string_view const input, uint64_t const op_cost,
+    uint64_t const word_cost)
 {
-    return SEAL_MESSAGE_OP_COST;
+    auto const words = input.size() / 32 + (input.size() % 32 != 0);
+    return op_cost + word_cost * words;
 }
 
-uint64_t seal_blob_gas_cost(byte_string_view const)
+uint64_t seal_message_gas_cost(byte_string_view const input)
 {
-    return SEAL_BLOB_OP_COST;
+    return input_gas_cost(input, SEAL_MESSAGE_OP_COST, SEAL_WORD_COST);
 }
 
-uint64_t unseal_blob_gas_cost(byte_string_view const)
+uint64_t seal_blob_gas_cost(byte_string_view const input)
 {
-    return UNSEAL_BLOB_OP_COST;
+    return input_gas_cost(input, SEAL_BLOB_OP_COST, SEAL_WORD_COST);
+}
+
+uint64_t unseal_blob_gas_cost(byte_string_view const input)
+{
+    return input_gas_cost(input, UNSEAL_BLOB_OP_COST, UNSEAL_WORD_COST);
 }
 
 Result<byte_string> unseal_blob(

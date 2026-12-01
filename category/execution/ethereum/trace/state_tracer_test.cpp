@@ -119,12 +119,6 @@ namespace
     constexpr auto addr3 = 0x35a9f94af726f07b5162df7e828cc9dc8439e7d0_address;
     constexpr auto addr4 = 0xc8ba32cab1757528daf49033e3673fae77dcf05d_address;
     constexpr auto addr5 = 0xe02ad958162c9acb9c3eb90f67b02db21b10d3e0_address;
-
-    void use_code_hash(nlohmann::json &account, bytes32_t const &code_hash)
-    {
-        account.erase("code");
-        account["codeHash"] = std::format("0x{}", to_hex(code_hash));
-    }
 }
 
 TEST(PrestateTracer, pre_state_to_json)
@@ -284,13 +278,12 @@ TEST(PrestateTracer, statediff_account_creation)
         "pre":{}
     })";
 
-    EXPECT_EQ(
-        state_deltas_to_json(state_deltas, s), nlohmann::json::parse(json_str));
-
     auto expected = nlohmann::json::parse(json_str);
-    use_code_hash(
-        expected["post"]["0x0000000000000000000000000000000000000100"],
-        A_CODE_HASH);
+    EXPECT_EQ(state_deltas_to_json(state_deltas, s), expected);
+
+    expected.at("post")
+        .at("0x0000000000000000000000000000000000000100")
+        .erase("code");
     EXPECT_EQ(
         state_deltas_to_json(state_deltas, s, {.disable_code = true}),
         expected);
@@ -457,16 +450,15 @@ TEST(PrestateTracer, statediff_multiple_fields_update)
         }
     })";
 
-    EXPECT_EQ(
-        state_deltas_to_json(state_deltas, s), nlohmann::json::parse(json_str));
-
     auto expected = nlohmann::json::parse(json_str);
-    use_code_hash(
-        expected["pre"]["0x0000000000000000000000000000000000000100"],
-        A_CODE_HASH);
-    use_code_hash(
-        expected["post"]["0x0000000000000000000000000000000000000100"],
-        B_CODE_HASH);
+    EXPECT_EQ(state_deltas_to_json(state_deltas, s), expected);
+
+    expected.at("pre")
+        .at("0x0000000000000000000000000000000000000100")
+        .erase("code");
+    expected.at("post")
+        .at("0x0000000000000000000000000000000000000100")
+        .erase("code");
     EXPECT_EQ(
         state_deltas_to_json(state_deltas, s, {.disable_code = true}),
         expected);
@@ -494,6 +486,7 @@ TEST(PrestateTracer, statediff_code_cleared)
     BlockState bs(tdb, vm);
     State s(bs, Incarnation{0, 0});
 
+    // As geth does, post reports the hash of the empty code.
     auto const *const json_str = R"(
     {
         "post":{
@@ -512,17 +505,15 @@ TEST(PrestateTracer, statediff_code_cleared)
         }
     })";
 
-    EXPECT_EQ(
-        state_deltas_to_json(state_deltas, s), nlohmann::json::parse(json_str));
-
     auto expected = nlohmann::json::parse(json_str);
-    use_code_hash(
-        expected["pre"]["0x0000000000000000000000000000000000000100"],
-        A_CODE_HASH);
-    // As geth does, post reports the hash of the empty code.
-    use_code_hash(
-        expected["post"]["0x0000000000000000000000000000000000000100"],
-        NULL_HASH);
+    EXPECT_EQ(state_deltas_to_json(state_deltas, s), expected);
+
+    expected.at("pre")
+        .at("0x0000000000000000000000000000000000000100")
+        .erase("code");
+    expected.at("post")
+        .at("0x0000000000000000000000000000000000000100")
+        .erase("code");
     EXPECT_EQ(
         state_deltas_to_json(state_deltas, s, {.disable_code = true}),
         expected);
@@ -546,16 +537,14 @@ TEST(PrestateTracerDeathTest, disable_code_reads_no_code)
     trace::Map<Address, OriginalAccountState> prestate{};
     prestate.emplace(ADDR_A, OriginalAccountState{a});
 
-    auto expected_prestate = nlohmann::json::parse(R"(
+    auto const expected_prestate = nlohmann::json::parse(R"(
     {
         "0x0000000000000000000000000000000000000100":{
             "balance":"0x1f4",
+            "codeHash":"0x15b81cad95d9a1bc40708726211eb3d63023f8e6e14fd7459d4c383fc75d2eef",
             "nonce":1
         }
     })");
-    use_code_hash(
-        expected_prestate["0x0000000000000000000000000000000000000100"],
-        A_CODE_HASH);
     EXPECT_EQ(
         state_to_json(prestate, s, std::nullopt, {.disable_code = true}),
         expected_prestate);
@@ -564,27 +553,23 @@ TEST(PrestateTracerDeathTest, disable_code_reads_no_code)
         {ADDR_A, StateDelta{.account = {a, b}, .storage = {}}},
     };
 
-    auto expected_diff = nlohmann::json::parse(R"(
+    auto const expected_diff = nlohmann::json::parse(R"(
     {
         "post":{
             "0x0000000000000000000000000000000000000100":{
                 "balance":"0x2a",
+                "codeHash":"0x88c36f24e344d409bcc42a59689a718676dcba10b9af2e2fa5e837aeb33b8cd0",
                 "nonce":2
             }
         },
         "pre":{
             "0x0000000000000000000000000000000000000100":{
                 "balance":"0x1f4",
+                "codeHash":"0x15b81cad95d9a1bc40708726211eb3d63023f8e6e14fd7459d4c383fc75d2eef",
                 "nonce":1
             }
         }
     })");
-    use_code_hash(
-        expected_diff["pre"]["0x0000000000000000000000000000000000000100"],
-        A_CODE_HASH);
-    use_code_hash(
-        expected_diff["post"]["0x0000000000000000000000000000000000000100"],
-        B_CODE_HASH);
     EXPECT_EQ(
         state_deltas_to_json(state_deltas, s, {.disable_code = true}),
         expected_diff);
@@ -636,14 +621,12 @@ TEST(PrestateTracer, statediff_account_deletion)
         }
     })";
 
-    EXPECT_EQ(
-        state_deltas_to_json(state_deltas2, s),
-        nlohmann::json::parse(json_str));
-
     auto expected = nlohmann::json::parse(json_str);
-    use_code_hash(
-        expected["pre"]["0x0000000000000000000000000000000000000100"],
-        A_CODE_HASH);
+    EXPECT_EQ(state_deltas_to_json(state_deltas2, s), expected);
+
+    expected.at("pre")
+        .at("0x0000000000000000000000000000000000000100")
+        .erase("code");
     EXPECT_EQ(
         state_deltas_to_json(state_deltas2, s, {.disable_code = true}),
         expected);
@@ -718,13 +701,10 @@ TEST(PrestateTracer, geth_example_prestate)
         }
     })";
 
-    EXPECT_EQ(
-        state_to_json(prestate, s, std::nullopt),
-        nlohmann::json::parse(json_str));
-
     auto expected = nlohmann::json::parse(json_str);
-    use_code_hash(
-        expected["0xc8ba32cab1757528daf49033e3673fae77dcf05d"], A_CODE_HASH);
+    EXPECT_EQ(state_to_json(prestate, s, std::nullopt), expected);
+
+    expected.at("0xc8ba32cab1757528daf49033e3673fae77dcf05d").erase("code");
     EXPECT_EQ(
         state_to_json(prestate, s, std::nullopt, {.disable_code = true}),
         expected);

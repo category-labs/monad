@@ -13,8 +13,9 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-// This file is compiled with -march=znver4, for AVX-512 with VNNI, which every
-// validator's CPU has; see category/execution/CMakeLists.txt
+// matmul_i8 uses AVX-512 with VNNI when this file is compiled for it, which
+// MONAD_GRAPH_AVX512 does (-march=znver4; see category/execution/CMakeLists.txt),
+// and plain dot products otherwise. Both give exactly the same results
 
 #include "category/execution/monad/graph_eval/unaligned.hpp"
 #include <category/core/assert.h>
@@ -22,7 +23,12 @@
 #include <category/execution/monad/graph_eval/matmul.hpp>
 #include <category/execution/monad/graph_eval/tensor.hpp>
 
-#include <immintrin.h>
+#if defined(__AVX512F__) && defined(__AVX512BW__) && defined(__AVX512VNNI__)
+    #define MONAD_GRAPH_MATMUL_VNNI 1
+    #include <immintrin.h>
+#else
+    #define MONAD_GRAPH_MATMUL_VNNI 0
+#endif
 
 #include <algorithm>
 #include <cstddef>
@@ -30,11 +36,13 @@
 #include <type_traits>
 
 // In matmul_i8, each element of the product is the dot product of a row of x
-// with a row of y, both contiguous. The dot products load whole vectors from
-// the rows, and compute 4 rows of x by 4 rows of y at a time, so that each load
-// serves 4 of them.
+// with a row of y, both contiguous. With VNNI, the dot products load whole
+// vectors from the rows, and compute 4 rows of x by 4 rows of y at a time, so
+// that each load serves 4 of them.
 
 MONAD_GRAPH_EVAL_ANONYMOUS_NAMESPACE_BEGIN
+
+#if MONAD_GRAPH_MATMUL_VNNI
 
 // 128 times the sum of a row of y of k elements: what dot_block's sums with it
 // are off by. The elements past k are masked off, as in dot_block
@@ -137,6 +145,23 @@ void multiply_row_group(
     }
 }
 
+#else
+
+// The dot product of two rows of k elements, summed in 32 bits, where it is
+// exact (see matmul.hpp), which GCC vectorizes
+int32_t dot_i8(
+    int8_t const *__restrict const x, int8_t const *__restrict const y,
+    size_t const k)
+{
+    int32_t sum = 0;
+    for (size_t i = 0; i < k; i++) {
+        sum += int32_t{x[i]} * int32_t{y[i]};
+    }
+    return sum;
+}
+
+#endif
+
 // The signed counterpart of Sum, a uint64_t or unsigned __int128, for a signed
 // T, and Sum itself for an unsigned one: the type the sums are shifted in, so
 // that a signed one's shift rounds down
@@ -203,6 +228,7 @@ void matmul_i8(Tensor const &x, Tensor const &y, Tensor &out)
     int8_t const *const y_data = y.elements<int8_t const>().data();
     int32_t *const out_data = out.elements<int32_t>().data();
 
+#if MONAD_GRAPH_MATMUL_VNNI
     size_t j0 = 0;
     for (; j0 + 4 <= n; j0 += 4) {
         multiply_row_group<4>(x_data, m, k, n, y_data, j0, out_data);
@@ -221,6 +247,13 @@ void matmul_i8(Tensor const &x, Tensor const &y, Tensor &out)
     default:
         break;
     }
+#else
+    for (size_t i = 0; i < m; i++) {
+        for (size_t j = 0; j < n; j++) {
+            out_data[i * n + j] = dot_i8(x_data + i * k, y_data + j * k, k);
+        }
+    }
+#endif
 }
 
 // The sums wrap at 128 bits, but only their bits from `bits` to `bits` plus
@@ -235,7 +268,8 @@ void matmul_i8(Tensor const &x, Tensor const &y, Tensor &out)
 //
 // With int8 inputs, no shift and an int32 out, every sum is at most 65535 *
 // 2^14 in magnitude, below 2^31, so out holds it exactly, and matmul_i8
-// computes it with VNNI. Only x's dtype is checked, since y's is the same
+// computes it in 32 bits, with VNNI when it's available. Only x's dtype is
+// checked, since y's is the same
 void qmatmul(Tensor const &x, Tensor const &y, unsigned const bits, Tensor &out)
 {
     if (x.type().dtype() == Dtype::int8 && bits == 0 &&

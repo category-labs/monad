@@ -431,13 +431,22 @@ target_link_libraries(
   PUBLIC quill::quill)
 monad_compile_options(monad_execution_native)
 
-# The graph kernels use AVX-512: the int8 matmul kernels with VNNI, the
-# interpreters' with 64-bit multiplies and 64-byte vectors. Every validator's
-# CPU is a Zen 4, which has them, although the rest of the build targets an
-# older CPU. All of graph_eval gets it, not only the kernels' sources: some
-# kernels are inline templates in headers, such as fixed_point.hpp's, which
-# several graph_eval sources instantiate, and the linker keeps any one of the
-# copies. This comes after the toolchain's -march, so it takes precedence
+# Graph eval's -march. With MONAD_GRAPH_AVX512, the default, -march=znver4:
+# AVX-512 for the int8 matmul kernels (with VNNI) and the interpreters' (64-bit
+# multiplies, 64-byte vectors), and the binary then needs a CPU with AVX-512 and
+# VNNI, such as Zen 4. With MONAD_GRAPH_AVX512=OFF, -march=haswell, which the
+# default toolchain also targets, so graph eval runs without AVX-512. All of
+# graph_eval gets the same -march, not only the kernels' sources: some kernels
+# are inline templates in headers, such as fixed_point.hpp's, which several
+# graph_eval sources instantiate, and the linker keeps any one of the copies.
+# This comes after the toolchain's -march, so it takes precedence
+option(MONAD_GRAPH_AVX512
+       "Compile graph eval with -march=znver4 (AVX-512 with VNNI)" ON)
+if(MONAD_GRAPH_AVX512)
+  set(MONAD_GRAPH_EVAL_MARCH "-march=znver4")
+else()
+  set(MONAD_GRAPH_EVAL_MARCH "-march=haswell")
+endif()
 set_property(
   SOURCE "monad/graph_eval/graphcode.cpp"
          "monad/graph_eval/fast_interpreter.cpp"
@@ -447,7 +456,7 @@ set_property(
          "monad/graph_eval/matmul.cpp"
          "monad/graph_eval/references.cpp"
          "monad/graph_eval/tensor.cpp"
-  APPEND PROPERTY COMPILE_OPTIONS "-march=znver4")
+  APPEND PROPERTY COMPILE_OPTIONS "${MONAD_GRAPH_EVAL_MARCH}")
 
 target_link_libraries(
     monad_execution_runloop

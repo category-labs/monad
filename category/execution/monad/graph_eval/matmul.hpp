@@ -26,8 +26,8 @@ MONAD_GRAPH_EVAL_NAMESPACE_BEGIN
 // out = x * y^T, for an m x k int8 matrix x and an n x k int8 matrix y, into
 // the m x n int32 matrix out, all row-major: out[i][j] is the sum over l of
 // x[i][l] * y[j][l]. The products are exact: even 65535 products of -128 and
-// -128 sum to less than 2^31. Uses AVX-512 with VNNI, which matmul.cpp is
-// compiled for
+// -128 sum to less than 2^31. Uses AVX-512 with VNNI when matmul.cpp is
+// compiled for it (MONAD_GRAPH_AVX512), and plain dot products otherwise
 void matmul_i8(Tensor const &x, Tensor const &y, Tensor &out);
 
 // out = (x * y^T) >> bits, for an m x k matrix x and an n x k matrix y of the

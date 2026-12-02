@@ -212,7 +212,7 @@ TYPED_TEST(BLS12Msm, UnreducedScalarsMatchReducedScalars)
     // k = 1 takes the single-point multiplication path, k = 2 blst's small-k
     // MSM, and k = 128 blst's Pippenger MSM, which it switches to above 64 G1
     // or 32 G2 points. Every unreduced scalar is at least 2^255.
-    for (size_t const k : {1, 2, 128}) {
+    for (size_t const k : {size_t{1}, size_t{2}, size_t{128}}) {
         std::vector<bytes32_t> unreduced{max_scalar};
         std::vector<bytes32_t> reduced{max_scalar_mod_order};
         for (size_t i = 1; i < k; ++i) {

@@ -49,6 +49,7 @@ constexpr std::string_view SEALED_MESSAGE_AD_LABEL =
     "monad-cross-domain-encryption-v1";
 constexpr std::string_view SEALED_MESSAGE_RANDOMNESS_LABEL =
     "monad-cross-domain-randomness-v1";
+constexpr std::string_view SALT_PRF_LABEL = "monad-precompile-salt-v1";
 
 struct PrecompileSelector
 {
@@ -58,17 +59,21 @@ struct PrecompileSelector
         abi_encode_selector("seal(bytes,uint64,address,bytes)");
     static constexpr uint32_t UNSEAL_BLOB =
         abi_encode_selector("unseal(bytes,bytes)");
+    static constexpr uint32_t SALT = abi_encode_selector("salt()");
 };
 
 static_assert(PrecompileSelector::SEAL_MESSAGE == 0x5760b04f);
 static_assert(PrecompileSelector::SEAL_BLOB == 0x607c42c9);
 static_assert(PrecompileSelector::UNSEAL_BLOB == 0x8f5b97f5);
+static_assert(PrecompileSelector::SALT == 0xbfa0b133);
 
 // TODO: Benchmark and agree the final gas schedule.
 // Sealing includes a cold spoke account lookup and one cold storage read.
 constexpr uint64_t SEAL_MESSAGE_OP_COST = 8'000 + 10'100 + 8'100;
 constexpr uint64_t SEAL_BLOB_OP_COST = 8'000 + 10'100 + 8'100;
 constexpr uint64_t UNSEAL_BLOB_OP_COST = 4'500;
+// Provisional fixed cost for Salt's 320-byte HMAC input; no storage lookup.
+constexpr uint64_t SALT_OP_COST = 500;
 constexpr uint64_t SEAL_WORD_COST = 16;
 constexpr uint64_t UNSEAL_WORD_COST = 6;
 constexpr uint64_t FALLBACK_COST = 100;
@@ -193,6 +198,21 @@ byte_string sealed_message_randomness_input(
     return encoder.encode_final();
 }
 
+byte_string salt_prf_input(
+    uint64_t const source_domain, Address const &tx_origin,
+    uint64_t const tx_nonce, uint64_t const call_sequence,
+    bytes32_t const &mode_seed)
+{
+    AbiEncoder encoder;
+    encoder.add_string(SALT_PRF_LABEL);
+    encoder.add_uint(u64_be{source_domain});
+    encoder.add_address(tx_origin);
+    encoder.add_uint(u64_be{tx_nonce});
+    encoder.add_uint(u64_be{call_sequence});
+    encoder.add_bytes(mode_seed);
+    return encoder.encode_final();
+}
+
 Result<bytes32_t> read_destination_key(
     State &state, Address const &spoke, uint256_t const &mapping_slot,
     uint64_t destination_domain)
@@ -257,6 +277,8 @@ ApplicationEncryptionContract::precompile_dispatch(byte_string_view &input)
         return {
             &ApplicationEncryptionContract::precompile_unseal,
             unseal_blob_gas_cost(input)};
+    case PrecompileSelector::SALT:
+        return {&ApplicationEncryptionContract::precompile_salt, SALT_OP_COST};
     default:
         return {
             &ApplicationEncryptionContract::precompile_fallback, FALLBACK_COST};
@@ -273,6 +295,7 @@ Result<byte_string> ApplicationEncryptionContract::precompile_seal_message(
             msg_value.bytes, [](uint8_t const byte) { return byte != 0; })) {
         return ApplicationEncryptionError::ValueNonZero;
     }
+
     if (msg_sender != encryption_context_.spoke) {
         return ApplicationEncryptionError::UnauthorizedCaller;
     }
@@ -413,6 +436,38 @@ Result<byte_string> ApplicationEncryptionContract::precompile_unseal(
     AbiEncoder encoder;
     encoder.add_bytes(blob.value());
     return encoder.encode_final();
+}
+
+Result<byte_string> ApplicationEncryptionContract::precompile_salt(
+    byte_string_view const input, Address const &msg_sender,
+    uint256_be_t const &msg_value)
+{
+    if (std::ranges::any_of(
+            msg_value.bytes, [](uint8_t const byte) { return byte != 0; })) {
+        return ApplicationEncryptionError::ValueNonZero;
+    }
+    if (msg_sender != encryption_context_.spoke) {
+        return ApplicationEncryptionError::UnauthorizedCaller;
+    }
+
+    if (!input.empty()) {
+        return AbiDecodeError::InputTooLong;
+    }
+
+    bytes32_t salt{};
+    auto const result = encryption_context_.key.salt_prf(
+        salt_prf_input(
+            encryption_context_.domain_chain_id,
+            tx_origin_,
+            tx_nonce_,
+            call_sequence_,
+            mode_seed_),
+        salt);
+    if (result.has_error()) {
+        return ApplicationEncryptionError::SaltFailed;
+    }
+    // A bytes32 result occupies one ABI word, without an offset or length.
+    return byte_string{salt.bytes, sizeof(salt.bytes)};
 }
 
 Result<byte_string> ApplicationEncryptionContract::precompile_fallback(

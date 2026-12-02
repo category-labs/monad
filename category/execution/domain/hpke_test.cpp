@@ -16,6 +16,7 @@
 #include <category/execution/domain/hpke.hpp>
 
 #include <category/core/byte_string.hpp>
+#include <category/core/bytes.hpp>
 #include <category/core/hex.hpp>
 
 #include <gtest/gtest.h>
@@ -499,6 +500,53 @@ TEST(PrivateDomainHpke, rejects_non_x25519_private_keys)
     }
 }
 
+TEST(PrivateDomainHpke, salt_prf_matches_independent_vectors)
+{
+    TempDirectory const directory;
+    auto const key = load_key(directory);
+
+    struct TestCase
+    {
+        byte_string input;
+        char const *expected;
+    };
+
+    // Python hashlib/hmac: HKDF-Extract of raw 0x11 * 32 with zero salt, then
+    // HKDF-Expand with abi.encode("monad-precompile-salt-key-v1") and HMAC of
+    // each test input.
+    for (auto const &test_case : {
+             TestCase{
+                 {},
+                 "48fd0dff89e17a4667abccfa028f430b"
+                 "914a46acadc8391c8d3ededb43d8da53"},
+             TestCase{
+                 {0xa1, 0xb2, 0xc3},
+                 "8f4a505f488609c9d915a08512e6bc22"
+                 "eb7ebf0b4382d6188cc002171b3fa62b"},
+         }) {
+        SCOPED_TRACE(test_case.input.size());
+        bytes32_t output{};
+        auto const result = key.salt_prf(test_case.input, output);
+        ASSERT_TRUE(result.has_value());
+        EXPECT_EQ(
+            (byte_string_view{output.bytes, sizeof(output.bytes)}),
+            from_hex(test_case.expected).value());
+    }
+}
+
+TEST(PrivateDomainHpke, salt_prf_depends_on_source_key)
+{
+    TempDirectory const directory;
+    auto const key = load_key(directory);
+    auto const other_key = load_key(directory, X25519_PRIVATE_KEY_2);
+    byte_string const input{0xa1, 0xb2, 0xc3};
+    bytes32_t first{};
+    bytes32_t second{};
+    ASSERT_TRUE(key.salt_prf(input, first).has_value());
+    ASSERT_TRUE(other_key.salt_prf(input, second).has_value());
+    EXPECT_NE(first, second);
+}
+
 TEST(PrivateDomainHpke, seal_matches_independent_vector)
 {
     TempDirectory const directory;
@@ -544,7 +592,7 @@ TEST(PrivateDomainHpke, sealing_authenticates_associated_data)
         PrivateDomainHpkeError::DecryptionFailed);
 }
 
-TEST(PrivateDomainHpke, reproduces_sealing_after_key_reload)
+TEST(PrivateDomainHpke, reproduces_sealing_and_salt_after_key_reload)
 {
     TempDirectory const directory;
     auto const key = load_key(directory);
@@ -555,15 +603,20 @@ TEST(PrivateDomainHpke, reproduces_sealing_after_key_reload)
         key.seal(plaintext, recipient_public_key(), {}, randomness_input);
 
     ASSERT_TRUE(expected.has_value());
+    bytes32_t expected_salt{};
+    ASSERT_TRUE(key.salt_prf(randomness_input, expected_salt).has_value());
     for (auto const *const replica : {&key, &reloaded}) {
         auto const result = replica->seal(
             plaintext, recipient_public_key(), {}, randomness_input);
         ASSERT_TRUE(result.has_value());
         EXPECT_EQ(result.value(), expected.value());
+        bytes32_t salt{};
+        ASSERT_TRUE(replica->salt_prf(randomness_input, salt).has_value());
+        EXPECT_EQ(salt, expected_salt);
     }
 }
 
-TEST(PrivateDomainHpke, preserves_sealing_after_key_move)
+TEST(PrivateDomainHpke, preserves_sealing_and_salt_after_key_move)
 {
     TempDirectory const directory;
     auto key = load_key(directory);
@@ -572,12 +625,17 @@ TEST(PrivateDomainHpke, preserves_sealing_after_key_move)
     auto const expected =
         key.seal(plaintext, recipient_public_key(), {}, randomness_input);
     ASSERT_TRUE(expected.has_value());
+    bytes32_t expected_salt{};
+    ASSERT_TRUE(key.salt_prf(randomness_input, expected_salt).has_value());
 
     auto moved = std::move(key);
     auto const after_construction =
         moved.seal(plaintext, recipient_public_key(), {}, randomness_input);
     ASSERT_TRUE(after_construction.has_value());
     EXPECT_EQ(after_construction.value(), expected.value());
+    bytes32_t salt{};
+    ASSERT_TRUE(moved.salt_prf(randomness_input, salt).has_value());
+    EXPECT_EQ(salt, expected_salt);
 
     TempDirectory const other_directory;
     auto assigned = load_key(other_directory, X25519_PRIVATE_KEY_2);
@@ -586,6 +644,8 @@ TEST(PrivateDomainHpke, preserves_sealing_after_key_move)
         assigned.seal(plaintext, recipient_public_key(), {}, randomness_input);
     ASSERT_TRUE(after_assignment.has_value());
     EXPECT_EQ(after_assignment.value(), expected.value());
+    ASSERT_TRUE(assigned.salt_prf(randomness_input, salt).has_value());
+    EXPECT_EQ(salt, expected_salt);
 }
 
 TEST(PrivateDomainHpke, sealing_randomness_depends_on_source_key_and_input)

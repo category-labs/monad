@@ -39,6 +39,7 @@ enum class ApplicationEncryptionError
     DestinationKeyNotFound,
     SealFailed,
     UnauthorizedCaller,
+    SaltFailed,
 };
 
 MONAD_NAMESPACE_END

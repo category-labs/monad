@@ -25,6 +25,7 @@
     #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 #endif
 #include <boost/fiber/future.hpp>
+#include <boost/fiber/mutex.hpp>
 #include <boost/fiber/operations.hpp>
 #ifdef __clang__
     #pragma clang diagnostic pop
@@ -32,10 +33,46 @@
 
 #include <atomic>
 #include <chrono>
+#include <future>
 #include <memory>
+#include <mutex>
 #include <thread>
+#include <utility>
 
 using namespace monad::fiber;
+
+namespace
+{
+    // Runs `on_destroy` when the last (non-moved-from) instance is destroyed.
+    // Captured by a task, it observes when the pool destroys that task.
+    template <typename F>
+    class OnDestruction
+    {
+        F on_destroy_;
+        bool armed_{true};
+
+    public:
+        explicit OnDestruction(F on_destroy)
+            : on_destroy_{std::move(on_destroy)}
+        {
+        }
+
+        OnDestruction(OnDestruction &&other) noexcept
+            : on_destroy_{std::move(other.on_destroy_)}
+            , armed_{std::exchange(other.armed_, false)}
+        {
+        }
+
+        OnDestruction &operator=(OnDestruction &&) = delete;
+
+        ~OnDestruction()
+        {
+            if (armed_) {
+                on_destroy_();
+            }
+        }
+    };
+}
 
 // Test that two fiber groups can share the same thread pool and submit work
 // between each other without deadlock.
@@ -173,4 +210,76 @@ TEST(FiberGroup, concurrent_multi_group_access)
     group3.reset();
 
     EXPECT_EQ(total_work.load(), work_per_group * 3);
+}
+
+// A task, and everything it captured, must be destroyed as soon as it has run.
+// Keeping it alive until the fiber takes its next task retains captured state
+// indefinitely while the fiber is idle.
+TEST(FiberGroup, task_destroyed_after_it_runs)
+{
+    std::promise<void> destroyed;
+    auto const destroyed_future = destroyed.get_future();
+
+    auto thread_pool = std::make_unique<FiberThreadPool>(2, true);
+    auto group = thread_pool->create_fiber_group(2);
+
+    group->submit(
+        1, [guard = OnDestruction{[&destroyed] { destroyed.set_value(); }}] {});
+
+    EXPECT_EQ(
+        destroyed_future.wait_for(std::chrono::seconds(5)),
+        std::future_status::ready);
+}
+
+// A task whose destructor blocks must not stall other tasks. If a fiber
+// destroyed its previous task while dequeuing its next one, the destructor
+// would run under the task channel's lock, with the dequeued task in hand, and
+// neither that task nor any other could run until the destructor returned.
+TEST(FiberGroup, blocking_task_destructor_does_not_stall_other_tasks)
+{
+    boost::fibers::mutex destructor_gate;
+    std::atomic<bool> release_first{false};
+    std::promise<void> first_started;
+    std::promise<void> destructor_entered;
+    std::promise<void> third_ran;
+
+    auto thread_pool = std::make_unique<FiberThreadPool>(2, true);
+    auto group = thread_pool->create_fiber_group(2);
+
+    // Occupy one of the two fibers until released
+    group->submit(1, [&] {
+        first_started.set_value();
+        while (!release_first.load(std::memory_order_acquire)) {
+            boost::this_fiber::yield();
+        }
+    });
+    first_started.get_future().wait();
+
+    // Runs on the other fiber, whose destruction of it blocks while the gate
+    // is held
+    std::unique_lock<boost::fibers::mutex> gate{destructor_gate};
+    OnDestruction blocking_guard{[&destructor_entered, &destructor_gate] {
+        destructor_entered.set_value();
+        std::lock_guard<boost::fibers::mutex> const lock{destructor_gate};
+    }};
+    group->submit(1, [guard = std::move(blocking_guard)] {});
+
+    // Queue a task while the first fiber is still occupied, so only the second
+    // fiber can take it, and free the first fiber only once the second is
+    // blocked in the destructor. The first fiber must then be able to run it.
+    // Neither wait may end the test early: the first fiber must be released
+    // and the gate opened before the group is destroyed.
+    auto const third_ran_future = third_ran.get_future();
+    group->submit(1, [&third_ran] { third_ran.set_value(); });
+    EXPECT_EQ(
+        destructor_entered.get_future().wait_for(std::chrono::seconds(5)),
+        std::future_status::ready);
+    release_first.store(true, std::memory_order_release);
+
+    EXPECT_EQ(
+        third_ran_future.wait_for(std::chrono::seconds(5)),
+        std::future_status::ready);
+
+    gate.unlock();
+    group.reset();
 }

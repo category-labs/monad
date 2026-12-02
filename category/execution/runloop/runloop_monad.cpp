@@ -577,6 +577,7 @@ Result<std::pair<uint64_t, uint64_t>> runloop_monad(
 
     MONAD_ASSERT(block_num > 0);
     uint64_t finalized_block_num = block_num - 1;
+    bool idle = false;
 
     while (finalized_block_num < end_block_num && stop == 0) {
         to_finalize.clear();
@@ -637,9 +638,17 @@ Result<std::pair<uint64_t, uint64_t>> runloop_monad(
         }
 
         if (MONAD_UNLIKELY(to_execute.empty() && to_finalize.empty())) {
+            if (!idle) {
+                // Not while catching up: a pass slows the reads of blocks
+                // executed during it, and commits compact inline once
+                // passes fall behind.
+                db.start_background_maintenance();
+                idle = true;
+            }
             std::this_thread::sleep_for(SLEEP_TIME);
             continue;
         }
+        idle = false;
 
         auto const handle_to_execute =
             [&body_dir,

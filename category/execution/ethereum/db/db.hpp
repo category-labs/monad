@@ -80,6 +80,10 @@ struct Db
         return {};
     }
 
+    // Asks for deferred work, such as compaction, to run alongside reads.
+    // Returns at once; the next write stops the work early.
+    virtual void start_background_maintenance() {}
+
 protected:
     bytes32_t storage_lookup_key(bytes32_t const &key) const
     {

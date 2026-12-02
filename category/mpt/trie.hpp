@@ -49,6 +49,7 @@
 
 #include <atomic>
 #include <bit>
+#include <concepts>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -174,12 +175,34 @@ write_new_root_node(UpdateAux &, Node &root, uint64_t version, timeline_id tid);
 node_writer_unique_ptr_type
 replace_node_writer(UpdateAux &, node_writer_unique_ptr_type const &);
 
+struct CompactionPassResult
+{
+    Node::SharedPtr root;
+    // False when the pass stopped early, leaving work below the target.
+    bool reached_target;
+};
+
 // \class Auxiliaries for triedb update
 class UpdateAux
 {
     void reset_node_writers();
 
+    // Raises tl(tid).compact_offsets to the offsets prev_root's tree already
+    // satisfies.
+    void raise_compact_offsets_to_tree(
+        Node::SharedPtr const &prev_root, timeline_id tid);
+    // Moves tl(tid).compact_offsets one version's step forward.
+    void step_compact_offsets(timeline_id tid);
     void advance_compact_offsets(Node::SharedPtr prev_root, timeline_id tid);
+    void advance_deferred_compaction_target(
+        Node::SharedPtr const &prev_root, timeline_id tid);
+    void reset_deferred_compaction_targets() noexcept;
+
+    // Upserts under a root whose value records `recorded`.
+    Node::SharedPtr upsert_and_record_offsets(
+        Node::SharedPtr prev_root, StateMachine &, UpdateList &&,
+        uint64_t version, bool write_root, compact_offset_pair recorded,
+        timeline_id tid);
 
     void free_compacted_chunks();
 
@@ -242,6 +265,24 @@ class UpdateAux
     // Not owned; outlives this aux when set.
     DbStatsPublisher *stats_publisher_{nullptr};
 
+    /******** Deferred compaction ********/
+    bool deferred_compaction_{false};
+    bool in_compaction_pass_{false};
+    // Once set, the running pass leaves the rest of its work below the
+    // target, so the asserts that the tree reaches the target are off.
+    bool compaction_pass_yielded_{false};
+    uint32_t deferred_compaction_max_lag_{0};
+    uint32_t compaction_yield_countdown_{0};
+    // In units of compact_virtual_chunk_offset_t; 0 computes the step.
+    uint32_t compaction_step_unit_testing_only_{0};
+    // Called while the running pass waits for i/o; serves requests that only
+    // read.
+    std::function<void()> const *serve_reads_during_pass_{nullptr};
+    // Compactions the running pass has yet to start, kept back so that its
+    // reads in flight, and so the wait when it yields, stay bounded. Each is
+    // called with whether to start it or leave its subtrie for a later pass.
+    std::vector<std::move_only_function<void(bool)>> deferred_compactions_;
+
 public:
     // Allocate the first cnv chunk for db metadata copies
     static constexpr unsigned cnv_chunks_for_db_metadata = 1;
@@ -284,6 +325,110 @@ public:
         Node::SharedPtr prev_root, StateMachine &, UpdateList &&,
         uint64_t version, bool compaction, bool can_write_to_fast,
         bool write_root, timeline_id tid);
+
+    void enable_deferred_compaction(uint32_t max_lag) noexcept
+    {
+        deferred_compaction_ = true;
+        deferred_compaction_max_lag_ = max_lag;
+    }
+
+    bool deferred_compaction() const noexcept
+    {
+        return deferred_compaction_;
+    }
+
+    // Compacts `root`, the root of the latest version, toward the compaction
+    // target and writes the result as that version's root, recording the
+    // same offsets `root` did. The pass stops starting new work once
+    // preempt_compaction() is called. Returns `root` when it is at the
+    // target.
+    //
+    // Reads of trees the pass started from may run while it waits for i/o,
+    // through `serve_reads`: the pass changes copies of any node they can
+    // reach, never the node itself.
+    CompactionPassResult compaction_pass(
+        Node::SharedPtr root, uint64_t version, StateMachine &, timeline_id tid,
+        std::function<void()> const *serve_reads = nullptr);
+
+    bool in_compaction_pass() const noexcept
+    {
+        return in_compaction_pass_;
+    }
+
+    // A pass starts a compaction only while fewer reads than this are in
+    // flight.
+    static constexpr unsigned compaction_pass_max_reads_in_flight = 16;
+
+    bool compaction_pass_may_start_now() const noexcept
+    {
+        return io->reads_in_flight() < compaction_pass_max_reads_in_flight;
+    }
+
+    void defer_compaction(std::move_only_function<void(bool)> start)
+    {
+        deferred_compactions_.push_back(std::move(start));
+    }
+
+    // Polls i/o until `done()`, letting the running pass serve reads and
+    // start the compactions it deferred as reads complete.
+    template <std::predicate F>
+    void poll_serving_reads_until(F const &done)
+    {
+        // Small batches, so a read never waits behind a long run of the
+        // pass's completions.
+        constexpr size_t completions_per_batch = 16;
+        while (!done()) {
+            if (serve_reads_during_pass_ != nullptr) {
+                (*serve_reads_during_pass_)();
+            }
+            while (
+                !deferred_compactions_.empty() &&
+                (compaction_pass_yielded_ || compaction_pass_may_start_now())) {
+                auto start = std::move(deferred_compactions_.back());
+                deferred_compactions_.pop_back();
+                start(!compaction_should_yield());
+            }
+            io->poll_nonblocking(completions_per_batch);
+        }
+    }
+
+    // Makes the running pass leave the rest of its work for a later pass.
+    void preempt_compaction() noexcept
+    {
+        if (in_compaction_pass_) {
+            compaction_pass_yielded_ = true;
+        }
+    }
+
+    // Asked before compacting each subtrie: true once the running pass must
+    // leave the rest of its work for a later pass.
+    bool compaction_should_yield() noexcept
+    {
+        if (in_compaction_pass_ && !compaction_pass_yielded_ &&
+            compaction_yield_countdown_ != 0) {
+            compaction_pass_yielded_ = --compaction_yield_countdown_ == 0;
+        }
+        return compaction_pass_yielded_;
+    }
+
+    bool compaction_yielded() const noexcept
+    {
+        return compaction_pass_yielded_;
+    }
+
+    // WARNING: for unit testing only. The next compaction pass yields at
+    // its `subtries`-th chance.
+    void yield_compaction_pass_after_unit_testing_only(uint32_t const subtries)
+    {
+        compaction_yield_countdown_ = subtries;
+    }
+
+    // WARNING: for unit testing only. Each version moves the fast compaction
+    // offset by `units` instead of the paced step; 0 restores the pace.
+    void set_compaction_step_unit_testing_only(uint32_t const units)
+    {
+        compaction_step_unit_testing_only_ = units;
+    }
 
     void adjust_history_length_based_on_disk_usage();
     void move_trie_version_forward(
@@ -404,7 +549,7 @@ public:
 };
 
 static_assert(
-    sizeof(UpdateAux) == 128 + 3 * sizeof(detail::TrieUpdateCollectedStats));
+    sizeof(UpdateAux) == 208 + 3 * sizeof(detail::TrieUpdateCollectedStats));
 static_assert(alignof(UpdateAux) == 8);
 
 template <receiver Receiver>

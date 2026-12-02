@@ -64,6 +64,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <deque>
 #include <filesystem>
 #include <functional>
 #include <iterator>
@@ -151,6 +152,14 @@ struct Db::Impl
     virtual timeline_id tid() const = 0;
 
     virtual mpt::state_machine_kind state_machine_type() const = 0;
+
+    virtual void request_compaction_pass() {}
+
+    virtual ::boost::fibers::future<CompactionPassResult>
+    start_compaction_pass_unit_testing_only()
+    {
+        MONAD_ABORT("compaction passes need an on-disk RW Db");
+    }
 };
 
 AsyncIOContext::AsyncIOContext(ReadOnlyOnDiskDbConfig const &options)
@@ -426,7 +435,7 @@ public:
 
 // The latest root of each recent version of one timeline. A root written with
 // write_root=false exists only here; a flushed one saves a disk read. Touched
-// only by the RW worker, except clear() while no request is in flight.
+// only by the RW worker.
 class VersionRoots
 {
     struct Entry
@@ -493,6 +502,12 @@ public:
         }
     }
 
+    bool unflushed(uint64_t const version) const
+    {
+        auto const it = entries_.find(version);
+        return it != entries_.end() && !it->second.flushed;
+    }
+
     void clear()
     {
         entries_.clear();
@@ -540,6 +555,20 @@ public:
         timeline_id tid;
     };
 
+    using WorkerCall = std::move_only_function<void(
+        UpdateAux &, std::array<VersionRoots, NUM_TIMELINES> &)>;
+
+    // Runs `call` on the worker, so that only the worker changes UpdateAux
+    // and the version roots.
+    struct FiberWorkerCallRequest
+    {
+        ::boost::fibers::promise<void> promise;
+        WorkerCall call;
+        // Metadata-only calls also run between a compaction pass's i/o
+        // waits; the rest wait for the pass.
+        bool during_pass;
+    };
+
     struct FiberLoadAllFromBlockRequest
     {
         ::boost::fibers::promise<size_t> promise;
@@ -581,16 +610,41 @@ public:
         timeline_id tid;
     };
 
+    struct FiberCompactionPassRequest
+    {
+        ::boost::fibers::promise<CompactionPassResult> promise;
+        // Owned, so that a queued pass may outlive the Db handle asking for
+        // it.
+        std::unique_ptr<StateMachine> sm;
+        timeline_id tid;
+    };
+
     using Comms = std::variant<
         std::monostate, fiber_find_request_t, FiberUpsertRequest,
         FiberLoadAllFromBlockRequest, FiberTraverseRequest, MoveSubtrieRequest,
         FiberLoadRootVersionRequest, FiberCopyTrieRequest,
-        FiberFindOwningNodeRequest, FiberFindVersionRequest>;
+        FiberFindOwningNodeRequest, FiberFindVersionRequest,
+        FiberCompactionPassRequest, FiberWorkerCallRequest>;
 
 private:
     ::moodycamel::ConcurrentQueue<Comms> comms_;
     std::mutex lock_;
     std::condition_variable cond_;
+
+    // A running compaction pass serves these between its i/o waits: reads,
+    // which only see trees the pass leaves untouched, and metadata-only
+    // worker calls. Anything else waits for the pass.
+    static bool runs_during_pass(Comms const &request)
+    {
+        if (auto const *const req =
+                std::get_if<FiberWorkerCallRequest>(&request);
+            req != nullptr) {
+            return req->during_pass;
+        }
+        return std::holds_alternative<fiber_find_request_t>(request) ||
+               std::holds_alternative<FiberFindVersionRequest>(request) ||
+               std::holds_alternative<FiberLoadRootVersionRequest>(request);
+    }
 
     struct DbAsyncWorker
     {
@@ -656,6 +710,10 @@ private:
         {
             if (stats_publisher.has_value()) {
                 aux.set_stats_publisher(&stats_publisher.value());
+            }
+            if (options.deferred_compaction) {
+                aux.enable_deferred_compaction(
+                    options.deferred_compaction_max_lag);
             }
             if (options.rewind_to_latest_finalized) {
                 auto const latest_block_id =
@@ -751,7 +809,159 @@ private:
             }
         }
 
-        // Runs in the triedb worker thread
+        // Requests that a compaction pass cannot serve while it runs; they
+        // wait here, in order, until it ends.
+        std::deque<Comms> held_during_pass;
+
+        void handle_request(Comms &request)
+        {
+            if (auto *req = std::get_if<1>(&request); req != nullptr) {
+                find_notify_fiber_future(
+                    aux, std::move(req->promise), req->start, req->key);
+            }
+            else if (auto *req = std::get_if<2>(&request); req != nullptr) {
+                auto &roots = version_roots(req->tid);
+                auto root = aux.do_update(
+                    req->prev_root_from_version
+                        ? roots.take(aux, req->version, req->tid)
+                        : std::move(req->prev_root),
+                    req->sm,
+                    std::move(req->updates),
+                    req->version,
+                    req->enable_compaction,
+                    req->can_write_to_fast,
+                    req->write_root,
+                    req->tid);
+                roots.set(aux, req->version, root, req->write_root);
+                req->promise.set_value(std::move(root));
+            }
+            else if (auto *req = std::get_if<3>(&request); req != nullptr) {
+                req->promise.set_value(mpt::load_all(aux, req->sm, req->root));
+            }
+            else if (auto *req = std::get_if<4>(&request); req != nullptr) {
+                // verify version is valid
+                if (aux.metadata_ctx().version_is_valid_ondisk(
+                        req->version, req->tid)) {
+                    req->promise.set_value(preorder_traverse_ondisk(
+                        aux,
+                        std::move(req->root),
+                        req->machine,
+                        req->version,
+                        req->tid,
+                        req->concurrency_limit));
+                }
+                else {
+                    req->promise.set_value(false);
+                }
+            }
+            else if (auto *req = std::get_if<5>(&request); req != nullptr) {
+                aux.move_trie_version_forward(req->src, req->dest, req->tid);
+                version_roots(req->tid).clear();
+                req->promise.set_value();
+            }
+            else if (auto *req = std::get_if<6>(&request); req != nullptr) {
+                req->promise.set_value(
+                    version_roots(req->tid).get(aux, req->version, req->tid));
+            }
+            else if (auto *req = std::get_if<7>(&request); req != nullptr) {
+                auto &roots = version_roots(req->tid);
+                if (req->src_version.has_value()) {
+                    req->src_root = roots.get(aux, *req->src_version, req->tid);
+                    MONAD_ASSERT_PRINTF(
+                        req->src_root != nullptr,
+                        "copy_trie: version %lu has no root",
+                        *req->src_version);
+                    req->dest_root =
+                        roots.take(aux, req->dest_version, req->tid);
+                }
+                auto root = copy_trie_to_dest(
+                    aux,
+                    std::move(req->src_root),
+                    req->src,
+                    std::move(req->dest_root),
+                    req->dest,
+                    req->dest_version,
+                    req->tid,
+                    req->write_root);
+                roots.set(aux, req->dest_version, root, req->write_root);
+                req->promise.set_value(std::move(root));
+            }
+            else if (auto *req = std::get_if<FiberFindVersionRequest>(&request);
+                     req != nullptr) {
+                find_notify_fiber_future(
+                    aux,
+                    std::move(req->promise),
+                    NodeCursor{version_roots(req->tid).get(
+                        aux, req->version, req->tid)},
+                    req->key);
+            }
+            else if (auto *req =
+                         std::get_if<FiberCompactionPassRequest>(&request);
+                     req != nullptr) {
+                run_compaction_pass(*req);
+            }
+            else if (auto *req = std::get_if<FiberWorkerCallRequest>(&request);
+                     req != nullptr) {
+                req->call(aux, roots_by_timeline);
+                req->promise.set_value();
+            }
+        }
+
+        // Compacts the latest version's root and makes the result that
+        // version's root. Finds served meanwhile walk the old root, which the
+        // pass leaves untouched.
+        void run_compaction_pass(FiberCompactionPassRequest &req)
+        {
+            auto &roots = version_roots(req.tid);
+            auto const version =
+                aux.metadata_ctx().db_history_max_version(req.tid);
+            if (version == INVALID_BLOCK_NUM) {
+                req.promise.set_value(
+                    {.root = nullptr, .reached_target = true});
+                return;
+            }
+            // A root not yet written is a commit in progress, which must not
+            // be flushed early.
+            if (roots.unflushed(version)) {
+                req.promise.set_value(
+                    {.root = nullptr, .reached_target = false});
+                return;
+            }
+            std::function<void()> const serve_reads = [this] {
+                serve_reads_during_compaction_pass();
+            };
+            auto result = aux.compaction_pass(
+                roots.get(aux, version, req.tid),
+                version,
+                *req.sm,
+                req.tid,
+                &serve_reads);
+            roots.set(aux, version, result.root, true);
+            req.promise.set_value(std::move(result));
+        }
+
+        // Runs while a compaction pass waits for i/o. Finds and root loads
+        // only read trees the pass leaves untouched, so they go ahead;
+        // anything else waits for the pass, which then stops early.
+        void serve_reads_during_compaction_pass()
+        {
+            Comms request;
+            while (parent->comms_.try_dequeue(request)) {
+                if (runs_during_pass(request)) {
+                    handle_request(request);
+                    continue;
+                }
+                if (!std::holds_alternative<FiberCompactionPassRequest>(
+                        request)) {
+                    aux.preempt_compaction();
+                }
+                held_during_pass.push_back(std::move(request));
+            }
+            if (done.load(std::memory_order_acquire)) {
+                aux.preempt_compaction();
+            }
+        }
+
         void rwdb_run()
         {
             Comms request;
@@ -767,98 +977,15 @@ private:
                 uint64_t const iteration_start_ns = monotonic_ns();
                 bool did_nothing = true;
                 bool dequeued = false;
-                if (parent->comms_.try_dequeue(request)) {
-                    if (auto *req = std::get_if<1>(&request); req != nullptr) {
-                        find_notify_fiber_future(
-                            aux, std::move(req->promise), req->start, req->key);
-                    }
-                    else if (auto *req = std::get_if<2>(&request);
-                             req != nullptr) {
-                        auto &roots = version_roots(req->tid);
-                        auto root = aux.do_update(
-                            req->prev_root_from_version
-                                ? roots.take(aux, req->version, req->tid)
-                                : std::move(req->prev_root),
-                            req->sm,
-                            std::move(req->updates),
-                            req->version,
-                            req->enable_compaction,
-                            req->can_write_to_fast,
-                            req->write_root,
-                            req->tid);
-                        roots.set(aux, req->version, root, req->write_root);
-                        req->promise.set_value(std::move(root));
-                    }
-                    else if (auto *req = std::get_if<3>(&request);
-                             req != nullptr) {
-                        req->promise.set_value(
-                            mpt::load_all(aux, req->sm, req->root));
-                    }
-                    else if (auto *req = std::get_if<4>(&request);
-                             req != nullptr) {
-                        // verify version is valid
-                        if (aux.metadata_ctx().version_is_valid_ondisk(
-                                req->version, req->tid)) {
-                            req->promise.set_value(preorder_traverse_ondisk(
-                                aux,
-                                std::move(req->root),
-                                req->machine,
-                                req->version,
-                                req->tid,
-                                req->concurrency_limit));
-                        }
-                        else {
-                            req->promise.set_value(false);
-                        }
-                    }
-                    else if (auto *req = std::get_if<5>(&request);
-                             req != nullptr) {
-                        aux.move_trie_version_forward(
-                            req->src, req->dest, req->tid);
-                        version_roots(req->tid).clear();
-                        req->promise.set_value();
-                    }
-                    else if (auto *req = std::get_if<6>(&request);
-                             req != nullptr) {
-                        req->promise.set_value(version_roots(req->tid).get(
-                            aux, req->version, req->tid));
-                    }
-                    else if (auto *req = std::get_if<7>(&request);
-                             req != nullptr) {
-                        auto &roots = version_roots(req->tid);
-                        if (req->src_version.has_value()) {
-                            req->src_root =
-                                roots.get(aux, *req->src_version, req->tid);
-                            MONAD_ASSERT_PRINTF(
-                                req->src_root != nullptr,
-                                "copy_trie: version %lu has no root",
-                                *req->src_version);
-                            req->dest_root =
-                                roots.take(aux, req->dest_version, req->tid);
-                        }
-                        auto root = copy_trie_to_dest(
-                            aux,
-                            std::move(req->src_root),
-                            req->src,
-                            std::move(req->dest_root),
-                            req->dest,
-                            req->dest_version,
-                            req->tid,
-                            req->write_root);
-                        roots.set(
-                            aux, req->dest_version, root, req->write_root);
-                        req->promise.set_value(std::move(root));
-                    }
-                    else if (auto *req =
-                                 std::get_if<FiberFindVersionRequest>(&request);
-                             req != nullptr) {
-                        find_notify_fiber_future(
-                            aux,
-                            std::move(req->promise),
-                            NodeCursor{version_roots(req->tid).get(
-                                aux, req->version, req->tid)},
-                            req->key);
-                    }
+                if (!held_during_pass.empty()) {
+                    request = std::move(held_during_pass.front());
+                    held_during_pass.pop_front();
+                    handle_request(request);
+                    did_nothing = false;
+                    dequeued = true;
+                }
+                else if (parent->comms_.try_dequeue(request)) {
+                    handle_request(request);
                     did_nothing = false;
                     dequeued = true;
                 }
@@ -981,14 +1108,6 @@ public:
         MONAD_ASSERT(worker_ != nullptr);
         return worker_->aux;
     }
-
-    // Touches worker-owned state from the caller's thread: no request may be
-    // in flight.
-    void clear_version_roots(timeline_id const tid)
-    {
-        MONAD_ASSERT(worker_ != nullptr);
-        worker_->version_roots(tid).clear();
-    }
 };
 
 class Db::RWOnDisk final : public Impl
@@ -1053,6 +1172,19 @@ class Db::RWOnDisk final : public Impl
         return fut.get();
     }
 
+    ::boost::fibers::future<CompactionPassResult> submit_compaction_pass()
+    {
+        MONAD_ASSERT(machine_ != nullptr);
+        ::boost::fibers::promise<CompactionPassResult> promise;
+        auto fut = promise.get_future();
+        worker_thread_->submit(
+            OnDiskDbServiceThread::FiberCompactionPassRequest{
+                .promise = std::move(promise),
+                .sm = machine_->clone(),
+                .tid = tid_});
+        return fut;
+    }
+
 public:
     RWOnDisk(
         std::shared_ptr<OnDiskDbServiceThread> worker_thread,
@@ -1090,9 +1222,17 @@ public:
         return worker_thread_.use_count();
     }
 
-    void clear_version_roots(timeline_id const tid)
+    // Runs `call` on the worker and waits for it.
+    void call_on_worker(
+        OnDiskDbServiceThread::WorkerCall call, bool const during_pass)
     {
-        worker_thread_->clear_version_roots(tid);
+        ::boost::fibers::promise<void> promise;
+        auto fut = promise.get_future();
+        worker_thread_->submit(OnDiskDbServiceThread::FiberWorkerCallRequest{
+            .promise = std::move(promise),
+            .call = std::move(call),
+            .during_pass = during_pass});
+        fut.get();
     }
 
     virtual UpdateAux &aux() override
@@ -1212,6 +1352,20 @@ public:
             .concurrency_limit = concurrency_limit,
             .tid = tid_});
         return fut.get();
+    }
+
+    virtual void request_compaction_pass() override
+    {
+        if (aux().deferred_compaction() && machine_ != nullptr) {
+            (void)submit_compaction_pass();
+        }
+    }
+
+    virtual ::boost::fibers::future<CompactionPassResult>
+    start_compaction_pass_unit_testing_only() override
+    {
+        MONAD_ASSERT(aux().deferred_compaction());
+        return submit_compaction_pass();
     }
 
     virtual Node::SharedPtr
@@ -1574,6 +1728,30 @@ void Db::move_trie_version_forward(uint64_t const src, uint64_t const dest)
     return;
 }
 
+bool Db::deferred_compaction() const
+{
+    MONAD_ASSERT(impl_);
+    return is_on_disk() && !is_read_only() &&
+           impl_->aux().deferred_compaction();
+}
+
+void Db::request_compaction_pass()
+{
+    MONAD_ASSERT(impl_);
+    impl_->request_compaction_pass();
+}
+
+CompactionPassResult Db::run_compaction_pass_unit_testing_only(
+    std::function<void()> const &while_running)
+{
+    MONAD_ASSERT(impl_);
+    auto pass = impl_->start_compaction_pass_unit_testing_only();
+    if (while_running) {
+        while_running();
+    }
+    return pass.get();
+}
+
 bool Db::traverse(
     NodeCursor const &cursor, TraverseMachine &machine, uint64_t const block_id,
     size_t const concurrency_limit)
@@ -1614,7 +1792,12 @@ void Db::update_finalized_version(uint64_t const version)
     MONAD_ASSERT(impl_);
     MONAD_ASSERT(!is_read_only());
     if (is_on_disk()) {
-        impl_->aux().metadata_ctx().set_latest_finalized_version(version);
+        static_cast<RWOnDisk *>(impl_.get())
+            ->call_on_worker(
+                [version](UpdateAux &aux, auto &) {
+                    aux.metadata_ctx().set_latest_finalized_version(version);
+                },
+                /*during_pass=*/true);
     } // noop for in memory db
 }
 
@@ -1626,7 +1809,12 @@ void Db::update_verified_version(uint64_t const version)
         MONAD_ASSERT(
             version <=
             impl_->aux().metadata_ctx().db_history_max_version(tid()));
-        impl_->aux().metadata_ctx().set_latest_verified_version(version);
+        static_cast<RWOnDisk *>(impl_.get())
+            ->call_on_worker(
+                [version](UpdateAux &aux, auto &) {
+                    aux.metadata_ctx().set_latest_verified_version(version);
+                },
+                /*during_pass=*/true);
     } // noop for in memory db
 }
 
@@ -1635,7 +1823,12 @@ void Db::update_voted_metadata(
 {
     MONAD_ASSERT(impl_);
     MONAD_ASSERT(is_on_disk() && !is_read_only());
-    impl_->aux().metadata_ctx().set_latest_voted(version, block_id);
+    static_cast<RWOnDisk *>(impl_.get())
+        ->call_on_worker(
+            [version, block_id](UpdateAux &aux, auto &) {
+                aux.metadata_ctx().set_latest_voted(version, block_id);
+            },
+            /*during_pass=*/true);
 }
 
 void Db::update_proposed_metadata(
@@ -1643,7 +1836,12 @@ void Db::update_proposed_metadata(
 {
     MONAD_ASSERT(impl_);
     MONAD_ASSERT(is_on_disk() && !is_read_only());
-    impl_->aux().metadata_ctx().set_latest_proposed(version, block_id);
+    static_cast<RWOnDisk *>(impl_.get())
+        ->call_on_worker(
+            [version, block_id](UpdateAux &aux, auto &) {
+                aux.metadata_ctx().set_latest_proposed(version, block_id);
+            },
+            /*during_pass=*/true);
 }
 
 uint64_t Db::get_latest_finalized_version() const
@@ -1773,9 +1971,13 @@ Db Db::activate_secondary_timeline(
     MONAD_ASSERT(
         !rw->aux().metadata_ctx().timeline_active(timeline_id::secondary),
         "secondary timeline already active, cannot activate again");
-    rw->aux().activate_secondary_timeline();
-    rw->aux().metadata_ctx().set_state_machine_kind(
-        timeline_id::secondary, secondary_machine->kind());
+    rw->call_on_worker(
+        [kind = secondary_machine->kind()](UpdateAux &aux, auto &) {
+            aux.activate_secondary_timeline();
+            aux.metadata_ctx().set_state_machine_kind(
+                timeline_id::secondary, kind);
+        },
+        /*during_pass=*/false);
     return Db{rw->spawn_sibling(
         std::move(secondary_machine), timeline_id::secondary)};
 }
@@ -1792,8 +1994,12 @@ Db::open_secondary_timeline(std::unique_ptr<StateMachine> secondary_machine)
     if (!rw->aux().metadata_ctx().timeline_active(timeline_id::secondary)) {
         return std::nullopt;
     }
-    rw->aux().metadata_ctx().set_state_machine_kind(
-        timeline_id::secondary, secondary_machine->kind());
+    rw->call_on_worker(
+        [kind = secondary_machine->kind()](UpdateAux &aux, auto &) {
+            aux.metadata_ctx().set_state_machine_kind(
+                timeline_id::secondary, kind);
+        },
+        /*during_pass=*/true);
     return Db{rw->spawn_sibling(
         std::move(secondary_machine), timeline_id::secondary)};
 }
@@ -1829,9 +2035,14 @@ void Db::promote_secondary_to_primary()
     auto *const rw = static_cast<RWOnDisk *>(impl_.get());
     MONAD_ASSERT(rw->tid() == timeline_id::primary);
     MONAD_ASSERT(rw->worker_thread_use_count() == 1);
-    rw->aux().promote_secondary_to_primary();
-    rw->clear_version_roots(timeline_id::primary);
-    rw->clear_version_roots(timeline_id::secondary);
+    rw->call_on_worker(
+        [](UpdateAux &aux, auto &roots) {
+            aux.promote_secondary_to_primary();
+            for (auto &timeline_roots : roots) {
+                timeline_roots.clear();
+            }
+        },
+        /*during_pass=*/false);
     // The promoted trie was written with the secondary's machine; clear
     // this Db's binding so any stray upsert before the expected
     // close+reopen traps instead of silently corrupting hashes.
@@ -1845,8 +2056,12 @@ void Db::deactivate_secondary_timeline()
     auto *const rw = static_cast<RWOnDisk *>(impl_.get());
     MONAD_ASSERT(rw->tid() == timeline_id::primary);
     MONAD_ASSERT(rw->worker_thread_use_count() == 1);
-    rw->aux().deactivate_secondary_timeline();
-    rw->clear_version_roots(timeline_id::secondary);
+    rw->call_on_worker(
+        [](UpdateAux &aux, auto &roots) {
+            aux.deactivate_secondary_timeline();
+            roots[static_cast<unsigned>(timeline_id::secondary)].clear();
+        },
+        /*during_pass=*/false);
 }
 
 bool Db::timeline_active(timeline_id const tid) const

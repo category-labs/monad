@@ -127,4 +127,6 @@ struct monad_statesync_server_context final : public monad::Db
         std::function<void(monad::BlockHeader &)>) override;
 
     virtual uint64_t get_block_number() const override;
+
+    virtual void start_background_maintenance() override;
 };

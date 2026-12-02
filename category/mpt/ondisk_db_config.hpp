@@ -28,6 +28,13 @@ struct OnDiskDbConfig
 {
     bool append{false};
     bool compaction{false};
+    // Upserts only advance the compaction target and Db compaction passes
+    // do the work. Once the target has gone deferred_compaction_max_lag
+    // versions without being reached, each upsert also compacts its own
+    // version's step, as with deferred_compaction off, until a pass reaches
+    // the target.
+    bool deferred_compaction{false};
+    uint32_t deferred_compaction_max_lag{256};
     bool capture_io_latencies{false};
     bool eager_completions{false};
     bool rewind_to_latest_finalized{false};

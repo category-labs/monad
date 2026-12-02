@@ -142,6 +142,9 @@ try {
     unsigned nthreads = 4;
     unsigned nfibers = 256;
     bool no_compaction = false;
+    bool deferred_compaction = false;
+    uint32_t deferred_compaction_max_lag =
+        mpt::OnDiskDbConfig{}.deferred_compaction_max_lag;
     bool trace_calls = false;
     bool as_eth_blocks = false;
     std::chrono::seconds block_db_timeout = std::chrono::seconds::zero();
@@ -175,7 +178,21 @@ try {
         ->transform(CLI::CheckedTransformer(log_level_map, CLI::ignore_case));
     cli.add_option("--nthreads", nthreads, "number of threads");
     cli.add_option("--nfibers", nfibers, "number of fibers");
-    cli.add_flag("--no-compaction", no_compaction, "disable compaction");
+    auto *const no_compaction_flag =
+        cli.add_flag("--no-compaction", no_compaction, "disable compaction");
+    auto *const deferred_compaction_flag =
+        cli.add_flag(
+               "--deferred-compaction",
+               deferred_compaction,
+               "compact in background passes that run alongside execution "
+               "instead of inside each commit")
+            ->excludes(no_compaction_flag);
+    cli.add_option(
+           "--deferred-compaction-max-lag",
+           deferred_compaction_max_lag,
+           "blocks the compaction target may go unreached before each "
+           "commit also compacts its own block's share inline")
+        ->needs(deferred_compaction_flag);
     cli.add_option(
         "--sq-thread-cpu,--sq_thread_cpu",
         sq_thread_cpu,
@@ -316,6 +333,8 @@ try {
             return mpt::Db{mpt::OnDiskDbConfig{
                 .append = true,
                 .compaction = !no_compaction,
+                .deferred_compaction = deferred_compaction,
+                .deferred_compaction_max_lag = deferred_compaction_max_lag,
                 .rewind_to_latest_finalized = true,
                 .rd_buffers = 8192,
                 .wr_buffers = 32,

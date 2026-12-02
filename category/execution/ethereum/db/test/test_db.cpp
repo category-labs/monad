@@ -36,11 +36,13 @@
 #include <category/execution/ethereum/trace/call_frame.hpp>
 #include <category/execution/ethereum/trace/rlp/call_frame_rlp.hpp>
 #include <category/mpt/db.hpp>
+#include <category/mpt/detail/timeline.hpp>
 #include <category/mpt/nibbles_view.hpp>
 #include <category/mpt/node.hpp>
 #include <category/mpt/ondisk_db_config.hpp>
 #include <category/mpt/test/test_fixtures_gtest.hpp>
 #include <category/mpt/traverse_util.hpp>
+#include <category/mpt/trie.hpp>
 #include <category/mpt/util.hpp>
 #include <category/vm/evm/call_status.hpp>
 #include <category/vm/vm.hpp>
@@ -53,9 +55,11 @@
 #include <test_resource_data.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <iterator>
 #include <memory>
@@ -63,8 +67,22 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
+
+namespace monad::mpt::test
+{
+    struct DbAccessor
+    {
+        // The worker only touches the aux while serving a request; tests
+        // write to it between requests.
+        static UpdateAux &aux(Db &db)
+        {
+            return db.aux();
+        }
+    };
+}
 
 using namespace monad;
 using namespace monad::test;
@@ -427,6 +445,111 @@ TEST_F(OnDiskTrieDbFixture, finalize_earlier_block_keeps_later_proposal)
 
     tdb.set_block_and_prefix(11);
     EXPECT_EQ(tdb.read_account(ADDR_A).value().balance, 200);
+}
+
+// Block 1 creates accounts that no later block touches: only a compaction
+// pass moves them, so the tree reaches the target only if passes compact
+// under the real state machine. As in the runloop, a pass requested after
+// each finalize runs through the next block's reads until its commit stops
+// it. On odd blocks a pass also runs to the end, so that what it reached can
+// be checked.
+TEST(DBTest, deferred_compaction_passes_between_blocks)
+{
+    mpt::Db db{
+        std::make_unique<OnDiskMachine>(),
+        mpt::OnDiskDbConfig{
+            .compaction = true,
+            .deferred_compaction = true,
+            .deferred_compaction_max_lag = 1000}};
+    auto &aux = mpt::test::DbAccessor::aux(db);
+    TrieDb tdb{db};
+    load_header({}, db, BlockHeader{.number = 0});
+
+    constexpr uint32_t cold_accounts = 3000;
+    auto const cold_address = [](uint32_t const i) {
+        Address address{};
+        std::memcpy(address.bytes, &i, sizeof(i));
+        return address;
+    };
+    auto const set_target = [&] {
+        mpt::compact_offset_pair const target{
+            aux.physical_to_virtual(aux.node_writer_fast->sender().offset()),
+            mpt::MIN_COMPACT_VIRTUAL_OFFSET};
+        aux.tl(mpt::timeline_id::primary).compact_target = target;
+        return target;
+    };
+    unsigned measured = 0;
+    unsigned targets_reached = 0;
+    auto const measured_pass = [&] {
+        auto const target = set_target();
+        bool const linger = ++measured % 2 == 0;
+        db.run_compaction_pass_unit_testing_only([linger] {
+            if (linger) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            }
+        });
+        auto const root = db.load_root_for_version(db.get_latest_version());
+        auto const reached = mpt::calc_min_offsets(*root);
+        EXPECT_FALSE(reached.any_below(
+            mpt::compact_offset_pair::deserialize(root->value())));
+        targets_reached += reached.any_below(target) ? 0 : 1;
+    };
+
+    bytes32_t parent{};
+    std::optional<Account> previous;
+    for (uint64_t n = 1; n <= 40; ++n) {
+        Account const account{.balance = n};
+        bytes32_t const block_id{n};
+        StateDeltas deltas{
+            {ADDR_A, StateDelta{.account = {previous, account}}}};
+        if (n == 1) {
+            for (uint32_t i = 1; i <= cold_accounts; ++i) {
+                deltas.emplace(
+                    cold_address(i),
+                    StateDelta{.account = {std::nullopt, Account{.nonce = 1}}});
+            }
+        }
+        tdb.set_block_and_prefix(n - 1, parent);
+        if (n > 1) {
+            for (uint32_t i = 1; i <= cold_accounts; i += 97) {
+                ASSERT_EQ(
+                    tdb.read_account(cold_address(i)), Account{.nonce = 1});
+            }
+        }
+        commit_simple(tdb, deltas, Code{}, block_id, BlockHeader{.number = n});
+        if (n % 2 == 1) {
+            measured_pass();
+        }
+        if (n % 3 == 0) {
+            tdb.set_block_and_prefix(n - 1, parent);
+            commit_simple(
+                tdb,
+                StateDeltas{
+                    {ADDR_A,
+                     StateDelta{
+                         .account = {previous, Account{.balance = 1000 + n}}}}},
+                Code{},
+                bytes32_t{1000 + n},
+                BlockHeader{.number = n});
+            if (n % 2 == 1) {
+                measured_pass();
+            }
+        }
+        tdb.finalize(n, block_id);
+        set_target();
+        tdb.start_background_maintenance();
+        parent = block_id;
+        previous = account;
+    }
+
+    EXPECT_GT(targets_reached, 5u);
+    tdb.set_block_and_prefix(40);
+    EXPECT_EQ(tdb.read_account(ADDR_A).value().balance, 40);
+    for (uint32_t i = 1; i <= cold_accounts; ++i) {
+        ASSERT_EQ(tdb.read_account(cold_address(i)), Account{.nonce = 1});
+    }
+    tdb.set_block_and_prefix(39, bytes32_t{1039});
+    EXPECT_EQ(tdb.read_account(ADDR_A).value().balance, 1039);
 }
 
 TYPED_TEST(DBTest, ModifyStorageOfAccount)

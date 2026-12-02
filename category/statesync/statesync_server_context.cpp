@@ -272,3 +272,8 @@ uint64_t monad_statesync_server_context::get_block_number() const
 {
     return rw.get_block_number();
 }
+
+void monad_statesync_server_context::start_background_maintenance()
+{
+    rw.start_background_maintenance();
+}

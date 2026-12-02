@@ -64,6 +64,13 @@ byte_string sealed_message_randomness_input(
     bytes32_t const &destination_key, byte_string_view ad,
     byte_string_view plaintext, bytes32_t const &mode_seed);
 
+// Proposed Salt PRF input; field choices still need profile agreement.
+// abi.encode("monad-precompile-salt-v1", uint64 source_domain,
+// address tx_origin, uint64 tx_nonce, uint64 call_sequence, bytes mode_seed).
+byte_string salt_prf_input(
+    uint64_t source_domain, Address const &tx_origin, uint64_t tx_nonce,
+    uint64_t call_sequence, bytes32_t const &mode_seed);
+
 // Read a destination public key from the spoke's storage. The spoke address
 // and mapping slot must come from trusted execution configuration.
 Result<bytes32_t> read_destination_key(
@@ -113,6 +120,12 @@ public:
     // domain. Returns ABI bytes containing the plaintext; failures revert with
     // empty data.
     Result<byte_string> precompile_unseal(
+        byte_string_view input, Address const &msg_sender,
+        uint256_be_t const &msg_value);
+
+    // salt() -> bytes32, derived from the domain and execution context.
+    // Only the configured spoke may call this method.
+    Result<byte_string> precompile_salt(
         byte_string_view input, Address const &msg_sender,
         uint256_be_t const &msg_value);
 

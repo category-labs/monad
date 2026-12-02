@@ -43,6 +43,7 @@ quick_status_code_from_enum<monad::ApplicationEncryptionError>::value_mappings()
         {ApplicationEncryptionError::SealFailed,
          "application encryption failed",
          {}},
+        {ApplicationEncryptionError::SaltFailed, "salt generation failed", {}},
         {ApplicationEncryptionError::UnauthorizedCaller,
          "application encryption caller is not authorized",
          {}},

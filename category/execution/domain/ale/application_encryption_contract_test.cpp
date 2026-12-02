@@ -194,6 +194,11 @@ struct ApplicationEncryptionContractTest : public ::testing::Test
         return byte_string{0x60, 0x7c, 0x42, 0xc9} + seal_input();
     }
 
+    static byte_string salt_calldata()
+    {
+        return {0xbf, 0xa0, 0xb1, 0x33};
+    }
+
     byte_string sealed_blob(
         byte_string_view const blob = byte_string{0xab},
         byte_string_view const app_ctx = byte_string{0xcd})
@@ -371,7 +376,7 @@ TEST_F(ApplicationEncryptionContractTest, dispatch_enforces_gas_cost)
         int64_t cost;
     };
 
-    // The ABI arguments occupy 8, 9 and 7 words, excluding the selector.
+    // Seal, sealMessage and Unseal have 8, 9 and 7 ABI words. Salt has none.
     for (auto const &test_case : {
              TestCase{"seal", seal_calldata(), MESSAGE_FROM, 26'328},
              TestCase{
@@ -386,6 +391,7 @@ TEST_F(ApplicationEncryptionContractTest, dispatch_enforces_gas_cost)
                      unseal_input(sealed_blob()),
                  MESSAGE_TO,
                  4'542},
+             TestCase{"salt", salt_calldata(), SPOKE_CA, 500},
          }) {
         SCOPED_TRACE(test_case.name);
         for (int64_t const gas :
@@ -406,6 +412,122 @@ TEST_F(ApplicationEncryptionContractTest, dispatch_enforces_gas_cost)
             }
             EXPECT_EQ(result.gas_refund, 0);
         }
+    }
+}
+
+TEST_F(
+    ApplicationEncryptionContractTest, salt_dispatch_matches_independent_vector)
+{
+    auto const input = salt_calldata();
+    byte_string_view remaining{input};
+    auto const [method, cost] =
+        ApplicationEncryptionContract::precompile_dispatch<traits>(remaining);
+    EXPECT_EQ(method, &ApplicationEncryptionContract::precompile_salt);
+    EXPECT_EQ(cost, 500);
+    EXPECT_TRUE(remaining.empty());
+
+    // Python hashlib/hmac and independently encoded ABI fields: the domain
+    // key is raw 0x11 * 32, with Salt's key expanded from the extracted root
+    // under abi.encode("monad-precompile-salt-key-v1"). Source is
+    // SOURCE_DOMAIN, origin/nonce are TX_ORIGIN/TX_NONCE, sequence is 1 and
+    // mode seed is zero.
+    auto const result = execute_message(precompile_call(input, SPOKE_CA));
+    ASSERT_EQ(result.status_code, CallStatus::Success);
+    EXPECT_EQ(result.gas_left, PRECOMPILE_GAS_LIMIT - 500);
+    EXPECT_EQ(result.gas_refund, 0);
+    EXPECT_EQ(host.call_sequence_, 1);
+    EXPECT_EQ(
+        (byte_string_view{result.output_data, result.output_size}),
+        from_hex(
+            "b7e25630a8100cd9a39471fbd7202dcb4fe2b129cb2d8286f90ec1c4df00aa31")
+            .value());
+
+    auto const next = execute_message(precompile_call(input, SPOKE_CA));
+    ASSERT_EQ(next.status_code, CallStatus::Success);
+    EXPECT_EQ(host.call_sequence_, 2);
+    EXPECT_NE(
+        (byte_string_view{result.output_data, result.output_size}),
+        (byte_string_view{next.output_data, next.output_size}));
+}
+
+TEST_F(ApplicationEncryptionContractTest, salt_binds_execution_context)
+{
+    auto const expected = contract.precompile_salt({}, SPOKE_CA, {});
+    ASSERT_TRUE(expected.has_value());
+    EXPECT_EQ(expected.value().size(), 32);
+    EXPECT_EQ(
+        contract.precompile_salt({}, SPOKE_CA, {}).value(), expected.value());
+
+    struct TestCase
+    {
+        char const *name;
+        uint64_t domain = SOURCE_DOMAIN;
+        Address origin = TX_ORIGIN;
+        uint64_t nonce = TX_NONCE;
+        uint64_t sequence = 0;
+        bytes32_t mode_seed{};
+    };
+
+    for (auto const &test_case : {
+             TestCase{.name = "domain", .domain = SOURCE_DOMAIN + 1},
+             TestCase{.name = "origin", .origin = MESSAGE_TO},
+             TestCase{.name = "nonce", .nonce = TX_NONCE + 1},
+             TestCase{.name = "sequence", .sequence = 1},
+             TestCase{.name = "simulation seed", .mode_seed = bytes32_t{1}},
+         }) {
+        SCOPED_TRACE(test_case.name);
+        ApplicationEncryptionContext const context{
+            test_case.domain, key, SPOKE_CA};
+        ApplicationEncryptionContract changed{
+            state,
+            call_tracer,
+            context,
+            test_case.origin,
+            test_case.nonce,
+            test_case.sequence,
+            test_case.mode_seed};
+        auto const result = changed.precompile_salt({}, SPOKE_CA, {});
+        ASSERT_TRUE(result.has_value());
+        EXPECT_NE(result.value(), expected.value());
+    }
+}
+
+TEST_F(ApplicationEncryptionContractTest, salt_rejects_arguments_and_value)
+{
+    for (auto const &input :
+         {byte_string{0}, byte_string(32, 0), byte_string(65, 0xff)}) {
+        auto const result = contract.precompile_salt(input, SPOKE_CA, {});
+        ASSERT_TRUE(result.has_error());
+        EXPECT_EQ(result.assume_error(), AbiDecodeError::InputTooLong);
+
+        auto const calldata = salt_calldata() + input;
+        auto const dispatched =
+            execute_message(precompile_call(calldata, SPOKE_CA));
+        EXPECT_EQ(dispatched.status_code, CallStatus::Revert);
+        EXPECT_EQ(dispatched.gas_left, 0);
+    }
+    auto const result = contract.precompile_salt({}, SPOKE_CA, bytes32_t{1});
+    ASSERT_TRUE(result.has_error());
+    EXPECT_EQ(result.assume_error(), ApplicationEncryptionError::ValueNonZero);
+}
+
+TEST_F(ApplicationEncryptionContractTest, salt_rejects_non_spoke_callers)
+{
+    auto const input = salt_calldata();
+    for (auto const &[name, caller] :
+         {std::pair{"zero address", Address{}},
+          std::pair{"message sender", MESSAGE_FROM},
+          std::pair{"message recipient", MESSAGE_TO}}) {
+        SCOPED_TRACE(name);
+        auto const result = contract.precompile_salt({}, caller, {});
+        ASSERT_TRUE(result.has_error());
+        EXPECT_EQ(
+            result.assume_error(),
+            ApplicationEncryptionError::UnauthorizedCaller);
+
+        auto const dispatched = execute_message(precompile_call(input, caller));
+        EXPECT_EQ(dispatched.status_code, CallStatus::Revert);
+        EXPECT_EQ(dispatched.gas_left, 0);
     }
 }
 
@@ -1463,17 +1585,23 @@ struct ApplicationEncryptionCallSequenceTest
 
     vm::Result execute_wrapper(uint8_t const exit_opcode)
     {
+        return execute_wrapper(exit_opcode, seal_calldata());
+    }
+
+    vm::Result execute_wrapper(
+        uint8_t const exit_opcode, byte_string_view const input,
+        Address const &wrapper_address = CALLER)
+    {
         // Copy calldata, CALL ALE, copy its return data, then RETURN, REVERT
         // or halt exceptionally. The wrapper and its child share one host.
         auto code =
             from_hex("365f5f375f5f365f5f611a7e5af1503d5f5f3e3d5f").value();
         code.push_back(exit_opcode);
-        state.set_nonce(CALLER, 1);
-        state.set_code(CALLER, code);
-        auto const input = seal_calldata();
+        state.set_nonce(wrapper_address, 1);
+        state.set_code(wrapper_address, code);
         auto message = precompile_call(input);
-        message.recipient = CALLER;
-        message.code_address = CALLER;
+        message.recipient = wrapper_address;
+        message.code_address = wrapper_address;
         message.gas = 100'000;
         return execute_message(message);
     }
@@ -1495,6 +1623,25 @@ TEST_P(ApplicationEncryptionCallSequenceTest, revert_retains_descendant_calls)
     EXPECT_EQ(host.call_sequence_, 4);
     EXPECT_NE(
         (byte_string_view{reverted.output_data, reverted.output_size}),
+        (byte_string_view{next.output_data, next.output_size}));
+}
+
+TEST_P(ApplicationEncryptionCallSequenceTest, salt_remains_fresh_after_revert)
+{
+    auto const input = salt_calldata();
+    auto const first =
+        execute_wrapper(vm::compiler::EvmOpCode::REVERT, input, SPOKE_CA);
+    ASSERT_EQ(first.status_code, CallStatus::Revert);
+    ASSERT_EQ(first.output_size, 32);
+    EXPECT_EQ(host.call_sequence_, 2);
+
+    auto const next =
+        execute_wrapper(vm::compiler::EvmOpCode::REVERT, input, SPOKE_CA);
+    ASSERT_EQ(next.status_code, CallStatus::Revert);
+    ASSERT_EQ(next.output_size, 32);
+    EXPECT_EQ(host.call_sequence_, 4);
+    EXPECT_NE(
+        (byte_string_view{first.output_data, first.output_size}),
         (byte_string_view{next.output_data, next.output_size}));
 }
 

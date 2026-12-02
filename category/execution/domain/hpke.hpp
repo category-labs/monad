@@ -45,6 +45,7 @@ enum class PrivateDomainHpkeError
     InvalidPrivateKey,
     DecryptionFailed,
     EncryptionFailed,
+    PrfFailed,
 };
 
 namespace detail
@@ -63,7 +64,7 @@ namespace detail
 // abi.encode("monad-transaction-encryption-v1", uint64 domain_chain_id).
 byte_string private_domain_transaction_ad(uint64_t domain_chain_id);
 
-// One private domain's RFC 9180 key and deterministic Seal seed.
+// One private domain's RFC 9180 key and deterministic PRF keys.
 class PrivateDomainKey
 {
     struct PrivateKeyDeleter
@@ -74,7 +75,8 @@ class PrivateDomainKey
     using PrivateKeyPtr = std::unique_ptr<evp_hpke_key_st, PrivateKeyDeleter>;
 
     PrivateKeyPtr key_;
-    bytes32_t seed_; // persistent randomness seed
+    bytes32_t seed_key_;
+    bytes32_t salt_key_;
 
     explicit PrivateDomainKey(PrivateKeyPtr);
 
@@ -101,6 +103,12 @@ public:
     [[nodiscard]] Result<byte_string> seal(
         byte_string_view plaintext, byte_string_view pubkey,
         byte_string_view ad, byte_string_view randomness_input) const;
+
+    // Writes HMAC-SHA256 of input under the domain's derived Salt key into
+    // output. Native callers must supply a fixed operation label. Clears
+    // output on failure.
+    [[nodiscard]] Result<void>
+    salt_prf(byte_string_view input, bytes32_t &output) const;
 
     // Loads an unencrypted X25519 private key (PKCS#8 PEM).
     [[nodiscard]] static Result<PrivateDomainKey>

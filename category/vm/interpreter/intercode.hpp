@@ -18,6 +18,7 @@
 #include <category/vm/runtime/bin.hpp>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -27,11 +28,25 @@ namespace monad::vm::interpreter
 {
     using code_size_t = runtime::Bin<20>;
 
+    namespace detail
+    {
+        // Number of 64-bit words in the JUMPDEST bitmap of `code_size` bytes
+        // of code.
+        constexpr size_t jumpdest_word_count(size_t const code_size)
+        {
+            return (code_size + 63) / 64;
+        }
+
+        // Bytes of zero padding the AVX2 JUMPDEST scan reads past the code.
+        inline constexpr size_t avx2_scan_padding = 31;
+    }
+
     class Intercode
     {
         // PUSHN needs at least 30 leading bytes for a single 32-byte read
         // before the instruction pointer, masking out unrelated bytes.
-        // Round up to 32 to preserve 8-byte alignment for guest Keccak loads.
+        // Round up to 32 to preserve 8-byte alignment for guest Keccak loads
+        // and ZisK's JUMPDEST precompile.
         static constexpr size_t start_padding_size = 32;
 
         // 32 for a truncated PUSH32, 1 for a STOP so that we don't have to

@@ -245,7 +245,10 @@ if(DEFINED MONAD_ZKVM_GUEST_TARGET)
     # Strip x86-only assembly from the otherwise shared targets.
     monad_zkvm_drop_sources(monad-vm-runtime
         "context.S" "exit.S" "math.S" "transmute.S")
-    monad_zkvm_drop_sources(monad-vm-interpreter "entry.S")
+    # jumpdest_scan.cpp is replaced by the inline ZisK precompile call in
+    # zkvm/category/vm/interpreter/jumpdest_scan.hpp.
+    monad_zkvm_drop_sources(monad-vm-interpreter
+        "entry.S" "jumpdest_scan.cpp")
 
     foreach(tgt monad-vm-evm monad-vm-runtime monad-vm-interpreter)
         monad_riscv_compile_options(${tgt})

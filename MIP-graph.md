@@ -11,7 +11,7 @@ created: 2026-11-23
 
 ## Abstract
 
-Add a precompile at address `0x1002` that evaluates a graph of tensor operations. A graph is stored
+Add a precompile at address `0x1004` that evaluates a graph of tensor operations. A graph is stored
 as the code of an ordinary account, in a compact binary format. Graphs support a fixed set of tensor
 operations on signed and unsigned integer types at most 64 bits wide, with no support for control
 flow, side effects, floating point or dynamic shapes. Callers pass the graph's inputs by value or by
@@ -43,7 +43,7 @@ The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "S
 
 | Name                       | Value                        |
 |----------------------------|------------------------------|
-| `GRAPH_EVAL_ADDRESS`       | `0x1002`                     |
+| `GRAPH_EVAL_ADDRESS`       | `0x1004`                     |
 | `GRAPH_MAGIC`              | the bytes `0xef 0x7f`        |
 | `GRAPH_VERSION`            | `1`                          |
 | `MAX_GRAPH_INPUTS`         | `8`                          |
@@ -83,7 +83,7 @@ enum Dtype:uint8 {
 
 struct Shape {
     rank: uint8;                // 0 <= rank <= MAX_RANK
-    dimensions: [uint16:rank];  // 0 <= dimensions[i] <= MAX_DIM
+    dimensions: [uint16:rank];  // 1 <= dimensions[i] <= MAX_DIM
 }
 
 struct Type {
@@ -343,7 +343,7 @@ A `Scalar` node MUST also satisfy the following conditions:
 - Every operand is a register below `MAX_SCALAR_REGISTERS` that holds a value at that point: an
   input, a constant, or the destination of an earlier function.
 - Every destination is at least `n_inputs + n_constants` and below `MAX_SCALAR_REGISTERS`, so input
-  and constant registers are never written. A destination may be one of the function's own operands.
+  and constant registers are never written. The destination may not be one of the function's own operands.
 - Every function's operands have a dtype combination listed for it in [Scalar Evaluation](#scalar-evaluation).
   Input and constant registers inherit their values' dtypes. Any other register has the dtype of the most
   recent result written to it.
@@ -354,16 +354,16 @@ The output of the `Scalar` node has shape `output_shape` and the dtype of the la
 
 #### Memory
 
-Each graph input, and the output of each operation other than a `Literal`, a `TensorRef` or a `Reshape`,
+Each graph input, and the output of each operation other than a `Literal` or a `Reshape`,
 consumes an amount of arena memory equal to its tensor's byte size, rounded up to a multiple of
 `ARENA_ALIGNMENT`. The sum of these rounded sizes MUST be at most `ARENA_SIZE`. Conceptually, execution
 proceeds as if memory were never freed even if a tensor is no longer used, but implementations
 are free to reuse memory internally.
 
-A `Literal`'s elements stay in the graph's code, a `TensorRef`'s output is the tensor's elements in
-the referenced account's code, and a `Reshape`'s output shares its input's element storage, so none of
-them uses arena memory. A `Scalar` node's registers are not part of the arena. The "Allocates" line of
-each operation in [Operation Evaluation](#operation-evaluation) says whether its output consumes memory.
+A `Literal`'s elements are read in-place from the graph's code and a `Reshape`'s output shares its
+input's element storage, so neither require allocating arena memory. A `Scalar` node's registers are
+not part of the arena. The "Allocates" line of each operation in [Operation Evaluation](#operation-evaluation)
+says whether its output consumes memory.
 
 ### Deploying Graphcode
 
@@ -510,7 +510,7 @@ Valid shape combinations:
 |--------------|
 | `type.shape` |
 
-Allocates: no.
+Allocates: yes.
 
 * `Reshape`
 
@@ -727,7 +727,7 @@ function's `frac_bits` parameter (when it applies).
 | `QDiv`     | `T`, `T`          | `T`      | $\mathrm{wrap}_T(a \cdot 2^f / b)$, truncated toward zero; fails if $b = 0$            |
 | `QExp`     | `T`               | `T`      | $e^{a / 2^f} \cdot 2^f$ by the algorithm below, saturating at $T$'s maximum            |
 | `QInvSqrt` | `T`               | `T`      | $\lfloor \sqrt{\lfloor 2^{3f} / a \rfloor} \rfloor$, saturating; fails if $a \le 0$    |
-| `ISqrt`    | unsigned `T`      | `T`      | $\lfloor \sqrt{a} \rfloor$                                                             |
+| `ISqrt`    | `T`      | `T`      | $\lfloor \sqrt{a} \rfloor$                                                             |
 
 Intermediate values are exact: `Div`'s and `QDiv`'s quotients and `QMul`'s product are computed
 without overflow before wrapping, so, for example, `Div` of the `Int8` value $-128$ by $-1$ is
@@ -867,9 +867,8 @@ where exceptional halts are not distinguished.
 
 ## Backwards Compatibility
 
-This MIP uses a new precompile address, `0x1002`, which had no code. Calls to it that used to
-succeed as calls to an empty account now evaluate a graph, and fail unless their calldata is a valid
-`evalGraph` call.
+This MIP uses a new precompile address, `0x1004`, which previously held no code. Calls to it that used to
+succeed as calls to an empty account now fail unless their calldata is a valid `evalGraph` call.
 
 Before this MIP, [EIP-3541](https://eips.ethereum.org/EIPS/eip-3541) made deploying any code starting
 with `0xef` fail. Since `0xef 0x7f` is now a valid contract header, deploying such a contract no

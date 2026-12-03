@@ -15,6 +15,7 @@
 
 #pragma once
 
+#include "category/execution/monad/graph_eval/types.hpp"
 #include <category/execution/monad/graph_eval/config.hpp>
 
 #include <cstddef>
@@ -37,8 +38,12 @@ constexpr std::size_t MAX_GRAPH_OPS = 16 * 1024; /* Arbitrary. */
 constexpr std::size_t MAX_CONCAT_INPUTS = 16;
 
 constexpr std::size_t MAX_SCALAR_INPUTS = 8;
-/* Max registers chosen so we can keep the register file in 32kb of L1 cache. */
 constexpr std::size_t MAX_SCALAR_REGISTERS = 14;
+constexpr std::size_t MAX_SCALAR_FNS = 255;
+
+// Elements processed per scalar block
+constexpr std::size_t SCALAR_BLOCK_SIZE = 256;
+constexpr std::size_t SCALAR_BLOCK_BYTE_SIZE = SCALAR_BLOCK_SIZE * dtype_size(Dtype::uint64);
 
 constexpr std::size_t MAX_RANK = 8;
 

@@ -308,7 +308,7 @@ Result<std::tuple<std::span<uint8_t const>, Dtype>> ScalarValidator::validate()
     }
 
     BOOST_OUTCOME_TRY(auto const n_fns, read_next<uint8_t>(code_));
-    if (n_fns == 0) {
+    if (n_fns == 0 || n_fns > MAX_SCALAR_FNS) {
         return GraphEvalError::GraphValidationError;
     }
 

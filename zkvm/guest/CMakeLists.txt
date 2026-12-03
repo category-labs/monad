@@ -555,13 +555,41 @@ else()
             $<TARGET_OBJECTS:monad-zkvm-x86-backend>)
     endforeach()
 
+    # uint256_t over the guest's 256-bit operations, software paths only, run
+    # on the host. The shadow tree comes first on the include path, and no
+    # host Monad library is linked: one could replace the guest's inline
+    # definitions with the host's.
+    add_executable(monad-zkvm-uint256-test test/uint256_zisk_test.cpp)
+    monad_compile_options(monad-zkvm-uint256-test)
+    # Without AVX2, as on a guest: uint256.hpp's AVX2 code needs immintrin.h,
+    # which the shadow of uint256/intrinsics.hpp does not include.
+    target_compile_options(monad-zkvm-uint256-test PRIVATE -mno-avx2)
+    target_include_directories(monad-zkvm-uint256-test BEFORE PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/..")
+    target_include_directories(monad-zkvm-uint256-test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/../..")
+    target_link_libraries(monad-zkvm-uint256-test PRIVATE intx::intx)
+    add_test(NAME monad-zkvm-uint256-test COMMAND monad-zkvm-uint256-test)
+
 endif()
 
 # ---- Guest sources, shared by both modes ----
 # Both modes share the witness pipeline; only guests carry an ELF build stamp.
+set(_guest_entry_source "${CMAKE_CURRENT_SOURCE_DIR}/execute_witness.cpp")
+if(DEFINED MONAD_ZKVM_GUEST_TARGET)
+    # The precompile and division hint paths of the uint256 operations only
+    # run inside the zkVM, so their test replaces the guest's entry point. Run the
+    # resulting ELF with test/run_uint256_zisk_test.py.
+    option(MONAD_ZKVM_UINT256_SELFTEST
+        "Run the uint256 tests instead of executing a witness" OFF)
+    if(MONAD_ZKVM_UINT256_SELFTEST)
+        set(_guest_entry_source
+            "${CMAKE_CURRENT_SOURCE_DIR}/test/uint256_zisk_test.cpp")
+    endif()
+endif()
 add_library(monad-zkvm-guest OBJECT
     "${CMAKE_CURRENT_SOURCE_DIR}/execute_block.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/execute_witness.cpp"
+    "${_guest_entry_source}"
     "${CMAKE_CURRENT_SOURCE_DIR}/witness_block_hash_buffer.cpp"
 )
 monad_compile_options(monad-zkvm-guest)
@@ -574,6 +602,12 @@ if(DEFINED MONAD_ZKVM_GUEST_TARGET)
         "${CMAKE_CURRENT_SOURCE_DIR}/${MONAD_ZKVM_GUEST_TARGET}/keccak.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/${MONAD_ZKVM_GUEST_TARGET}/map_hash.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/build_identity.cpp")
+    if(MONAD_ZKVM_UINT256_SELFTEST)
+        target_compile_definitions(monad-zkvm-guest
+            PRIVATE MONAD_ZKVM_UINT256_SELFTEST)
+        target_include_directories(monad-zkvm-guest PRIVATE
+            "${THIRD_PARTY_DIR}/intx/include")
+    endif()
     monad_riscv_compile_options(monad-zkvm-guest)
     target_link_libraries(monad-zkvm-guest
         PRIVATE monad-core monad_execution_ethereum)

@@ -25,6 +25,19 @@
 // This header file defines the shared types used by the uint256 implementation
 // and its intrinsics.
 
+// GCC's overeager SLP vectorizer sometimes pessimizes code. For functions that
+// are particularly sensitive about this (such as multiplication), the
+// vectorizer can be turned off with the MONAD_NO_VECTORIZE pragma.  Since
+// optimization pragmas are not applied to functions that are inlined at call
+// sites, any function that is annotated as MONAD_NO_VECTORIZE should either
+// also be marked as noinline, or only called from other MONAD_NO_VECTORIZE
+// functions (thus inheriting the caller's attributes).
+#if defined(__GNUC__) && !defined(__clang__)
+    #define MONAD_NO_VECTORIZE __attribute__((optimize("no-tree-vectorize")))
+#else
+    #define MONAD_NO_VECTORIZE
+#endif
+
 MONAD_NAMESPACE_BEGIN
 
 template <typename T>

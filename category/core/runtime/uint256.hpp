@@ -21,6 +21,8 @@
 #include <category/core/runtime/bit.hpp>
 #include <category/core/runtime/uint128.hpp>
 #include <category/core/runtime/uint256/intrinsics.hpp>
+#include <category/core/runtime/uint256/operations.hpp>
+#include <category/core/runtime/uint256/operations_optimized.hpp>
 #include <category/core/runtime/uint256/portable.hpp>
 #include <category/core/runtime/uint256/types.hpp>
 #include <category/core/throw.hpp>
@@ -38,19 +40,6 @@
 #include <stdexcept>
 #include <string>
 #include <type_traits>
-
-// GCC's overeager SLP vectorizer sometimes pessimizes code. For functions that
-// are particularly sensitive about this (such as multiplication), the
-// vectorizer can be turned off with the MONAD_NO_VECTORIZE pragma.  Since
-// optimization pragmas are not applied to functions that are inlined at call
-// sites, any function that is annotated as MONAD_NO_VECTORIZE should either
-// also be marked as noinline, or only called from other MONAD_NO_VECTORIZE
-// functions (thus inheriting the caller's attributes).
-#if defined(__GNUC__) && !defined(__clang__)
-    #define MONAD_NO_VECTORIZE __attribute__((optimize("no-tree-vectorize")))
-#else
-    #define MONAD_NO_VECTORIZE
-#endif
 
 MONAD_NAMESPACE_BEGIN
 
@@ -86,66 +75,6 @@ using m256i = words_t<4>;
 #endif
 
 struct uint256_t;
-
-[[gnu::always_inline]]
-constexpr result_with_carry<uint64_t>
-addc(uint64_t const lhs, uint64_t const rhs, bool const carry_in) noexcept
-{
-    if consteval {
-        return monad::uint256::portable::addc(lhs, rhs, carry_in);
-    }
-    else {
-        return monad::uint256::intrinsics::addc(lhs, rhs, carry_in);
-    }
-}
-
-[[gnu::always_inline]] constexpr result_with_carry<uint64_t>
-subb(uint64_t const lhs, uint64_t const rhs, bool const borrow_in) noexcept
-{
-    if consteval {
-        return monad::uint256::portable::subb(lhs, rhs, borrow_in);
-    }
-    else {
-        return monad::uint256::intrinsics::subb(lhs, rhs, borrow_in);
-    }
-}
-
-[[gnu::always_inline]]
-constexpr uint64_t
-shld(uint64_t const high, uint64_t const low, uint8_t const shift) noexcept
-{
-    if consteval {
-        return monad::uint256::portable::shld(high, low, shift);
-    }
-    else {
-        return monad::uint256::intrinsics::shld(high, low, shift);
-    }
-}
-
-[[gnu::always_inline]]
-constexpr uint64_t
-shrd(uint64_t const high, uint64_t const low, uint8_t const shift) noexcept
-{
-    if consteval {
-        return monad::uint256::portable::shrd(high, low, shift);
-    }
-    else {
-        return monad::uint256::intrinsics::shrd(high, low, shift);
-    }
-}
-
-[[gnu::always_inline]]
-constexpr div_result<uint64_t>
-div(uint64_t u_hi, uint64_t u_lo, uint64_t const v) noexcept
-{
-    MONAD_DEBUG_ASSERT(u_hi < v);
-    if consteval {
-        return monad::uint256::portable::div(u_hi, u_lo, v);
-    }
-    else {
-        return monad::uint256::intrinsics::div(u_hi, u_lo, v);
-    }
-}
 
 constexpr uint256_t byteswap(uint256_t const &x) noexcept;
 
@@ -205,13 +134,7 @@ public:
     [[gnu::always_inline]]
     constexpr explicit operator bool() const noexcept
     {
-        using namespace monad::uint256::intrinsics;
-
-        auto const w0 = force(words_[0]);
-        auto const w1 = force(words_[1]);
-        auto const w2 = force(words_[2]);
-        auto const w3 = force(words_[3]);
-        return force(w0 | w1) | force(w2 | w3);
+        return uint256::operations::is_nonzero(as_words());
     }
 
     template <typename Int>
@@ -256,22 +179,18 @@ public:
     friend constexpr result_with_carry<uint256_t>
     subb(uint256_t const &lhs, uint256_t const &rhs) noexcept
     {
-        auto [w0, b0] = subb(lhs[0], rhs[0], false);
-        auto [w1, b1] = subb(lhs[1], rhs[1], b0);
-        auto [w2, b2] = subb(lhs[2], rhs[2], b1);
-        auto [w3, b3] = subb(lhs[3], rhs[3], b2);
-        return {.value = uint256_t{w0, w1, w2, w3}, .carry = b3};
+        auto [value, borrow] =
+            uint256::operations::subb(lhs.as_words(), rhs.as_words());
+        return {.value = uint256_t{value}, .carry = borrow};
     }
 
     [[gnu::always_inline]]
     friend constexpr result_with_carry<uint256_t>
     addc(uint256_t const &lhs, uint256_t const &rhs) noexcept
     {
-        auto [w0, c0] = addc(lhs[0], rhs[0], false);
-        auto [w1, c1] = addc(lhs[1], rhs[1], c0);
-        auto [w2, c2] = addc(lhs[2], rhs[2], c1);
-        auto [w3, c3] = addc(lhs[3], rhs[3], c2);
-        return {.value = uint256_t{w0, w1, w2, w3}, .carry = c3};
+        auto [value, carry] =
+            uint256::operations::addc(lhs.as_words(), rhs.as_words());
+        return {.value = uint256_t{value}, .carry = carry};
     }
 
     [[gnu::always_inline]]
@@ -293,16 +212,7 @@ public:
     friend constexpr bool
     operator<(uint256_t const &lhs, uint256_t const &rhs) noexcept
     {
-        using namespace monad::uint256::intrinsics;
-
-        auto [diff, carry] = subb(lhs, rhs);
-        // If we do not force the result here, clang replaces the sub/sbb
-        // chain with a long series of comparisons and flag logic which is
-        // worse
-        keep_live(diff[1]);
-        keep_live(diff[2]);
-        keep_live(diff[3]);
-        return carry;
+        return uint256::operations::less(lhs.as_words(), rhs.as_words());
     }
 
     [[gnu::always_inline]]
@@ -348,13 +258,7 @@ public:
     [[gnu::always_inline]] friend constexpr bool
     operator==(uint256_t const &x, uint256_t const &y) noexcept
     {
-        using namespace monad::uint256::intrinsics;
-
-        auto const e0 = force(x[0] ^ y[0]);
-        auto const e1 = force(x[1] ^ y[1]);
-        auto const e2 = force(x[2] ^ y[2]);
-        auto const e3 = force(x[3] ^ y[3]);
-        return !(force(e0 | e1) | force(e2 | e3));
+        return uint256::operations::equal(x.as_words(), y.as_words());
     }
 
     [[gnu::always_inline]] constexpr uint256_t operator-() const noexcept
@@ -376,41 +280,8 @@ public:
         if (MONAD_UNLIKELY(static_cast<uint64_t>(shift0) >= 256)) {
             return 0;
         }
-        auto shift = static_cast<uint8_t>(shift0);
-        if (shift < 128) {
-            if (shift < 64) {
-                return uint256_t{
-                    x[0] << shift,
-                    shld(x[1], x[0], shift),
-                    shld(x[2], x[1], shift),
-                    shld(x[3], x[2], shift),
-                };
-            }
-            else {
-                shift &= 63;
-                return uint256_t{
-                    0,
-                    x[0] << shift,
-                    shld(x[1], x[0], shift),
-                    shld(x[2], x[1], shift),
-                };
-            }
-        }
-        else {
-            if (shift < 192) {
-                shift &= 127;
-                return uint256_t{
-                    0,
-                    0,
-                    x[0] << shift,
-                    shld(x[1], x[0], shift),
-                };
-            }
-            else {
-                shift &= 63;
-                return uint256_t{0, 0, 0, x[0] << shift};
-            }
-        }
+        return uint256_t{uint256::operations::shift_left(
+            x.as_words(), static_cast<uint8_t>(shift0))};
     }
 
     [[gnu::always_inline]]
@@ -452,42 +323,9 @@ public:
                 shift0[3] | shift0[2] | shift0[1] | (shift0[0] >= 256))) {
             return uint256_t{fill, fill, fill, fill};
         }
-        auto shift = static_cast<uint8_t>(shift0);
-        uint64_t tail;
-        if constexpr (type == RightShiftType::Logical) {
-            tail = x[3] >> (shift & 63);
-        }
-        else {
-            tail = shrd(fill, x[3], shift & 63);
-        }
-        if (shift < 128) {
-            if (shift < 64) {
-                return uint256_t{
-                    shrd(x[1], x[0], shift),
-                    shrd(x[2], x[1], shift),
-                    shrd(x[3], x[2], shift),
-                    tail,
-                };
-            }
-            else {
-                shift &= 63;
-                return uint256_t{
-                    shrd(x[2], x[1], shift),
-                    shrd(x[3], x[2], shift),
-                    tail,
-                    fill};
-            }
-        }
-        else {
-            if (shift < 192) {
-                shift &= 127;
-                return uint256_t{shrd(x[3], x[2], shift), tail, fill, fill};
-            }
-            else {
-                shift &= 63;
-                return uint256_t{tail, fill, fill, fill};
-            }
-        }
+        constexpr bool arithmetic = type == RightShiftType::Arithmetic;
+        return uint256_t{uint256::operations::shift_right<arithmetic>(
+            x.as_words(), static_cast<uint8_t>(shift0[0]), fill)};
     }
 
     [[gnu::always_inline]] friend constexpr uint256_t
@@ -574,26 +412,11 @@ constexpr size_t popcount(uint256_t const &x)
 }
 
 template <size_t N>
-[[gnu::always_inline]] constexpr uint32_t
-count_significant_words(std::array<uint64_t, N> const &x) noexcept
-{
-// Clang emits an indexed residual loop when forced to unroll this loop.
-#if !defined(__clang__)
-    #pragma GCC unroll(N)
-#endif
-    for (size_t i = N; i > 0; --i) {
-        if (x[i - 1] != 0) {
-            return static_cast<uint32_t>(i);
-        }
-    }
-    return 0;
-}
-
-template <size_t N>
 [[gnu::always_inline]]
 constexpr size_t bit_width(std::array<uint64_t, N> const &x) noexcept
 {
-    auto const significant_words = count_significant_words(x);
+    auto const significant_words =
+        uint256::operations::count_significant_words(x);
     if (significant_words == 0) {
         return 0;
     }
@@ -606,7 +429,8 @@ constexpr size_t bit_width(std::array<uint64_t, N> const &x) noexcept
 [[gnu::always_inline]]
 constexpr uint32_t count_significant_bytes(uint256_t const &x) noexcept
 {
-    auto const significant_words = count_significant_words(x.as_words());
+    auto const significant_words =
+        uint256::operations::count_significant_words(x.as_words());
     if (significant_words == 0) {
         return 0;
     }
@@ -618,51 +442,12 @@ constexpr uint32_t count_significant_bytes(uint256_t const &x) noexcept
     }
 }
 
-[[gnu::always_inline]]
-constexpr void mulx(
-    uint64_t const x, uint64_t const y, uint64_t &r_hi, uint64_t &r_lo) noexcept
-{
-    if consteval {
-        return monad::uint256::portable::mulx(x, y, r_hi, r_lo);
-    }
-    else {
-        return monad::uint256::intrinsics::mulx(x, y, r_hi, r_lo);
-    }
-}
-
-/**
- * Truncating multi-word multiplication. Multiply a M-word number by a
- * N-word number, discarding the M+N-R higher words. When R = M+N, this
- * corresponds to full precision multiplication
- */
-template <size_t R, size_t M, size_t N>
-MONAD_NO_VECTORIZE [[gnu::always_inline]]
-constexpr words_t<R>
-truncating_mul(words_t<M> const &x, words_t<N> const &y) noexcept
-    requires(0 < R && 0 < M && 0 < N && R <= M + N)
-{
-    if consteval {
-        return monad::uint256::portable::truncating_mul<R, M, N>(x, y);
-    }
-    else {
-        return monad::uint256::intrinsics::truncating_mul<R, M, N>(x, y);
-    }
-}
-
 MONAD_NO_VECTORIZE [[gnu::always_inline]]
 constexpr uint256_t
-truncating_mul(uint256_t const &x, uint256_t const &y) noexcept
+mul_truncating(uint256_t const &x, uint256_t const &y) noexcept
 {
-    return uint256_t{
-        truncating_mul<uint256_t::num_words>(x.as_words(), y.as_words())};
-}
-
-template <size_t M, size_t N>
-MONAD_NO_VECTORIZE [[gnu::always_inline]]
-constexpr words_t<M + N>
-wide_mul(words_t<M> const &x, words_t<N> const &y) noexcept
-{
-    return truncating_mul<M + N>(x, y);
+    return uint256_t{uint256::operations::mul_truncating<uint256_t::num_words>(
+        x.as_words(), y.as_words())};
 }
 
 MONAD_NO_VECTORIZE
@@ -670,7 +455,8 @@ MONAD_NO_VECTORIZE
 constexpr uint256_t
 operator*(uint256_t const &lhs, uint256_t const &rhs) noexcept
 {
-    return truncating_mul(lhs, rhs);
+    return uint256_t{
+        uint256::operations::multiply(lhs.as_words(), rhs.as_words())};
 }
 
 [[gnu::always_inline]] constexpr uint256_t &
@@ -721,235 +507,25 @@ operator&=(uint256_t &lhs, uint256_t const &rhs) noexcept
     return lhs = lhs & rhs;
 }
 
-[[gnu::always_inline]]
-constexpr uint64_t
-long_div(size_t m, uint64_t const *u, uint64_t v, uint64_t *quot)
-{
-    MONAD_DEBUG_ASSERT(m);
-    MONAD_DEBUG_ASSERT(v);
-    auto r = div(0, u[m - 1], v);
-    quot[m - 1] = r.quot;
-    for (int i = static_cast<int>(m - 2); i >= 0; i--) {
-        auto const ix = static_cast<size_t>(i);
-        r = div(r.rem, u[ix], v);
-        quot[ix] = r.quot;
-    }
-    return r.rem;
-}
-
-constexpr void
-knuth_div(size_t m, uint64_t *u, size_t n, uint64_t const *v, uint64_t *quot)
-{
-    using u128 = unsigned __int128;
-    using i128 = __int128;
-    constexpr size_t BASE_SHIFT = 64;
-
-    MONAD_DEBUG_ASSERT(m >= n);
-    MONAD_DEBUG_ASSERT(n > 1);
-    MONAD_DEBUG_ASSERT(v[n - 1] & (uint64_t{1} << 63));
-
-    for (int i = static_cast<int>(m - n); i >= 0; i--) {
-        auto const ix = static_cast<size_t>(i);
-        u128 q_hat;
-        // We diverge from the algorithms in Knuth AOCP and Hacker's Delight
-        // as we need to check for potential division overflow before
-        // dividing.
-
-        // u[ix + n] > v[n-1] is never the case:
-        // 1. In the first iteration, u[ix + n] is always the extra
-        // numerator word used to fit the normalization shift and therefore
-        // it is either 0 (if shift = 0) or strictly less than v[n-1]
-        // 2. In subsequent iterations, (u[ix+n .. ix]) is the
-        // remainder of division by (v[n-1 .. 0]), whence u[ix+n] <= v[n-1]
-        MONAD_DEBUG_ASSERT(u[ix + n] <= v[n - 1]);
-        if (MONAD_UNLIKELY(u[ix + n] == v[n - 1])) {
-            q_hat = ~uint64_t{0};
-
-            // In this branch q_hat = BASE - 1 where BASE = 2^64.
-            // We claim q_hat - 1 <= q <= q_hat, so at most one quotient
-            // correction can be necessary and we may skip the
-            // pre-adjustment phase.
-            //
-            // Let U = u[ix+n .. ix], V = v[n-1 .. 0], a = v[n-1] = u[ix+n]
-            // The upper bound q <= q_hat is immediate because q_hat is the
-            // maximal digit.
-            // For the lower bound, suppose q <= q_hat - 2. Since q is the
-            // quotient digit, we have
-            //   q * V <= U < (q + 1) * V.
-            // Hence
-            //   U < (q + 1) * V <= (q_hat - 1) * V = (BASE - 2) * V.
-            // It remains to show (BASE - 2) * V <= U. For this, note that
-            //   U >= a * BASE^n
-            // because the top digit of U is a, and
-            //   V <= (a + 1) * BASE^(n-1) - 1
-            // because the top digit of V is a. Using a >= BASE/2 (which is
-            // equivalent to Knuth's normalization condition
-            // a >= floor(BASE/2) in the case where BASE is even), we get
-            //   (BASE - 2) * (a + 1) = BASE*a - 2*a + BASE - 2
-            //                        <= BASE * a - 2 * (BASE/2) + BASE - 2
-            //                        <= BASE * a,
-            // hence
-            //   (BASE - 2) * V <= (BASE - 2)*(a + 1)*BASE^(n-1)-(BASE - 2)
-            //                  <= BASE * a * BASE^(n-1) - (BASE - 2)
-            //                  <= a * BASE^n
-            //                  <= U.
-            // Contradiction. Therefore q_hat - 1 <= q <= q_hat, so only one
-            // correction can be necessary.
-        }
-        else {
-            auto [q_hat0, r_hat0] = div(u[ix + n], u[ix + n - 1], v[n - 1]);
-            if (q_hat0 == 0) {
-                continue;
-            }
-
-            q_hat = q_hat0;
-            u128 const r_hat = r_hat0;
-
-            if (q_hat * v[n - 2] > (r_hat << BASE_SHIFT) + u[ix + n - 2]) {
-                q_hat--;
-            }
-        }
-
-        // u[ix+n .. ix] -= q_hat * v[n .. 0]
-        u128 t = 0;
-        u128 k = 0;
-        for (size_t j = 0; j < n; j++) {
-            u128 const prod = q_hat * v[j];
-            t = u[j + ix] - k - (prod & 0xffffffffffffffff);
-            u[j + ix] = static_cast<uint64_t>(t);
-            k = (prod >> 64) - static_cast<u128>(static_cast<i128>(t) >> 64);
-        }
-        t = u[ix + n] - k;
-        u[ix + n] = static_cast<uint64_t>(t);
-
-        // Our estimate for q_hat was one too high
-        // u[ix+n .. ix] += v[n .. 0]
-        // q_hat -= 1
-        if (t >> 127) {
-            q_hat -= 1;
-            u128 k = 0;
-            for (size_t j = 0; j < n; j++) {
-                t = static_cast<u128>(u[ix + j]) + v[j] + k;
-                u[ix + j] = static_cast<uint64_t>(t);
-                k = t >> 64;
-            }
-            u[ix + n] += static_cast<uint64_t>(k);
-        }
-        quot[ix] = static_cast<uint64_t>(q_hat);
-    }
-}
-
 template <size_t M, size_t N>
-constexpr div_result<words_t<M>, words_t<N>>
+[[gnu::always_inline]] constexpr div_result<words_t<M>, words_t<N>>
 udivrem(words_t<M> const &u, words_t<N> const &v) noexcept
 {
-    auto const m = count_significant_words(u);
-    auto const n = count_significant_words(v);
-
-    // Check division by 0
-    MONAD_ASSERT(n);
-    if (m < n) {
-        div_result<words_t<M>, words_t<N>> result;
-        result.quot = {0};
-        result.rem = {0};
-        if consteval {
-            for (size_t i = 0; i < std::min(M, N); i++) {
-                result.rem[i] = u[i];
-            }
-        }
-        else {
-            if constexpr (M <= N) {
-                std::memcpy(&result.rem, &u, sizeof(u));
-            }
-            else {
-                std::memcpy(&result.rem, &u, sizeof(result.rem));
-            }
-        }
-        return result;
-    }
-
-    if (m == 1) {
-        // 1 = m >= n > 0 therefore n = 1
-        auto [q0, r0] = div(0, u[0], v[0]);
-        return {.quot = {q0}, .rem = {r0}};
-    }
-
-    div_result<words_t<M>, words_t<N>> result{.quot = {0}, .rem = {0}};
-    if (n == 1) {
-        result.rem[0] = long_div(m, &u[0], v[0], &result.quot[0]);
-        return result;
-    }
-
-    auto const normalize_shift =
-        static_cast<uint8_t>(std::countl_zero(v[n - 1]));
-
-    // Extra word so the normalization shift never overflows u
-    words_t<M + 1> u_norm;
-    u_norm[0] = u[0] << normalize_shift;
-#pragma GCC unroll(M)
-    for (size_t i = 1; i < M; i++) {
-        u_norm[i] = shld(u[i], u[i - 1], normalize_shift);
-    }
-    u_norm[M] = u[M - 1] >> 1 >> (63 - normalize_shift);
-
-    words_t<N> v_norm;
-    v_norm[0] = v[0] << normalize_shift;
-#pragma GCC unroll(N)
-    for (size_t i = 1; i < N; i++) {
-        v_norm[i] = shld(v[i], v[i - 1], normalize_shift);
-    }
-
-    knuth_div(m, &u_norm[0], n, &v_norm[0], &result.quot[0]);
-
-#pragma GCC unroll(N)
-    for (size_t i = 0; i < n - 1; i++) {
-        result.rem[i] = shrd(u_norm[i + 1], u_norm[i], normalize_shift);
-    }
-    result.rem[n - 1] = u_norm[n - 1] >> normalize_shift;
-
-    return result;
+    return uint256::operations::udivrem(u, v);
 }
 
 [[gnu::always_inline]] constexpr div_result<uint256_t>
 udivrem(uint256_t const &u, uint256_t const &v) noexcept
 {
-    auto const r = udivrem(u.as_words(), v.as_words());
+    auto const r = uint256::operations::udivrem(u.as_words(), v.as_words());
     return {.quot = uint256_t{r.quot}, .rem = uint256_t{r.rem}};
 }
 
 constexpr uint256_t
 addmod(uint256_t const &x, uint256_t const &y, uint256_t const &mod) noexcept
 {
-    // Fast path when mod >= 2^192 and x, y < 2*mod
-    if (mod[3] && (x[3] <= mod[3]) && (y[3] <= mod[3])) {
-        // x, y < 2 * mod
-        auto const [x_sub, x_borrow] = subb(x, mod);
-        uint256_t const x_norm = x_borrow ? x : x_sub;
-
-        auto const [y_sub, y_borrow] = subb(y, mod);
-        uint256_t const y_norm = y_borrow ? y : y_sub;
-
-        auto [result, xy_carry] = addc(x_norm, y_norm);
-
-        // x_norm + y_norm < 2 * mod
-        auto const [rem, rem_borrow] = subb(result, mod);
-        if (xy_carry || !rem_borrow) {
-            // x_norm + y_norm >= mod
-            result = rem;
-        }
-        return result;
-    }
-    words_t<uint256_t::num_words + 1> sum;
-    uint64_t carry = 0;
-#pragma GCC unroll(4)
-    for (size_t i = 0; i < uint256_t::num_words; i++) {
-        auto const [si, ci] = addc(x[i], y[i], carry);
-        sum[i] = si;
-        carry = ci;
-    }
-    sum[uint256_t::num_words] = carry;
-
-    return uint256_t{udivrem(sum, mod.as_words()).rem};
+    return uint256_t{uint256::operations::addmod(
+        x.as_words(), y.as_words(), mod.as_words())};
 }
 
 MONAD_NO_VECTORIZE
@@ -957,8 +533,8 @@ MONAD_NO_VECTORIZE
 constexpr uint256_t
 mulmod(uint256_t const &u, uint256_t const &v, uint256_t const &mod) noexcept
 {
-    auto const prod = wide_mul(u.as_words(), v.as_words());
-    return uint256_t{udivrem(prod, mod.as_words()).rem};
+    return uint256_t{uint256::operations::mulmod(
+        u.as_words(), v.as_words(), mod.as_words())};
 }
 
 [[gnu::always_inline]] constexpr uint256_t
@@ -988,13 +564,15 @@ subb_zx(words_t<M> const &lhs, words_t<N> const &rhs) noexcept
     if constexpr (M < N) {
 #pragma GCC unroll(M)
         for (size_t i = 0; i < M; i++) {
-            auto const [wi, bi] = subb(lhs[i], rhs[i], borrow);
+            auto const [wi, bi] =
+                uint256::operations::subb(lhs[i], rhs[i], borrow);
             result[i] = wi;
             borrow = bi;
         }
 #pragma GCC unroll(N)
         for (size_t i = M; i < N; i++) {
-            auto const [wi, bi] = subb(0UL, rhs[i], borrow);
+            auto const [wi, bi] =
+                uint256::operations::subb(0UL, rhs[i], borrow);
             result[i] = wi;
             borrow = bi;
         }
@@ -1002,63 +580,20 @@ subb_zx(words_t<M> const &lhs, words_t<N> const &rhs) noexcept
     else {
 #pragma GCC unroll(N)
         for (size_t i = 0; i < N; i++) {
-            auto const [wi, bi] = subb(lhs[i], rhs[i], borrow);
+            auto const [wi, bi] =
+                uint256::operations::subb(lhs[i], rhs[i], borrow);
             result[i] = wi;
             borrow = bi;
         }
 #pragma GCC unroll(M)
         for (size_t i = N; i < M; i++) {
-            auto const [wi, bi] = subb(lhs[i], 0UL, borrow);
+            auto const [wi, bi] =
+                uint256::operations::subb(lhs[i], 0UL, borrow);
             result[i] = wi;
             borrow = bi;
         }
     }
     return {.value = result, .carry = borrow};
-}
-
-/**
- * Multi-word subtraction keeping only the R lowest result words. The carry
- * flag holds the borrow out of word R - 1.
- */
-template <size_t R, size_t M, size_t N>
-[[gnu::always_inline]]
-constexpr result_with_carry<words_t<R>>
-subb_truncating(words_t<M> const &lhs, words_t<N> const &rhs) noexcept
-    requires(R <= std::min(M, N))
-{
-    words_t<R> result;
-    bool borrow = false;
-#pragma GCC unroll(R)
-    for (size_t i = 0; i < R; i++) {
-        auto const [wi, bi] = subb(lhs[i], rhs[i], borrow);
-        result[i] = wi;
-        borrow = bi;
-    }
-    return {.value = result, .carry = borrow};
-}
-
-template <size_t M>
-[[gnu::always_inline]]
-constexpr result_with_carry<words_t<M>>
-subb(words_t<M> const &lhs, words_t<M> const &rhs) noexcept
-{
-    return subb_truncating<M>(lhs, rhs);
-}
-
-template <size_t N>
-[[gnu::always_inline]]
-constexpr result_with_carry<words_t<N>>
-addc(words_t<N> const &lhs, words_t<N> const &rhs) noexcept
-{
-    words_t<N> result;
-    bool carry = false;
-#pragma GCC unroll(N)
-    for (size_t i = 0; i < N; i++) {
-        auto [wi, bi] = addc(lhs[i], rhs[i], carry);
-        result[i] = wi;
-        carry = bi;
-    }
-    return {.value = result, .carry = carry};
 }
 
 [[gnu::always_inline]]
@@ -1084,13 +619,7 @@ sdivrem(uint256_t const &x, uint256_t const &y) noexcept
 [[gnu::always_inline]]
 constexpr bool slt(uint256_t const &x, uint256_t const &y) noexcept
 {
-    auto const x_neg = x[uint256_t::num_words - 1] >> 63;
-    auto const y_neg = y[uint256_t::num_words - 1] >> 63;
-    auto const diff = x_neg ^ y_neg;
-    // branching on the sign bit will be mispredicted on
-    // random data ~50% of the time. The branchless version does not add
-    // much overhead so it is probably worth it
-    return (~diff & (x < y)) | (x_neg & ~y_neg);
+    return uint256::operations::slt(x.as_words(), y.as_words());
 }
 
 MONAD_NO_VECTORIZE
@@ -1098,20 +627,33 @@ MONAD_NO_VECTORIZE
 exp(uint256_t base, uint256_t const &exponent) noexcept
 {
     uint256_t result{1};
-    if (base == 2) {
-        return result << exponent;
+    // For a 64-bit base = 2^k in one word, compute 1 << (k * exponent).
+    // Bound the exponent before multiplying; shifts >= 256 produce zero.
+    if ((base[1] | base[2] | base[3]) == 0 && base[0] != 0 &&
+        (base[0] & (base[0] - 1)) == 0) {
+        uint64_t const base_bit_index =
+            static_cast<uint64_t>(std::countr_zero(base[0]));
+        if (base_bit_index == 0) {
+            return result;
+        }
+        if ((exponent[1] | exponent[2] | exponent[3]) != 0 ||
+            exponent[0] >= 256) {
+            return 0;
+        }
+        return result << uint256_t{base_bit_index * exponent[0]};
     }
 
-    size_t const sig_words = count_significant_words(exponent.as_words());
+    size_t const sig_words =
+        uint256::operations::count_significant_words(exponent.as_words());
     for (size_t w = 0; w < sig_words; w++) {
         uint64_t word_exp = exponent[w];
         int32_t significant_bits =
             w + 1 == sig_words ? 64 - std::countl_zero(word_exp) : 64;
         while (significant_bits) {
             if (word_exp & 1) {
-                result = truncating_mul(result, base);
+                result = mul_truncating(result, base);
             }
-            base = truncating_mul(base, base);
+            base = mul_truncating(base, base);
             word_exp >>= 1;
             significant_bits -= 1;
         }
@@ -1370,7 +912,7 @@ constexpr uint256_t uint256_t::from_string(char const *const str)
                 MONAD_THROW(std::out_of_range, str);
             }
             auto const digit = from_dec(chr);
-            result = (truncating_mul(result, 10)) + digit;
+            result = (mul_truncating(result, 10)) + digit;
             if (result < digit) {
                 MONAD_THROW(std::out_of_range, str);
             }
@@ -1471,7 +1013,8 @@ namespace barrett
                 // reciprocals.
                 num[WORD_SHIFT] = y[0] << BIT_SHIFT;
                 for (size_t i = 1; i < MULTIPLIER_WORDS; i++) {
-                    num[i + WORD_SHIFT] = shld(y[i], y[i - 1], BIT_SHIFT);
+                    num[i + WORD_SHIFT] =
+                        uint256::operations::shld(y[i], y[i - 1], BIT_SHIFT);
                 }
                 num[MULTIPLIER_WORDS + WORD_SHIFT] =
                     y[MULTIPLIER_WORDS - 1] >> (64 - BIT_SHIFT);
@@ -1688,13 +1231,13 @@ namespace barrett
             if constexpr (bit_shift) {
 #pragma GCC unroll(R)
                 for (size_t i = 0; i < R - 1; i++) {
-                    result[i] = shrd(
+                    result[i] = uint256::operations::shrd(
                         input[i + 1 + word_shift],
                         input[i + word_shift],
                         bit_shift);
                 }
                 if constexpr (R + word_shift < min_words(input_bits)) {
-                    result[R - 1] = shrd(
+                    result[R - 1] = uint256::operations::shrd(
                         input[R + word_shift],
                         input[R - 1 + word_shift],
                         bit_shift);
@@ -1782,7 +1325,8 @@ namespace barrett
                 POST_PRODUCT_SHIFT;
             constexpr size_t prod_words = min_words(prod_bits);
             words_t<prod_words> const prod =
-                truncating_mul<prod_words>(x_shift, reciprocal_);
+                uint256::operations::mul_truncating<prod_words>(
+                    x_shift, reciprocal_);
             auto const q_hat = rshift<prod_bits, POST_PRODUCT_SHIFT>(prod);
             return q_hat;
         }
@@ -1854,7 +1398,8 @@ namespace barrett
             // for the product and then branch on the MSB and add, but
             // empirically this has no performance impact.
             words_t<MAX_R_HAT_WORDS> const qv =
-                truncating_mul<MAX_R_HAT_WORDS>(q_hat, denominator_);
+                uint256::operations::mul_truncating<MAX_R_HAT_WORDS>(
+                    q_hat, denominator_);
 
             // If the quotient estimate is too small, r_hat keeps the true
             // remainder plus the denominator copies that were not
@@ -1862,11 +1407,17 @@ namespace barrett
             // overestimate.
             words_t<MAX_R_HAT_WORDS> r_hat;
             if constexpr (MULTIPLIER_BITS) {
-                auto const xy = truncating_mul<MAX_R_HAT_WORDS>(x, multiplier_);
-                r_hat = subb_truncating<MAX_R_HAT_WORDS>(xy, qv).value;
+                auto const xy =
+                    uint256::operations::mul_truncating<MAX_R_HAT_WORDS>(
+                        x, multiplier_);
+                r_hat = uint256::operations::subb_truncating<MAX_R_HAT_WORDS>(
+                            xy, qv)
+                            .value;
             }
             else {
-                r_hat = subb_truncating<MAX_R_HAT_WORDS>(x, qv).value;
+                r_hat =
+                    uint256::operations::subb_truncating<MAX_R_HAT_WORDS>(x, qv)
+                        .value;
             }
 
             auto const [r_1, c_1] = subb_zx(r_hat, denominator_);
@@ -1887,7 +1438,8 @@ namespace barrett
                 auto const [r_2, c_2] = subb_zx(r_1, denominator_);
                 if (MONAD_UNLIKELY(!c_2)) {
                     if constexpr (need_quotient) {
-                        auto const [q_2, c_2] = addc(q_hat, {2});
+                        auto const [q_2, c_2] =
+                            uint256::operations::addc(q_hat, {2});
                         MONAD_DEBUG_ASSERT(!c_2);
                         copy(q_2, quot);
                     }
@@ -1896,7 +1448,7 @@ namespace barrett
                 }
             }
             if constexpr (need_quotient) {
-                auto const [q_1, c_1] = addc(q_hat, {1});
+                auto const [q_1, c_1] = uint256::operations::addc(q_hat, {1});
                 MONAD_DEBUG_ASSERT(!c_1);
                 copy(q_1, quot);
             }
@@ -2120,7 +1672,8 @@ namespace barrett
         requires(Params.input_bits == 512 && Params.multiplier_bits == 0)
     {
         uint256_t remainder{0};
-        auto xy = wide_mul(x.as_words(), y.as_words());
+        auto xy = uint256::operations::mul_truncating<2 * uint256_t::num_words>(
+            x.as_words(), y.as_words());
         auto rem{
             std::span<uint64_t, uint256_t::num_words>(remainder.as_words())};
         rec.reduce(xy, std::span<uint64_t, 0>{}, rem);

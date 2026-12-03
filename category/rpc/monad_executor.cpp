@@ -1872,7 +1872,7 @@ struct monad_executor
              call_tracer_max_size = call_tracer_max_size,
              tracer_config = tracer_config,
              prestate_config = prestate_config,
-             execution_mode = Simulation{false},
+             execution_mode = Simulation{false, ChainKind::Public},
              active_pool = &active_pool] {
                 active_pool->queued_count.fetch_sub(
                     1, std::memory_order_relaxed);
@@ -2373,7 +2373,7 @@ struct monad_executor
              grandparent_id = grandparent_id,
              config = *config,
              db = select_db(block_number),
-             execution_mode = Simulation{config->validation},
+             execution_mode = Simulation{config->validation, ChainKind::Public},
              fiber_group = &trace_block_group_,
              tx_exec_group = &trace_tx_exec_group_,
              &vm = vm_,

@@ -75,7 +75,7 @@ EXPLICIT_MONAD_TRAITS_STRUCT(ChainContext);
 template <Traits traits>
 bool is_private_domain(ChainContext<traits> const &ctx)
 {
-    return ctx.private_domain;
+    return private_domain(ctx.mode);
 }
 
 EXPLICIT_MONAD_TRAITS(is_private_domain);
@@ -85,7 +85,7 @@ bool is_domain_system_relayer(
     ChainContext<traits> const &ctx, Address const &sender)
 {
     // DOMAIN_SYSTEM_RELAYER is the L1 system sender.
-    return ctx.private_domain && sender == SYSTEM_SENDER;
+    return private_domain(ctx.mode) && sender == SYSTEM_SENDER;
 }
 
 EXPLICIT_MONAD_TRAITS(is_domain_system_relayer);

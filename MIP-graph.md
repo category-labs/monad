@@ -343,7 +343,7 @@ A `Scalar` node MUST also satisfy the following conditions:
 - Every operand is a register below `MAX_SCALAR_REGISTERS` that holds a value at that point: an
   input, a constant, or the destination of an earlier function.
 - Every destination is at least `n_inputs + n_constants` and below `MAX_SCALAR_REGISTERS`, so input
-  and constant registers are never written. The destination may not be one of the function's own operands.
+  and constant registers are never written. The destination MUST NOT be one of the function's own operands.
 - Every function's operands have a dtype combination listed for it in [Scalar Evaluation](#scalar-evaluation).
   Input and constant registers inherit their values' dtypes. Any other register has the dtype of the most
   recent result written to it.
@@ -361,7 +361,7 @@ proceeds as if memory were never freed even if a tensor is no longer used, but i
 are free to reuse memory internally.
 
 A `Literal`'s elements are read in-place from the graph's code and a `Reshape`'s output shares its
-input's element storage, so neither require allocating arena memory. A `Scalar` node's registers are
+input's element storage, so neither allocates arena memory. A `Scalar` node's registers are
 not part of the arena. The "Allocates" line of each operation in [Operation Evaluation](#operation-evaluation)
 says whether its output consumes memory.
 
@@ -727,7 +727,7 @@ function's `frac_bits` parameter (when it applies).
 | `QDiv`     | `T`, `T`          | `T`      | $\mathrm{wrap}_T(a \cdot 2^f / b)$, truncated toward zero; fails if $b = 0$            |
 | `QExp`     | `T`               | `T`      | $e^{a / 2^f} \cdot 2^f$ by the algorithm below, saturating at $T$'s maximum            |
 | `QInvSqrt` | `T`               | `T`      | $\lfloor \sqrt{\lfloor 2^{3f} / a \rfloor} \rfloor$, saturating; fails if $a \le 0$    |
-| `ISqrt`    | `T`      | `T`      | $\lfloor \sqrt{a} \rfloor$                                                             |
+| `ISqrt`    | `T`      | `T`      | $\lfloor \sqrt{a} \rfloor$, fails if $a < 0$                                                             |
 
 Intermediate values are exact: `Div`'s and `QDiv`'s quotients and `QMul`'s product are computed
 without overflow before wrapping, so, for example, `Div` of the `Int8` value $-128$ by $-1$ is
@@ -922,15 +922,9 @@ and the reference algorithms, over every operation, function and dtype.
 
 ### References
 
-`TensorRef` nodes and `CodeRef` inputs can name any account. Their reads are priced
-as code loads. The precompile writes no state, so no call changes storage,
-whether it fails or not.
-
-A `TensorRef`'s output takes no arena memory, so `ARENA_SIZE` does not limit how much referenced
-data a call reads: multiple `TensorRef` nodes can reference large tensors for the price of one code load
-each. Implementations should read referenced tensors in place, in the account's code, as they
-read `Literal` elements. An implementation that copies them uses memory that the arena does not
-account for, up to `MAX_GRAPH_OPS` times the code size limit in one call.
+`TensorRef` nodes and `CodeRef` inputs are priced as code loads and take up space
+in the arena, which ensures the live memory remains bounded. Implementations may
+choose to copy them onto the arena or skip the copy and use them in-place.
 
 ## Open Questions
 

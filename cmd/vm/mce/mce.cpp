@@ -27,7 +27,9 @@
 #include <category/vm/compiler/ir/x86/types.hpp>
 #include <category/vm/evm/result.hpp>
 #include <category/vm/evm/traits.hpp>
+#include <category/vm/runtime/types.hpp>
 
+#include <asmjit/core/jit_allocator.h>
 #include <asmjit/core/jit_runtime.h>
 
 #include <CLI/CLI.hpp>
@@ -46,6 +48,7 @@
 #include <format>
 #include <ios>
 #include <iostream>
+#include <memory>
 #include <optional>
 #include <ostream>
 #include <print>
@@ -211,9 +214,12 @@ int mce_main(arguments const &args)
         abort();
     }
 
-    asmjit::JitRuntime rt{};
+    asmjit::JitAllocator::CreateParams const rt_params{
+        .near_address = reinterpret_cast<uintptr_t>(
+            &monad_vm_runtime_increase_memory_raw_v1),
+    };
+    auto const rt = std::make_shared<asmjit::JitRuntime>(&rt_params);
 
-    // Must be declared after `rt`: ~Nativecode releases its code via `rt`.
     Binary bin;
 
     native::CompilerConfig config{};
@@ -231,11 +237,11 @@ int mce_main(arguments const &args)
 
     monad::vm::Result const result = [&]() {
         if (args.instrument_execute) {
-            InstrumentableVM<true> vm(rt);
+            InstrumentableVM<true> vm(*rt);
             return vm.execute<traits>(bin, device);
         }
         else {
-            InstrumentableVM<false> vm(rt);
+            InstrumentableVM<false> vm(*rt);
             return vm.execute<traits>(bin, device);
         }
     }();

@@ -19,6 +19,9 @@
 #include <category/core/assert.h>
 #include <category/core/byte_string.hpp>
 #include <category/core/bytes.hpp>
+#include <category/core/event/event_iterator.h>
+#include <category/core/event/event_ring.h>
+#include <category/core/event/event_ring_util.h>
 #include <category/core/hex.hpp>
 #include <category/core/int.hpp>
 #include <category/core/keccak.hpp>
@@ -42,6 +45,7 @@
 #include <category/execution/ethereum/db/test/commit_simple.hpp>
 #include <category/execution/ethereum/db/trie_db.hpp>
 #include <category/execution/ethereum/db/util.hpp>
+#include <category/execution/ethereum/event/exec_event_ctypes.h>
 #include <category/execution/ethereum/native_transfer_log.hpp>
 #include <category/execution/ethereum/reserve_balance.hpp>
 #include <category/execution/ethereum/rlp/encode2.hpp>
@@ -98,6 +102,7 @@
 #include <memory>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string>
@@ -119,11 +124,18 @@ namespace
     constexpr unsigned max_timeout = std::numeric_limits<unsigned>::max();
     auto const rlp_finalized_id = rlp::encode_bytes32(bytes32_t{});
     auto const simulate_gas_limit = std::numeric_limits<uint64_t>::max();
-    constexpr size_t simulate_max_calls = 256;
+    constexpr size_t simulate_max_blocks = 256;
     constexpr size_t simulate_max_output_size = 1024 * 1024; // 1 MB
     constexpr size_t call_tracer_max_size = 1024 * 1024; // 1 MB
     constexpr bytes32_t transfer_sig =
         abi_encode_event_signature("Transfer(address,address,uint256)");
+
+    using DevnetTraits = MonadTraits<MONAD_NEXT>;
+
+    monad_byte_view to_byte_view(std::span<uint8_t const> const bytes)
+    {
+        return {.data = bytes.data(), .size = bytes.size()};
+    }
 
     auto create_executor(std::string const &dbname)
     {
@@ -309,15 +321,11 @@ namespace
         monad_executor_eth_call_submit(
             executor,
             CHAIN_CONFIG_MONAD_DEVNET,
-            rlp_tx.data(),
-            rlp_tx.size(),
-            rlp_header.data(),
-            rlp_header.size(),
-            rlp_sender.data(),
-            rlp_sender.size(),
+            to_byte_view(rlp_tx),
+            to_byte_view(rlp_header),
+            to_byte_view(rlp_sender),
             header.number,
-            rlp_block_id.data(),
-            rlp_block_id.size(),
+            to_byte_view(rlp_block_id),
             state_override,
             complete_callback,
             (void *)&ctx,
@@ -331,6 +339,24 @@ namespace
 
         byte_string const rlp_call_frames(
             ctx.result->encoded_trace, ctx.result->encoded_trace_len);
+
+        std::vector<CallFrame::Log> expected_logs;
+        if constexpr (DevnetTraits::eip_7708_active()) {
+            // EIP-7708: log this transfer
+            expected_logs.push_back(
+                {Receipt::Log{
+                     .data = byte_string{store_be_as<bytes32_t>(
+                         uint256_t{0x10000})},
+                     .topics =
+                         std::vector{
+                             transfer_sig,
+                             abi_encode_address(from),
+                             abi_encode_address(ADDR_B),
+                         },
+                     .address = ETH_SYSTEM_ADDRESS},
+                 0});
+        }
+
         CallFrame const expected{
             .type = CallType::CALL,
             .flags = 0,
@@ -342,20 +368,7 @@ namespace
                 gas_specified ? tx.gas_limit : MONAD_ETH_CALL_LOW_GAS_LIMIT,
             .status = CallStatus::Success,
             .depth = 0,
-            // EIP-7708: log this transfer
-            .logs =
-                std::vector<CallFrame::Log>{
-                    {Receipt::Log{
-                         .data = byte_string{store_be_as<bytes32_t>(
-                             uint256_t{0x10000})},
-                         .topics =
-                             std::vector{
-                                 transfer_sig,
-                                 abi_encode_address(from),
-                                 abi_encode_address(ADDR_B),
-                             },
-                         .address = ETH_SYSTEM_ADDRESS},
-                     0}},
+            .logs = std::move(expected_logs),
         };
 
         byte_string_view view(rlp_call_frames);
@@ -415,15 +428,11 @@ TEST_F(EthCallFixture, simple_success_call)
     monad_executor_eth_call_submit(
         executor,
         CHAIN_CONFIG_MONAD_DEVNET,
-        rlp_tx.data(),
-        rlp_tx.size(),
-        rlp_header.data(),
-        rlp_header.size(),
-        rlp_sender.data(),
-        rlp_sender.size(),
+        to_byte_view(rlp_tx),
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_sender),
         header.number,
-        rlp_block_id.data(),
-        rlp_block_id.size(),
+        to_byte_view(rlp_block_id),
         state_override,
         complete_callback,
         (void *)&ctx,
@@ -487,15 +496,11 @@ TEST_F(EthCallFixture, destroy_with_queued_calls)
         monad_executor_eth_call_submit(
             executor,
             CHAIN_CONFIG_MONAD_DEVNET,
-            rlp_tx.data(),
-            rlp_tx.size(),
-            rlp_header.data(),
-            rlp_header.size(),
-            rlp_sender.data(),
-            rlp_sender.size(),
+            to_byte_view(rlp_tx),
+            to_byte_view(rlp_header),
+            to_byte_view(rlp_sender),
             header.number,
-            rlp_block_id.data(),
-            rlp_block_id.size(),
+            to_byte_view(rlp_block_id),
             state_override,
             complete_callback,
             (void *)&ctx,
@@ -547,15 +552,11 @@ TEST_F(EthCallFixture, insufficient_balance)
     monad_executor_eth_call_submit(
         executor,
         CHAIN_CONFIG_MONAD_DEVNET,
-        rlp_tx.data(),
-        rlp_tx.size(),
-        rlp_header.data(),
-        rlp_header.size(),
-        rlp_sender.data(),
-        rlp_sender.size(),
+        to_byte_view(rlp_tx),
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_sender),
         header.number,
-        rlp_block_id.data(),
-        rlp_block_id.size(),
+        to_byte_view(rlp_block_id),
         state_override,
         complete_callback,
         (void *)&ctx,
@@ -607,15 +608,11 @@ TEST_F(EthCallFixture, on_proposed_block)
     monad_executor_eth_call_submit(
         executor,
         CHAIN_CONFIG_MONAD_DEVNET,
-        rlp_tx.data(),
-        rlp_tx.size(),
-        rlp_header.data(),
-        rlp_header.size(),
-        rlp_sender.data(),
-        rlp_sender.size(),
+        to_byte_view(rlp_tx),
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_sender),
         header.number,
-        rlp_block_id.data(),
-        rlp_block_id.size(),
+        to_byte_view(rlp_block_id),
         state_override,
         complete_callback,
         (void *)&ctx,
@@ -635,6 +632,9 @@ TEST_F(EthCallFixture, on_proposed_block)
 
 TEST_F(EthCallFixture, eth_call_slot_number)
 {
+    if constexpr (!DevnetTraits::eip_7843_active()) {
+        GTEST_SKIP() << "devnet revision lacks EIP-7843";
+    }
     for (uint64_t i = 0; i < 256; ++i) {
         commit_sequential(tdb, StateDeltas({}), {}, BlockHeader{.number = i});
     }
@@ -698,15 +698,11 @@ TEST_F(EthCallFixture, eth_call_slot_number)
     monad_executor_eth_call_submit(
         executor,
         CHAIN_CONFIG_MONAD_DEVNET,
-        rlp_tx.data(),
-        rlp_tx.size(),
-        rlp_header.data(),
-        rlp_header.size(),
-        rlp_sender.data(),
-        rlp_sender.size(),
+        to_byte_view(rlp_tx),
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_sender),
         256,
-        rlp_block_id.data(),
-        rlp_block_id.size(),
+        to_byte_view(rlp_block_id),
         state_override,
         complete_callback,
         (void *)&ctx,
@@ -780,15 +776,11 @@ TEST_F(EthCallFixture, blockhash_before_fork)
     monad_executor_eth_call_submit(
         executor,
         CHAIN_CONFIG_MONAD_DEVNET,
-        rlp_tx.data(),
-        rlp_tx.size(),
-        rlp_header.data(),
-        rlp_header.size(),
-        rlp_sender.data(),
-        rlp_sender.size(),
+        to_byte_view(rlp_tx),
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_sender),
         header.number,
-        rlp_block_id.data(),
-        rlp_block_id.size(),
+        to_byte_view(rlp_block_id),
         state_override,
         complete_callback,
         (void *)&ctx,
@@ -858,15 +850,11 @@ TEST_F(EthCallFixture, failed_to_read)
     monad_executor_eth_call_submit(
         executor,
         CHAIN_CONFIG_MONAD_DEVNET,
-        rlp_tx.data(),
-        rlp_tx.size(),
-        rlp_header.data(),
-        rlp_header.size(),
-        rlp_sender.data(),
-        rlp_sender.size(),
+        to_byte_view(rlp_tx),
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_sender),
         header.number,
-        rlp_block_id.data(),
-        rlp_block_id.size(),
+        to_byte_view(rlp_block_id),
         state_override,
         complete_callback,
         (void *)&ctx,
@@ -916,15 +904,11 @@ TEST_F(EthCallFixture, contract_deployment_success)
     monad_executor_eth_call_submit(
         executor,
         CHAIN_CONFIG_MONAD_DEVNET,
-        rlp_tx.data(),
-        rlp_tx.size(),
-        rlp_header.data(),
-        rlp_header.size(),
-        rlp_sender.data(),
-        rlp_sender.size(),
+        to_byte_view(rlp_tx),
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_sender),
         header.number,
-        rlp_block_id.data(),
-        rlp_block_id.size(),
+        to_byte_view(rlp_block_id),
         state_override,
         complete_callback,
         (void *)&ctx,
@@ -1001,15 +985,11 @@ TEST_F(EthCallFixture, assertion_exception_depth1)
     monad_executor_eth_call_submit(
         executor,
         CHAIN_CONFIG_MONAD_DEVNET,
-        rlp_tx.data(),
-        rlp_tx.size(),
-        rlp_header.data(),
-        rlp_header.size(),
-        rlp_sender.data(),
-        rlp_sender.size(),
+        to_byte_view(rlp_tx),
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_sender),
         header.number,
-        rlp_block_id.data(),
-        rlp_block_id.size(),
+        to_byte_view(rlp_block_id),
         state_override,
         complete_callback,
         (void *)&ctx,
@@ -1099,15 +1079,11 @@ TEST_F(EthCallFixture, assertion_exception_depth2)
     monad_executor_eth_call_submit(
         executor,
         CHAIN_CONFIG_MONAD_DEVNET,
-        rlp_tx.data(),
-        rlp_tx.size(),
-        rlp_header.data(),
-        rlp_header.size(),
-        rlp_sender.data(),
-        rlp_sender.size(),
+        to_byte_view(rlp_tx),
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_sender),
         header.number,
-        rlp_block_id.data(),
-        rlp_block_id.size(),
+        to_byte_view(rlp_block_id),
         state_override,
         complete_callback,
         (void *)&ctx,
@@ -1133,7 +1109,7 @@ TEST_F(EthCallFixture, assertion_exception_depth2)
 // run during contract creation. Overriding an account's code with something
 // larger than Intercode's representable size limit must fail gracefully
 // (CallStatus::InternalError) rather than aborting the whole executor
-// process. See Intercode::pad's MONAD_ASSERT_THROW.
+// process. See Intercode::allocate_padded's MONAD_ASSERT_THROW.
 TEST_F(EthCallFixture, state_override_oversized_code_fails_gracefully)
 {
     auto const from = ADDR_A;
@@ -1186,15 +1162,11 @@ TEST_F(EthCallFixture, state_override_oversized_code_fails_gracefully)
     monad_executor_eth_call_submit(
         executor,
         CHAIN_CONFIG_MONAD_DEVNET,
-        rlp_tx.data(),
-        rlp_tx.size(),
-        rlp_header.data(),
-        rlp_header.size(),
-        rlp_sender.data(),
-        rlp_sender.size(),
+        to_byte_view(rlp_tx),
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_sender),
         header.number,
-        rlp_block_id.data(),
-        rlp_block_id.size(),
+        to_byte_view(rlp_block_id),
         state_override,
         complete_callback,
         (void *)&ctx,
@@ -1252,15 +1224,11 @@ TEST_F(EthCallFixture, loop_out_of_gas)
     monad_executor_eth_call_submit(
         executor,
         CHAIN_CONFIG_MONAD_DEVNET,
-        rlp_tx.data(),
-        rlp_tx.size(),
-        rlp_header.data(),
-        rlp_header.size(),
-        rlp_sender.data(),
-        rlp_sender.size(),
+        to_byte_view(rlp_tx),
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_sender),
         header.number,
-        rlp_block_id.data(),
-        rlp_block_id.size(),
+        to_byte_view(rlp_block_id),
         state_override,
         complete_callback,
         (void *)&ctx,
@@ -1375,15 +1343,11 @@ TEST_F(EthCallFixture, expensive_read_out_of_gas)
     monad_executor_eth_call_submit(
         executor,
         CHAIN_CONFIG_MONAD_DEVNET,
-        rlp_tx.data(),
-        rlp_tx.size(),
-        rlp_header.data(),
-        rlp_header.size(),
-        rlp_sender.data(),
-        rlp_sender.size(),
+        to_byte_view(rlp_tx),
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_sender),
         header.number,
-        rlp_block_id.data(),
-        rlp_block_id.size(),
+        to_byte_view(rlp_block_id),
         state_override,
         complete_callback,
         (void *)&ctx,
@@ -1441,15 +1405,11 @@ TEST_F(EthCallFixture, from_contract_account)
     monad_executor_eth_call_submit(
         executor,
         CHAIN_CONFIG_MONAD_DEVNET,
-        rlp_tx.data(),
-        rlp_tx.size(),
-        rlp_header.data(),
-        rlp_header.size(),
-        rlp_sender.data(),
-        rlp_sender.size(),
+        to_byte_view(rlp_tx),
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_sender),
         header.number,
-        rlp_block_id.data(),
-        rlp_block_id.size(),
+        to_byte_view(rlp_block_id),
         state_override,
         complete_callback,
         (void *)&ctx,
@@ -1525,15 +1485,11 @@ TEST_F(EthCallFixture, concurrent_eth_calls)
         monad_executor_eth_call_submit(
             executor,
             CHAIN_CONFIG_MONAD_DEVNET,
-            rlp_tx.data(),
-            rlp_tx.size(),
-            rlp_header.data(),
-            rlp_header.size(),
-            rlp_sender.data(),
-            rlp_sender.size(),
+            to_byte_view(rlp_tx),
+            to_byte_view(rlp_header),
+            to_byte_view(rlp_sender),
             header.number,
-            rlp_block_id.data(),
-            rlp_block_id.size(),
+            to_byte_view(rlp_block_id),
             state_override,
             complete_callback,
             (void *)ctx.get(),
@@ -1671,15 +1627,11 @@ TEST_F(EthCallFixture, call_trace_with_logs)
     monad_executor_eth_call_submit(
         executor,
         CHAIN_CONFIG_MONAD_DEVNET,
-        rlp_tx.data(),
-        rlp_tx.size(),
-        rlp_header.data(),
-        rlp_header.size(),
-        rlp_sender.data(),
-        rlp_sender.size(),
+        to_byte_view(rlp_tx),
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_sender),
         header.number,
-        rlp_block_id.data(),
-        rlp_block_id.size(),
+        to_byte_view(rlp_block_id),
         state_override,
         complete_callback,
         (void *)&ctx,
@@ -1856,15 +1808,11 @@ TEST_F(EthCallFixture, static_precompile_OOG_with_call_trace)
     monad_executor_eth_call_submit(
         executor,
         CHAIN_CONFIG_MONAD_DEVNET,
-        rlp_tx.data(),
-        rlp_tx.size(),
-        rlp_header.data(),
-        rlp_header.size(),
-        rlp_sender.data(),
-        rlp_sender.size(),
+        to_byte_view(rlp_tx),
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_sender),
         header.number,
-        rlp_block_id.data(),
-        rlp_block_id.size(),
+        to_byte_view(rlp_block_id),
         state_override,
         complete_callback,
         (void *)&ctx,
@@ -1982,15 +1930,11 @@ TEST_F(EthCallFixture, point_evaluation_precompile_with_call_trace)
     monad_executor_eth_call_submit(
         executor,
         CHAIN_CONFIG_MONAD_DEVNET,
-        rlp_tx.data(),
-        rlp_tx.size(),
-        rlp_header.data(),
-        rlp_header.size(),
-        rlp_sender.data(),
-        rlp_sender.size(),
+        to_byte_view(rlp_tx),
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_sender),
         header.number,
-        rlp_block_id.data(),
-        rlp_block_id.size(),
+        to_byte_view(rlp_block_id),
         state_override,
         complete_callback,
         (void *)&ctx,
@@ -2076,15 +2020,11 @@ TEST_F(EthCallFixture, transfer_success_with_state_trace)
         monad_executor_eth_call_submit(
             executor,
             CHAIN_CONFIG_MONAD_DEVNET,
-            rlp_tx.data(),
-            rlp_tx.size(),
-            rlp_header.data(),
-            rlp_header.size(),
-            rlp_sender.data(),
-            rlp_sender.size(),
+            to_byte_view(rlp_tx),
+            to_byte_view(rlp_header),
+            to_byte_view(rlp_sender),
             header.number,
-            rlp_block_id.data(),
-            rlp_block_id.size(),
+            to_byte_view(rlp_block_id),
             state_override,
             complete_callback,
             (void *)&prestate_ctx,
@@ -2125,15 +2065,11 @@ TEST_F(EthCallFixture, transfer_success_with_state_trace)
         monad_executor_eth_call_submit(
             executor,
             CHAIN_CONFIG_MONAD_DEVNET,
-            rlp_tx.data(),
-            rlp_tx.size(),
-            rlp_header.data(),
-            rlp_header.size(),
-            rlp_sender.data(),
-            rlp_sender.size(),
+            to_byte_view(rlp_tx),
+            to_byte_view(rlp_header),
+            to_byte_view(rlp_sender),
             header.number,
-            rlp_block_id.data(),
-            rlp_block_id.size(),
+            to_byte_view(rlp_block_id),
             state_override,
             complete_callback,
             (void *)&statediff_ctx,
@@ -2219,15 +2155,11 @@ TEST_F(EthCallFixture, contract_deployment_success_with_state_trace)
         monad_executor_eth_call_submit(
             executor,
             CHAIN_CONFIG_MONAD_DEVNET,
-            rlp_tx.data(),
-            rlp_tx.size(),
-            rlp_header.data(),
-            rlp_header.size(),
-            rlp_sender.data(),
-            rlp_sender.size(),
+            to_byte_view(rlp_tx),
+            to_byte_view(rlp_header),
+            to_byte_view(rlp_sender),
             header.number,
-            rlp_block_id.data(),
-            rlp_block_id.size(),
+            to_byte_view(rlp_block_id),
             state_override,
             complete_callback,
             (void *)&prestate_ctx,
@@ -2264,15 +2196,11 @@ TEST_F(EthCallFixture, contract_deployment_success_with_state_trace)
         monad_executor_eth_call_submit(
             executor,
             CHAIN_CONFIG_MONAD_DEVNET,
-            rlp_tx.data(),
-            rlp_tx.size(),
-            rlp_header.data(),
-            rlp_header.size(),
-            rlp_sender.data(),
-            rlp_sender.size(),
+            to_byte_view(rlp_tx),
+            to_byte_view(rlp_header),
+            to_byte_view(rlp_sender),
             header.number,
-            rlp_block_id.data(),
-            rlp_block_id.size(),
+            to_byte_view(rlp_block_id),
             state_override,
             complete_callback,
             (void *)&statediff_ctx,
@@ -2414,15 +2342,11 @@ TEST_F(EthCallFixture, trace_block_with_prestate)
         monad_executor_run_transactions(
             executor,
             CHAIN_CONFIG_MONAD_DEVNET,
-            rlp_header.data(),
-            rlp_header.size(),
+            to_byte_view(rlp_header),
             256,
-            rlp_block_id.data(),
-            rlp_block_id.size(),
-            rlp_parent_id.data(),
-            rlp_parent_id.size(),
-            rlp_grandparent_id.data(),
-            rlp_grandparent_id.size(),
+            to_byte_view(rlp_block_id),
+            to_byte_view(rlp_parent_id),
+            to_byte_view(rlp_grandparent_id),
             -1,
             complete_callback,
             (void *)&prestate_ctx,
@@ -2477,15 +2401,11 @@ TEST_F(EthCallFixture, trace_block_with_prestate)
         monad_executor_run_transactions(
             executor,
             CHAIN_CONFIG_MONAD_DEVNET,
-            rlp_header.data(),
-            rlp_header.size(),
+            to_byte_view(rlp_header),
             256,
-            rlp_block_id.data(),
-            rlp_block_id.size(),
-            rlp_parent_id.data(),
-            rlp_parent_id.size(),
-            rlp_grandparent_id.data(),
-            rlp_grandparent_id.size(),
+            to_byte_view(rlp_block_id),
+            to_byte_view(rlp_parent_id),
+            to_byte_view(rlp_grandparent_id),
             -1,
             complete_callback,
             (void *)&statediff_ctx,
@@ -2561,6 +2481,9 @@ TEST_F(EthCallFixture, trace_block_with_prestate)
 
 TEST_F(EthCallFixture, trace_block_slot_number)
 {
+    if constexpr (!DevnetTraits::eip_7843_active()) {
+        GTEST_SKIP() << "devnet revision lacks EIP-7843";
+    }
     static constexpr Address ADDR_A =
         0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa_address;
 
@@ -2645,15 +2568,11 @@ TEST_F(EthCallFixture, trace_block_slot_number)
     monad_executor_run_transactions(
         executor,
         CHAIN_CONFIG_MONAD_DEVNET,
-        rlp_header.data(),
-        rlp_header.size(),
+        to_byte_view(rlp_header),
         256,
-        rlp_block_id.data(),
-        rlp_block_id.size(),
-        rlp_parent_id.data(),
-        rlp_parent_id.size(),
-        rlp_grandparent_id.data(),
-        rlp_grandparent_id.size(),
+        to_byte_view(rlp_block_id),
+        to_byte_view(rlp_parent_id),
+        to_byte_view(rlp_grandparent_id),
         -1,
         complete_callback,
         (void *)&ctx,
@@ -2782,15 +2701,11 @@ TEST_F(EthCallFixture, trace_transaction_with_prestate)
         monad_executor_run_transactions(
             executor,
             CHAIN_CONFIG_MONAD_DEVNET,
-            rlp_header.data(),
-            rlp_header.size(),
+            to_byte_view(rlp_header),
             256,
-            rlp_block_id.data(),
-            rlp_block_id.size(),
-            rlp_parent_id.data(),
-            rlp_parent_id.size(),
-            rlp_grandparent_id.data(),
-            rlp_grandparent_id.size(),
+            to_byte_view(rlp_block_id),
+            to_byte_view(rlp_parent_id),
+            to_byte_view(rlp_grandparent_id),
             0,
             complete_callback,
             (void *)&prestate_ctx_1,
@@ -2825,15 +2740,11 @@ TEST_F(EthCallFixture, trace_transaction_with_prestate)
         monad_executor_run_transactions(
             executor,
             CHAIN_CONFIG_MONAD_DEVNET,
-            rlp_header.data(),
-            rlp_header.size(),
+            to_byte_view(rlp_header),
             256,
-            rlp_block_id.data(),
-            rlp_block_id.size(),
-            rlp_parent_id.data(),
-            rlp_parent_id.size(),
-            rlp_grandparent_id.data(),
-            rlp_grandparent_id.size(),
+            to_byte_view(rlp_block_id),
+            to_byte_view(rlp_parent_id),
+            to_byte_view(rlp_grandparent_id),
             1,
             complete_callback,
             (void *)&prestate_ctx_2,
@@ -2871,15 +2782,11 @@ TEST_F(EthCallFixture, trace_transaction_with_prestate)
         monad_executor_run_transactions(
             executor,
             CHAIN_CONFIG_MONAD_DEVNET,
-            rlp_header.data(),
-            rlp_header.size(),
+            to_byte_view(rlp_header),
             256,
-            rlp_block_id.data(),
-            rlp_block_id.size(),
-            rlp_parent_id.data(),
-            rlp_parent_id.size(),
-            rlp_grandparent_id.data(),
-            rlp_grandparent_id.size(),
+            to_byte_view(rlp_block_id),
+            to_byte_view(rlp_parent_id),
+            to_byte_view(rlp_grandparent_id),
             0,
             complete_callback,
             (void *)&statediff_ctx_1,
@@ -2927,15 +2834,11 @@ TEST_F(EthCallFixture, trace_transaction_with_prestate)
         monad_executor_run_transactions(
             executor,
             CHAIN_CONFIG_MONAD_DEVNET,
-            rlp_header.data(),
-            rlp_header.size(),
+            to_byte_view(rlp_header),
             256,
-            rlp_block_id.data(),
-            rlp_block_id.size(),
-            rlp_parent_id.data(),
-            rlp_parent_id.size(),
-            rlp_grandparent_id.data(),
-            rlp_grandparent_id.size(),
+            to_byte_view(rlp_block_id),
+            to_byte_view(rlp_parent_id),
+            to_byte_view(rlp_grandparent_id),
             1,
             complete_callback,
             (void *)&statediff_ctx_2,
@@ -3172,15 +3075,11 @@ TEST_F(EthCallFixture, monad_executor_run_reserve_balance)
         monad_executor_run_transactions(
             executor,
             CHAIN_CONFIG_MONAD_DEVNET,
-            rlp_header.data(),
-            rlp_header.size(),
+            to_byte_view(rlp_header),
             header.number,
-            rlp_block_id.data(),
-            rlp_block_id.size(),
-            rlp_parent_id.data(),
-            rlp_parent_id.size(),
-            rlp_grandparent_id.data(),
-            rlp_grandparent_id.size(),
+            to_byte_view(rlp_block_id),
+            to_byte_view(rlp_parent_id),
+            to_byte_view(rlp_grandparent_id),
             0,
             complete_callback,
             (void *)&statediff_ctx_1,
@@ -3299,15 +3198,11 @@ TEST_F(EthCallFixture, prestate_trace_near_genesis)
         monad_executor_run_transactions(
             executor,
             CHAIN_CONFIG_MONAD_DEVNET,
-            rlp_header.data(),
-            rlp_header.size(),
+            to_byte_view(rlp_header),
             0,
-            rlp_block_id.data(),
-            rlp_block_id.size(),
-            rlp_parent_id.data(),
-            rlp_parent_id.size(),
-            rlp_grandparent_id.data(),
-            rlp_grandparent_id.size(),
+            to_byte_view(rlp_block_id),
+            to_byte_view(rlp_parent_id),
+            to_byte_view(rlp_grandparent_id),
             -1,
             complete_callback,
             (void *)&genesis_prestate_ctx,
@@ -3351,15 +3246,11 @@ TEST_F(EthCallFixture, prestate_trace_near_genesis)
         monad_executor_run_transactions(
             executor,
             CHAIN_CONFIG_MONAD_DEVNET,
-            rlp_header.data(),
-            rlp_header.size(),
+            to_byte_view(rlp_header),
             header.number,
-            rlp_block_id.data(),
-            rlp_block_id.size(),
-            rlp_parent_id.data(),
-            rlp_parent_id.size(),
-            rlp_grandparent_id.data(),
-            rlp_grandparent_id.size(),
+            to_byte_view(rlp_block_id),
+            to_byte_view(rlp_parent_id),
+            to_byte_view(rlp_grandparent_id),
             0,
             complete_callback,
             (void *)&block1_prestate_ctx,
@@ -3416,15 +3307,11 @@ TEST_F(EthCallFixture, prestate_trace_near_genesis)
         monad_executor_run_transactions(
             executor,
             CHAIN_CONFIG_MONAD_DEVNET,
-            rlp_header.data(),
-            rlp_header.size(),
+            to_byte_view(rlp_header),
             header.number,
-            rlp_block_id.data(),
-            rlp_block_id.size(),
-            rlp_parent_id.data(),
-            rlp_parent_id.size(),
-            rlp_grandparent_id.data(),
-            rlp_grandparent_id.size(),
+            to_byte_view(rlp_block_id),
+            to_byte_view(rlp_parent_id),
+            to_byte_view(rlp_grandparent_id),
             0,
             complete_callback,
             (void *)&block2_prestate_ctx,
@@ -3521,15 +3408,11 @@ TEST_F(EthCallFixture, access_list_trace)
         monad_executor_eth_call_submit(
             executor,
             CHAIN_CONFIG_MONAD_DEVNET,
-            rlp_tx.data(),
-            rlp_tx.size(),
-            rlp_header.data(),
-            rlp_header.size(),
-            rlp_sender.data(),
-            rlp_sender.size(),
+            to_byte_view(rlp_tx),
+            to_byte_view(rlp_header),
+            to_byte_view(rlp_sender),
             header.number,
-            rlp_block_id.data(),
-            rlp_block_id.size(),
+            to_byte_view(rlp_block_id),
             state_override,
             complete_callback,
             (void *)&ctx,
@@ -3627,15 +3510,11 @@ TEST_F(EthCallFixture, access_list_trace_reverted_call)
         monad_executor_eth_call_submit(
             executor,
             CHAIN_CONFIG_MONAD_DEVNET,
-            rlp_tx.data(),
-            rlp_tx.size(),
-            rlp_header.data(),
-            rlp_header.size(),
-            rlp_sender.data(),
-            rlp_sender.size(),
+            to_byte_view(rlp_tx),
+            to_byte_view(rlp_header),
+            to_byte_view(rlp_sender),
             header.number,
-            rlp_block_id.data(),
-            rlp_block_id.size(),
+            to_byte_view(rlp_block_id),
             state_override,
             complete_callback,
             (void *)&ctx,
@@ -3736,15 +3615,11 @@ TEST_F(EthCallFixture, access_list_trace_page_dedup)
         monad_executor_eth_call_submit(
             executor,
             CHAIN_CONFIG_MONAD_DEVNET,
-            rlp_tx.data(),
-            rlp_tx.size(),
-            rlp_header.data(),
-            rlp_header.size(),
-            rlp_sender.data(),
-            rlp_sender.size(),
+            to_byte_view(rlp_tx),
+            to_byte_view(rlp_header),
+            to_byte_view(rlp_sender),
             header.number,
-            rlp_block_id.data(),
-            rlp_block_id.size(),
+            to_byte_view(rlp_block_id),
             state_override,
             complete_callback,
             (void *)&ctx,
@@ -3842,15 +3717,11 @@ TEST_F(EthCallFixture, access_list_trace_empty)
         monad_executor_eth_call_submit(
             executor,
             CHAIN_CONFIG_MONAD_DEVNET,
-            rlp_tx.data(),
-            rlp_tx.size(),
-            rlp_header.data(),
-            rlp_header.size(),
-            rlp_sender.data(),
-            rlp_sender.size(),
+            to_byte_view(rlp_tx),
+            to_byte_view(rlp_header),
+            to_byte_view(rlp_sender),
             header.number,
-            rlp_block_id.data(),
-            rlp_block_id.size(),
+            to_byte_view(rlp_block_id),
             state_override,
             complete_callback,
             (void *)&ctx,
@@ -3939,15 +3810,11 @@ TEST_F(EthCallFixture, access_list_trace_nested)
     monad_executor_eth_call_submit(
         executor,
         CHAIN_CONFIG_MONAD_DEVNET,
-        rlp_tx.data(),
-        rlp_tx.size(),
-        rlp_header.data(),
-        rlp_header.size(),
-        rlp_sender.data(),
-        rlp_sender.size(),
+        to_byte_view(rlp_tx),
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_sender),
         header.number,
-        rlp_block_id.data(),
-        rlp_block_id.size(),
+        to_byte_view(rlp_block_id),
         state_override,
         complete_callback,
         (void *)&ctx,
@@ -4056,15 +3923,11 @@ TEST_F(EthCallFixture, access_list_trace_nested_reverted_call)
     monad_executor_eth_call_submit(
         executor,
         CHAIN_CONFIG_MONAD_DEVNET,
-        rlp_tx.data(),
-        rlp_tx.size(),
-        rlp_header.data(),
-        rlp_header.size(),
-        rlp_sender.data(),
-        rlp_sender.size(),
+        to_byte_view(rlp_tx),
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_sender),
         header.number,
-        rlp_block_id.data(),
-        rlp_block_id.size(),
+        to_byte_view(rlp_block_id),
         state_override,
         complete_callback,
         (void *)&ctx,
@@ -4153,15 +4016,11 @@ TEST_F(EthCallFixture, prestate_state_overrides)
         monad_executor_eth_call_submit(
             executor,
             CHAIN_CONFIG_MONAD_DEVNET,
-            rlp_tx.data(),
-            rlp_tx.size(),
-            rlp_header.data(),
-            rlp_header.size(),
-            rlp_sender.data(),
-            rlp_sender.size(),
+            to_byte_view(rlp_tx),
+            to_byte_view(rlp_header),
+            to_byte_view(rlp_sender),
             header.number,
-            rlp_block_id.data(),
-            rlp_block_id.size(),
+            to_byte_view(rlp_block_id),
             state_override,
             complete_callback,
             (void *)&prestate_ctx,
@@ -4200,15 +4059,11 @@ TEST_F(EthCallFixture, prestate_state_overrides)
         monad_executor_eth_call_submit(
             executor,
             CHAIN_CONFIG_MONAD_DEVNET,
-            rlp_tx.data(),
-            rlp_tx.size(),
-            rlp_header.data(),
-            rlp_header.size(),
-            rlp_sender.data(),
-            rlp_sender.size(),
+            to_byte_view(rlp_tx),
+            to_byte_view(rlp_header),
+            to_byte_view(rlp_sender),
             header.number,
-            rlp_block_id.data(),
-            rlp_block_id.size(),
+            to_byte_view(rlp_block_id),
             state_override,
             complete_callback,
             (void *)&statediff_ctx,
@@ -4364,15 +4219,11 @@ TYPED_TEST(EthCallEncodingFixture, prestate_override_state)
         monad_executor_eth_call_submit(
             executor,
             CHAIN_CONFIG_MONAD_DEVNET,
-            rlp_tx.data(),
-            rlp_tx.size(),
-            rlp_header.data(),
-            rlp_header.size(),
-            rlp_sender.data(),
-            rlp_sender.size(),
+            to_byte_view(rlp_tx),
+            to_byte_view(rlp_header),
+            to_byte_view(rlp_sender),
             header.number,
-            rlp_block_id.data(),
-            rlp_block_id.size(),
+            to_byte_view(rlp_block_id),
             state_override,
             complete_callback,
             (void *)&ctx_state,
@@ -4450,15 +4301,11 @@ TYPED_TEST(EthCallEncodingFixture, prestate_override_state)
         monad_executor_eth_call_submit(
             executor,
             CHAIN_CONFIG_MONAD_DEVNET,
-            rlp_tx.data(),
-            rlp_tx.size(),
-            rlp_header.data(),
-            rlp_header.size(),
-            rlp_sender.data(),
-            rlp_sender.size(),
+            to_byte_view(rlp_tx),
+            to_byte_view(rlp_header),
+            to_byte_view(rlp_sender),
             header.number,
-            rlp_block_id.data(),
-            rlp_block_id.size(),
+            to_byte_view(rlp_block_id),
             state_override,
             complete_callback,
             (void *)&ctx_statediff,
@@ -4624,15 +4471,11 @@ TEST_F(EthCallFixture, eth_call_reserve_balance)
     monad_executor_eth_call_submit(
         executor,
         CHAIN_CONFIG_MONAD_DEVNET,
-        rlp_tx.data(),
-        rlp_tx.size(),
-        rlp_header.data(),
-        rlp_header.size(),
-        rlp_sender.data(),
-        rlp_sender.size(),
+        to_byte_view(rlp_tx),
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_sender),
         header.number,
-        rlp_block_id.data(),
-        rlp_block_id.size(),
+        to_byte_view(rlp_block_id),
         state_override,
         complete_callback,
         (void *)&ctx,
@@ -4708,15 +4551,11 @@ TEST_F(EthCallFixture, eth_call_reserve_balance_emptying)
     monad_executor_eth_call_submit(
         executor,
         CHAIN_CONFIG_MONAD_DEVNET,
-        rlp_tx.data(),
-        rlp_tx.size(),
-        rlp_header.data(),
-        rlp_header.size(),
-        rlp_sender.data(),
-        rlp_sender.size(),
+        to_byte_view(rlp_tx),
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_sender),
         header.number,
-        rlp_block_id.data(),
-        rlp_block_id.size(),
+        to_byte_view(rlp_block_id),
         state_override,
         complete_callback,
         (void *)&ctx,
@@ -4820,15 +4659,11 @@ TEST_F(EthCallFixture, eth_call_reserve_balance_assertion)
     monad_executor_eth_call_submit(
         executor,
         CHAIN_CONFIG_MONAD_DEVNET,
-        rlp_tx.data(),
-        rlp_tx.size(),
-        rlp_header.data(),
-        rlp_header.size(),
-        rlp_sender.data(),
-        rlp_sender.size(),
+        to_byte_view(rlp_tx),
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_sender),
         header.number,
-        rlp_block_id.data(),
-        rlp_block_id.size(),
+        to_byte_view(rlp_block_id),
         state_override,
         complete_callback,
         (void *)&ctx,
@@ -4962,15 +4797,11 @@ TEST_F(EthCallFixture, trace_transaction_with_rewards_prestate)
         monad_executor_run_transactions(
             executor,
             CHAIN_CONFIG_MONAD_DEVNET,
-            rlp_header.data(),
-            rlp_header.size(),
+            to_byte_view(rlp_header),
             256,
-            rlp_block_id.data(),
-            rlp_block_id.size(),
-            rlp_parent_id.data(),
-            rlp_parent_id.size(),
-            rlp_grandparent_id.data(),
-            rlp_grandparent_id.size(),
+            to_byte_view(rlp_block_id),
+            to_byte_view(rlp_parent_id),
+            to_byte_view(rlp_grandparent_id),
             0,
             complete_callback,
             (void *)&prestate_ctx_1,
@@ -5009,15 +4840,11 @@ TEST_F(EthCallFixture, trace_transaction_with_rewards_prestate)
         monad_executor_run_transactions(
             executor,
             CHAIN_CONFIG_MONAD_DEVNET,
-            rlp_header.data(),
-            rlp_header.size(),
+            to_byte_view(rlp_header),
             256,
-            rlp_block_id.data(),
-            rlp_block_id.size(),
-            rlp_parent_id.data(),
-            rlp_parent_id.size(),
-            rlp_grandparent_id.data(),
-            rlp_grandparent_id.size(),
+            to_byte_view(rlp_block_id),
+            to_byte_view(rlp_parent_id),
+            to_byte_view(rlp_grandparent_id),
             1,
             complete_callback,
             (void *)&prestate_ctx_2,
@@ -5059,15 +4886,11 @@ TEST_F(EthCallFixture, trace_transaction_with_rewards_prestate)
         monad_executor_run_transactions(
             executor,
             CHAIN_CONFIG_MONAD_DEVNET,
-            rlp_header.data(),
-            rlp_header.size(),
+            to_byte_view(rlp_header),
             256,
-            rlp_block_id.data(),
-            rlp_block_id.size(),
-            rlp_parent_id.data(),
-            rlp_parent_id.size(),
-            rlp_grandparent_id.data(),
-            rlp_grandparent_id.size(),
+            to_byte_view(rlp_block_id),
+            to_byte_view(rlp_parent_id),
+            to_byte_view(rlp_grandparent_id),
             0,
             complete_callback,
             (void *)&statediff_ctx_1,
@@ -5122,15 +4945,11 @@ TEST_F(EthCallFixture, trace_transaction_with_rewards_prestate)
         monad_executor_run_transactions(
             executor,
             CHAIN_CONFIG_MONAD_DEVNET,
-            rlp_header.data(),
-            rlp_header.size(),
+            to_byte_view(rlp_header),
             256,
-            rlp_block_id.data(),
-            rlp_block_id.size(),
-            rlp_parent_id.data(),
-            rlp_parent_id.size(),
-            rlp_grandparent_id.data(),
-            rlp_grandparent_id.size(),
+            to_byte_view(rlp_block_id),
+            to_byte_view(rlp_parent_id),
+            to_byte_view(rlp_grandparent_id),
             1,
             complete_callback,
             (void *)&statediff_ctx_2,
@@ -5550,24 +5369,20 @@ TEST_F(EthCallFixture, eth_simulate_v1_simple_transfer)
     monad_executor_eth_simulate_submit(
         executor,
         CHAIN_CONFIG_MONAD_DEVNET,
-        rlp_senders.data(),
-        rlp_senders.size(),
-        rlp_calls.data(),
-        rlp_calls.size(),
+        to_byte_view(rlp_senders),
+        to_byte_view(rlp_calls),
         1, // block_number
-        rlp_header.data(),
-        rlp_header.size(),
-        rlp_block_id.data(),
-        rlp_block_id.size(),
-        rlp_finalized_id.data(),
-        rlp_finalized_id.size(),
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_block_id),
+        to_byte_view(rlp_finalized_id),
         simulate_gas_limit,
-        simulate_max_calls,
+        simulate_max_blocks,
         simulate_max_output_size,
         state_override,
         block_override,
         true, // validation
         false,
+        nullptr,
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -5597,8 +5412,263 @@ TEST_F(EthCallFixture, eth_simulate_v1_simple_transfer)
     monad_executor_destroy(executor);
 }
 
+// The same setup as `eth_simulate_v1_simple_transfer`, but this records
+// execution events to an ephemeral event ring
+TEST_F(EthCallFixture, eth_simulate_v1_simple_transfer_exec_events)
+{
+    static constexpr Address sender =
+        0x00000000000000000000000000000000deadbeef_address;
+    static constexpr Address recipient =
+        0x00000000000000000000000000000000feedface_address;
+    static constexpr uint64_t gas_limit = 200'000'000;
+    static constexpr uint256_t transfer_value = 1000;
+    static constexpr uint256_t initial_balance = 1'000'000;
+
+    commit_sequential(
+        tdb,
+        StateDeltas{
+            {{sender,
+              StateDelta{
+                  .account =
+                      {std::nullopt,
+                       Account{.balance = initial_balance, .nonce = 0}}}},
+             {recipient,
+              StateDelta{
+                  .account =
+                      {std::nullopt, Account{.balance = 0, .nonce = 0}}}}}},
+        {},
+        BlockHeader{.number = 0});
+
+    for (uint64_t i = 1; i < 256; ++i) {
+        commit_sequential(tdb, {}, {}, BlockHeader{.number = i});
+    }
+
+    auto *executor = create_executor(dbname.string());
+
+    auto *const state_override = monad_state_override_vec_create(1);
+    auto *const block_override = monad_block_override_vec_create(1);
+
+    auto const rlp_senders = to_vec(rlp::encode_list2(
+        rlp::encode_list2(rlp::encode_address(std::make_optional(sender)))));
+
+    // A simple transfer
+    Transaction const tx{
+        .gas_limit = gas_limit,
+        .value = transfer_value,
+        .to = recipient,
+    };
+    auto const encoded_tx = rlp::encode_transaction(tx);
+    auto const rlp_calls = to_vec(rlp::encode_list2(
+        rlp::encode_list2(rlp::encode_string2(byte_string_view(encoded_tx)))));
+
+    // Header for the base block (block 1).
+    BlockHeader const header{
+        .number = 1,
+        .gas_limit = gas_limit,
+    };
+    auto const rlp_header = to_vec(rlp::encode_block_header(header));
+    auto const rlp_block_id = to_vec(rlp_finalized_id);
+
+    struct callback_context ctx;
+    boost::fibers::future<void> f = ctx.promise.get_future();
+
+    int event_ring_fd;
+    monad_event_ring event_ring;
+    monad_event_ring_simple_config const event_ring_cfg = {
+        .descriptors_shift = 20,
+        .payload_buf_shift = 28,
+        .context_large_pages = 0,
+        .content_type = MONAD_EVENT_CONTENT_TYPE_EXEC,
+        .schema_hash = g_monad_exec_event_schema_hash,
+    };
+
+    int rc = monad_event_ring_create_ephemeral(
+        &event_ring_cfg,
+        "eth_simulate_v1_test_ring",
+        0,
+        MAP_NORESERVE,
+        &event_ring_fd,
+        &event_ring);
+    ASSERT_EQ(rc, 0);
+
+    monad_executor_event_record_options const event_record_opts = {
+        .exec_event_ring = &event_ring,
+        .emit_mock_consensus_events = true,
+    };
+
+    monad_executor_eth_simulate_submit(
+        executor,
+        CHAIN_CONFIG_MONAD_DEVNET,
+        to_byte_view(rlp_senders),
+        to_byte_view(rlp_calls),
+        1, // block_number
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_block_id),
+        to_byte_view(rlp_finalized_id),
+        simulate_gas_limit,
+        simulate_max_blocks,
+        simulate_max_output_size,
+        state_override,
+        block_override,
+        true,
+        false,
+        &event_record_opts,
+        complete_callback,
+        (void *)&ctx);
+    f.get();
+
+    ASSERT_EQ(ctx.result->status_code, std::to_underlying(CallStatus::Success));
+    ASSERT_TRUE(ctx.result->encoded_trace_len > 0);
+
+    // Check that the events are as expected
+    monad_event_descriptor event{};
+    monad_event_iterator event_iter;
+    monad_event_iter_result iter_result;
+    unsigned event_count = 0;
+    unsigned txn_count = 0;
+    unsigned call_frame_count = 0;
+    rc = monad_event_ring_init_iterator(&event_ring, &event_iter);
+    ASSERT_EQ(rc, 0);
+    monad_event_iterator_set_seqno(&event_iter, 1);
+
+ReadNextEvent:
+    iter_result = monad_event_iterator_try_next(&event_iter, &event);
+    ASSERT_EQ(iter_result, MONAD_EVENT_SUCCESS);
+    void const *const event_payload =
+        monad_event_ring_payload_peek(&event_ring, &event);
+    ASSERT_NE(event_payload, nullptr);
+    ++event_count;
+
+    // To avoid making the test too brittle, we don't want to assume too much
+    // about the exact execution event schema. Consequently, we don't specify
+    // exactly how many events the simulation should generate. However, we
+    // specify an upper limit so we can die in case the iteration isn't
+    // terminating in the way we expect.
+    ASSERT_LT(event_count, 128);
+
+    // We don't want to check every field here, because we're _not_ trying
+    // to check the correctness of the execution events recording in general,
+    // only that simulation infrastructure records the events related to the
+    // simulation.
+    switch (event.event_type) {
+    case MONAD_EXEC_BLOCK_START: {
+        monad_exec_block_start const *const block_start =
+            static_cast<monad_exec_block_start const *>(event_payload);
+        ASSERT_EQ(block_start->eth_block_input.txn_count, 1);
+        ASSERT_EQ(block_start->eth_block_input.gas_limit, gas_limit);
+    }
+        goto ReadNextEvent;
+
+    case MONAD_EXEC_TXN_HEADER_START: {
+        monad_exec_txn_header_start const *const txn_header =
+            static_cast<monad_exec_txn_header_start const *>(event_payload);
+
+        // There should be only one transaction; in the future if blocks
+        // contain injected system transactions this check would need to
+        // be more sophisticated.
+        ASSERT_EQ(++txn_count, 1);
+
+        ASSERT_EQ(Address{txn_header->sender}, sender);
+        ASSERT_EQ(Address{txn_header->txn_header.to}, recipient);
+        ASSERT_EQ(txn_header->txn_header.value, transfer_value);
+    }
+        goto ReadNextEvent;
+
+    case MONAD_EXEC_TXN_EVM_OUTPUT: {
+        monad_exec_txn_evm_output const *const txn_output =
+            static_cast<monad_exec_txn_evm_output const *>(event_payload);
+        ASSERT_TRUE(txn_output->receipt.status);
+        ASSERT_EQ(txn_output->receipt.gas_used, gas_limit);
+        // EIP-7708 emits a native transfer log, but it is not enabled yet; when
+        // the assertion below fails, replace it with the commented one
+        // ASSERT_EQ(txn_output->receipt.log_count, 1);
+        ASSERT_EQ(txn_output->receipt.log_count, 0);
+    }
+        goto ReadNextEvent;
+
+    case MONAD_EXEC_TXN_LOG: {
+        // Checks the contents of the EIP-7708 native transfer log, which is an
+        // ERC-20 `Transfer` event; the hash below is the keccak digest of
+        // `Transfer(address,address,uint256)`
+        static bytes32_t const erc20_transfer_hash =
+            0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef_bytes32;
+        monad_exec_txn_log const *const txn_log =
+            static_cast<monad_exec_txn_log const *>(event_payload);
+        ASSERT_EQ(txn_log->index, 0);
+        ASSERT_EQ(Address{txn_log->address}, ETH_SYSTEM_ADDRESS);
+        ASSERT_EQ(txn_log->topic_count, 3);
+        ASSERT_EQ(txn_log->data_length, sizeof(bytes32_t));
+        std::span const log_topics{
+            reinterpret_cast<bytes32_t const *>(txn_log + 1),
+            txn_log->topic_count};
+        ASSERT_EQ(log_topics[0], erc20_transfer_hash);
+        ASSERT_EQ(log_topics[1], abi_encode_address(sender));
+        ASSERT_EQ(log_topics[2], abi_encode_address(recipient));
+        bytes32_t const log_data = *(log_topics.data() + log_topics.size());
+        ASSERT_EQ(log_data, abi_encode_uint(u256_be{transfer_value}));
+    }
+        goto ReadNextEvent;
+
+    case MONAD_EXEC_TXN_CALL_FRAME: {
+        monad_exec_txn_call_frame const *const call_frame =
+            static_cast<monad_exec_txn_call_frame const *>(event_payload);
+
+        // There should be only one call frame
+        ASSERT_EQ(++call_frame_count, 1);
+
+        ASSERT_EQ(Address{call_frame->caller}, sender);
+        ASSERT_EQ(Address{call_frame->call_target}, recipient);
+        ASSERT_EQ(call_frame->value, transfer_value);
+        ASSERT_EQ(call_frame->gas, gas_limit);
+        ASSERT_EQ(call_frame->gas_used, gas_limit);
+        ASSERT_EQ(call_frame->evmc_status, 0);
+        ASSERT_EQ(call_frame->depth, 0);
+    }
+        goto ReadNextEvent;
+
+    case MONAD_EXEC_ACCOUNT_ACCESS: {
+        monad_exec_account_access const *const acct_access =
+            static_cast<monad_exec_account_access const *>(event_payload);
+        if (Address{acct_access->address} == sender) {
+            ASSERT_TRUE(acct_access->is_balance_modified);
+            ASSERT_TRUE(acct_access->is_nonce_modified);
+            ASSERT_EQ(acct_access->prestate.nonce, 0);
+            ASSERT_EQ(acct_access->prestate.balance, initial_balance);
+            ASSERT_EQ(acct_access->modified_nonce, 1);
+            ASSERT_EQ(
+                acct_access->modified_balance,
+                initial_balance - transfer_value);
+        }
+        if (Address{acct_access->address} == recipient) {
+            ASSERT_TRUE(acct_access->is_balance_modified);
+            ASSERT_FALSE(acct_access->is_nonce_modified);
+            ASSERT_EQ(acct_access->prestate.balance, uint256_t{0});
+            ASSERT_EQ(acct_access->modified_balance, transfer_value);
+        }
+    }
+        goto ReadNextEvent;
+
+    case MONAD_EXEC_BLOCK_FINALIZED:
+        // Seeing the mock finalization consensus event is the only way we can
+        // exit successfully; all other paths jump back to ReadNextEvent.
+        break;
+
+    default:
+        goto ReadNextEvent;
+    }
+
+    close(event_ring_fd);
+    monad_event_ring_unmap(&event_ring);
+    monad_block_override_vec_destroy(block_override);
+    monad_state_override_vec_destroy(state_override);
+    monad_executor_destroy(executor);
+}
+
 TEST_F(EthCallFixture, eth_simulate_slot_number)
 {
+    if constexpr (!DevnetTraits::eip_7843_active()) {
+        GTEST_SKIP() << "devnet revision lacks EIP-7843";
+    }
     using namespace monad::vm::utils;
 
     static constexpr Address sender =
@@ -5666,24 +5736,20 @@ TEST_F(EthCallFixture, eth_simulate_slot_number)
     monad_executor_eth_simulate_submit(
         executor,
         CHAIN_CONFIG_MONAD_DEVNET,
-        rlp_senders.data(),
-        rlp_senders.size(),
-        rlp_calls.data(),
-        rlp_calls.size(),
+        to_byte_view(rlp_senders),
+        to_byte_view(rlp_calls),
         1, // block_number
-        rlp_header.data(),
-        rlp_header.size(),
-        rlp_block_id.data(),
-        rlp_block_id.size(),
-        rlp_finalized_id.data(),
-        rlp_finalized_id.size(),
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_block_id),
+        to_byte_view(rlp_finalized_id),
         simulate_gas_limit,
-        simulate_max_calls,
+        simulate_max_blocks,
         simulate_max_output_size,
         state_override,
         block_override,
         true, // validation
         false,
+        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -5714,6 +5780,9 @@ TEST_F(EthCallFixture, eth_simulate_slot_number)
 
 TEST_F(EthCallFixture, eth_simulate_v1_slot_number_across_amsterdam)
 {
+    if constexpr (!DevnetTraits::eip_7843_active()) {
+        GTEST_SKIP() << "devnet revision lacks EIP-7843";
+    }
     using namespace monad::vm::utils;
 
     static constexpr uint64_t fork_timestamp = 100;
@@ -5803,24 +5872,20 @@ TEST_F(EthCallFixture, eth_simulate_v1_slot_number_across_amsterdam)
         monad_executor_eth_simulate_submit(
             executor,
             CHAIN_CONFIG_MONAD_DEVNET,
-            rlp_senders.data(),
-            rlp_senders.size(),
-            rlp_calls.data(),
-            rlp_calls.size(),
+            to_byte_view(rlp_senders),
+            to_byte_view(rlp_calls),
             255,
-            rlp_header.data(),
-            rlp_header.size(),
-            rlp_block_id.data(),
-            rlp_block_id.size(),
-            rlp_finalized_id.data(),
-            rlp_finalized_id.size(),
+            to_byte_view(rlp_header),
+            to_byte_view(rlp_block_id),
+            to_byte_view(rlp_finalized_id),
             simulate_gas_limit,
-            simulate_max_calls,
+            simulate_max_blocks,
             simulate_max_output_size,
             so,
             bo,
             true, // validation
             false,
+            nullptr, // event_record_opts
             complete_callback,
             (void *)&ctx);
         f.get();
@@ -5941,24 +6006,20 @@ TEST_F(EthCallFixture, eth_simulate_v1_simple_transfers_multiple_blocks)
     monad_executor_eth_simulate_submit(
         executor,
         CHAIN_CONFIG_MONAD_DEVNET,
-        rlp_senders.data(),
-        rlp_senders.size(),
-        rlp_calls.data(),
-        rlp_calls.size(),
+        to_byte_view(rlp_senders),
+        to_byte_view(rlp_calls),
         1, // block_number
-        rlp_header.data(),
-        rlp_header.size(),
-        rlp_block_id.data(),
-        rlp_block_id.size(),
-        rlp_finalized_id.data(),
-        rlp_finalized_id.size(),
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_block_id),
+        to_byte_view(rlp_finalized_id),
         simulate_gas_limit,
-        simulate_max_calls,
+        simulate_max_blocks,
         simulate_max_output_size,
         state_overrides,
         block_overrides,
         true, // validation
         false,
+        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -6042,24 +6103,20 @@ TEST_F(EthCallFixture, eth_simulate_v1_single_call_block_255)
     monad_executor_eth_simulate_submit(
         executor,
         CHAIN_CONFIG_MONAD_DEVNET,
-        rlp_senders.data(),
-        rlp_senders.size(),
-        rlp_calls.data(),
-        rlp_calls.size(),
+        to_byte_view(rlp_senders),
+        to_byte_view(rlp_calls),
         255, // simulate on top of block 255
-        rlp_header.data(),
-        rlp_header.size(),
-        rlp_block_id.data(),
-        rlp_block_id.size(),
-        rlp_finalized_id.data(),
-        rlp_finalized_id.size(),
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_block_id),
+        to_byte_view(rlp_finalized_id),
         simulate_gas_limit,
-        simulate_max_calls,
+        simulate_max_blocks,
         simulate_max_output_size,
         so_overrides,
         bo_overrides,
         true, // validation
         false,
+        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -6101,24 +6158,20 @@ TEST_F(EthCallFixture, eth_simulate_v1_empty_input)
     monad_executor_eth_simulate_submit(
         executor,
         CHAIN_CONFIG_MONAD_DEVNET,
-        rlp_senders.data(),
-        rlp_senders.size(),
-        rlp_calls.data(),
-        rlp_calls.size(),
+        to_byte_view(rlp_senders),
+        to_byte_view(rlp_calls),
         255,
-        rlp_header.data(),
-        rlp_header.size(),
-        rlp_block_id.data(),
-        rlp_block_id.size(),
-        rlp_finalized_id.data(),
-        rlp_finalized_id.size(),
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_block_id),
+        to_byte_view(rlp_finalized_id),
         simulate_gas_limit,
-        simulate_max_calls,
+        simulate_max_blocks,
         simulate_max_output_size,
         so_overrides,
         bo_overrides,
         true, // validation
         false,
+        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -6178,24 +6231,20 @@ TEST_F(EthCallFixture, eth_simulate_v1_block_override_synthetic_gap)
     monad_executor_eth_simulate_submit(
         executor,
         CHAIN_CONFIG_MONAD_DEVNET,
-        rlp_senders.data(),
-        rlp_senders.size(),
-        rlp_calls.data(),
-        rlp_calls.size(),
+        to_byte_view(rlp_senders),
+        to_byte_view(rlp_calls),
         255, // simulate on top of block 255
-        rlp_header.data(),
-        rlp_header.size(),
-        rlp_block_id.data(),
-        rlp_block_id.size(),
-        rlp_finalized_id.data(),
-        rlp_finalized_id.size(),
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_block_id),
+        to_byte_view(rlp_finalized_id),
         simulate_gas_limit,
-        simulate_max_calls,
+        simulate_max_blocks,
         simulate_max_output_size,
         so_overrides,
         bo_overrides,
         true, // validation
         false,
+        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -6281,24 +6330,20 @@ TEST_F(EthCallFixture, eth_simulate_v1_block_override_no_synthetic_gaps)
     monad_executor_eth_simulate_submit(
         executor,
         CHAIN_CONFIG_MONAD_DEVNET,
-        rlp_senders.data(),
-        rlp_senders.size(),
-        rlp_calls.data(),
-        rlp_calls.size(),
+        to_byte_view(rlp_senders),
+        to_byte_view(rlp_calls),
         255, // simulate on top of block 255
-        rlp_header.data(),
-        rlp_header.size(),
-        rlp_block_id.data(),
-        rlp_block_id.size(),
-        rlp_finalized_id.data(),
-        rlp_finalized_id.size(),
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_block_id),
+        to_byte_view(rlp_finalized_id),
         simulate_gas_limit,
-        simulate_max_calls,
+        simulate_max_blocks,
         simulate_max_output_size,
         so_overrides,
         bo_overrides,
         true, // validation
         false,
+        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -6325,6 +6370,376 @@ TEST_F(EthCallFixture, eth_simulate_v1_block_override_no_synthetic_gaps)
     monad_block_override_vec_destroy(bo_overrides);
     monad_state_override_vec_destroy(so_overrides);
 
+    monad_executor_destroy(executor);
+}
+
+TEST_F(EthCallFixture, eth_simulate_v1_timestamp_overflow)
+{
+    for (uint64_t i = 0; i < 256; ++i) {
+        commit_sequential(tdb, {}, {}, BlockHeader{.number = i});
+    }
+
+    auto *executor = create_executor(dbname.string());
+
+    Address const sender = 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266_address;
+    auto const enc_sender = rlp::encode_address(std::make_optional(sender));
+    auto const rlp_senders = to_vec(rlp::encode_list2(
+        rlp::encode_list2(enc_sender), rlp::encode_list2(enc_sender)));
+
+    Transaction const tx{
+        .gas_limit = 200'000'000,
+        .value = 1_ether,
+        .to = 0xdeadbeef00000000000000000000000000000000_address,
+        .type = TransactionType::eip1559,
+    };
+    auto const enc_tx = rlp::encode_string2(rlp::encode_transaction(tx));
+    auto const rlp_calls = to_vec(rlp::encode_list2(
+        rlp::encode_list2(enc_tx), rlp::encode_list2(enc_tx)));
+
+    BlockHeader const header{
+        .number = 255,
+        .gas_limit = 200'000'000,
+    };
+    auto const rlp_header = to_vec(rlp::encode_block_header(header));
+    auto const rlp_block_id = to_vec(rlp_finalized_id);
+
+    auto *const so_overrides = monad_state_override_vec_create(2);
+    auto *const bo_overrides = monad_block_override_vec_create(2);
+    set_block_override_time_at(
+        bo_overrides, 0, std::numeric_limits<uint64_t>::max());
+
+    struct callback_context ctx;
+    boost::fibers::future<void> f = ctx.promise.get_future();
+
+    monad_executor_eth_simulate_submit(
+        executor,
+        CHAIN_CONFIG_MONAD_DEVNET,
+        to_byte_view(rlp_senders),
+        to_byte_view(rlp_calls),
+        255,
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_block_id),
+        to_byte_view(rlp_finalized_id),
+        simulate_gas_limit,
+        simulate_max_blocks,
+        simulate_max_output_size,
+        so_overrides,
+        bo_overrides,
+        false, // validation
+        false,
+        nullptr, // event_record_opts
+        complete_callback,
+        (void *)&ctx);
+    f.get();
+
+    ASSERT_EQ(
+        ctx.result->status_code, std::to_underlying(CallStatus::InternalError));
+    ASSERT_STREQ(
+        ctx.result->message,
+        "block timestamps must be monotonically increasing");
+
+    monad_block_override_vec_destroy(bo_overrides);
+    monad_state_override_vec_destroy(so_overrides);
+    monad_executor_destroy(executor);
+}
+
+TEST_F(EthCallFixture, eth_simulate_v1_timestamp_overflow_synthetic_gap)
+{
+    for (uint64_t i = 0; i < 256; ++i) {
+        commit_sequential(tdb, {}, {}, BlockHeader{.number = i});
+    }
+
+    auto *executor = create_executor(dbname.string());
+
+    Address const sender = 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266_address;
+    auto const enc_sender = rlp::encode_address(std::make_optional(sender));
+    auto const rlp_senders = to_vec(rlp::encode_list2(
+        rlp::encode_list2(enc_sender), rlp::encode_list2(enc_sender)));
+
+    Transaction const tx{
+        .gas_limit = 200'000'000,
+        .value = 1_ether,
+        .to = 0xdeadbeef00000000000000000000000000000000_address,
+        .type = TransactionType::eip1559,
+    };
+    auto const enc_tx = rlp::encode_string2(rlp::encode_transaction(tx));
+    auto const rlp_calls = to_vec(rlp::encode_list2(
+        rlp::encode_list2(enc_tx), rlp::encode_list2(enc_tx)));
+
+    BlockHeader const header{
+        .number = 255,
+        .gas_limit = 200'000'000,
+    };
+    auto const rlp_header = to_vec(rlp::encode_block_header(header));
+    auto const rlp_block_id = to_vec(rlp_finalized_id);
+
+    auto *const so_overrides = monad_state_override_vec_create(2);
+    auto *const bo_overrides = monad_block_override_vec_create(2);
+    set_block_override_time_at(
+        bo_overrides, 0, std::numeric_limits<uint64_t>::max());
+    // Blocks 257 and 258 are synthetic.
+    set_block_override_number_at(bo_overrides, 1, 259);
+    set_block_override_time_at(
+        bo_overrides, 1, std::numeric_limits<uint64_t>::max());
+
+    struct callback_context ctx;
+    boost::fibers::future<void> f = ctx.promise.get_future();
+
+    monad_executor_eth_simulate_submit(
+        executor,
+        CHAIN_CONFIG_MONAD_DEVNET,
+        to_byte_view(rlp_senders),
+        to_byte_view(rlp_calls),
+        255,
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_block_id),
+        to_byte_view(rlp_finalized_id),
+        simulate_gas_limit,
+        simulate_max_blocks,
+        simulate_max_output_size,
+        so_overrides,
+        bo_overrides,
+        false, // validation
+        false,
+        nullptr, // event_record_opts
+        complete_callback,
+        (void *)&ctx);
+    f.get();
+
+    ASSERT_EQ(
+        ctx.result->status_code, std::to_underlying(CallStatus::InternalError));
+    ASSERT_STREQ(
+        ctx.result->message,
+        "block timestamps must be monotonically increasing");
+
+    monad_block_override_vec_destroy(bo_overrides);
+    monad_state_override_vec_destroy(so_overrides);
+    monad_executor_destroy(executor);
+}
+
+TEST_F(EthCallFixture, eth_simulate_v1_timestamp_max)
+{
+    for (uint64_t i = 0; i < 256; ++i) {
+        commit_sequential(tdb, {}, {}, BlockHeader{.number = i});
+    }
+
+    auto *executor = create_executor(dbname.string());
+
+    Address const sender = 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266_address;
+    auto const enc_sender = rlp::encode_address(std::make_optional(sender));
+    auto const rlp_senders = to_vec(rlp::encode_list2(
+        rlp::encode_list2(enc_sender), rlp::encode_list2(enc_sender)));
+
+    Transaction const tx{
+        .gas_limit = 200'000'000,
+        .value = 1_ether,
+        .to = 0xdeadbeef00000000000000000000000000000000_address,
+        .type = TransactionType::eip1559,
+    };
+    auto const enc_tx = rlp::encode_string2(rlp::encode_transaction(tx));
+    auto const rlp_calls = to_vec(rlp::encode_list2(
+        rlp::encode_list2(enc_tx), rlp::encode_list2(enc_tx)));
+
+    BlockHeader const header{
+        .number = 255,
+        .gas_limit = 200'000'000,
+    };
+    auto const rlp_header = to_vec(rlp::encode_block_header(header));
+    auto const rlp_block_id = to_vec(rlp_finalized_id);
+
+    auto *const so_overrides = monad_state_override_vec_create(2);
+    auto *const bo_overrides = monad_block_override_vec_create(2);
+    set_block_override_time_at(
+        bo_overrides, 0, std::numeric_limits<uint64_t>::max() - 1);
+
+    struct callback_context ctx;
+    boost::fibers::future<void> f = ctx.promise.get_future();
+
+    monad_executor_eth_simulate_submit(
+        executor,
+        CHAIN_CONFIG_MONAD_DEVNET,
+        to_byte_view(rlp_senders),
+        to_byte_view(rlp_calls),
+        255,
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_block_id),
+        to_byte_view(rlp_finalized_id),
+        simulate_gas_limit,
+        simulate_max_blocks,
+        simulate_max_output_size,
+        so_overrides,
+        bo_overrides,
+        false, // validation
+        false,
+        nullptr, // event_record_opts
+        complete_callback,
+        (void *)&ctx);
+    f.get();
+
+    ASSERT_EQ(ctx.result->status_code, std::to_underlying(CallStatus::Success));
+    ASSERT_TRUE(ctx.result->encoded_trace_len > 0);
+
+    nlohmann::json const output = nlohmann::json::from_cbor(
+        ctx.result->encoded_trace,
+        ctx.result->encoded_trace + ctx.result->encoded_trace_len);
+
+    ASSERT_EQ(output.size(), 2);
+    EXPECT_EQ(output[0]["timestamp"], "0xfffffffffffffffe");
+    EXPECT_EQ(output[1]["timestamp"], "0xffffffffffffffff");
+
+    monad_block_override_vec_destroy(bo_overrides);
+    monad_state_override_vec_destroy(so_overrides);
+    monad_executor_destroy(executor);
+}
+
+TEST_F(EthCallFixture, eth_simulate_v1_timestamp_max_synthetic_gap)
+{
+    for (uint64_t i = 0; i < 256; ++i) {
+        commit_sequential(tdb, {}, {}, BlockHeader{.number = i});
+    }
+
+    auto *executor = create_executor(dbname.string());
+
+    Address const sender = 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266_address;
+    auto const enc_sender = rlp::encode_address(std::make_optional(sender));
+    auto const rlp_senders = to_vec(rlp::encode_list2(
+        rlp::encode_list2(enc_sender), rlp::encode_list2(enc_sender)));
+
+    Transaction const tx{
+        .gas_limit = 200'000'000,
+        .value = 1_ether,
+        .to = 0xdeadbeef00000000000000000000000000000000_address,
+        .type = TransactionType::eip1559,
+    };
+    auto const enc_tx = rlp::encode_string2(rlp::encode_transaction(tx));
+    auto const rlp_calls = to_vec(rlp::encode_list2(
+        rlp::encode_list2(enc_tx), rlp::encode_list2(enc_tx)));
+
+    BlockHeader const header{
+        .number = 255,
+        .gas_limit = 200'000'000,
+    };
+    auto const rlp_header = to_vec(rlp::encode_block_header(header));
+    auto const rlp_block_id = to_vec(rlp_finalized_id);
+
+    auto *const so_overrides = monad_state_override_vec_create(2);
+    auto *const bo_overrides = monad_block_override_vec_create(2);
+    set_block_override_time_at(
+        bo_overrides, 0, std::numeric_limits<uint64_t>::max() - 2);
+    // Blocks 257 and 258 are synthetic.
+    set_block_override_number_at(bo_overrides, 1, 259);
+    set_block_override_time_at(
+        bo_overrides, 1, std::numeric_limits<uint64_t>::max());
+
+    struct callback_context ctx;
+    boost::fibers::future<void> f = ctx.promise.get_future();
+
+    monad_executor_eth_simulate_submit(
+        executor,
+        CHAIN_CONFIG_MONAD_DEVNET,
+        to_byte_view(rlp_senders),
+        to_byte_view(rlp_calls),
+        255,
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_block_id),
+        to_byte_view(rlp_finalized_id),
+        simulate_gas_limit,
+        simulate_max_blocks,
+        simulate_max_output_size,
+        so_overrides,
+        bo_overrides,
+        false, // validation
+        false,
+        nullptr, // event_record_opts
+        complete_callback,
+        (void *)&ctx);
+    f.get();
+
+    ASSERT_EQ(ctx.result->status_code, std::to_underlying(CallStatus::Success));
+    ASSERT_TRUE(ctx.result->encoded_trace_len > 0);
+
+    nlohmann::json const output = nlohmann::json::from_cbor(
+        ctx.result->encoded_trace,
+        ctx.result->encoded_trace + ctx.result->encoded_trace_len);
+
+    ASSERT_EQ(output.size(), 4);
+    EXPECT_EQ(output[0]["timestamp"], "0xfffffffffffffffd");
+    EXPECT_EQ(output[1]["timestamp"], "0xfffffffffffffffe");
+    EXPECT_EQ(output[2]["timestamp"], "0xffffffffffffffff");
+    EXPECT_EQ(output[3]["timestamp"], "0xffffffffffffffff");
+
+    monad_block_override_vec_destroy(bo_overrides);
+    monad_state_override_vec_destroy(so_overrides);
+    monad_executor_destroy(executor);
+}
+
+TEST_F(EthCallFixture, eth_simulate_v1_block_number_too_far_ahead)
+{
+    for (uint64_t i = 0; i < 256; ++i) {
+        commit_sequential(tdb, {}, {}, BlockHeader{.number = i});
+    }
+
+    auto *executor = create_executor(dbname.string());
+
+    Address const sender = 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266_address;
+    auto const enc_sender = rlp::encode_address(std::make_optional(sender));
+    auto const rlp_senders = to_vec(rlp::encode_list2(
+        rlp::encode_list2(enc_sender), rlp::encode_list2(enc_sender)));
+
+    Transaction const tx{
+        .gas_limit = 200'000'000,
+        .value = 1_ether,
+        .to = 0xdeadbeef00000000000000000000000000000000_address,
+        .type = TransactionType::eip1559,
+    };
+    auto const enc_tx = rlp::encode_string2(rlp::encode_transaction(tx));
+    auto const rlp_calls = to_vec(rlp::encode_list2(
+        rlp::encode_list2(enc_tx), rlp::encode_list2(enc_tx)));
+
+    BlockHeader const header{
+        .number = 255,
+        .gas_limit = 200'000'000,
+    };
+    auto const rlp_header = to_vec(rlp::encode_block_header(header));
+    auto const rlp_block_id = to_vec(rlp_finalized_id);
+
+    auto *const so_overrides = monad_state_override_vec_create(2);
+    auto *const bo_overrides = monad_block_override_vec_create(2);
+    // Makes block 1's timestamp overflow too, so the error order matters.
+    set_block_override_time_at(bo_overrides, 0, 1000);
+    set_block_override_number_at(
+        bo_overrides, 1, std::numeric_limits<uint64_t>::max());
+
+    struct callback_context ctx;
+    boost::fibers::future<void> f = ctx.promise.get_future();
+
+    monad_executor_eth_simulate_submit(
+        executor,
+        CHAIN_CONFIG_MONAD_DEVNET,
+        to_byte_view(rlp_senders),
+        to_byte_view(rlp_calls),
+        255,
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_block_id),
+        to_byte_view(rlp_finalized_id),
+        simulate_gas_limit,
+        simulate_max_blocks,
+        simulate_max_output_size,
+        so_overrides,
+        bo_overrides,
+        false, // validation
+        false,
+        nullptr, // event_record_opts
+        complete_callback,
+        (void *)&ctx);
+    f.get();
+
+    ASSERT_EQ(
+        ctx.result->status_code, std::to_underlying(CallStatus::InternalError));
+    ASSERT_STREQ(ctx.result->message, "invalid input");
+
+    monad_block_override_vec_destroy(bo_overrides);
+    monad_state_override_vec_destroy(so_overrides);
     monad_executor_destroy(executor);
 }
 
@@ -6393,24 +6808,20 @@ TEST_F(EthCallFixture, eth_simulate_v1_stress_queue_rejection)
         monad_executor_eth_simulate_submit(
             executor,
             CHAIN_CONFIG_MONAD_DEVNET,
-            rlp_senders.data(),
-            rlp_senders.size(),
-            rlp_calls.data(),
-            rlp_calls.size(),
+            to_byte_view(rlp_senders),
+            to_byte_view(rlp_calls),
             255,
-            rlp_header.data(),
-            rlp_header.size(),
-            rlp_block_id.data(),
-            rlp_block_id.size(),
-            rlp_finalized_id.data(),
-            rlp_finalized_id.size(),
+            to_byte_view(rlp_header),
+            to_byte_view(rlp_block_id),
+            to_byte_view(rlp_finalized_id),
             simulate_gas_limit,
-            simulate_max_calls,
+            simulate_max_blocks,
             simulate_max_output_size,
             subs[i]->so,
             subs[i]->bo,
             true, // validation
             false,
+            nullptr, // event_record_opts
             complete_callback,
             (void *)&subs[i]->ctx);
     }
@@ -6560,24 +6971,20 @@ TEST_F(EthCallFixture, eth_simulate_v1_reserve_balance)
     monad_executor_eth_simulate_submit(
         executor,
         CHAIN_CONFIG_MONAD_DEVNET,
-        rlp_senders.data(),
-        rlp_senders.size(),
-        rlp_calls.data(),
-        rlp_calls.size(),
+        to_byte_view(rlp_senders),
+        to_byte_view(rlp_calls),
         1,
-        rlp_header.data(),
-        rlp_header.size(),
-        rlp_block_id.data(),
-        rlp_block_id.size(),
-        rlp_finalized_id.data(),
-        rlp_finalized_id.size(),
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_block_id),
+        to_byte_view(rlp_finalized_id),
         simulate_gas_limit,
-        simulate_max_calls,
+        simulate_max_blocks,
         simulate_max_output_size,
         so,
         bo,
         true, // validation
         false,
+        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -6718,24 +7125,20 @@ TEST_F(EthCallFixture, eth_simulate_v1_reserve_balance_chain_context_buffer)
         monad_executor_eth_simulate_submit(
             executor,
             CHAIN_CONFIG_MONAD_DEVNET,
-            rlp_senders.data(),
-            rlp_senders.size(),
-            rlp_calls.data(),
-            rlp_calls.size(),
+            to_byte_view(rlp_senders),
+            to_byte_view(rlp_calls),
             1,
-            rlp_header.data(),
-            rlp_header.size(),
-            rlp_block_id.data(),
-            rlp_block_id.size(),
-            rlp_finalized_id.data(),
-            rlp_finalized_id.size(),
+            to_byte_view(rlp_header),
+            to_byte_view(rlp_block_id),
+            to_byte_view(rlp_finalized_id),
             simulate_gas_limit,
-            simulate_max_calls,
+            simulate_max_blocks,
             simulate_max_output_size,
             so,
             bo,
             true, // validation
             false,
+            nullptr, // event_record_opts
             complete_callback,
             (void *)&ctx);
         f.get();
@@ -6862,24 +7265,20 @@ TEST_F(EthCallFixture, eth_simulate_v1_reserve_balance_chain_context_buffer)
         monad_executor_eth_simulate_submit(
             executor,
             CHAIN_CONFIG_MONAD_DEVNET,
-            rlp_senders.data(),
-            rlp_senders.size(),
-            rlp_calls.data(),
-            rlp_calls.size(),
+            to_byte_view(rlp_senders),
+            to_byte_view(rlp_calls),
             1,
-            rlp_header.data(),
-            rlp_header.size(),
-            rlp_block_id.data(),
-            rlp_block_id.size(),
-            rlp_finalized_id.data(),
-            rlp_finalized_id.size(),
+            to_byte_view(rlp_header),
+            to_byte_view(rlp_block_id),
+            to_byte_view(rlp_finalized_id),
             simulate_gas_limit,
-            simulate_max_calls,
+            simulate_max_blocks,
             simulate_max_output_size,
             so,
             bo,
             true, // validation
             false,
+            nullptr, // event_record_opts
             complete_callback,
             (void *)&ctx);
         f.get();
@@ -7095,24 +7494,20 @@ TEST_F(EthCallFixture, eth_simulate_v1_call_types)
     monad_executor_eth_simulate_submit(
         executor,
         CHAIN_CONFIG_MONAD_DEVNET,
-        rlp_senders.data(),
-        rlp_senders.size(),
-        rlp_calls.data(),
-        rlp_calls.size(),
+        to_byte_view(rlp_senders),
+        to_byte_view(rlp_calls),
         1,
-        rlp_header.data(),
-        rlp_header.size(),
-        rlp_block_id.data(),
-        rlp_block_id.size(),
-        rlp_finalized_id.data(),
-        rlp_finalized_id.size(),
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_block_id),
+        to_byte_view(rlp_finalized_id),
         simulate_gas_limit,
-        simulate_max_calls,
+        simulate_max_blocks,
         simulate_max_output_size,
         so,
         bo,
         true, // validation
         false,
+        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -7243,24 +7638,20 @@ TEST_F(EthCallFixture, eth_simulate_v1_state_changes_across_blocks)
     monad_executor_eth_simulate_submit(
         executor,
         CHAIN_CONFIG_MONAD_DEVNET,
-        rlp_senders.data(),
-        rlp_senders.size(),
-        rlp_calls.data(),
-        rlp_calls.size(),
+        to_byte_view(rlp_senders),
+        to_byte_view(rlp_calls),
         1,
-        rlp_header.data(),
-        rlp_header.size(),
-        rlp_block_id.data(),
-        rlp_block_id.size(),
-        rlp_finalized_id.data(),
-        rlp_finalized_id.size(),
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_block_id),
+        to_byte_view(rlp_finalized_id),
         simulate_gas_limit,
-        simulate_max_calls,
+        simulate_max_blocks,
         simulate_max_output_size,
         so,
         bo,
         true, // validation
         false,
+        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -7466,24 +7857,20 @@ TEST_F(EthCallFixture, eth_simulate_v1_deploy_and_call)
     monad_executor_eth_simulate_submit(
         executor,
         CHAIN_CONFIG_MONAD_DEVNET,
-        rlp_senders.data(),
-        rlp_senders.size(),
-        rlp_calls.data(),
-        rlp_calls.size(),
+        to_byte_view(rlp_senders),
+        to_byte_view(rlp_calls),
         1,
-        rlp_header.data(),
-        rlp_header.size(),
-        rlp_block_id.data(),
-        rlp_block_id.size(),
-        rlp_finalized_id.data(),
-        rlp_finalized_id.size(),
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_block_id),
+        to_byte_view(rlp_finalized_id),
         simulate_gas_limit,
-        simulate_max_calls,
+        simulate_max_blocks,
         simulate_max_output_size,
         so,
         bo,
         true, // validation
         false,
+        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -7512,41 +7899,54 @@ TEST_F(EthCallFixture, eth_simulate_v1_deploy_and_call)
         std::format("0x{}", to_hex(expected_bytes));
     EXPECT_EQ(output[1]["calls"][0]["returnData"], expected_return_data);
 
-    // EIP-7708 Transfer logs bracket the contract's LOG0: sender -> deployed
-    // (10 MON), then deployed -> beneficiary (5 MON) from the internal call.
-    auto const topic_hex = [](bytes32_t const &b) {
-        return std::format("0x{}", to_hex(b));
-    };
-    auto const transfer_topic0 = topic_hex(transfer_sig);
-    auto const *const system_address =
-        "0xfffffffffffffffffffffffffffffffffffffffe";
-    auto const expected_full =
-        std::format("0x{}", to_hex(store_be_as<bytes32_t>(10_ether)));
+    if constexpr (DevnetTraits::eip_7708_active()) {
+        // EIP-7708 Transfer logs bracket the contract's LOG0: sender ->
+        // deployed (10 MON), then deployed -> beneficiary (5 MON) from the
+        // internal call.
+        auto const topic_hex = [](bytes32_t const &b) {
+            return std::format("0x{}", to_hex(b));
+        };
+        auto const transfer_topic0 = topic_hex(transfer_sig);
+        auto const *const system_address =
+            "0xfffffffffffffffffffffffffffffffffffffffe";
+        auto const expected_full =
+            std::format("0x{}", to_hex(store_be_as<bytes32_t>(10_ether)));
 
-    ASSERT_EQ(output[1]["calls"][0]["logs"].size(), 3);
+        ASSERT_EQ(output[1]["calls"][0]["logs"].size(), 3);
 
-    auto const &transfer_in = output[1]["calls"][0]["logs"][0];
-    EXPECT_EQ(transfer_in["address"], system_address);
-    EXPECT_EQ(transfer_in["data"], expected_full);
-    ASSERT_EQ(transfer_in["topics"].size(), 3);
-    EXPECT_EQ(transfer_in["topics"][0], transfer_topic0);
-    EXPECT_EQ(transfer_in["topics"][1], topic_hex(abi_encode_address(sender)));
-    EXPECT_EQ(
-        transfer_in["topics"][2], topic_hex(abi_encode_address(deployed)));
+        auto const &transfer_in = output[1]["calls"][0]["logs"][0];
+        EXPECT_EQ(transfer_in["address"], system_address);
+        EXPECT_EQ(transfer_in["data"], expected_full);
+        ASSERT_EQ(transfer_in["topics"].size(), 3);
+        EXPECT_EQ(transfer_in["topics"][0], transfer_topic0);
+        EXPECT_EQ(
+            transfer_in["topics"][1], topic_hex(abi_encode_address(sender)));
+        EXPECT_EQ(
+            transfer_in["topics"][2], topic_hex(abi_encode_address(deployed)));
 
-    EXPECT_EQ(output[1]["calls"][0]["logs"][1]["data"], expected_return_data);
-    EXPECT_EQ(output[1]["calls"][0]["logs"][1]["topics"].size(), 0);
-    EXPECT_EQ(output[1]["calls"][0]["logs"][1]["blockNumber"], "0x3");
+        EXPECT_EQ(
+            output[1]["calls"][0]["logs"][1]["data"], expected_return_data);
+        EXPECT_EQ(output[1]["calls"][0]["logs"][1]["topics"].size(), 0);
+        EXPECT_EQ(output[1]["calls"][0]["logs"][1]["blockNumber"], "0x3");
 
-    auto const &transfer_out = output[1]["calls"][0]["logs"][2];
-    EXPECT_EQ(transfer_out["address"], system_address);
-    EXPECT_EQ(transfer_out["data"], expected_return_data);
-    ASSERT_EQ(transfer_out["topics"].size(), 3);
-    EXPECT_EQ(transfer_out["topics"][0], transfer_topic0);
-    EXPECT_EQ(
-        transfer_out["topics"][1], topic_hex(abi_encode_address(deployed)));
-    EXPECT_EQ(
-        transfer_out["topics"][2], topic_hex(abi_encode_address(beneficiary)));
+        auto const &transfer_out = output[1]["calls"][0]["logs"][2];
+        EXPECT_EQ(transfer_out["address"], system_address);
+        EXPECT_EQ(transfer_out["data"], expected_return_data);
+        ASSERT_EQ(transfer_out["topics"].size(), 3);
+        EXPECT_EQ(transfer_out["topics"][0], transfer_topic0);
+        EXPECT_EQ(
+            transfer_out["topics"][1], topic_hex(abi_encode_address(deployed)));
+        EXPECT_EQ(
+            transfer_out["topics"][2],
+            topic_hex(abi_encode_address(beneficiary)));
+    }
+    else {
+        ASSERT_EQ(output[1]["calls"][0]["logs"].size(), 1);
+        EXPECT_EQ(
+            output[1]["calls"][0]["logs"][0]["data"], expected_return_data);
+        EXPECT_EQ(output[1]["calls"][0]["logs"][0]["topics"].size(), 0);
+        EXPECT_EQ(output[1]["calls"][0]["logs"][0]["blockNumber"], "0x3");
+    }
 
     // Third simulated block: balance checker confirms beneficiary received 5
     // MON.
@@ -7569,6 +7969,9 @@ TEST_F(EthCallFixture, eth_simulate_v1_deploy_and_call)
 // EIP-7708 is active here, so traceTransfers adds nothing.
 TEST_F(EthCallFixture, eth_simulate_v1_native_transfer_logs)
 {
+    if constexpr (!DevnetTraits::eip_7708_active()) {
+        GTEST_SKIP() << "devnet revision lacks EIP-7708";
+    }
     using namespace monad::vm::utils;
 
     static constexpr Address sender =
@@ -7684,24 +8087,20 @@ TEST_F(EthCallFixture, eth_simulate_v1_native_transfer_logs)
     monad_executor_eth_simulate_submit(
         executor,
         CHAIN_CONFIG_MONAD_DEVNET,
-        rlp_senders.data(),
-        rlp_senders.size(),
-        rlp_calls.data(),
-        rlp_calls.size(),
+        to_byte_view(rlp_senders),
+        to_byte_view(rlp_calls),
         1,
-        rlp_header.data(),
-        rlp_header.size(),
-        rlp_block_id.data(),
-        rlp_block_id.size(),
-        rlp_finalized_id.data(),
-        rlp_finalized_id.size(),
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_block_id),
+        to_byte_view(rlp_finalized_id),
         simulate_gas_limit,
-        simulate_max_calls,
+        simulate_max_blocks,
         simulate_max_output_size,
         so,
         bo,
         true, // validation
         true, // emit_native_transfer_logs
+        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -7755,6 +8154,9 @@ TEST_F(EthCallFixture, eth_simulate_v1_native_transfer_logs)
 
 TEST_F(EthCallFixture, eth_simulate_v1_trace_transfers_across_amsterdam)
 {
+    if constexpr (!DevnetTraits::eip_7708_active()) {
+        GTEST_SKIP() << "devnet revision lacks EIP-7708";
+    }
     static constexpr uint64_t fork_timestamp = 100;
     static constexpr Address sender =
         0x00000000000000000000000000000000deadbeef_address;
@@ -7830,24 +8232,20 @@ TEST_F(EthCallFixture, eth_simulate_v1_trace_transfers_across_amsterdam)
         monad_executor_eth_simulate_submit(
             executor,
             CHAIN_CONFIG_MONAD_DEVNET,
-            rlp_senders.data(),
-            rlp_senders.size(),
-            rlp_calls.data(),
-            rlp_calls.size(),
+            to_byte_view(rlp_senders),
+            to_byte_view(rlp_calls),
             255,
-            rlp_header.data(),
-            rlp_header.size(),
-            rlp_block_id.data(),
-            rlp_block_id.size(),
-            rlp_finalized_id.data(),
-            rlp_finalized_id.size(),
+            to_byte_view(rlp_header),
+            to_byte_view(rlp_block_id),
+            to_byte_view(rlp_finalized_id),
             simulate_gas_limit,
-            simulate_max_calls,
+            simulate_max_blocks,
             simulate_max_output_size,
             so,
             bo,
             true, // validation
             true, // emit_native_transfer_logs
+            nullptr, // event_record_opts
             complete_callback,
             (void *)&ctx);
         f.get();
@@ -8004,24 +8402,20 @@ TYPED_TEST(EthCallEncodingFixture, eth_simulate_v1_time_travel)
     monad_executor_eth_simulate_submit(
         executor,
         CHAIN_CONFIG_MONAD_DEVNET,
-        rlp_senders.data(),
-        rlp_senders.size(),
-        rlp_calls.data(),
-        rlp_calls.size(),
+        to_byte_view(rlp_senders),
+        to_byte_view(rlp_calls),
         255,
-        rlp_header.data(),
-        rlp_header.size(),
-        rlp_block_id.data(),
-        rlp_block_id.size(),
-        rlp_finalized_id.data(),
-        rlp_finalized_id.size(),
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_block_id),
+        to_byte_view(rlp_finalized_id),
         simulate_gas_limit,
-        simulate_max_calls,
+        simulate_max_blocks,
         simulate_max_output_size,
         so,
         bo,
         true, // validation
         true, // emit_native_transfer_logs
+        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -8134,24 +8528,20 @@ TEST_F(EthCallFixture, eth_simulate_v1_blockhash_reads)
     monad_executor_eth_simulate_submit(
         executor,
         CHAIN_CONFIG_MONAD_DEVNET,
-        rlp_senders.data(),
-        rlp_senders.size(),
-        rlp_calls.data(),
-        rlp_calls.size(),
+        to_byte_view(rlp_senders),
+        to_byte_view(rlp_calls),
         255,
-        rlp_header.data(),
-        rlp_header.size(),
-        rlp_block_id.data(),
-        rlp_block_id.size(),
-        rlp_finalized_id.data(),
-        rlp_finalized_id.size(),
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_block_id),
+        to_byte_view(rlp_finalized_id),
         simulate_gas_limit,
-        simulate_max_calls,
+        simulate_max_blocks,
         simulate_max_output_size,
         so,
         bo,
         true, // validation
         false,
+        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -8279,24 +8669,20 @@ TEST_F(EthCallFixture, eth_simulate_v1_legacy_transactions)
     monad_executor_eth_simulate_submit(
         executor,
         CHAIN_CONFIG_MONAD_DEVNET,
-        rlp_senders.data(),
-        rlp_senders.size(),
-        rlp_calls.data(),
-        rlp_calls.size(),
+        to_byte_view(rlp_senders),
+        to_byte_view(rlp_calls),
         1,
-        rlp_header.data(),
-        rlp_header.size(),
-        rlp_block_id.data(),
-        rlp_block_id.size(),
-        rlp_finalized_id.data(),
-        rlp_finalized_id.size(),
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_block_id),
+        to_byte_view(rlp_finalized_id),
         simulate_gas_limit,
-        simulate_max_calls,
+        simulate_max_blocks,
         simulate_max_output_size,
         state_overrides,
         block_overrides,
         true, // validation
         false,
+        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -8393,24 +8779,20 @@ TEST_F(EthCallFixture, eth_simulate_v1_typed_transactions_2930_and_1559)
     monad_executor_eth_simulate_submit(
         executor,
         CHAIN_CONFIG_MONAD_DEVNET,
-        rlp_senders.data(),
-        rlp_senders.size(),
-        rlp_calls.data(),
-        rlp_calls.size(),
+        to_byte_view(rlp_senders),
+        to_byte_view(rlp_calls),
         1,
-        rlp_header.data(),
-        rlp_header.size(),
-        rlp_block_id.data(),
-        rlp_block_id.size(),
-        rlp_finalized_id.data(),
-        rlp_finalized_id.size(),
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_block_id),
+        to_byte_view(rlp_finalized_id),
         simulate_gas_limit,
-        simulate_max_calls,
+        simulate_max_blocks,
         simulate_max_output_size,
         state_overrides,
         block_overrides,
         true, // validation
         false,
+        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -8521,24 +8903,20 @@ TEST_F(EthCallFixture, eth_simulate_v1_typed_transaction_7702)
     monad_executor_eth_simulate_submit(
         executor,
         CHAIN_CONFIG_MONAD_DEVNET,
-        rlp_senders.data(),
-        rlp_senders.size(),
-        rlp_calls.data(),
-        rlp_calls.size(),
+        to_byte_view(rlp_senders),
+        to_byte_view(rlp_calls),
         1,
-        rlp_header.data(),
-        rlp_header.size(),
-        rlp_block_id.data(),
-        rlp_block_id.size(),
-        rlp_finalized_id.data(),
-        rlp_finalized_id.size(),
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_block_id),
+        to_byte_view(rlp_finalized_id),
         simulate_gas_limit,
-        simulate_max_calls,
+        simulate_max_blocks,
         simulate_max_output_size,
         state_overrides,
         block_overrides,
         true, // validation
         false,
+        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -8677,24 +9055,20 @@ TEST_F(EthCallFixture, eth_simulate_v1_all_transaction_formats_single_block)
     monad_executor_eth_simulate_submit(
         executor,
         CHAIN_CONFIG_MONAD_DEVNET,
-        rlp_senders.data(),
-        rlp_senders.size(),
-        rlp_calls.data(),
-        rlp_calls.size(),
+        to_byte_view(rlp_senders),
+        to_byte_view(rlp_calls),
         1,
-        rlp_header.data(),
-        rlp_header.size(),
-        rlp_block_id.data(),
-        rlp_block_id.size(),
-        rlp_finalized_id.data(),
-        rlp_finalized_id.size(),
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_block_id),
+        to_byte_view(rlp_finalized_id),
         simulate_gas_limit,
-        simulate_max_calls,
+        simulate_max_blocks,
         simulate_max_output_size,
         state_overrides,
         block_overrides,
         true, // validation
         false,
+        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -8796,24 +9170,20 @@ TEST_F(
     monad_executor_eth_simulate_submit(
         executor,
         CHAIN_CONFIG_MONAD_DEVNET,
-        rlp_senders.data(),
-        rlp_senders.size(),
-        rlp_calls.data(),
-        rlp_calls.size(),
+        to_byte_view(rlp_senders),
+        to_byte_view(rlp_calls),
         1,
-        rlp_header.data(),
-        rlp_header.size(),
-        rlp_block_id.data(),
-        rlp_block_id.size(),
-        rlp_finalized_id.data(),
-        rlp_finalized_id.size(),
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_block_id),
+        to_byte_view(rlp_finalized_id),
         simulate_gas_limit,
-        simulate_max_calls,
+        simulate_max_blocks,
         simulate_max_output_size,
         state_overrides,
         block_overrides,
         true, // validation
         false,
+        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -8919,24 +9289,20 @@ TEST_F(EthCallFixture, eth_simulate_v1_gas_limit_enforcement)
     monad_executor_eth_simulate_submit(
         executor,
         CHAIN_CONFIG_MONAD_DEVNET,
-        rlp_senders.data(),
-        rlp_senders.size(),
-        rlp_calls.data(),
-        rlp_calls.size(),
+        to_byte_view(rlp_senders),
+        to_byte_view(rlp_calls),
         1, // block_number
-        rlp_header.data(),
-        rlp_header.size(),
-        rlp_block_id.data(),
-        rlp_block_id.size(),
-        rlp_finalized_id.data(),
-        rlp_finalized_id.size(),
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_block_id),
+        to_byte_view(rlp_finalized_id),
         total_gas_limit,
-        simulate_max_calls,
+        simulate_max_blocks,
         simulate_max_output_size,
         state_override,
         block_override,
         true, // validation
         false,
+        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -9015,24 +9381,20 @@ TEST_F(EthCallFixture, eth_simulate_v1_simple_transfer_withdrawals_monad)
     monad_executor_eth_simulate_submit(
         executor,
         CHAIN_CONFIG_MONAD_DEVNET, // <- Must be configured for Monad.
-        rlp_senders.data(),
-        rlp_senders.size(),
-        rlp_calls.data(),
-        rlp_calls.size(),
+        to_byte_view(rlp_senders),
+        to_byte_view(rlp_calls),
         255, // block_number
-        rlp_header.data(),
-        rlp_header.size(),
-        rlp_block_id.data(),
-        rlp_block_id.size(),
-        rlp_finalized_id.data(),
-        rlp_finalized_id.size(),
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_block_id),
+        to_byte_view(rlp_finalized_id),
         simulate_gas_limit,
-        simulate_max_calls,
+        simulate_max_blocks,
         simulate_max_output_size,
         state_override,
         block_override,
         true, // validation
         false,
+        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -9156,24 +9518,20 @@ TEST_F(EthCallFixture, eth_simulate_v1_state_override_graceful_failure)
     monad_executor_eth_simulate_submit(
         executor,
         CHAIN_CONFIG_MONAD_DEVNET, // <- Must be configured for Monad.
-        rlp_senders.data(),
-        rlp_senders.size(),
-        rlp_calls.data(),
-        rlp_calls.size(),
+        to_byte_view(rlp_senders),
+        to_byte_view(rlp_calls),
         255, // block_number
-        rlp_header.data(),
-        rlp_header.size(),
-        rlp_block_id.data(),
-        rlp_block_id.size(),
-        rlp_finalized_id.data(),
-        rlp_finalized_id.size(),
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_block_id),
+        to_byte_view(rlp_finalized_id),
         simulate_gas_limit,
-        simulate_max_calls,
+        simulate_max_blocks,
         simulate_max_output_size,
         state_override,
         block_override,
         true, // validation
         false,
+        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -9232,24 +9590,20 @@ TEST_F(EthCallFixture, eth_simulate_v1_transaction_input_too_long_causes_death)
         monad_executor_eth_simulate_submit(
             sentinel_executor,
             CHAIN_CONFIG_MONAD_DEVNET,
-            rlp_senders.data(),
-            rlp_senders.size(),
-            rlp_calls.data(),
-            rlp_calls.size(),
+            to_byte_view(rlp_senders),
+            to_byte_view(rlp_calls),
             1,
-            rlp_header.data(),
-            rlp_header.size(),
-            rlp_block_id.data(),
-            rlp_block_id.size(),
-            rlp_finalized_id.data(),
-            rlp_finalized_id.size(),
+            to_byte_view(rlp_header),
+            to_byte_view(rlp_block_id),
+            to_byte_view(rlp_finalized_id),
             simulate_gas_limit,
-            simulate_max_calls,
+            simulate_max_blocks,
             simulate_max_output_size,
             state_override,
             block_override,
             true, // validation
             false,
+            nullptr, // event_record_opts
             nullptr,
             nullptr),
         "maybe_txns\\.has_value\\(\\)"); // Pattern match on the expected
@@ -9317,24 +9671,20 @@ TEST_F(EthCallFixture, eth_simulate_v1_beacon_roots)
         monad_executor_eth_simulate_submit(
             executor,
             CHAIN_CONFIG_MONAD_DEVNET,
-            rlp_senders.data(),
-            rlp_senders.size(),
-            rlp_calls.data(),
-            rlp_calls.size(),
+            to_byte_view(rlp_senders),
+            to_byte_view(rlp_calls),
             255,
-            rlp_header.data(),
-            rlp_header.size(),
-            rlp_block_id.data(),
-            rlp_block_id.size(),
-            rlp_finalized_id.data(),
-            rlp_finalized_id.size(),
+            to_byte_view(rlp_header),
+            to_byte_view(rlp_block_id),
+            to_byte_view(rlp_finalized_id),
             simulate_gas_limit,
-            simulate_max_calls,
+            simulate_max_blocks,
             simulate_max_output_size,
             state_overrides,
             block_overrides,
             true, // validation
             false,
+            nullptr, // event_record_opts
             complete_callback,
             (void *)&ctx);
 
@@ -9465,24 +9815,20 @@ TEST_F(EthCallFixture, eth_simulate_v1_block_history_state_override)
     monad_executor_eth_simulate_submit(
         executor,
         CHAIN_CONFIG_MONAD_DEVNET,
-        rlp_senders.data(),
-        rlp_senders.size(),
-        rlp_calls.data(),
-        rlp_calls.size(),
+        to_byte_view(rlp_senders),
+        to_byte_view(rlp_calls),
         base_block_number,
-        rlp_header.data(),
-        rlp_header.size(),
-        rlp_block_id.data(),
-        rlp_block_id.size(),
-        rlp_finalized_id.data(),
-        rlp_finalized_id.size(),
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_block_id),
+        to_byte_view(rlp_finalized_id),
         simulate_gas_limit,
-        simulate_max_calls,
+        simulate_max_blocks,
         simulate_max_output_size,
         state_overrides,
         block_overrides,
         true, // validation
         false,
+        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -9574,24 +9920,20 @@ TEST_F(EthCallFixture, eth_simulate_v1_deploy_over_storage_override)
     monad_executor_eth_simulate_submit(
         executor,
         CHAIN_CONFIG_MONAD_DEVNET,
-        rlp_senders.data(),
-        rlp_senders.size(),
-        rlp_calls.data(),
-        rlp_calls.size(),
+        to_byte_view(rlp_senders),
+        to_byte_view(rlp_calls),
         base_block_number,
-        rlp_header.data(),
-        rlp_header.size(),
-        rlp_block_id.data(),
-        rlp_block_id.size(),
-        rlp_finalized_id.data(),
-        rlp_finalized_id.size(),
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_block_id),
+        to_byte_view(rlp_finalized_id),
         simulate_gas_limit,
-        simulate_max_calls,
+        simulate_max_blocks,
         simulate_max_output_size,
         state_overrides,
         block_overrides,
         true, // validation
         false,
+        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -9716,25 +10058,21 @@ TEST_F(EthCallFixture, eth_simulate_v1_output_size_enforcement)
         monad_executor_eth_simulate_submit(
             executor,
             CHAIN_CONFIG_MONAD_DEVNET,
-            rlp_senders.data(),
-            rlp_senders.size(),
-            rlp_calls.data(),
-            rlp_calls.size(),
+            to_byte_view(rlp_senders),
+            to_byte_view(rlp_calls),
             255,
-            rlp_header.data(),
-            rlp_header.size(),
-            rlp_block_id.data(),
-            rlp_block_id.size(),
-            rlp_finalized_id.data(),
-            rlp_finalized_id.size(),
+            to_byte_view(rlp_header),
+            to_byte_view(rlp_block_id),
+            to_byte_view(rlp_finalized_id),
             simulate_gas_limit,
-            simulate_max_calls,
+            simulate_max_blocks,
             std::numeric_limits<size_t>::max(), // Max output size, virtually
                                                 // unlimited.
             state_override,
             block_override,
             true, // validation
             false,
+            nullptr, // event_record_opts
             complete_callback,
             (void *)&no_limit_ctx);
         f.get();
@@ -9755,24 +10093,20 @@ TEST_F(EthCallFixture, eth_simulate_v1_output_size_enforcement)
         monad_executor_eth_simulate_submit(
             executor,
             CHAIN_CONFIG_MONAD_DEVNET,
-            rlp_senders.data(),
-            rlp_senders.size(),
-            rlp_calls.data(),
-            rlp_calls.size(),
+            to_byte_view(rlp_senders),
+            to_byte_view(rlp_calls),
             255,
-            rlp_header.data(),
-            rlp_header.size(),
-            rlp_block_id.data(),
-            rlp_block_id.size(),
-            rlp_finalized_id.data(),
-            rlp_finalized_id.size(),
+            to_byte_view(rlp_header),
+            to_byte_view(rlp_block_id),
+            to_byte_view(rlp_finalized_id),
             simulate_gas_limit,
-            simulate_max_calls,
+            simulate_max_blocks,
             actual_cbor_output_size,
             state_override,
             block_override,
             true, // validation
             false,
+            nullptr, // event_record_opts
             complete_callback,
             (void *)&actual_ctx);
         f.get();
@@ -9796,24 +10130,20 @@ TEST_F(EthCallFixture, eth_simulate_v1_output_size_enforcement)
         monad_executor_eth_simulate_submit(
             executor,
             CHAIN_CONFIG_MONAD_DEVNET,
-            rlp_senders.data(),
-            rlp_senders.size(),
-            rlp_calls.data(),
-            rlp_calls.size(),
+            to_byte_view(rlp_senders),
+            to_byte_view(rlp_calls),
             255,
-            rlp_header.data(),
-            rlp_header.size(),
-            rlp_block_id.data(),
-            rlp_block_id.size(),
-            rlp_finalized_id.data(),
-            rlp_finalized_id.size(),
+            to_byte_view(rlp_header),
+            to_byte_view(rlp_block_id),
+            to_byte_view(rlp_finalized_id),
             simulate_gas_limit,
-            simulate_max_calls,
+            simulate_max_blocks,
             max_output_size,
             state_override,
             block_override,
             true, // validation
             false,
+            nullptr, // event_record_opts
             complete_callback,
             (void *)&limited_ctx);
         f.get();
@@ -9844,24 +10174,20 @@ TEST_F(EthCallFixture, eth_simulate_v1_output_size_enforcement)
         monad_executor_eth_simulate_submit(
             executor,
             CHAIN_CONFIG_MONAD_DEVNET,
-            rlp_senders.data(),
-            rlp_senders.size(),
-            rlp_calls.data(),
-            rlp_calls.size(),
+            to_byte_view(rlp_senders),
+            to_byte_view(rlp_calls),
             255,
-            rlp_header.data(),
-            rlp_header.size(),
-            rlp_block_id.data(),
-            rlp_block_id.size(),
-            rlp_finalized_id.data(),
-            rlp_finalized_id.size(),
+            to_byte_view(rlp_header),
+            to_byte_view(rlp_block_id),
+            to_byte_view(rlp_finalized_id),
             simulate_gas_limit,
-            simulate_max_calls,
+            simulate_max_blocks,
             output_max_size,
             state_override,
             block_override,
             true, // validation
             false,
+            nullptr, // event_record_opts
             complete_callback,
             (void *)&output_limited_ctx);
         f.get();
@@ -9897,24 +10223,20 @@ TEST_F(EthCallFixture, eth_simulate_v1_output_size_enforcement)
         monad_executor_eth_simulate_submit(
             executor,
             CHAIN_CONFIG_MONAD_DEVNET,
-            shared_rlp_senders.data(),
-            shared_rlp_senders.size(),
-            mixed_rlp_calls.data(),
-            mixed_rlp_calls.size(),
+            to_byte_view(shared_rlp_senders),
+            to_byte_view(mixed_rlp_calls),
             255,
-            rlp_header.data(),
-            rlp_header.size(),
-            rlp_block_id.data(),
-            rlp_block_id.size(),
-            rlp_finalized_id.data(),
-            rlp_finalized_id.size(),
+            to_byte_view(rlp_header),
+            to_byte_view(rlp_block_id),
+            to_byte_view(rlp_finalized_id),
             simulate_gas_limit,
-            simulate_max_calls,
+            simulate_max_blocks,
             mixed_max_size,
             state_override,
             block_override,
             true, // validation
             false,
+            nullptr, // event_record_opts
             complete_callback,
             (void *)&mixed_limited_ctx);
         f.get();
@@ -9989,15 +10311,11 @@ TEST_F(EthCallFixture, eth_call_empty_state_override_zeros_storage)
     monad_executor_eth_call_submit(
         executor,
         CHAIN_CONFIG_MONAD_DEVNET,
-        rlp_tx.data(),
-        rlp_tx.size(),
-        rlp_header.data(),
-        rlp_header.size(),
-        rlp_sender.data(),
-        rlp_sender.size(),
+        to_byte_view(rlp_tx),
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_sender),
         header.number,
-        rlp_block_id.data(),
-        rlp_block_id.size(),
+        to_byte_view(rlp_block_id),
         state_override,
         complete_callback,
         &ctx,
@@ -10083,24 +10401,20 @@ TEST_F(EthCallFixture, eth_simulate_v1_empty_state_override_zeros_storage)
     monad_executor_eth_simulate_submit(
         executor,
         CHAIN_CONFIG_MONAD_DEVNET,
-        rlp_senders.data(),
-        rlp_senders.size(),
-        rlp_calls.data(),
-        rlp_calls.size(),
+        to_byte_view(rlp_senders),
+        to_byte_view(rlp_calls),
         header.number,
-        rlp_header.data(),
-        rlp_header.size(),
-        rlp_block_id.data(),
-        rlp_block_id.size(),
-        rlp_finalized_id.data(),
-        rlp_finalized_id.size(),
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_block_id),
+        to_byte_view(rlp_finalized_id),
         simulate_gas_limit,
-        simulate_max_calls,
+        simulate_max_blocks,
         simulate_max_output_size,
         state_overrides,
         block_overrides,
         true, // validation
         false,
+        nullptr, // event_record_opts
         complete_callback,
         &ctx);
     future.get();
@@ -10212,15 +10526,11 @@ TEST_F(EthCallFixture, eth_call_discards_oversized_low_gas_trace_on_retry)
         monad_executor_eth_call_submit(
             executor,
             CHAIN_CONFIG_MONAD_DEVNET,
-            rlp_tx.data(),
-            rlp_tx.size(),
-            rlp_header.data(),
-            rlp_header.size(),
-            rlp_sender.data(),
-            rlp_sender.size(),
+            to_byte_view(rlp_tx),
+            to_byte_view(rlp_header),
+            to_byte_view(rlp_sender),
             header.number,
-            rlp_block_id.data(),
-            rlp_block_id.size(),
+            to_byte_view(rlp_block_id),
             state_override,
             complete_callback,
             &ctx,
@@ -10306,15 +10616,11 @@ namespace
         monad_executor_eth_call_submit(
             executor,
             CHAIN_CONFIG_MONAD_DEVNET,
-            rlp_tx.data(),
-            rlp_tx.size(),
-            rlp_header.data(),
-            rlp_header.size(),
-            rlp_sender.data(),
-            rlp_sender.size(),
+            to_byte_view(rlp_tx),
+            to_byte_view(rlp_header),
+            to_byte_view(rlp_sender),
             header.number,
-            rlp_block_id.data(),
-            rlp_block_id.size(),
+            to_byte_view(rlp_block_id),
             state_override,
             complete_callback,
             &ctx,
@@ -10570,24 +10876,20 @@ TEST(EthCallFixtureNoDb, eth_simulate_v1_with_state_overrides)
     monad_executor_eth_simulate_submit(
         executor,
         CHAIN_CONFIG_MONAD_DEVNET,
-        rlp_senders.data(),
-        rlp_senders.size(),
-        rlp_calls.data(),
-        rlp_calls.size(),
+        to_byte_view(rlp_senders),
+        to_byte_view(rlp_calls),
         255,
-        rlp_header.data(),
-        rlp_header.size(),
-        rlp_block_id.data(),
-        rlp_block_id.size(),
-        rlp_finalized_id.data(),
-        rlp_finalized_id.size(),
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_block_id),
+        to_byte_view(rlp_finalized_id),
         simulate_gas_limit,
-        simulate_max_calls,
+        simulate_max_blocks,
         simulate_max_output_size,
         so,
         bo,
         true, // validation
         false,
+        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     f.get();
@@ -10647,15 +10949,11 @@ TEST(EthCallFixtureNoDb, trace_is_rejected)
     monad_executor_run_transactions(
         executor,
         CHAIN_CONFIG_MONAD_DEVNET,
-        rlp_header.data(),
-        rlp_header.size(),
+        to_byte_view(rlp_header),
         header.number,
-        rlp_block_id.data(),
-        rlp_block_id.size(),
-        rlp_block_id.data(),
-        rlp_block_id.size(),
-        rlp_block_id.data(),
-        rlp_block_id.size(),
+        to_byte_view(rlp_block_id),
+        to_byte_view(rlp_block_id),
+        to_byte_view(rlp_block_id),
         -1,
         complete_callback,
         (void *)&ctx,
@@ -10704,24 +11002,20 @@ TEST(EthCallFixtureNoDb, eth_simulate_v1_rejects_ethereum_chain_configs)
             monad_executor_eth_simulate_submit(
                 executor,
                 chain_config,
-                rlp_senders.data(),
-                rlp_senders.size(),
-                rlp_calls.data(),
-                rlp_calls.size(),
+                to_byte_view(rlp_senders),
+                to_byte_view(rlp_calls),
                 header.number,
-                rlp_header.data(),
-                rlp_header.size(),
-                rlp_block_id.data(),
-                rlp_block_id.size(),
-                rlp_finalized_id.data(),
-                rlp_finalized_id.size(),
+                to_byte_view(rlp_header),
+                to_byte_view(rlp_block_id),
+                to_byte_view(rlp_finalized_id),
                 simulate_gas_limit,
-                simulate_max_calls,
+                simulate_max_blocks,
                 simulate_max_output_size,
                 state_overrides,
                 block_overrides,
                 validation,
                 false, // emit_native_transfer_logs
+                nullptr, // event_record_opts
                 complete_callback,
                 (void *)&ctx);
             future.get();
@@ -10734,6 +11028,61 @@ TEST(EthCallFixtureNoDb, eth_simulate_v1_rejects_ethereum_chain_configs)
                 "only Monad chain configurations are supported");
         }
     }
+
+    monad_block_override_vec_destroy(block_overrides);
+    monad_state_override_vec_destroy(state_overrides);
+    monad_executor_destroy(executor);
+}
+
+// EthSimulateBlockHashBuffer only retains 256 simulated block hashes, so a
+// larger max_blocks is rejected as a misconfiguration even when the request
+// itself would fit.
+TEST(EthCallFixtureNoDb, eth_simulate_v1_rejects_unsupported_max_blocks)
+{
+    static constexpr Address sender =
+        0x00000000000000000000000000000000deadbeef_address;
+    static constexpr Address recipient =
+        0x00000000000000000000000000000000feedface_address;
+
+    auto *const executor = create_executor_without_db();
+    auto *const state_overrides = monad_state_override_vec_create(1);
+    auto *const block_overrides = monad_block_override_vec_create(1);
+    Transaction const tx{.gas_limit = 100'000, .to = recipient};
+    auto const rlp_senders = to_vec(rlp::encode_list2(
+        rlp::encode_list2(rlp::encode_address(std::make_optional(sender)))));
+    auto const rlp_calls = to_vec(rlp::encode_list2(
+        rlp::encode_list2(rlp::encode_string2(rlp::encode_transaction(tx)))));
+    BlockHeader const header{.number = 1, .gas_limit = 200'000'000};
+    auto const rlp_header = to_vec(rlp::encode_block_header(header));
+    auto const rlp_block_id = to_vec(rlp_finalized_id);
+
+    callback_context ctx;
+    auto future = ctx.promise.get_future();
+    monad_executor_eth_simulate_submit(
+        executor,
+        CHAIN_CONFIG_MONAD_DEVNET,
+        to_byte_view(rlp_senders),
+        to_byte_view(rlp_calls),
+        header.number,
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_block_id),
+        to_byte_view(rlp_finalized_id),
+        simulate_gas_limit,
+        simulate_max_blocks + 1,
+        simulate_max_output_size,
+        state_overrides,
+        block_overrides,
+        true, // validation
+        false, // emit_native_transfer_logs
+        nullptr, // event_record_opts
+        complete_callback,
+        (void *)&ctx);
+    future.get();
+
+    EXPECT_EQ(
+        ctx.result->status_code, std::to_underlying(CallStatus::Rejected));
+    EXPECT_STREQ(
+        ctx.result->message, "max blocks exceeds the supported maximum of 256");
 
     monad_block_override_vec_destroy(block_overrides);
     monad_state_override_vec_destroy(state_overrides);
@@ -10791,24 +11140,20 @@ TEST_F(EthCallFixture, eth_simulate_v1_validation_modes_match_for_eoa)
         monad_executor_eth_simulate_submit(
             executor,
             CHAIN_CONFIG_MONAD_DEVNET,
-            rlp_senders.data(),
-            rlp_senders.size(),
-            rlp_calls.data(),
-            rlp_calls.size(),
+            to_byte_view(rlp_senders),
+            to_byte_view(rlp_calls),
             1,
-            rlp_header.data(),
-            rlp_header.size(),
-            rlp_block_id.data(),
-            rlp_block_id.size(),
-            rlp_finalized_id.data(),
-            rlp_finalized_id.size(),
+            to_byte_view(rlp_header),
+            to_byte_view(rlp_block_id),
+            to_byte_view(rlp_finalized_id),
             simulate_gas_limit,
-            simulate_max_calls,
+            simulate_max_blocks,
             simulate_max_output_size,
             state_overrides,
             block_overrides,
             validation,
             false,
+            nullptr, // event_record_opts
             complete_callback,
             (void *)&ctx);
         future.get();
@@ -10943,24 +11288,20 @@ TEST_F(
             monad_executor_eth_simulate_submit(
                 executor,
                 CHAIN_CONFIG_MONAD_DEVNET,
-                rlp_senders.data(),
-                rlp_senders.size(),
-                rlp_calls.data(),
-                rlp_calls.size(),
+                to_byte_view(rlp_senders),
+                to_byte_view(rlp_calls),
                 1,
-                rlp_header.data(),
-                rlp_header.size(),
-                rlp_block_id.data(),
-                rlp_block_id.size(),
-                rlp_finalized_id.data(),
-                rlp_finalized_id.size(),
+                to_byte_view(rlp_header),
+                to_byte_view(rlp_block_id),
+                to_byte_view(rlp_finalized_id),
                 simulate_gas_limit,
-                simulate_max_calls,
+                simulate_max_blocks,
                 simulate_max_output_size,
                 state_overrides,
                 block_overrides,
                 validation,
                 false,
+                nullptr, // event_record_opts
                 complete_callback,
                 (void *)&ctx);
             future.get();
@@ -11073,24 +11414,20 @@ TEST_F(EthCallFixture, eth_simulate_v1_relaxed_sender_validation)
         monad_executor_eth_simulate_submit(
             executor,
             CHAIN_CONFIG_MONAD_DEVNET,
-            rlp_senders.data(),
-            rlp_senders.size(),
-            rlp_calls.data(),
-            rlp_calls.size(),
+            to_byte_view(rlp_senders),
+            to_byte_view(rlp_calls),
             1,
-            rlp_header.data(),
-            rlp_header.size(),
-            rlp_block_id.data(),
-            rlp_block_id.size(),
-            rlp_finalized_id.data(),
-            rlp_finalized_id.size(),
+            to_byte_view(rlp_header),
+            to_byte_view(rlp_block_id),
+            to_byte_view(rlp_finalized_id),
             simulate_gas_limit,
-            simulate_max_calls,
+            simulate_max_blocks,
             simulate_max_output_size,
             state_overrides,
             block_overrides,
             test_case.validation,
             false,
+            nullptr, // event_record_opts
             complete_callback,
             (void *)&ctx);
         future.get();
@@ -11275,15 +11612,11 @@ TEST_F(EthCallFixture, eth_simulate_v1_validation_false_matches_eth_call)
         monad_executor_eth_call_submit(
             executor,
             CHAIN_CONFIG_MONAD_DEVNET,
-            rlp_tx.data(),
-            rlp_tx.size(),
-            rlp_call_header.data(),
-            rlp_call_header.size(),
-            rlp_sender.data(),
-            rlp_sender.size(),
+            to_byte_view(rlp_tx),
+            to_byte_view(rlp_call_header),
+            to_byte_view(rlp_sender),
             base_header.number,
-            rlp_block_id.data(),
-            rlp_block_id.size(),
+            to_byte_view(rlp_block_id),
             call_overrides,
             complete_callback,
             &call_ctx,
@@ -11298,24 +11631,20 @@ TEST_F(EthCallFixture, eth_simulate_v1_validation_false_matches_eth_call)
         monad_executor_eth_simulate_submit(
             executor,
             CHAIN_CONFIG_MONAD_DEVNET,
-            rlp_senders.data(),
-            rlp_senders.size(),
-            rlp_calls.data(),
-            rlp_calls.size(),
+            to_byte_view(rlp_senders),
+            to_byte_view(rlp_calls),
             base_header.number,
-            rlp_base_header.data(),
-            rlp_base_header.size(),
-            rlp_block_id.data(),
-            rlp_block_id.size(),
-            rlp_finalized_id.data(),
-            rlp_finalized_id.size(),
+            to_byte_view(rlp_base_header),
+            to_byte_view(rlp_block_id),
+            to_byte_view(rlp_finalized_id),
             simulate_gas_limit,
-            simulate_max_calls,
+            simulate_max_blocks,
             simulate_max_output_size,
             state_overrides,
             block_overrides,
             false, // validation
             false,
+            nullptr, // event_record_opts
             complete_callback,
             &simulate_ctx);
         simulate_future.get();
@@ -11453,15 +11782,11 @@ TEST_F(EthCallFixture, eth_simulate_v1_max_sender_nonce_differs_from_eth_call)
     monad_executor_eth_call_submit(
         executor,
         CHAIN_CONFIG_MONAD_DEVNET,
-        rlp_tx.data(),
-        rlp_tx.size(),
-        rlp_call_header.data(),
-        rlp_call_header.size(),
-        rlp_sender.data(),
-        rlp_sender.size(),
+        to_byte_view(rlp_tx),
+        to_byte_view(rlp_call_header),
+        to_byte_view(rlp_sender),
         base_header.number,
-        rlp_block_id.data(),
-        rlp_block_id.size(),
+        to_byte_view(rlp_block_id),
         call_overrides,
         complete_callback,
         &call_ctx,
@@ -11475,24 +11800,20 @@ TEST_F(EthCallFixture, eth_simulate_v1_max_sender_nonce_differs_from_eth_call)
     monad_executor_eth_simulate_submit(
         executor,
         CHAIN_CONFIG_MONAD_DEVNET,
-        rlp_senders.data(),
-        rlp_senders.size(),
-        rlp_calls.data(),
-        rlp_calls.size(),
+        to_byte_view(rlp_senders),
+        to_byte_view(rlp_calls),
         base_header.number,
-        rlp_base_header.data(),
-        rlp_base_header.size(),
-        rlp_block_id.data(),
-        rlp_block_id.size(),
-        rlp_finalized_id.data(),
-        rlp_finalized_id.size(),
+        to_byte_view(rlp_base_header),
+        to_byte_view(rlp_block_id),
+        to_byte_view(rlp_finalized_id),
         simulate_gas_limit,
-        simulate_max_calls,
+        simulate_max_blocks,
         simulate_max_output_size,
         state_overrides,
         block_overrides,
         false, // validation
         false,
+        nullptr, // event_record_opts
         complete_callback,
         &simulate_ctx);
     simulate_future.get();
@@ -11590,24 +11911,20 @@ TEST_F(EthCallFixture, eth_simulate_v1_validation_false_bounds_sender_nonce)
         monad_executor_eth_simulate_submit(
             executor,
             CHAIN_CONFIG_MONAD_DEVNET,
-            rlp_senders.data(),
-            rlp_senders.size(),
-            rlp_calls.data(),
-            rlp_calls.size(),
+            to_byte_view(rlp_senders),
+            to_byte_view(rlp_calls),
             1,
-            rlp_header.data(),
-            rlp_header.size(),
-            rlp_block_id.data(),
-            rlp_block_id.size(),
-            rlp_finalized_id.data(),
-            rlp_finalized_id.size(),
+            to_byte_view(rlp_header),
+            to_byte_view(rlp_block_id),
+            to_byte_view(rlp_finalized_id),
             simulate_gas_limit,
-            simulate_max_calls,
+            simulate_max_blocks,
             simulate_max_output_size,
             state_overrides,
             block_overrides,
             false, // validation
             false,
+            nullptr, // event_record_opts
             complete_callback,
             (void *)&ctx);
         future.get();
@@ -11699,24 +12016,20 @@ TEST_F(
     monad_executor_eth_simulate_submit(
         executor,
         CHAIN_CONFIG_MONAD_DEVNET,
-        rlp_senders.data(),
-        rlp_senders.size(),
-        rlp_calls.data(),
-        rlp_calls.size(),
+        to_byte_view(rlp_senders),
+        to_byte_view(rlp_calls),
         1,
-        rlp_header.data(),
-        rlp_header.size(),
-        rlp_block_id.data(),
-        rlp_block_id.size(),
-        rlp_finalized_id.data(),
-        rlp_finalized_id.size(),
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_block_id),
+        to_byte_view(rlp_finalized_id),
         simulate_gas_limit,
-        simulate_max_calls,
+        simulate_max_blocks,
         simulate_max_output_size,
         state_overrides,
         block_overrides,
         false, // validation
         false,
+        nullptr, // event_record_opts
         complete_callback,
         (void *)&ctx);
     future.get();
@@ -11822,24 +12135,20 @@ TEST_F(EthCallFixture, eth_simulate_v1_nonce_moved_by_earlier_authorization)
         monad_executor_eth_simulate_submit(
             executor,
             CHAIN_CONFIG_MONAD_DEVNET,
-            rlp_senders.data(),
-            rlp_senders.size(),
-            rlp_calls.data(),
-            rlp_calls.size(),
+            to_byte_view(rlp_senders),
+            to_byte_view(rlp_calls),
             1,
-            rlp_header.data(),
-            rlp_header.size(),
-            rlp_block_id.data(),
-            rlp_block_id.size(),
-            rlp_finalized_id.data(),
-            rlp_finalized_id.size(),
+            to_byte_view(rlp_header),
+            to_byte_view(rlp_block_id),
+            to_byte_view(rlp_finalized_id),
             simulate_gas_limit,
-            simulate_max_calls,
+            simulate_max_blocks,
             simulate_max_output_size,
             state_overrides,
             block_overrides,
             validation,
             false,
+            nullptr, // event_record_opts
             complete_callback,
             (void *)&ctx);
         future.get();
@@ -11936,24 +12245,20 @@ TEST_F(EthCallFixture, eth_simulate_v1_authorization_raises_sender_nonce_to_max)
         monad_executor_eth_simulate_submit(
             executor,
             CHAIN_CONFIG_MONAD_DEVNET,
-            rlp_senders.data(),
-            rlp_senders.size(),
-            rlp_calls.data(),
-            rlp_calls.size(),
+            to_byte_view(rlp_senders),
+            to_byte_view(rlp_calls),
             1,
-            rlp_header.data(),
-            rlp_header.size(),
-            rlp_block_id.data(),
-            rlp_block_id.size(),
-            rlp_finalized_id.data(),
-            rlp_finalized_id.size(),
+            to_byte_view(rlp_header),
+            to_byte_view(rlp_block_id),
+            to_byte_view(rlp_finalized_id),
             simulate_gas_limit,
-            simulate_max_calls,
+            simulate_max_blocks,
             simulate_max_output_size,
             state_overrides,
             block_overrides,
             validation,
             false, // emit_native_transfer_logs
+            nullptr, // event_record_opts
             complete_callback,
             (void *)&ctx);
         future.get();
@@ -12110,24 +12415,20 @@ TEST_F(EthCallFixture, eth_simulate_v1_validation_controls_base_fee)
         monad_executor_eth_simulate_submit(
             executor,
             CHAIN_CONFIG_MONAD_DEVNET,
-            rlp_senders.data(),
-            rlp_senders.size(),
-            rlp_calls.data(),
-            rlp_calls.size(),
+            to_byte_view(rlp_senders),
+            to_byte_view(rlp_calls),
             header.number,
-            rlp_header.data(),
-            rlp_header.size(),
-            rlp_block_id.data(),
-            rlp_block_id.size(),
-            rlp_finalized_id.data(),
-            rlp_finalized_id.size(),
+            to_byte_view(rlp_header),
+            to_byte_view(rlp_block_id),
+            to_byte_view(rlp_finalized_id),
             simulate_gas_limit,
-            simulate_max_calls,
+            simulate_max_blocks,
             simulate_max_output_size,
             state_overrides,
             block_overrides,
             test_case.validation,
             false, // emit_native_transfer_logs
+            nullptr, // event_record_opts
             complete_callback,
             (void *)&ctx);
         future.get();

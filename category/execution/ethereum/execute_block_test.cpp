@@ -28,10 +28,13 @@
 #include <category/execution/ethereum/chain/chain.hpp>
 #include <category/execution/ethereum/chain/ethereum_mainnet.hpp>
 #include <category/execution/ethereum/core/account.hpp>
+#include <category/execution/ethereum/core/block.hpp>
 #include <category/execution/ethereum/core/rlp/block_rlp.hpp>
+#include <category/execution/ethereum/core/transaction.hpp>
 #include <category/execution/ethereum/db/trie_db.hpp>
 #include <category/execution/ethereum/db/util.hpp>
 #include <category/execution/ethereum/execute_block.hpp>
+#include <category/execution/ethereum/execution_modalities.hpp>
 #include <category/execution/ethereum/metrics/block_metrics.hpp>
 #include <category/execution/ethereum/state2/block_state.hpp>
 #include <category/execution/ethereum/state2/state_deltas.hpp>
@@ -39,6 +42,7 @@
 #include <category/execution/ethereum/trace/call_tracer.hpp>
 #include <category/execution/ethereum/trace/rlp/call_frame_rlp.hpp>
 #include <category/execution/ethereum/trace/state_tracer.hpp>
+#include <category/execution/ethereum/validate_transaction_error.hpp>
 #include <category/execution/monad/chain/monad_chain.hpp>
 #include <category/execution/monad/chain/monad_mainnet.hpp>
 #include <category/mpt/nibbles_view.hpp>
@@ -51,6 +55,7 @@
 #include <category/vm/evm/result.hpp>
 #include <category/vm/evm/revision.hpp>
 #include <category/vm/vm.hpp>
+#include <monad/test/config.hpp>
 #include <monad/test/traits_test.hpp>
 
 #include <test_resource_data.h>
@@ -78,6 +83,18 @@ using namespace monad;
 using namespace monad::test;
 
 using db_t = TrieDb;
+
+MONAD_TEST_NAMESPACE_BEGIN
+
+struct SimulationTestAccess
+{
+    static constexpr Simulation make(bool const strict_validation)
+    {
+        return Simulation{strict_validation};
+    }
+};
+
+MONAD_TEST_NAMESPACE_END
 
 namespace
 {
@@ -913,4 +930,122 @@ TYPED_TEST(TraitsTest, call_frames_refund)
     };
 
     EXPECT_EQ(actual_call_frames[0], expected);
+}
+
+// The access-list prefetch reads state before any transaction is validated, so
+// it must only run in live execution. In simulation, a transaction whose gas
+// limit can't cover its access list must be rejected without any of its
+// entries being read.
+TYPED_TEST(MonadTraitsTest, access_list_prefetch_only_in_live_execution)
+{
+    using Trait = typename TestFixture::Trait;
+
+    static constexpr auto sender{
+        0xa94f5374fce5edbc8e2a8697c15331677e6ebf0b_address};
+    static constexpr auto listed{
+        0xbbbf5374fce5edbc8e2a8697c15331677e6ebf0b_address};
+    std::vector<bytes32_t> const keys{bytes32_t{1}, bytes32_t{2}, bytes32_t{3}};
+
+    mpt::Db db{std::make_unique<InMemoryMachine>()};
+    db_t tdb{db};
+    vm::VM vm;
+
+    // The listed account must exist, otherwise the prefetch skips its storage.
+    commit_sequential(
+        tdb,
+        StateDeltas(
+            {{listed,
+              StateDelta{
+                  .account = {std::nullopt, Account{.balance = 1, .nonce = 1}},
+                  .storage = {{keys[0], {bytes32_t{}, bytes32_t{42}}}}}}}),
+        Code{},
+        BlockHeader{.number = 0});
+
+    // The access list alone costs 2'400 + 3 * 1'900 gas on top of the 21'000
+    // base cost, so static validation rejects the transaction.
+    Block const block{
+        .header = {.number = 1, .gas_limit = 1'000'000},
+        .transactions = {Transaction{
+            .sc = {.signature = {.r = 1, .s = 2}},
+            .gas_limit = 21'000,
+            .to = listed,
+            .type = TransactionType::eip2930,
+            .access_list = {AccessEntry{.a = listed, .keys = keys}}}}};
+    std::vector<Address> const senders{sender};
+    std::vector<std::vector<std::optional<Address>>> const authorities(1);
+    auto const senders_and_authorities =
+        combine_senders_and_authorities(senders, authorities);
+    auto const &empty = ChainContext<Trait>::debug_empty();
+
+    struct Outcome
+    {
+        Result<std::vector<Receipt>> result;
+        BlockMetrics metrics;
+        std::unique_ptr<StateDeltas> state;
+    };
+
+    auto const execute = [&](ExecutionMode const mode) {
+        ChainContext<Trait> const chain_ctx{
+            .grandparent_senders_and_authorities =
+                empty.grandparent_senders_and_authorities,
+            .parent_senders_and_authorities =
+                empty.parent_senders_and_authorities,
+            .senders_and_authorities = senders_and_authorities,
+            .senders = senders,
+            .authorities = authorities,
+            .mode = mode};
+        BlockState block_state{tdb, vm};
+        BlockMetrics metrics;
+        BlockHashBufferFinalized const block_hash_buffer;
+        std::vector<std::unique_ptr<CallTracerBase>> call_tracers;
+        call_tracers.emplace_back(std::make_unique<NoopCallTracer>());
+        std::vector<std::unique_ptr<trace::StateTracer>> state_tracers;
+        state_tracers.emplace_back(
+            std::make_unique<trace::StateTracer>(std::monostate{}));
+        trace::StateTracer system_call_state_tracer{std::monostate{}};
+        fiber::PriorityPool pool{1, 2};
+        auto result = execute_block<Trait>(
+            MonadMainnet{},
+            block,
+            senders,
+            authorities,
+            block_state,
+            block_hash_buffer,
+            pool.fiber_group(),
+            metrics,
+            call_tracers,
+            state_tracers,
+            system_call_state_tracer,
+            chain_ctx,
+            /*exec_recorder=*/nullptr);
+        return Outcome{
+            std::move(result), metrics, std::move(block_state).release().state};
+    };
+
+    // Live execution prefetches the account and all of its listed keys.
+    auto const live = execute(ExecutionMode{});
+    ASSERT_TRUE(live.result.has_error());
+    EXPECT_EQ(
+        live.result.error(), TransactionError::IntrinsicGasGreaterThanLimit);
+    EXPECT_EQ(live.metrics.num_access_list_addrs, 1u);
+    EXPECT_EQ(live.metrics.num_access_list_keys, keys.size());
+    {
+        StateDeltas::const_accessor it{};
+        ASSERT_TRUE(live.state->find(it, listed));
+        EXPECT_EQ(it->second.storage.size(), keys.size());
+    }
+
+    // Simulation reads nothing from the access list, whatever its validation
+    // mode.
+    for (bool const strict : {true, false}) {
+        SCOPED_TRACE(strict ? "strict validation" : "relaxed validation");
+        auto const simulated = execute(SimulationTestAccess::make(strict));
+        ASSERT_TRUE(simulated.result.has_error());
+        EXPECT_EQ(
+            simulated.result.error(),
+            TransactionError::IntrinsicGasGreaterThanLimit);
+        EXPECT_EQ(simulated.metrics.num_access_list_addrs, 0u);
+        EXPECT_EQ(simulated.metrics.num_access_list_keys, 0u);
+        EXPECT_EQ(simulated.state->count(listed), 0u);
+    }
 }

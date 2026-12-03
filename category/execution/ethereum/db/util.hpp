@@ -29,7 +29,6 @@
 
 #include <filesystem>
 #include <functional>
-#include <istream>
 
 MONAD_MPT_NAMESPACE_BEGIN
 
@@ -228,11 +227,6 @@ void write_to_file(
     nlohmann::json const &, std::filesystem::path const &,
     uint64_t block_number);
 
-mpt::Node::SharedPtr load_from_binary(
-    mpt::Db &, std::istream &accounts, std::istream &code,
-    uint64_t init_block_number = 0,
-    size_t buf_size = 1ul << 32); // TODO: dynamic loading
-
 mpt::Node::SharedPtr
 load_header(mpt::Node::SharedPtr, mpt::Db &, BlockHeader const &);
 
@@ -242,6 +236,9 @@ std::vector<bytes32_t> get_proposal_block_ids(mpt::Db &, uint64_t block_number);
 
 Result<std::vector<Transaction>> get_transactions(
     mpt::Db &, uint64_t block_number, bytes32_t const &block_id = {});
+
+Result<std::vector<Receipt>>
+get_receipts(mpt::Db &, uint64_t block_number, bytes32_t const &block_id = {});
 
 bool for_each_code(
     mpt::Db &, uint64_t block,

@@ -20,15 +20,15 @@
 # 1. Cross-compile (RISC-V): invoked standalone as the top-level CMake
 #    project (via `cmake -S zkvm/guest ...`, typically from the build-support
 #    crate). The caller sets MONAD_ZKVM_GUEST_TARGET to a backend suffix
-#    (zisk or sp1) — used only to name the resulting archive
-#    (monad-zkvm-guest-<suffix>). This file drives the full bare-metal
-#    build and bundles everything, monad-zkvm-guest included, into a single
-#    STATIC archive.
+#    (currently only zisk), which selects backend-specific flags and names
+#    the resulting archive (monad-zkvm-guest-<suffix>). This file drives the
+#    full bare-metal build and bundles everything, monad-zkvm-guest included,
+#    into a single STATIC archive.
 #
 # 2. Host x86: invoked from the root host CMakeLists.txt via
 #    add_subdirectory(zkvm/guest). MONAD_ZKVM_GUEST_TARGET is not set;
 #    this file builds the monad-zkvm-x86-test-runner executable from
-#    x86_test_runner.cpp + monad-zkvm-guest, linked against the host's
+#    x86/test_runner.cpp + monad-zkvm-guest, linked against the host's
 #    existing monad_execution target.
 
 cmake_minimum_required(VERSION 3.30)
@@ -38,9 +38,9 @@ if(DEFINED MONAD_ZKVM_GUEST_TARGET)
 
     project(monad-zkvm-guest LANGUAGES C CXX ASM)
 
-    if(NOT MONAD_ZKVM_GUEST_TARGET MATCHES "^(zisk|sp1)$")
+    if(NOT MONAD_ZKVM_GUEST_TARGET MATCHES "^(zisk)$")
         message(FATAL_ERROR
-            "MONAD_ZKVM_GUEST_TARGET must be 'zisk' or 'sp1', got "
+            "MONAD_ZKVM_GUEST_TARGET must be 'zisk', got "
             "'${MONAD_ZKVM_GUEST_TARGET}'")
     endif()
     if(MONAD_COMPILER_TESTING)
@@ -74,7 +74,7 @@ if(DEFINED MONAD_ZKVM_GUEST_TARGET)
         set(_monad_zkvm_interpreter_tune "-mtune=generic-ooo")
     endif()
 
-    # Tune C++ inlining for both guests to reduce call overhead.
+    # Tune C++ inlining to reduce call overhead.
     # Allow more overall growth while limiting individual inlining candidates.
     # Unroll eligible loops to reduce comparisons and branches.
     string(APPEND CMAKE_CXX_FLAGS
@@ -88,14 +88,7 @@ if(DEFINED MONAD_ZKVM_GUEST_TARGET)
 
     set(_guest_target "monad-zkvm-guest-${MONAD_ZKVM_GUEST_TARGET}")
 
-    # Expose the backend as a compile definition, for the places where the two
-    # diverge: the Keccak-f[1600] precompile is reached by a different entry on
-    # each (zkvm/category/crypto/keccak.h).
-    if(MONAD_ZKVM_GUEST_TARGET STREQUAL "sp1")
-        add_compile_definitions(MONAD_ZKVM_SP1)
-    elseif(MONAD_ZKVM_GUEST_TARGET STREQUAL "zisk")
-        add_compile_definitions(MONAD_ZKVM_ZISK)
-
+    if(MONAD_ZKVM_GUEST_TARGET STREQUAL "zisk")
         # Lower eligible block memory operations, including struct copies,
         # directly to ZisK DMA. Requires Zicsr and the patched GCC.
         # Nix checks the emitted markers when building the toolchain.
@@ -252,7 +245,10 @@ if(DEFINED MONAD_ZKVM_GUEST_TARGET)
     # Strip x86-only assembly from the otherwise shared targets.
     monad_zkvm_drop_sources(monad-vm-runtime
         "context.S" "exit.S" "math.S" "transmute.S")
-    monad_zkvm_drop_sources(monad-vm-interpreter "entry.S")
+    # jumpdest_scan.cpp is replaced by the inline ZisK precompile call in
+    # zkvm/category/vm/interpreter/jumpdest_scan.hpp.
+    monad_zkvm_drop_sources(monad-vm-interpreter
+        "entry.S" "jumpdest_scan.cpp")
 
     foreach(tgt monad-vm-evm monad-vm-runtime monad-vm-interpreter)
         monad_riscv_compile_options(${tgt})
@@ -309,43 +305,6 @@ if(DEFINED MONAD_ZKVM_GUEST_TARGET)
             "libc.a not found via compiler query")
     endif()
 
-    # ZisK uses Zbb's cpop instruction. Other guests use libgcc's
-    # __popcountdi2 from _popcountsi2.o. Give it a separate section so
-    # --gc-sections can discard it when unused.
-    set(_libgcc_objs "")
-    if(NOT MONAD_ZKVM_GUEST_TARGET STREQUAL "zisk")
-        execute_process(
-            COMMAND ${CMAKE_C_COMPILER} ${_arch_query} -print-libgcc-file-name
-            OUTPUT_VARIABLE _libgcc_a
-            OUTPUT_STRIP_TRAILING_WHITESPACE
-        )
-        set(_libgcc_dir "${CMAKE_CURRENT_BINARY_DIR}/_libgcc_objs")
-        file(MAKE_DIRECTORY "${_libgcc_dir}")
-        if(NOT EXISTS "${_libgcc_a}")
-            message(FATAL_ERROR
-                "libgcc.a not found via compiler query")
-        endif()
-        execute_process(
-            COMMAND ${CMAKE_AR} x "${_libgcc_a}" "_popcountsi2.o"
-            WORKING_DIRECTORY "${_libgcc_dir}"
-        )
-        if(NOT EXISTS "${_libgcc_dir}/_popcountsi2.o")
-            message(FATAL_ERROR
-                "Failed to extract __popcountdi2 from ${_libgcc_a}")
-        endif()
-        execute_process(
-            COMMAND ${CMAKE_OBJCOPY} --rename-section .text=.text.libgcc_popcount
-                    "${_libgcc_dir}/_popcountsi2.o"
-            RESULT_VARIABLE _objcopy_rc
-        )
-        if(NOT _objcopy_rc EQUAL 0)
-            message(FATAL_ERROR
-                "Failed to give __popcountdi2 a section of its own")
-        endif()
-        set(_libgcc_objs "${_libgcc_dir}/_popcountsi2.o")
-    endif()
-
-
     # ---- Bare-metal libc / libstdc++ stubs ----
 
     add_library(monad-zkvm-core OBJECT
@@ -363,12 +322,12 @@ if(DEFINED MONAD_ZKVM_GUEST_TARGET)
     # assert.c (POSIX write / strlcpy / stack-backtrace) is replaced by
     # the macro substitution in zkvm/category/core/assert.h — every
     # assertion call site expands to zkvm_halt(1) inline, so no separate
-    # TU is needed.
+    # TU is needed. seeded_fast_hash.cpp is replaced the same way, by the
+    # inline zkvm/category/core/seeded_fast_hash.hpp.
     add_library(monad-core OBJECT
         "${MONAD_ROOT}/category/core/hex.cpp"
         "${MONAD_ROOT}/category/core/rlp/decode_error.cpp"
         "${MONAD_ROOT}/category/core/checked_math.cpp"
-        "${MONAD_ROOT}/category/core/seeded_fast_hash.cpp"
     )
     monad_compile_options(monad-core)
     monad_riscv_compile_options(monad-core)
@@ -537,7 +496,6 @@ if(DEFINED MONAD_ZKVM_GUEST_TARGET)
         $<TARGET_OBJECTS:monad-vm-interpreter>
         $<TARGET_OBJECTS:monad-vm-mempool>
         ${_libc_objs}
-        ${_libgcc_objs}
     )
     monad_compile_options(${_guest_target})
     monad_riscv_compile_options(${_guest_target})
@@ -571,34 +529,50 @@ else()
     # host's existing monad_execution target.
 
     add_executable(monad-zkvm-x86-test-runner
-        "${CMAKE_CURRENT_SOURCE_DIR}/x86_test_runner.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/x86/test_runner.cpp"
     )
     monad_compile_options(monad-zkvm-x86-test-runner)
     target_link_libraries(monad-zkvm-x86-test-runner
-        PRIVATE monad-zkvm-guest monad_execution zkevm-standards)
+        PRIVATE monad-zkvm-guest monad-zkvm-x86-backend monad_execution
+            zkevm-standards)
 
-    monad_add_test(monad-zkvm-keccak-test
-        keccak_accel.cpp
-        test/keccak_accel_test.cpp
-        test/keccak_reference.c
-    )
-    target_compile_definitions(monad-zkvm-keccak-test
-        PRIVATE MONAD_ZKVM_KECCAK_TEST)
+    # The x86 backend (see the guest sources below), shared by the runner's
+    # guest objects and the tests.
+    add_library(monad-zkvm-x86-backend OBJECT
+        "${CMAKE_CURRENT_SOURCE_DIR}/x86/keccak.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/x86/map_hash.cpp")
+    monad_compile_options(monad-zkvm-x86-backend)
+    target_link_libraries(monad-zkvm-x86-backend PRIVATE monad_execution)
+
+    # Each x86/test/*_test.cpp is one GTest executable over the x86 backend,
+    # named monad-zkvm-<file name, with dashes>.
+    file(GLOB _x86_tests CONFIGURE_DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/x86/test/*_test.cpp")
+    foreach(_test IN LISTS _x86_tests)
+        get_filename_component(_name "${_test}" NAME_WE)
+        string(REPLACE "_" "-" _name "${_name}")
+        monad_add_test(monad-zkvm-${_name} "${_test}"
+            $<TARGET_OBJECTS:monad-zkvm-x86-backend>)
+    endforeach()
 
 endif()
 
 # ---- Guest sources, shared by both modes ----
 # Both modes share the witness pipeline; only guests carry an ELF build stamp.
 add_library(monad-zkvm-guest OBJECT
-    "${CMAKE_CURRENT_SOURCE_DIR}/keccak_accel.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/execute_block.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/execute_witness.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/witness_block_hash_buffer.cpp"
 )
 monad_compile_options(monad-zkvm-guest)
 target_link_libraries(monad-zkvm-guest PRIVATE zkevm-standards)
+# Each backend's keccak.cpp instantiates keccak_accel.hpp with its Keccak-f,
+# and its map_hash.cpp defines seed_map_hash. On x86 they are the
+# monad-zkvm-x86-backend objects, which the runner links alongside.
 if(DEFINED MONAD_ZKVM_GUEST_TARGET)
     target_sources(monad-zkvm-guest PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/${MONAD_ZKVM_GUEST_TARGET}/keccak.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/${MONAD_ZKVM_GUEST_TARGET}/map_hash.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/build_identity.cpp")
     monad_riscv_compile_options(monad-zkvm-guest)
     target_link_libraries(monad-zkvm-guest

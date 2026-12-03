@@ -13,9 +13,15 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-fn main() {
-    // Both entries link the shared C++ archive and libzkevm.a built from the
-    // pinned SDK source. Export the selected ELF for src/main.rs to embed.
-    let elf = monad_zkvm_build_support::Backend::Sp1.build_guest_elf();
-    println!("cargo:rustc-env=GUEST_ELF={}", elf.display());
+#include <category/core/config.hpp>
+#include <category/core/seeded_fast_hash.hpp>
+#include <zkvm/guest/map_hash.hpp>
+
+MONAD_NAMESPACE_BEGIN
+
+void seed_map_hash(unsigned char const (&block_hash)[32]) noexcept
+{
+    bits::set_map_keys(block_hash);
 }
+
+MONAD_NAMESPACE_END

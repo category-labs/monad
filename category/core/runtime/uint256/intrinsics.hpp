@@ -15,7 +15,9 @@
 
 #pragma once
 
+#include <category/core/assert.h>
 #include <category/core/config.hpp>
+#include <category/core/runtime/uint256/long_division.hpp>
 #include <category/core/runtime/uint256/portable.hpp>
 #include <category/core/runtime/uint256/types.hpp>
 
@@ -319,6 +321,322 @@ namespace monad::uint256::intrinsics
         mul_line<R>(x, y[0], result);
         truncating_mul_recur<1, R, M, N>(x, y, result);
         return result;
+    }
+
+    // ---- Whole 256-bit operations ----
+    //
+    // The uint256_t operations whose best implementation depends on the
+    // platform. uint256.hpp calls them for every evaluation, constant ones
+    // included; a platform with a different cost model provides its own
+    // version of this header.
+
+    namespace detail
+    {
+        // The word-level intrinsics above, usable in constant expressions.
+        [[gnu::always_inline]] constexpr result_with_carry<uint64_t> addc(
+            uint64_t const lhs, uint64_t const rhs,
+            bool const carry_in) noexcept
+        {
+            if consteval {
+                return portable::addc(lhs, rhs, carry_in);
+            }
+            else {
+                return intrinsics::addc(lhs, rhs, carry_in);
+            }
+        }
+
+        [[gnu::always_inline]] constexpr result_with_carry<uint64_t> subb(
+            uint64_t const lhs, uint64_t const rhs,
+            bool const borrow_in) noexcept
+        {
+            if consteval {
+                return portable::subb(lhs, rhs, borrow_in);
+            }
+            else {
+                return intrinsics::subb(lhs, rhs, borrow_in);
+            }
+        }
+
+        [[gnu::always_inline]] constexpr uint64_t shld(
+            uint64_t const high, uint64_t const low,
+            uint8_t const shift) noexcept
+        {
+            if consteval {
+                return portable::shld(high, low, shift);
+            }
+            else {
+                return intrinsics::shld(high, low, shift);
+            }
+        }
+
+        [[gnu::always_inline]] constexpr uint64_t shrd(
+            uint64_t const high, uint64_t const low,
+            uint8_t const shift) noexcept
+        {
+            if consteval {
+                return portable::shrd(high, low, shift);
+            }
+            else {
+                return intrinsics::shrd(high, low, shift);
+            }
+        }
+
+        [[gnu::always_inline]] constexpr div_result<uint64_t>
+        div(uint64_t const u_hi, uint64_t const u_lo, uint64_t const v) noexcept
+        {
+            MONAD_DEBUG_ASSERT(u_hi < v);
+            if consteval {
+                return portable::div(u_hi, u_lo, v);
+            }
+            else {
+                return intrinsics::div(u_hi, u_lo, v);
+            }
+        }
+
+        // The primitives long_division.hpp is instantiated with.
+        struct word_ops
+        {
+            [[gnu::always_inline]] static constexpr div_result<uint64_t>
+            div(uint64_t const u_hi, uint64_t const u_lo,
+                uint64_t const v) noexcept
+            {
+                return detail::div(u_hi, u_lo, v);
+            }
+
+            [[gnu::always_inline]] static constexpr uint64_t shld(
+                uint64_t const high, uint64_t const low,
+                uint8_t const shift) noexcept
+            {
+                return detail::shld(high, low, shift);
+            }
+
+            [[gnu::always_inline]] static constexpr uint64_t shrd(
+                uint64_t const high, uint64_t const low,
+                uint8_t const shift) noexcept
+            {
+                return detail::shrd(high, low, shift);
+            }
+        };
+
+        [[gnu::always_inline]] constexpr result_with_carry<words_t<4>>
+        addc(words_t<4> const &lhs, words_t<4> const &rhs) noexcept
+        {
+            auto const [w0, c0] = addc(lhs[0], rhs[0], false);
+            auto const [w1, c1] = addc(lhs[1], rhs[1], c0);
+            auto const [w2, c2] = addc(lhs[2], rhs[2], c1);
+            auto const [w3, c3] = addc(lhs[3], rhs[3], c2);
+            return {.value = {w0, w1, w2, w3}, .carry = c3};
+        }
+
+        [[gnu::always_inline]] constexpr result_with_carry<words_t<4>>
+        subb(words_t<4> const &lhs, words_t<4> const &rhs) noexcept
+        {
+            auto const [w0, b0] = subb(lhs[0], rhs[0], false);
+            auto const [w1, b1] = subb(lhs[1], rhs[1], b0);
+            auto const [w2, b2] = subb(lhs[2], rhs[2], b1);
+            auto const [w3, b3] = subb(lhs[3], rhs[3], b2);
+            return {.value = {w0, w1, w2, w3}, .carry = b3};
+        }
+    }
+
+    [[gnu::always_inline]] constexpr bool
+    is_nonzero(words_t<4> const &x) noexcept
+    {
+        auto const w0 = force(x[0]);
+        auto const w1 = force(x[1]);
+        auto const w2 = force(x[2]);
+        auto const w3 = force(x[3]);
+        return force(w0 | w1) | force(w2 | w3);
+    }
+
+    [[gnu::always_inline]] constexpr bool
+    equal(words_t<4> const &x, words_t<4> const &y) noexcept
+    {
+        auto const e0 = force(x[0] ^ y[0]);
+        auto const e1 = force(x[1] ^ y[1]);
+        auto const e2 = force(x[2] ^ y[2]);
+        auto const e3 = force(x[3] ^ y[3]);
+        return !(force(e0 | e1) | force(e2 | e3));
+    }
+
+    [[gnu::always_inline]] constexpr bool
+    less(words_t<4> const &lhs, words_t<4> const &rhs) noexcept
+    {
+        auto const [diff, carry] = detail::subb(lhs, rhs);
+        // If we do not force the result here, clang replaces the sub/sbb
+        // chain with a long series of comparisons and flag logic which is
+        // worse
+        keep_live(diff[1]);
+        keep_live(diff[2]);
+        keep_live(diff[3]);
+        return carry;
+    }
+
+    // Signed less-than, two's complement.
+    [[gnu::always_inline]] constexpr bool
+    slt(words_t<4> const &x, words_t<4> const &y) noexcept
+    {
+        auto const x_neg = x[3] >> 63;
+        auto const y_neg = y[3] >> 63;
+        auto const diff = x_neg ^ y_neg;
+        // branching on the sign bit will be mispredicted on
+        // random data ~50% of the time. The branchless version does not add
+        // much overhead so it is probably worth it
+        return (~diff & less(x, y)) | (x_neg & ~y_neg);
+    }
+
+    [[gnu::always_inline]] constexpr words_t<4>
+    shift_left(words_t<4> const &x, uint8_t shift) noexcept
+    {
+        using detail::shld;
+        if (shift < 128) {
+            if (shift < 64) {
+                return {
+                    x[0] << shift,
+                    shld(x[1], x[0], shift),
+                    shld(x[2], x[1], shift),
+                    shld(x[3], x[2], shift),
+                };
+            }
+            else {
+                shift &= 63;
+                return {
+                    0,
+                    x[0] << shift,
+                    shld(x[1], x[0], shift),
+                    shld(x[2], x[1], shift),
+                };
+            }
+        }
+        else {
+            if (shift < 192) {
+                shift &= 127;
+                return {
+                    0,
+                    0,
+                    x[0] << shift,
+                    shld(x[1], x[0], shift),
+                };
+            }
+            else {
+                shift &= 63;
+                return {0, 0, 0, x[0] << shift};
+            }
+        }
+    }
+
+    // `fill` is the word shifted in from the top: all ones for an arithmetic
+    // shift of a negative value, zero otherwise.
+    template <bool arithmetic>
+    [[gnu::always_inline]] constexpr words_t<4> shift_right(
+        words_t<4> const &x, uint8_t shift, uint64_t const fill) noexcept
+    {
+        using detail::shrd;
+        uint64_t tail;
+        if constexpr (arithmetic) {
+            tail = shrd(fill, x[3], shift & 63);
+        }
+        else {
+            tail = x[3] >> (shift & 63);
+        }
+        if (shift < 128) {
+            if (shift < 64) {
+                return {
+                    shrd(x[1], x[0], shift),
+                    shrd(x[2], x[1], shift),
+                    shrd(x[3], x[2], shift),
+                    tail,
+                };
+            }
+            else {
+                shift &= 63;
+                return {
+                    shrd(x[2], x[1], shift),
+                    shrd(x[3], x[2], shift),
+                    tail,
+                    fill};
+            }
+        }
+        else {
+            if (shift < 192) {
+                shift &= 127;
+                return {shrd(x[3], x[2], shift), tail, fill, fill};
+            }
+            else {
+                shift &= 63;
+                return {tail, fill, fill, fill};
+            }
+        }
+    }
+
+    // The low 256 bits of the product.
+    [[gnu::always_inline]] constexpr words_t<4>
+    multiply(words_t<4> const &lhs, words_t<4> const &rhs) noexcept
+    {
+        if consteval {
+            return portable::truncating_mul<4, 4, 4>(lhs, rhs);
+        }
+        else {
+            return intrinsics::truncating_mul<4, 4, 4>(lhs, rhs);
+        }
+    }
+
+    // Multi-word division. Asserts that v is nonzero.
+    template <size_t M, size_t N>
+    [[gnu::always_inline]] constexpr div_result<words_t<M>, words_t<N>>
+    udivrem(words_t<M> const &u, words_t<N> const &v) noexcept
+    {
+        return long_division::udivrem<detail::word_ops>(u, v);
+    }
+
+    constexpr words_t<4> addmod(
+        words_t<4> const &x, words_t<4> const &y,
+        words_t<4> const &mod) noexcept
+    {
+        // Fast path when mod >= 2^192 and x, y < 2*mod
+        if (mod[3] && (x[3] <= mod[3]) && (y[3] <= mod[3])) {
+            // x, y < 2 * mod
+            auto const [x_sub, x_borrow] = detail::subb(x, mod);
+            words_t<4> const x_norm = x_borrow ? x : x_sub;
+
+            auto const [y_sub, y_borrow] = detail::subb(y, mod);
+            words_t<4> const y_norm = y_borrow ? y : y_sub;
+
+            auto [result, xy_carry] = detail::addc(x_norm, y_norm);
+
+            // x_norm + y_norm < 2 * mod
+            auto const [rem, rem_borrow] = detail::subb(result, mod);
+            if (xy_carry || !rem_borrow) {
+                // x_norm + y_norm >= mod
+                result = rem;
+            }
+            return result;
+        }
+        words_t<5> sum;
+        uint64_t carry = 0;
+#pragma GCC unroll(4)
+        for (size_t i = 0; i < 4; i++) {
+            auto const [si, ci] = detail::addc(x[i], y[i], carry);
+            sum[i] = si;
+            carry = ci;
+        }
+        sum[4] = carry;
+
+        return udivrem(sum, mod).rem;
+    }
+
+    [[gnu::always_inline]] constexpr words_t<4> mulmod(
+        words_t<4> const &u, words_t<4> const &v,
+        words_t<4> const &mod) noexcept
+    {
+        words_t<8> prod;
+        if consteval {
+            prod = portable::truncating_mul<8, 4, 4>(u, v);
+        }
+        else {
+            prod = intrinsics::truncating_mul<8, 4, 4>(u, v);
+        }
+        return udivrem(prod, mod).rem;
     }
 
 }

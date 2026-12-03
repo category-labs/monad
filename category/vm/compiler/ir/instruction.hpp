@@ -29,7 +29,12 @@
 
 namespace monad::vm::compiler
 {
-    enum class OpCode : uint8_t
+    constexpr uint16_t extension_opcode_value(uint8_t const selector)
+    {
+        return static_cast<uint16_t>(0x100 | selector);
+    }
+
+    enum class OpCode : uint16_t
     {
         Add = 0x01,
         Mul = 0x02,

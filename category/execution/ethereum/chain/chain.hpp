@@ -67,9 +67,9 @@ struct ChainContext<T>
     }
 };
 
-// Whether the context is a private domain block's, and whether a transaction
-// in it is from DOMAIN_SYSTEM_RELAYER. Only Monad has private domains: see
-// the Monad ChainContext and PROTOCOL.md in category-labs/monad-domains.
+// Whether the context's execution mode is a private domain's, and whether a
+// transaction in it is from DOMAIN_SYSTEM_RELAYER. Only Monad has private
+// domains: see private_domain in execution_modalities.hpp.
 template <Traits traits>
 bool is_private_domain(ChainContext<traits> const &);
 

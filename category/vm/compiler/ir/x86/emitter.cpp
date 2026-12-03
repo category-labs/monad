@@ -50,6 +50,7 @@
 #include <cstring>
 #include <format>
 #include <functional>
+#include <initializer_list>
 #include <iostream>
 #include <limits>
 #include <memory>
@@ -1778,6 +1779,54 @@ namespace monad::vm::compiler::native
     {
         MONAD_DEBUG_ASSERT(reg.reg <= 2);
         return gpq256_regs_[reg.reg];
+    }
+
+    std::optional<x86::Gp> Emitter::find_scratch_gpq(
+        std::initializer_list<Gpq256 const *> const exclude)
+    {
+        auto const is_excluded = [&](Gpq256 const &gpq) {
+            for (auto const *const e : exclude) {
+                if (e == nullptr) {
+                    continue;
+                }
+                for (auto const &r : gpq) {
+                    if (std::ranges::contains(*e, r)) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        };
+        for (auto const &gpq : gpq256_regs_) {
+            if (is_excluded(gpq)) {
+                continue;
+            }
+            for (auto const &r : gpq) {
+                if (r != x86::rcx && r != x86::rdx) {
+                    return r;
+                }
+            }
+        }
+        return std::nullopt;
+    }
+
+    x86::Gp Emitter::borrow_scratch_gpq(
+        std::initializer_list<Gpq256 const *> const exclude)
+    {
+        auto const r = find_scratch_gpq(exclude);
+        MONAD_ASSERT(r.has_value());
+        save_scratch_gpq(*r);
+        return *r;
+    }
+
+    void Emitter::save_scratch_gpq(x86::Gp const r)
+    {
+        as_.mov(x86::qword_ptr(x86::rsp, sp_offset_temp_word2), r);
+    }
+
+    void Emitter::restore_scratch_gpq(x86::Gp const r)
+    {
+        as_.mov(r, x86::qword_ptr(x86::rsp, sp_offset_temp_word2));
     }
 
     // Low order index means `e` is suitable as destination operand.
@@ -4742,17 +4791,19 @@ namespace monad::vm::compiler::native
 
         x86::Gp shift;
         std::variant<x86::Gp, x86::Mem> shift63;
-        if (stack_.has_free_general_reg()) {
+        bool const borrow_shift = !stack_.has_free_general_reg();
+        if (borrow_shift) {
+            shift = borrow_scratch_gpq(
+                {&general_reg_to_gpq256(*src->general_reg()),
+                 &general_reg_to_gpq256(*dst->general_reg())});
+            shift63 = rodata_.add4(63);
+        }
+        else {
             auto [e, reserv] = alloc_general_reg();
             auto const &gpq = general_reg_to_gpq256(*e->general_reg());
             shift = gpq[0];
             shift63 = gpq[1].r32();
             as_.mov(gpq[1].r32(), 63);
-        }
-        else {
-            as_.push(reg_context);
-            shift = reg_context;
-            shift63 = rodata_.add4(63);
         }
 
         auto cmovb_shift = [&, this] {
@@ -4855,8 +4906,8 @@ namespace monad::vm::compiler::native
         as_.sarx(dst_gpq[3], dst_gpq[3], shift);
         // dst_gpq[3] = {0xff, 0xff, ..., 0xff}
 
-        if (shift == reg_context) {
-            as_.pop(reg_context);
+        if (borrow_shift) {
+            restore_scratch_gpq(shift);
         }
 
         stack_.push(std::move(dst));
@@ -4881,6 +4932,7 @@ namespace monad::vm::compiler::native
             0x1e1d1c1b1a191817};
 
         x86::Mem base_mem;
+        std::optional<x86::Gp> borrowed_base;
         if (src->stack_offset()) {
             base_mem = stack_offset_to_mem(*src->stack_offset());
         }
@@ -4891,9 +4943,9 @@ namespace monad::vm::compiler::native
             base_mem = x86::qword_ptr(gpq[0]);
         }
         else {
-            as_.push(reg_context);
-            as_.lea(reg_context, rodata_.add32(src->literal()->value));
-            base_mem = x86::qword_ptr(reg_context);
+            borrowed_base = borrow_scratch_gpq({});
+            as_.lea(*borrowed_base, rodata_.add32(src->literal()->value));
+            base_mem = x86::qword_ptr(*borrowed_base);
         }
         auto byte_mem = base_mem;
         byte_mem.set_size(1);
@@ -4912,8 +4964,8 @@ namespace monad::vm::compiler::native
         // dst_y = {g(0), g(1), ..., g(31)}
         // where g(i) = if byte_ix >= i then base_mem[i] else tmp_y[i]
 
-        if (base_mem.base_reg() == reg_context) {
-            as_.pop(reg_context);
+        if (borrowed_base) {
+            restore_scratch_gpq(*borrowed_base);
         }
 
         stack_.push(std::move(dst));
@@ -5305,14 +5357,15 @@ namespace monad::vm::compiler::native
         auto const tmp1 = avx_reg_to_ymm(*tmp1_elem->avx_reg());
         auto const tmp2 = avx_reg_to_ymm(*tmp2_elem->avx_reg());
 
-        x86::Gp base = reg_context;
-        if (stack_.has_free_general_reg()) {
+        x86::Gp base;
+        bool const borrow_base = !stack_.has_free_general_reg();
+        if (borrow_base) {
+            base = borrow_scratch_gpq({});
+        }
+        else {
             auto [e, reserv] = alloc_general_reg();
             // Safe because we are done allocating registers:
             base = general_reg_to_gpq256(*e->general_reg())[0];
-        }
-        else {
-            as_.push(reg_context);
         }
 
         as_.lea(base, window);
@@ -5337,8 +5390,8 @@ namespace monad::vm::compiler::native
         }
         as_.vpor(out, out, tmp2);
 
-        if (base == reg_context) {
-            as_.pop(reg_context);
+        if (borrow_base) {
+            restore_scratch_gpq(base);
         }
 
         return dst;
@@ -5381,7 +5434,6 @@ namespace monad::vm::compiler::native
             as_.mov(dst_gpq[3], tmp_value_gpq[3]);
         }
 
-        bool restore_reg_context{};
         std::variant<x86::Gp, x86::Mem> sign{x86::rax};
         if (restore_rcx_from_rax) {
             if (stack_.has_free_general_reg()) {
@@ -5400,14 +5452,13 @@ namespace monad::vm::compiler::native
             }
             else {
                 if constexpr (shift_type == ShiftType::SAR) {
-                    restore_reg_context = true;
-                    as_.push(reg_context);
-                    sign = reg_context;
-                    as_.mov(reg_context, dst_gpq[3]);
-                    as_.sar(reg_context, 63);
+                    auto const m =
+                        x86::qword_ptr(x86::rsp, sp_offset_temp_word2);
+                    as_.mov(m, dst_gpq[3]);
+                    as_.sar(m, 63);
+                    sign = m;
                 }
                 else {
-                    restore_reg_context = false; // silence clang tidy
                     sign = rodata_.add8(0);
                 }
             }
@@ -5482,9 +5533,6 @@ namespace monad::vm::compiler::native
             }
         }
 
-        if (restore_reg_context) {
-            as_.pop(reg_context);
-        }
         if (restore_rcx_from_rax) {
             as_.mov(x86::rcx, x86::rax);
         }
@@ -7013,6 +7061,39 @@ namespace monad::vm::compiler::native
         bool preserve_right_rdx = false;
         bool preserve_stack_rdx = false;
 
+        // Holds the rdx limb of an operand while `mulx` scrambles rdx, when
+        // `spill_gpq` is not available.
+        std::optional<x86::Gp> rdx_scratch;
+        auto const borrow_rdx_scratch = [&] {
+            Gpq256 const *const left_gpq =
+                left->general_reg()
+                    ? &general_reg_to_gpq256(*left->general_reg())
+                    : nullptr;
+            Gpq256 const *const right_gpq = std::get_if<Gpq256>(&right);
+            rdx_scratch = find_scratch_gpq(
+                {&general_reg_to_gpq256(*dst->general_reg()),
+                 &general_reg_to_gpq256(*tmp->general_reg()),
+                 left_gpq,
+                 right_gpq});
+            if (!rdx_scratch) {
+                // Then `dst`, `left` and `right` occupy all three general
+                // registers, so `dst_word_count == 2`, and `MulEmitter`
+                // reads only the two low limbs of `left` and `right`.
+                MONAD_ASSERT(dst_word_count == 2);
+                MONAD_ASSERT(left_gpq != nullptr && right_gpq != nullptr);
+                for (auto const *const gpq : {left_gpq, right_gpq}) {
+                    for (size_t i = 2; i < 4 && !rdx_scratch; ++i) {
+                        if ((*gpq)[i] != x86::rcx && (*gpq)[i] != x86::rdx) {
+                            rdx_scratch = (*gpq)[i];
+                        }
+                    }
+                }
+                MONAD_ASSERT(rdx_scratch.has_value());
+            }
+            save_scratch_gpq(*rdx_scratch);
+            return *rdx_scratch;
+        };
+
         if (needs_mulx) {
             auto &dst_gpq = general_reg_to_gpq256(*dst->general_reg());
             auto &tmp_gpq = general_reg_to_gpq256(*tmp->general_reg());
@@ -7030,8 +7111,7 @@ namespace monad::vm::compiler::native
                         dst_gpq[rdx_general_reg_index] = *spill_gpq;
                     }
                     else {
-                        as_.push(reg_context);
-                        dst_gpq[rdx_general_reg_index] = reg_context;
+                        dst_gpq[rdx_general_reg_index] = borrow_rdx_scratch();
                     }
                 }
             }
@@ -7051,9 +7131,9 @@ namespace monad::vm::compiler::native
                             left_gpq[rdx_general_reg_index] = *spill_gpq;
                         }
                         else {
-                            as_.push(reg_context);
-                            as_.mov(reg_context, x86::rdx);
-                            left_gpq[rdx_general_reg_index] = reg_context;
+                            auto const r = borrow_rdx_scratch();
+                            as_.mov(r, x86::rdx);
+                            left_gpq[rdx_general_reg_index] = r;
                         }
                     }
                 }
@@ -7074,15 +7154,14 @@ namespace monad::vm::compiler::native
                         // to preserve `rdx` again here, and therefore can
                         // set `preserve_right_rdx` to false in this case.
                         preserve_right_rdx = !preserve_left_rdx;
-                        if (preserve_right_rdx) {
-                            as_.push(reg_context);
-                            as_.mov(reg_context, x86::rdx);
-                        }
                         if (spill_gpq) {
                             right_gpq[rdx_general_reg_index] = *spill_gpq;
                         }
                         else {
-                            right_gpq[rdx_general_reg_index] = reg_context;
+                            if (preserve_right_rdx) {
+                                as_.mov(borrow_rdx_scratch(), x86::rdx);
+                            }
+                            right_gpq[rdx_general_reg_index] = *rdx_scratch;
                         }
                     }
                 }
@@ -7160,9 +7239,9 @@ namespace monad::vm::compiler::native
                 dst_gpq[rdx_general_reg_index] = x86::rdx;
             }
             else {
-                as_.mov(x86::rdx, reg_context);
+                as_.mov(x86::rdx, *rdx_scratch);
                 dst_gpq[rdx_general_reg_index] = x86::rdx;
-                as_.pop(reg_context);
+                restore_scratch_gpq(*rdx_scratch);
             }
         }
         else if (preserve_left_rdx) {
@@ -7172,9 +7251,9 @@ namespace monad::vm::compiler::native
                 left_gpq[rdx_general_reg_index] = x86::rdx;
             }
             else {
-                as_.mov(x86::rdx, reg_context);
+                as_.mov(x86::rdx, *rdx_scratch);
                 left_gpq[rdx_general_reg_index] = x86::rdx;
-                as_.pop(reg_context);
+                restore_scratch_gpq(*rdx_scratch);
             }
         }
         else if (preserve_right_rdx) {
@@ -7182,8 +7261,8 @@ namespace monad::vm::compiler::native
                 as_.mov(x86::rdx, *spill_gpq);
             }
             else {
-                as_.mov(x86::rdx, reg_context);
-                as_.pop(reg_context);
+                as_.mov(x86::rdx, *rdx_scratch);
+                restore_scratch_gpq(*rdx_scratch);
             }
         }
 
@@ -8322,17 +8401,16 @@ namespace monad::vm::compiler::native
     // Count the byte width (number of significant bytes) of the value.
     // The operands in `arr` must be ordered from least to most significant.
     template <typename T, size_t N>
-    void Emitter::array_byte_width(std::array<T, N> const &arr)
+    void Emitter::array_byte_width(
+        std::array<T, N> const &arr, Gpq256 const *const arr_gpq)
     {
-        auto const scratch_reg = [this] {
-            if (stack_.has_free_general_reg()) {
-                auto [e, _] = alloc_general_reg();
-                return general_reg_to_gpq256(*e->general_reg())[0];
+        bool const borrow_scratch = !stack_.has_free_general_reg();
+        auto const scratch_reg = [&] {
+            if (borrow_scratch) {
+                return borrow_scratch_gpq({arr_gpq});
             }
-            else {
-                as_.push(reg_context);
-                return reg_context;
-            }
+            auto [e, _] = alloc_general_reg();
+            return general_reg_to_gpq256(*e->general_reg())[0];
         }();
 
         // The operands are traversed from least significant to most significant
@@ -8356,8 +8434,8 @@ namespace monad::vm::compiler::native
         as_.add(x86::eax, 7);
         as_.sar(x86::eax, 3);
 
-        if (scratch_reg == reg_context) {
-            as_.pop(reg_context);
+        if (borrow_scratch) {
+            restore_scratch_gpq(scratch_reg);
         }
     }
 
@@ -8368,10 +8446,11 @@ namespace monad::vm::compiler::native
             auto const &gpq = general_reg_to_gpq256(*elem->general_reg());
             std::array<asmjit::x86::Gp, 4> const &gpq_r64 = {
                 gpq[0].r64(), gpq[1].r64(), gpq[2].r64(), gpq[3].r64()};
-            array_byte_width(gpq_r64);
+            array_byte_width(gpq_r64, &gpq);
         }
         else if (elem->stack_offset()) {
-            array_byte_width(stack_offset_to_mem256(*elem->stack_offset()));
+            array_byte_width(
+                stack_offset_to_mem256(*elem->stack_offset()), nullptr);
         }
         else if (elem->avx_reg()) {
             auto const avx_reg = avx_reg_to_ymm(*elem->avx_reg());

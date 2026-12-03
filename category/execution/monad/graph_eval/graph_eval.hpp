@@ -26,7 +26,7 @@
 
 MONAD_GRAPH_EVAL_NAMESPACE_BEGIN
 
-inline constexpr Address GRAPH_EVAL_CA = Address{0x1002};
+inline constexpr Address GRAPH_EVAL_CA = Address{0x1004};
 
 // How the precompile was called. Like the other Monad precompiles, it takes
 // plain calls only

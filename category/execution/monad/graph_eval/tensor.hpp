@@ -87,6 +87,9 @@ struct Shape
         }
         size_t size = 1;
         for (size_t i = 0; i < rank; ++i) {
+            if (MONAD_UNLIKELY(dimensions[i] == 0)) {
+                return GraphEvalError::ShapeError;
+            }
             if (MONAD_UNLIKELY(
                     __builtin_mul_overflow(size, dimensions[i], &size))) {
                 return GraphEvalError::ShapeError;

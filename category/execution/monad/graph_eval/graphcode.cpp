@@ -81,6 +81,9 @@ class ScalarValidator
     size_t n_constants_;
     std::array<Dtype, MAX_SCALAR_REGISTERS> register_dtypes_;
     std::array<bool, MAX_SCALAR_REGISTERS> register_initialized_{false};
+    // A bitmap of the current function's output operands, to check that the output doesn't clash.
+    uint32_t fn_operands_ = 0;
+    static_assert(MAX_SCALAR_REGISTERS <= 32);
 
     template <ScalarFn Fn>
     Result<Dtype>
@@ -96,6 +99,7 @@ class ScalarValidator
             // Register was read before ever being written to.
             return GraphEvalError::GraphValidationError;
         }
+        fn_operands_ |= uint32_t{1} << id;
         return register_dtypes_[id];
     }
 
@@ -121,6 +125,9 @@ class ScalarValidator
     {
         BOOST_OUTCOME_TRY(auto const reg, read_next<register_id_t>(code_));
         if (reg < first_gp_reg() || reg >= MAX_SCALAR_REGISTERS) {
+            return GraphEvalError::GraphValidationError;
+        }
+        if ((fn_operands_ >> reg) & 1) {
             return GraphEvalError::GraphValidationError;
         }
         return reg;
@@ -289,9 +296,6 @@ Result<Dtype> ScalarValidator::validate_fn<ScalarFn::ISqrt>(
     std::array<Dtype, FnArity<ScalarFn::ISqrt>> const &args)
 {
     auto const &[x] = args;
-    if (dtype_signed(x)) {
-        return GraphEvalError::TypeError;
-    }
     return x;
 }
 
@@ -315,14 +319,13 @@ Result<std::tuple<std::span<uint8_t const>, Dtype>> ScalarValidator::validate()
     Dtype result_dtype = Dtype::uint8;
     for (size_t i = 0; i < n_fns; i++) {
         BOOST_OUTCOME_TRY(auto const fn, read_next<ScalarFn>(code_));
+        fn_operands_ = 0;
         BOOST_OUTCOME_TRY(
             auto const fn_result_dtype,
             visit_fn(fn, [&]<ScalarFn Fn>() -> Result<Dtype> {
                 BOOST_OUTCOME_TRY(
                     auto const params, read_next<FnParams<Fn>>(code_));
                 BOOST_OUTCOME_TRY(auto const args, read_fn_args<FnArity<Fn>>());
-                // TODO: we're not checking that the output isn't one of the
-                // operands
                 return validate_fn<Fn>(params, args);
             }));
 

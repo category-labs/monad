@@ -396,12 +396,14 @@ struct QInvSqrtF
     }
 };
 
+// floor(sqrt(x)), for an x that isn't negative, which the ISqrt kernel checks
 struct ISqrtF
 {
     template <typename T>
     T operator()(T const x) const
     {
-        return floor_sqrt(x);
+        return static_cast<T>(
+            floor_sqrt(static_cast<std::make_unsigned_t<T>>(x)));
     }
 };
 
@@ -607,13 +609,12 @@ FnResult run_fn(
                 apply1<T, T>(a, out, QInvSqrtF{params});
             }
             else if constexpr (Fn == ScalarFn::ISqrt) {
-                if constexpr (std::is_unsigned_v<T>) {
-                    apply1<T, T>(a, out, ISqrtF{});
+                if constexpr (std::is_signed_v<T>) {
+                    if (check<T>(a, out.n, IsNegative{})) {
+                        return {a.dtype, GraphEvalError::DomainError};
+                    }
                 }
-                else {
-                    // The validator allows ISqrt on unsigned dtypes only
-                    MONAD_ABORT();
-                }
+                apply1<T, T>(a, out, ISqrtF{});
             }
             else {
                 static_assert(false, "a fn without a kernel");

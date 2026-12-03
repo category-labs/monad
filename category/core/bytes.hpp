@@ -145,9 +145,10 @@ MONAD_NAMESPACE_END
 template <>
 struct std::hash<monad::bytes32_t>
 {
-    size_t operator()(monad::bytes32_t const &x) const noexcept
+    [[gnu::always_inline]] inline size_t
+    operator()(monad::bytes32_t const &x) const noexcept
     {
-        return monad::seeded_fast_hash(x.bytes, sizeof(x.bytes));
+        return monad::seeded_fast_hash(x.bytes);
     }
 };
 
@@ -156,7 +157,8 @@ struct ankerl::unordered_dense::hash<monad::bytes32_t>
 {
     using is_avalanching = void;
 
-    uint64_t operator()(monad::bytes32_t const &x) const noexcept
+    [[gnu::always_inline]] inline uint64_t
+    operator()(monad::bytes32_t const &x) const noexcept
     {
         return std::hash<monad::bytes32_t>{}(x);
     }

@@ -34,8 +34,8 @@
 
 #include "test_params.hpp"
 
-#include <asmjit/core/globals.h>
-#include <asmjit/core/jitruntime.h>
+#include <asmjit/core/error.h>
+#include <asmjit/core/jit_runtime.h>
 
 #include <gtest/gtest.h>
 
@@ -912,7 +912,8 @@ TEST(Emitter, fail_with_error)
     asmjit::JitRuntime const rt;
     TestEmitter emit{rt, bin<1>};
     // Test that asmjit error handler is in place:
-    EXPECT_THROW(emit.fail_with_error(asmjit::kErrorOk), Emitter::Error);
+    EXPECT_THROW(
+        emit.fail_with_error(asmjit::Error::kInvalidState), Emitter::Error);
 }
 
 TEST(Emitter, invalid_instruction)
@@ -4493,6 +4494,28 @@ TEST(Emitter, jump_bad_jumpdest)
     ASSERT_EQ(ret.status, runtime::StatusCode::Error);
 }
 
+TEST(Emitter, jump_unbound_jumpdest)
+{
+    auto ir =
+        basic_blocks::BasicBlocksIR::unsafe_from({PUSH1, 3, JUMP, JUMPDEST});
+
+    asmjit::JitRuntime rt;
+    TestEmitter emit{rt, ir.codesize};
+    emit.add_jump_dest(3);
+    (void)emit.begin_new_block(ir.blocks()[0]);
+    emit.push(3);
+    emit.jump();
+
+    try {
+        emit.finish_contract(rt);
+        FAIL();
+    }
+    catch (Emitter::Error const &e) {
+        EXPECT_STREQ(e.what(), "x86 emitter error: UnresolvedFixups");
+    }
+    EXPECT_EQ(rt.allocator().statistics().allocation_count(), 0u);
+}
+
 TEST(Emitter, jumpi)
 {
     asmjit::JitRuntime rt;
@@ -4760,11 +4783,10 @@ TEST(Emitter, AsmLogLabelsEachInstruction)
         STOP};
     auto const ir = basic_blocks::BasicBlocksIR::unsafe_from(bytecode);
 
-    asmjit::JitRuntime rt;
     CompilerConfig config{};
     config.asm_log_path = path.c_str();
     (void)compile_basic_blocks<EvmTraits<EvmRevision::LatestStable>>(
-        rt, ir, config);
+        std::make_shared<asmjit::JitRuntime>(), ir, config);
 
     std::ifstream log{path};
     std::vector<std::string> labels;

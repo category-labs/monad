@@ -15,6 +15,8 @@
 
 #include <io-interface/zkvm_io.h>
 #include <zkvm/guest/execute_block.hpp>
+#include <zkvm/guest/keccak_accel.hpp>
+#include <zkvm/guest/map_hash.hpp>
 #include <zkvm/guest/witness_block_hash_buffer.hpp>
 
 #include <category/core/assert.h>
@@ -37,6 +39,7 @@
 #include <category/vm/evm/switch_traits.hpp>
 #include <category/vm/vm.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -53,24 +56,6 @@ extern "C" void monad_zkvm_execute_witness(void)
         monad::byte_string_view{input, input_len});
     MONAD_ASSERT(witness.has_value());
 
-    monad::CodeIndex code_index;
-    {
-        monad::byte_string_view codes = witness.value().encoded_codes;
-        while (!codes.empty()) {
-            auto const bytes = monad::rlp::parse_string_metadata(codes);
-            MONAD_ASSERT(bytes.has_value());
-            code_index.emplace(
-                monad::to_bytes(monad::keccak256(bytes.value())),
-                monad::vm::make_shared_intercode(bytes.value()));
-        }
-    }
-
-    monad::mpt::OffsetTrie trie{witness.value().encoded_nodes};
-    // A witness must carry a materialised pre-state trie; an overlay-id root
-    // signifies an empty trie.
-    MONAD_ASSERT(!monad::mpt::is_overlay_id(trie.root));
-    monad::PartialTrieDb pdb{std::move(trie), std::move(code_index)};
-
     monad::byte_string_view block_view = witness.value().block_rlp;
     // Keep each transaction's original bytes to verify transactions_root
     // without re-encoding the decoded transaction.
@@ -79,6 +64,42 @@ extern "C" void monad_zkvm_execute_witness(void)
     MONAD_ASSERT(block_result.has_value());
     MONAD_ASSERT(block_view.empty());
     auto const &block = block_result.value();
+
+    // Seed maps before insertion with the canonical block hash. Reuse it as
+    // output only after checking the computed state root against this header.
+    monad_hash256 const block_hash =
+        monad::keccak256(monad::rlp::encode_block_header(block.header));
+    monad::seed_map_hash(block_hash.bytes);
+
+    monad::CodeIndex code_index;
+    {
+        monad::byte_string_view codes = witness.value().encoded_codes;
+        while (!codes.empty()) {
+            auto const bytes = monad::rlp::parse_string_metadata(codes);
+            MONAD_ASSERT(bytes.has_value());
+            // Hash the intercode's existing aligned copy: witness slices may
+            // be misaligned. Keccak's 136-byte blocks keep word loads aligned,
+            // and no additional copy is needed.
+            auto const code = monad::vm::make_shared_intercode(bytes.value());
+            // Check alignment and, in debug builds, unchanged bytecode.
+            // The hash excludes the surrounding padding.
+            MONAD_ASSERT((reinterpret_cast<uintptr_t>(code->code()) & 7) == 0);
+            MONAD_DEBUG_ASSERT(
+                std::ranges::equal(code->code_span(), bytes.value()));
+            // Avoid memo lookup and insertion costs when hashing bytecode.
+            // Repeated states are safe to recompute.
+            monad::bytes32_t code_hash;
+            monad_keccak256_nomemo(
+                code->code(), bytes.value().size(), code_hash.bytes);
+            code_index.emplace(code_hash, code);
+        }
+    }
+
+    monad::mpt::OffsetTrie trie{witness.value().encoded_nodes};
+    // A witness must carry a materialised pre-state trie; an overlay-id root
+    // signifies an empty trie.
+    MONAD_ASSERT(!monad::mpt::is_overlay_id(trie.root));
+    monad::PartialTrieDb pdb{std::move(trie), std::move(code_index)};
 
     monad::WitnessBlockHashBuffer block_hash_buffer;
     monad::bytes32_t pre_state_root{};
@@ -149,16 +170,7 @@ extern "C" void monad_zkvm_execute_witness(void)
     }();
     MONAD_ASSERT(root_result.has_value());
 
-    monad::bytes32_t const &state_root = root_result.value();
-
-    auto sealed_header = block.header;
-    // commit to the computed state root
-    sealed_header.state_root = state_root;
-    monad::byte_string const header_rlp =
-        monad::rlp::encode_block_header(sealed_header);
-    monad_hash256 const block_hash = monad::keccak256(header_rlp);
-
-    // Public value: the block hash alone is sufficient as the computed root is
-    // sealed into the header it hashes
+    // Bind execution to the header hashed above before publishing its hash.
+    MONAD_ASSERT(root_result.value() == block.header.state_root);
     write_output(block_hash.bytes, sizeof(block_hash.bytes));
 }

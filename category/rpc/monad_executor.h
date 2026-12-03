@@ -29,7 +29,24 @@ extern "C"
 
 static uint64_t const MONAD_ETH_CALL_LOW_GAS_LIMIT = 8'100'000;
 
+struct monad_event_ring;
 struct monad_executor;
+
+// A non-owning view of `size` bytes starting at `data`. The functions below
+// decode the viewed bytes before returning, so the bytes need only remain valid
+// for the duration of the call.
+struct monad_byte_view
+{
+    uint8_t const *data;
+    size_t size;
+};
+
+// Execution event recording options
+struct monad_executor_event_record_options
+{
+    struct monad_event_ring *exec_event_ring;
+    bool emit_mock_consensus_events;
+};
 
 typedef struct monad_executor_result
 {
@@ -107,22 +124,21 @@ struct monad_executor *monad_executor_create(
 void monad_executor_destroy(struct monad_executor *);
 
 void monad_executor_eth_call_submit(
-    struct monad_executor *, enum monad_chain_config, uint8_t const *rlp_txn,
-    size_t rlp_txn_len, uint8_t const *rlp_header, size_t rlp_header_len,
-    uint8_t const *rlp_sender, size_t rlp_sender_len, uint64_t block_number,
-    uint8_t const *rlp_block_id, size_t rlp_block_id_len,
-    struct monad_state_override const *,
+    struct monad_executor *, enum monad_chain_config,
+    struct monad_byte_view rlp_txn, struct monad_byte_view rlp_header,
+    struct monad_byte_view rlp_sender, uint64_t block_number,
+    struct monad_byte_view rlp_block_id, struct monad_state_override const *,
     void (*complete)(monad_executor_result *, void *user), void *user,
     enum monad_tracer_config, size_t call_tracer_max_size, bool gas_specified);
 
 struct monad_executor_state monad_executor_get_state(struct monad_executor *);
 
 void monad_executor_run_transactions(
-    struct monad_executor *, enum monad_chain_config, uint8_t const *rlp_header,
-    size_t rlp_header_len, uint64_t block_number, uint8_t const *rlp_block_id,
-    size_t rlp_block_id_len, uint8_t const *rlp_parent_block_id,
-    size_t rlp_parent_block_id_len, uint8_t const *rlp_grandparent_block_id,
-    size_t rlp_grandparent_block_id_len,
+    struct monad_executor *, enum monad_chain_config,
+    struct monad_byte_view rlp_header, uint64_t block_number,
+    struct monad_byte_view rlp_block_id,
+    struct monad_byte_view rlp_parent_block_id,
+    struct monad_byte_view rlp_grandparent_block_id,
     int64_t transaction_index, /* transaction_index >= 0 implies tracing
                                         of a single transaction. */
     void (*complete)(monad_executor_result *, void *user), void *user,
@@ -130,16 +146,15 @@ void monad_executor_run_transactions(
 
 void monad_executor_eth_simulate_submit(
     struct monad_executor *, enum monad_chain_config,
-    uint8_t const *rlp_senders, size_t rlp_senders_len,
-    uint8_t const *rlp_calls, size_t rlp_calls_len, uint64_t block_number,
-    uint8_t const *rlp_header, size_t rlp_header_len,
-    uint8_t const *rlp_block_id, size_t rlp_block_id_len,
-    uint8_t const *rlp_grandparent_block_id,
-    size_t rlp_grandparent_block_id_len, uint64_t gas_limit, size_t max_calls,
-    size_t max_output_size,
+    struct monad_byte_view rlp_senders, struct monad_byte_view rlp_calls,
+    uint64_t block_number, struct monad_byte_view rlp_header,
+    struct monad_byte_view rlp_block_id,
+    struct monad_byte_view rlp_grandparent_block_id, uint64_t gas_limit,
+    size_t max_blocks, size_t max_output_size,
     struct monad_state_override_vec const *const state_overrides,
     struct monad_block_override_vec const *const block_overrides,
     bool validation, bool emit_native_transfer_logs,
+    struct monad_executor_event_record_options const *,
     void (*complete)(monad_executor_result *, void *user), void *user);
 
 #ifdef __cplusplus

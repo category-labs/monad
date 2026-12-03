@@ -18,6 +18,7 @@ function(monad_compile_options target)
   set_property(TARGET ${target} PROPERTY C_STANDARD_REQUIRED ON)
   set_property(TARGET ${target} PROPERTY CXX_STANDARD 26)
   set_property(TARGET ${target} PROPERTY CXX_STANDARD_REQUIRED ON)
+  set_property(TARGET ${target} PROPERTY CXX_SCAN_FOR_MODULES OFF)
 
   target_compile_options(${target} PRIVATE -Wall -Wextra -Wconversion -Werror)
   target_compile_definitions(${target} PUBLIC "_GNU_SOURCE")
@@ -42,6 +43,14 @@ function(monad_compile_options target)
 
   if(MONAD_COMPILER_HOT_PATH_STATS)
       target_compile_definitions(${target} PUBLIC "MONAD_COMPILER_HOT_PATH_STATS=1")
+  endif()
+
+  if(MONAD_HARDENING)
+    target_compile_definitions(${target} PUBLIC "_GLIBCXX_ASSERTIONS")
+    target_compile_options(
+      ${target}
+      PRIVATE
+        "$<$<COMPILE_LANGUAGE:C,CXX>:-fsanitize=bounds;-fsanitize-trap=bounds;-fstrict-flex-arrays=3;-ftrivial-auto-var-init=zero>")
   endif()
 
   target_compile_options(

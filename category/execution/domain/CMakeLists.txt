@@ -20,7 +20,11 @@ add_library(
   # domain
   "chain_id.cpp"
   "chain_id.hpp"
-  "config.hpp")
+  "config.hpp"
+  "l1_source.cpp"
+  "l1_source.hpp"
+  "system_transaction.cpp"
+  "system_transaction.hpp")
 
 target_link_libraries(
   monad_domain_execution

@@ -17,7 +17,7 @@ pub use self::bindings::monad_executor_pool_config as PoolConfig;
 pub(crate) use self::bindings::{
     add_block_override_withdrawal_at, add_override_address, add_override_address_at,
     monad_block_override_vec, monad_block_override_vec_create, monad_block_override_vec_destroy,
-    monad_chain_config, monad_chain_config_CHAIN_CONFIG_ETHEREUM_MAINNET,
+    monad_byte_view, monad_chain_config, monad_chain_config_CHAIN_CONFIG_ETHEREUM_MAINNET,
     monad_chain_config_CHAIN_CONFIG_HIVE_NET, monad_chain_config_CHAIN_CONFIG_MONAD_DEVNET,
     monad_chain_config_CHAIN_CONFIG_MONAD_MAINNET, monad_chain_config_CHAIN_CONFIG_MONAD_TESTNET,
     monad_executor, monad_executor_create, monad_executor_destroy, monad_executor_eth_call_submit,
@@ -32,6 +32,18 @@ pub(crate) use self::bindings::{
     set_override_nonce_at, set_override_state, set_override_state_at, set_override_state_diff,
     set_override_state_diff_at,
 };
+
+impl monad_byte_view {
+    /// Views `bytes` without copying. The view does not borrow `bytes`, so the
+    /// caller must keep `bytes` alive until the C function it is passed to
+    /// returns.
+    pub(crate) fn from_slice(bytes: &[u8]) -> Self {
+        Self {
+            data: bytes.as_ptr(),
+            size: bytes.len(),
+        }
+    }
+}
 
 #[allow(dead_code, non_camel_case_types, non_upper_case_globals)]
 mod bindings {

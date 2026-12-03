@@ -30,7 +30,7 @@ struct BytesHashCompare
     // calls operator() / equal(). Provide both from the same type.
     size_t hash(Bytes const &a) const
     {
-        return seeded_fast_hash(a.bytes, sizeof(Bytes));
+        return seeded_fast_hash(a.bytes);
     }
 
     size_t operator()(Bytes const &a) const

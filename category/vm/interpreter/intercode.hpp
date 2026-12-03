@@ -18,6 +18,7 @@
 #include <category/vm/runtime/bin.hpp>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -27,20 +28,34 @@ namespace monad::vm::interpreter
 {
     using code_size_t = runtime::Bin<20>;
 
+    namespace detail
+    {
+        // Number of 64-bit words in the JUMPDEST bitmap of `code_size` bytes
+        // of code.
+        constexpr size_t jumpdest_word_count(size_t const code_size)
+        {
+            return (code_size + 63) / 64;
+        }
+
+        // Bytes of zero padding the AVX2 JUMPDEST scan reads past the code.
+        inline constexpr size_t avx2_scan_padding = 31;
+    }
+
     class Intercode
     {
-        // 30 bytes of initial padding ensures that we can implement all
-        // PUSHN opcodes by reading data from _before_ the instruction
-        // pointer with a single 32-byte read, then cleaning up any
-        // over-read in the result value.
-        static constexpr size_t start_padding_size = 30;
+        // PUSHN needs at least 30 leading bytes for a single 32-byte read
+        // before the instruction pointer, masking out unrelated bytes.
+        // Round up to 32 to preserve 8-byte alignment for guest Keccak loads
+        // and ZisK's JUMPDEST precompile.
+        static constexpr size_t start_padding_size = 32;
 
         // 32 for a truncated PUSH32, 1 for a STOP so that we don't have to
         // worry about going off the end.
         static constexpr size_t end_padding_size = 32 + 1;
 
     public:
-        using JumpdestMap = std::vector<bool>;
+        // One bit per code byte, packed into 64-bit words.
+        using JumpdestMap = std::vector<uint64_t>;
 
         explicit Intercode(std::span<uint8_t const> const);
 
@@ -73,7 +88,8 @@ namespace monad::vm::interpreter
 
         bool is_jumpdest(size_t const pc) const noexcept
         {
-            return pc < *code_size_ && jumpdest_map_[pc];
+            return pc < *code_size_ &&
+                   ((jumpdest_map_[pc >> 6] >> (pc & 63)) & 1);
         }
 
         [[gnu::always_inline]]
@@ -91,12 +107,17 @@ namespace monad::vm::interpreter
         }
 
     private:
-        uint8_t const *padded_code_;
+        uint8_t *padded_code_;
         code_size_t code_size_;
         JumpdestMap jumpdest_map_;
 
-        static uint8_t const *pad(std::span<uint8_t const> code);
+        // Allocates the code buffer with its padding zeroed and the code bytes
+        // uninitialized; returns a pointer to the first code byte.
+        static uint8_t *allocate_padded(size_t code_size);
 
-        static JumpdestMap find_jumpdests(std::span<uint8_t const> code);
+        // `padded` must come from allocate_padded: the scan reads its zero
+        // padding past the end of the code.
+        static JumpdestMap
+        copy_and_find_jumpdests(std::span<uint8_t const> code, uint8_t *padded);
     };
 }

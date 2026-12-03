@@ -33,11 +33,14 @@
 
 #include <category/execution/ethereum/core/contract/abi_encode.hpp>
 #include <category/execution/ethereum/core/contract/abi_signatures.hpp>
+// TODO: delete this include, for the timing log
+#include <category/execution/ethereum/core/contract/events.hpp>
 
 #include <boost/outcome/try.hpp>
 
 #include <algorithm>
 #include <array>
+#include <chrono> // TODO: delete this
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -64,6 +67,46 @@ struct PrecompileSelector
 // TODO: charge for reading tensors by reference
 constexpr uint64_t EVAL_GRAPH_COST = 100;
 constexpr uint64_t FALLBACK_COST = 100;
+
+//
+// Timing log (TODO: delete this section)
+//
+
+// TODO: delete this. For the testnet only: each successful evalGraph call emits
+// GraphEvalTiming(address indexed graph, uint64 eval_ns, uint64 total_ns), so
+// that clients can estimate gas from real transactions' receipts. eval_ns is
+// the Interpreter's construction and run, and total_ns is the whole of
+// precompile_eval_graph up to the log. The times differ between runs, and so
+// do the receipts, so this only works on a network with one executing node
+constexpr bytes32_t GRAPH_EVAL_TIMING_SIGNATURE =
+    abi_encode_event_signature("GraphEvalTiming(address,uint64,uint64)");
+static_assert(
+    GRAPH_EVAL_TIMING_SIGNATURE ==
+    0x7737cb10979e0700f376e756c97666098379749662fe6a8bdb201af852d0f2f1_bytes32);
+
+// TODO: delete this. The nanoseconds since `start`, for the timing log
+uint64_t nanoseconds_since(std::chrono::steady_clock::time_point const start)
+{
+    return static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now() - start)
+            .count());
+}
+
+// TODO: delete this. Emits the timing log, as the staking precompile emits its
+// events. A call that fails reverts, and its log with it
+void emit_timing_log(
+    State &state, CallTracerBase &call_tracer, Address const &graph_address,
+    uint64_t const eval_ns, uint64_t const total_ns)
+{
+    auto const log = EventBuilder(GRAPH_EVAL_CA, GRAPH_EVAL_TIMING_SIGNATURE)
+                         .add_topic(abi_encode_address(graph_address))
+                         .add_data(abi_encode_uint(u64_be{eval_ns}))
+                         .add_data(abi_encode_uint(u64_be{total_ns}))
+                         .build();
+    state.store_log(log);
+    call_tracer.on_log(log);
+}
 
 //
 // Limits
@@ -135,10 +178,12 @@ uint8_t *thread_arena()
     return arena.data;
 }
 
-// Runs the graph in `graph_address`'s code on `inputs`, in the thread's arena
+// Runs the graph in `graph_address`'s code on `inputs`, in the thread's arena.
+// TODO: delete this: `eval_ns` gets the time the Interpreter takes, from its
+// construction to the end of its run, for the timing log
 Result<GraphOutputs> run_graph(
     State &state, Address const &graph_address,
-    std::span<TensorInput const> const inputs)
+    std::span<TensorInput const> const inputs, uint64_t &eval_ns)
 {
     // Get a hold of the graphcode
     auto const code = state.read_code(state.get_code_hash(graph_address));
@@ -148,8 +193,13 @@ Result<GraphOutputs> run_graph(
         // execute code that wasn't a graph at all.
         return GraphEvalError::GraphValidationError;
     }
+    // TODO: delete eval_start, outputs and eval_ns, and return
+    // interpreter.run() directly
+    auto const eval_start = std::chrono::steady_clock::now();
     Interpreter interpreter{*graphcode, state, inputs, thread_arena()};
-    return interpreter.run();
+    auto outputs = interpreter.run();
+    eval_ns = nanoseconds_since(eval_start);
+    return outputs;
 }
 
 // abi.encode(tensors), as Solidity returns a Tensor[]: the offset of the
@@ -225,6 +275,8 @@ template <Traits traits>
 Result<byte_string> GraphEvalContract::precompile_eval_graph(
     byte_string_view input, CallContext const &call)
 {
+    // TODO: delete this, for the timing log
+    auto const call_start = std::chrono::steady_clock::now();
     BOOST_OUTCOME_TRY(function_not_payable(call.value));
 
     // Static: read GraphRef
@@ -250,9 +302,19 @@ Result<byte_string> GraphEvalContract::precompile_eval_graph(
         return GraphEvalError::InvalidInput;
     }
 
+    // TODO: delete eval_ns, the argument to run_graph, encoded and the timing
+    // log, and return abi_encode_tensors's result directly
+    uint64_t eval_ns = 0;
     BOOST_OUTCOME_TRY(
-        auto const outputs, run_graph(state_, graph_address, inputs));
-    return abi_encode_tensors({outputs.begin(), outputs.end()});
+        auto const outputs, run_graph(state_, graph_address, inputs, eval_ns));
+    auto encoded = abi_encode_tensors({outputs.begin(), outputs.end()});
+    emit_timing_log(
+        state_,
+        call_tracer_,
+        graph_address,
+        eval_ns,
+        nanoseconds_since(call_start));
+    return encoded;
 }
 
 EXPLICIT_MONAD_TRAITS_MEMBER(GraphEvalContract::precompile_eval_graph);

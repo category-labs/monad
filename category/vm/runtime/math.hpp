@@ -23,6 +23,20 @@
 
 namespace monad::vm::runtime
 {
+    // EVM ADD and SUB over two distinct stack slots: the result replaces the
+    // second operand, `b`.
+    [[gnu::always_inline]]
+    constexpr void add(uint256_t const &a, uint256_t &b) noexcept
+    {
+        b = a + b;
+    }
+
+    [[gnu::always_inline]]
+    constexpr void sub(uint256_t const &a, uint256_t &b) noexcept
+    {
+        b = a - b;
+    }
+
     constexpr void udiv(
         uint256_t *const result_ptr, uint256_t const *const a_ptr,
         uint256_t const *const b_ptr) noexcept

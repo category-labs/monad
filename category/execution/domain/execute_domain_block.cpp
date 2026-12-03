@@ -30,6 +30,7 @@
 #include <category/execution/ethereum/core/block.hpp>
 #include <category/execution/ethereum/core/receipt.hpp>
 #include <category/execution/ethereum/execute_block.hpp>
+#include <category/execution/ethereum/execution_modalities.hpp>
 #include <category/execution/ethereum/metrics/block_metrics.hpp>
 #include <category/execution/ethereum/process_requests.hpp>
 #include <category/execution/ethereum/state2/block_state.hpp>
@@ -154,7 +155,7 @@ Result<std::vector<Receipt>> execute_domain_block(
         .senders_and_authorities = senders_and_authorities,
         .senders = derived.senders,
         .authorities = authorities,
-        .private_domain = true};
+        .mode = LiveExecution{ChainKind::PrivateDomain}};
 
     std::vector<std::unique_ptr<CallTracerBase>> call_tracers{
         transactions.size()};

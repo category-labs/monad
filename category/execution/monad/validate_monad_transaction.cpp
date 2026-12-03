@@ -57,7 +57,7 @@ Result<void> validate_transaction(
     }
     auto res = validate_ethereum_transaction<traits>(
         tx, sender, state, state_tracer, ctx.mode);
-    if (MONAD_UNLIKELY(ctx.private_domain)) {
+    if (MONAD_UNLIKELY(private_domain(ctx.mode))) {
         // Nothing is charged on a private domain, so only value needs a
         // balance, and it has no native token to pay value with.
         // InsufficientBalance is the last check above.

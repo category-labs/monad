@@ -44,7 +44,7 @@ Result<Receipt> dispatch_transaction(
     trace::StateTracer &state_tracer, ChainContext<traits> const &chain_ctx,
     ExecutionEventRecorder *const exec_recorder, bool const trace_transfers)
 {
-    if (chain_ctx.private_domain) {
+    if (private_domain(chain_ctx.mode)) {
         // Deliveries come from DOMAIN_SYSTEM_RELAYER, the L1 system sender,
         // but are ordinary calls to the spoke. A transaction that fails
         // validation stays in the block with a status-0 receipt, so that the

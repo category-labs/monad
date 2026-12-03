@@ -2498,6 +2498,163 @@ TEST_F(OnDiskDbFixture, copy_trie_from_to_same_version)
     verify_dest_state(db, long_dest_prefix);
 }
 
+TEST_F(OnDiskDbFixture, version_addressed_find_sees_unflushed_root)
+{
+    auto const k1 = 0x12345678_bytes;
+    auto const k2 = 0x22345678_bytes;
+    auto u1 = make_update(k1, k1);
+    UpdateList ul;
+    ul.push_front(u1);
+    db.upsert(std::move(ul), 0, true, true, false);
+    EXPECT_FALSE(db.version_is_valid_ondisk(0));
+    ASSERT_TRUE(db.find(NibblesView{k1}, 0).has_value());
+
+    auto u2 = make_update(k2, k2);
+    ul = UpdateList{};
+    ul.push_front(u2);
+    db.upsert(std::move(ul), 0);
+    EXPECT_TRUE(db.version_is_valid_ondisk(0));
+    auto const found1 = db.find(NibblesView{k1}, 0);
+    auto const found2 = db.find(NibblesView{k2}, 0);
+    ASSERT_TRUE(found1.has_value());
+    ASSERT_TRUE(found2.has_value());
+    EXPECT_EQ(found1.value().node->value(), k1);
+    EXPECT_EQ(found2.value().node->value(), k2);
+    auto const missing = db.find(NibblesView{k1}, 1);
+    ASSERT_TRUE(missing.has_error());
+    EXPECT_EQ(missing.error(), DbError::version_no_longer_exist);
+}
+
+TEST_F(OnDiskDbFixture, version_addressed_write_drops_other_unflushed_root)
+{
+    auto const k0 = 0x02345678_bytes;
+    auto const k1 = 0x12345678_bytes;
+    auto const k2 = 0x22345678_bytes;
+    auto upsert_key = [&](monad::byte_string const &key,
+                          uint64_t const version,
+                          bool const write_root) {
+        auto u = make_update(key, key);
+        UpdateList ul;
+        ul.push_front(u);
+        db.upsert(std::move(ul), version, true, true, write_root);
+    };
+    auto expect_missing = [&](monad::byte_string const &key,
+                              uint64_t const version,
+                              DbError const error) {
+        auto const res = db.find(NibblesView{key}, version);
+        ASSERT_TRUE(res.has_error());
+        EXPECT_EQ(res.error(), error);
+    };
+
+    upsert_key(k0, 0, true);
+    upsert_key(k1, 0, false);
+    ASSERT_TRUE(db.find(NibblesView{k1}, 0).has_value());
+    upsert_key(k2, 1, true);
+    EXPECT_TRUE(db.find(NibblesView{k0}, 0).has_value());
+    expect_missing(k1, 0, DbError::key_not_found);
+
+    upsert_key(k1, 2, false);
+    ASSERT_TRUE(db.find(NibblesView{k1}, 2).has_value());
+    upsert_key(k2, 1, true);
+    expect_missing(k1, 2, DbError::version_no_longer_exist);
+}
+
+TEST(DbTest, version_addressed_root_of_evicted_version_is_dropped)
+{
+    constexpr uint64_t history_length = 5;
+    Db db{
+        std::make_unique<StateMachineAlwaysMerkle>(),
+        OnDiskDbConfig{.fixed_history_length = history_length}};
+    auto const k = 0x12345678_bytes;
+    auto u = make_update(k, k);
+    UpdateList ul;
+    ul.push_front(u);
+    db.upsert(std::move(ul), 0);
+    // Finalized, so later writes keep holding version 0's root.
+    db.update_finalized_version(0);
+    for (uint64_t version = 1; version <= history_length; ++version) {
+        db.upsert(UpdateList{}, version);
+    }
+    ASSERT_FALSE(db.version_is_valid_ondisk(0));
+    auto const res = db.find(NibblesView{k}, 0);
+    ASSERT_TRUE(res.has_error());
+    EXPECT_EQ(res.error(), DbError::version_no_longer_exist);
+    EXPECT_EQ(db.load_root_for_version(0), nullptr);
+}
+
+// Upserts into version 1 move the children out of nodes it shares with
+// version 0, whose kept root must still read correctly.
+TEST_F(OnDiskDbFixture, version_addressed_copy_leaves_source_readable)
+{
+    constexpr unsigned nkeys = 200;
+    auto [kv0, updates0] = prepare_random_updates(nkeys);
+    auto [kv1, updates1_b] = prepare_random_updates(nkeys, nkeys);
+    // Same keys as kv1; the updates point into this pair's byte strings.
+    auto alloc1_c = prepare_random_updates(nkeys, nkeys);
+    auto const prefix_a = 0x00_bytes;
+    auto const prefix_b = 0x01_bytes;
+    auto const prefix_c = 0x02_bytes;
+
+    auto upsert_under = [&](monad::byte_string const &prefix,
+                            std::deque<Update> &updates_alloc,
+                            uint64_t const version) {
+        UpdateList ls;
+        for (auto &u : updates_alloc) {
+            ls.push_front(u);
+        }
+        Update top{
+            .key = prefix,
+            .value = monad::byte_string_view{},
+            .incarnation = false,
+            .next = std::move(ls),
+            .version = static_cast<int64_t>(version)};
+        UpdateList updates;
+        updates.push_front(top);
+        db.upsert(std::move(updates), version);
+    };
+    auto expect_keys = [&](monad::byte_string const &prefix,
+                           std::deque<monad::byte_string> const &kvs,
+                           uint64_t const version) {
+        for (auto const &kv : kvs) {
+            auto const res = db.find(NibblesView{prefix + kv}, version);
+            ASSERT_TRUE(res.has_value())
+                << NibblesView{prefix} << " version " << version;
+            EXPECT_EQ(res.value().node->value(), kv);
+        }
+    };
+
+    upsert_under(prefix_a, updates0, 0);
+    db.update_finalized_version(0);
+    auto const root0 = db.load_root_for_version(0);
+
+    // Two proposals at version 1 on top of version 0, as TrieDb commits them.
+    db.copy_trie(0, prefix_a, prefix_b, 1);
+    upsert_under(prefix_b, updates1_b, 1);
+    db.copy_trie(0, prefix_a, prefix_c, 1);
+    upsert_under(prefix_c, alloc1_c.second, 1);
+
+    // The held root itself: a fresh read from disk would hide damage to it.
+    EXPECT_EQ(db.load_root_for_version(0), root0);
+    expect_keys(prefix_a, kv0, 0);
+    EXPECT_TRUE(db.find(NibblesView{prefix_b + kv0[0]}, 0).has_error());
+    for (auto const &prefix : {prefix_b, prefix_c}) {
+        expect_keys(prefix, kv0, 1);
+        expect_keys(prefix, kv1, 1);
+    }
+}
+
+TEST_F(InMemoryDbFixture, version_addressed_roots_name_latest_root)
+{
+    auto const k1 = 0x12345678_bytes;
+    auto u1 = make_update(k1, k1);
+    UpdateList ul;
+    ul.push_front(u1);
+    db.upsert(std::move(ul), 5);
+    EXPECT_NE(db.load_root_for_version(0), nullptr);
+    EXPECT_EQ(db.load_root_for_version(0), db.load_root_for_version(9));
+    EXPECT_EQ(db.find(NibblesView{k1}, 9).value().node->value(), k1);
+}
+
 TEST_F(OnDiskDbFixture, copy_trie_to_dest_with_ancestor_prefix)
 {
     auto const prefix = 0x0012_bytes;

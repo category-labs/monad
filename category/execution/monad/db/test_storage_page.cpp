@@ -31,7 +31,6 @@
 #include <cstring>
 #include <memory>
 #include <optional>
-#include <utility>
 
 using namespace monad;
 using namespace monad::mpt;
@@ -273,8 +272,8 @@ TEST(MonadDb, page_write_merges_slots)
                  .storage = {
                      {slot_key_0, {bytes32_t{}, val_0}},
                      {slot_key_1, {bytes32_t{}, val_1}}}}}});
-        auto root = mpt_db.upsert(nullptr, builder.build(finalized_nibbles), 0);
-        tdb.reset_root(std::move(root), 0);
+        mpt_db.upsert(builder.build(finalized_nibbles), 0);
+        tdb.set_block_and_prefix(0);
     }
 
     // Block 1: update slot 0, leave slot 1 untouched.
@@ -290,9 +289,8 @@ TEST(MonadDb, page_write_merges_slots)
              StateDelta{
                  .account = {acct, acct},
                  .storage = {{slot_key_0, {val_0, val_0_updated}}}}}});
-        auto root =
-            mpt_db.upsert(tdb.get_root(), builder.build(finalized_nibbles), 1);
-        tdb.reset_root(std::move(root), 1);
+        mpt_db.upsert(builder.build(finalized_nibbles), 1);
+        tdb.set_block_and_prefix(1);
     }
 
     // Verify: db reads back both values from the committed page.
@@ -332,8 +330,8 @@ TEST(MonadDb, reincarnation_does_not_resurrect_page_slots)
                      {slot_0, {bytes32_t{}, bytes32_t{uint64_t{0xa1}}}},
                      {slot_1, {bytes32_t{}, bytes32_t{uint64_t{0xb1}}}},
                      {slot_far, {bytes32_t{}, bytes32_t{uint64_t{0xfa}}}}}}}});
-        auto root = mpt_db.upsert(nullptr, builder.build(finalized_nibbles), 0);
-        tdb.reset_root(std::move(root), 0);
+        mpt_db.upsert(builder.build(finalized_nibbles), 0);
+        tdb.set_block_and_prefix(0);
     }
 
     // Block 1: reincarnate ({1,0} -> {2,0}) and write ONLY slot_0. The new
@@ -347,9 +345,8 @@ TEST(MonadDb, reincarnation_does_not_resurrect_page_slots)
                  .account = {inc1, inc2},
                  .storage = {
                      {slot_0, {bytes32_t{}, bytes32_t{uint64_t{0xc2}}}}}}}});
-        auto root =
-            mpt_db.upsert(tdb.get_root(), builder.build(finalized_nibbles), 1);
-        tdb.reset_root(std::move(root), 1);
+        mpt_db.upsert(builder.build(finalized_nibbles), 1);
+        tdb.set_block_and_prefix(1);
     }
 
     // On-disk reads are incarnation-blind, so the incarnation argument is

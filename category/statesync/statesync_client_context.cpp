@@ -124,7 +124,7 @@ void monad_statesync_client_context::prepare_current_state()
     MONAD_ASSERT(db.find(dest_root, state_key, current).has_value());
     MONAD_ASSERT(db.find(dest_root, code_key, current).has_value());
     MONAD_ASSERT(dest_root->value() == src_root->value());
-    tdb.reset_root(dest_root, current);
+    tdb.set_block_and_prefix(current);
     MONAD_ASSERT(db.get_latest_version() == current);
 }
 
@@ -249,14 +249,9 @@ void monad_statesync_client_context::commit()
         .version = static_cast<int64_t>(current)};
     finalized_updates.push_front(finalized);
 
-    tdb.reset_root(
-        db.upsert(
-            tdb.get_root(),
-            std::move(finalized_updates),
-            current,
-            false,
-            false),
-        current);
+    db.upsert(
+        tdb.get_root(), std::move(finalized_updates), current, false, false);
+    tdb.set_block_and_prefix(current);
 
     code.clear();
     deltas.clear();

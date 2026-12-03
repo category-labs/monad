@@ -70,7 +70,6 @@ TrieDb::TrieDb(mpt::Db &db, bool const enable_multiblock_cache)
     , block_number_{db.get_latest_finalized_version()}
     , proposal_block_id_{bytes32_t{}}
     , prefix_{finalized_nibbles}
-    , curr_root_{db.load_root_for_version(block_number_)}
     , cache_{enable_multiblock_cache ? std::make_unique<DbCache>() : nullptr}
     , page_encoded_{db_.state_machine_type() == mpt::state_machine_kind::monad}
 {
@@ -78,15 +77,9 @@ TrieDb::TrieDb(mpt::Db &db, bool const enable_multiblock_cache)
 
 TrieDb::~TrieDb() = default;
 
-void TrieDb::reset_root(Node::SharedPtr root, uint64_t const block_number)
+Node::SharedPtr TrieDb::get_root() const
 {
-    curr_root_ = std::move(root);
-    block_number_ = block_number;
-}
-
-Node::SharedPtr const &TrieDb::get_root() const
-{
-    return curr_root_;
+    return db_.load_root_for_version(block_number_);
 }
 
 std::optional<Account> TrieDb::read_account(Address const &addr)
@@ -98,7 +91,6 @@ std::optional<Account> TrieDb::read_account(Address const &addr)
         return result;
     }
     auto const res = db_.find(
-        curr_root_,
         concat(
             prefix_,
             STATE_NIBBLE,
@@ -159,7 +151,6 @@ storage_page_t TrieDb::load_storage_page(
     bytes32_t const &lookup_key, CacheReadStatus const status)
 {
     auto const res = db_.find(
-        curr_root_,
         concat(
             prefix_,
             STATE_NIBBLE,
@@ -186,7 +177,6 @@ vm::SharedIntercode TrieDb::read_code(bytes32_t const &code_hash)
 {
     // TODO read intercode object
     auto const res = db_.find(
-        curr_root_,
         concat(
             prefix_,
             CODE_NIBBLE,
@@ -221,34 +211,22 @@ void TrieDb::commit(
         auto const dest_prefix = proposal_prefix(block_id);
         if (db_.get_latest_version() != INVALID_BLOCK_NUM) {
             MONAD_ASSERT(block_number != block_number_);
-            curr_root_ = db_.copy_trie(
-                curr_root_,
-                prefix_,
-                db_.load_root_for_version(block_number),
-                dest_prefix,
-                block_number,
-                false);
+            db_.copy_trie(
+                block_number_, prefix_, dest_prefix, block_number, false);
         }
         proposal_block_id_ = block_id;
         prefix_ = dest_prefix;
     }
     block_number_ = block_number;
 
-    curr_root_ = db_.upsert(
-        std::move(curr_root_),
-        builder.build(prefix_),
-        block_number_,
-        true,
-        true,
-        false);
+    db_.upsert(builder.build(prefix_), block_number_, true, true, false);
 
     BlockHeader complete_header = header;
     MONAD_ASSERT(populate_header_fn);
     populate_header_fn(complete_header);
 
     builder.add_block_header(complete_header);
-    curr_root_ = db_.upsert(
-        std::move(curr_root_), builder.build(prefix_), block_number_, false);
+    db_.upsert(builder.build(prefix_), block_number_, false);
 
     if (cache_) {
         cache_->update_proposal_state(
@@ -270,12 +248,9 @@ void TrieDb::set_block_and_prefix(
     }
     prefix_ =
         block_id == bytes32_t{} ? finalized_nibbles : proposal_prefix(block_id);
-    if (block_number_ != block_number) {
-        curr_root_ = db_.load_root_for_version(block_number);
-        block_number_ = block_number;
-    }
+    block_number_ = block_number;
     MONAD_ASSERT_PRINTF(
-        db_.find(curr_root_, prefix_, block_number).has_value(),
+        db_.find(prefix_, block_number).has_value(),
         "Fail to find block_number %lu, block_id %s",
         block_number,
         fmt::format("{}", block_id).c_str());
@@ -283,9 +258,6 @@ void TrieDb::set_block_and_prefix(
 }
 
 // Copies the proposal trie for `block_id` into the finalized prefix on disk.
-// Preserves the member invariants in trie_db.hpp: curr_root_ is replaced only
-// when block_number == block_number_, so it stays the root trie at version
-// block_number_ and cached nodes survive for later reads.
 void TrieDb::finalize(uint64_t const block_number, bytes32_t const &block_id)
 {
     auto const latest_finalized = db_.get_latest_finalized_version();
@@ -301,15 +273,9 @@ void TrieDb::finalize(uint64_t const block_number, bytes32_t const &block_id)
     MONAD_ASSERT(block_id != bytes32_t{});
     if (db_.is_on_disk()) {
         auto const src_prefix = proposal_prefix(block_id);
-        bool const is_current_block = block_number_ == block_number;
-        auto root = is_current_block ? curr_root_
-                                     : db_.load_root_for_version(block_number);
-        MONAD_ASSERT(db_.find(root, src_prefix, block_number).has_value());
-        root = db_.copy_trie(
-            root, src_prefix, root, finalized_nibbles, block_number, true);
-        if (is_current_block) {
-            curr_root_ = std::move(root);
-        }
+        MONAD_ASSERT(db_.find(src_prefix, block_number).has_value());
+        db_.copy_trie(
+            block_number, src_prefix, finalized_nibbles, block_number, true);
     }
     db_.update_finalized_version(block_number);
     if (cache_) {
@@ -358,7 +324,7 @@ bytes32_t TrieDb::transactions_root()
 std::optional<bytes32_t> TrieDb::withdrawals_root()
 {
     auto const res =
-        db_.find(curr_root_, concat(prefix_, WITHDRAWAL_NIBBLE), block_number_);
+        db_.find(concat(prefix_, WITHDRAWAL_NIBBLE), block_number_);
     if (res.has_error()) {
         return std::nullopt;
     }
@@ -372,8 +338,8 @@ std::optional<bytes32_t> TrieDb::withdrawals_root()
 
 bytes32_t TrieDb::merkle_root(Nibbles const &nibbles)
 {
-    auto const res = db_.find(
-        curr_root_, concat(prefix_, NibblesView{nibbles}), block_number_);
+    auto const res =
+        db_.find(concat(prefix_, NibblesView{nibbles}), block_number_);
     if (!res.has_value() || res.value().node->data().empty()) {
         return NULL_ROOT;
     }
@@ -384,8 +350,8 @@ bytes32_t TrieDb::merkle_root(Nibbles const &nibbles)
 
 BlockHeader TrieDb::read_eth_header()
 {
-    auto const query_res = db_.find(
-        curr_root_, concat(prefix_, BLOCKHEADER_NIBBLE), block_number_);
+    auto const query_res =
+        db_.find(concat(prefix_, BLOCKHEADER_NIBBLE), block_number_);
     MONAD_ASSERT(!query_res.has_error());
     auto encoded_header_db = query_res.value().node->value();
     auto decode_res = rlp::decode_block_header(encoded_header_db);
@@ -556,8 +522,7 @@ nlohmann::json TrieDb::to_json(size_t const concurrency_limit)
     auto json = nlohmann::json::object();
     Traverse traverse(*this, json);
 
-    auto res_cursor =
-        db_.find(curr_root_, concat(prefix_, STATE_NIBBLE), block_number_);
+    auto res_cursor = db_.find(concat(prefix_, STATE_NIBBLE), block_number_);
     MONAD_ASSERT(res_cursor.has_value());
     MONAD_ASSERT(res_cursor.value().is_valid());
     // RWOndisk Db prevents any parallel traversal that does blocking i/o

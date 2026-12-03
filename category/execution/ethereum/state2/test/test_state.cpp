@@ -2138,8 +2138,7 @@ TEST_F(InMemoryStateTest, set_and_then_clear_storage_in_same_commit)
 
 TYPED_TEST(InMemoryStateTraitsTest, commit_twice)
 {
-    this->tdb.reset_root(
-        load_header({}, this->db, BlockHeader{.number = 8}), 8);
+    load_header({}, this->db, BlockHeader{.number = 8});
 
     // commit to Block 9 Finalized
     this->tdb.set_block_and_prefix(8);
@@ -2373,8 +2372,8 @@ TYPED_TEST(OnDiskTestSuite, commit_multiple_proposals)
 
 TYPED_TEST(OnDiskCachedTestSuite, proposal_basics)
 {
-    this->tdb.reset_root(
-        load_header({}, this->db, BlockHeader{.number = 9}), 9);
+    load_header({}, this->db, BlockHeader{.number = 9});
+    this->tdb.set_block_and_prefix(9);
     Db &db = this->tdb;
     EXPECT_FALSE(db.read_account(a).has_value());
     commit_simple(
@@ -3055,10 +3054,10 @@ namespace
 
 TYPED_TEST(TwoOnDiskSuite, random_proposals)
 {
-    this->tdb1.reset_root(
-        load_header({}, this->db1, BlockHeader{.number = 0}), 0);
-    this->tdb2.reset_root(
-        load_header({}, this->db2, BlockHeader{.number = 0}), 0);
+    load_header({}, this->db1, BlockHeader{.number = 0});
+    this->tdb1.set_block_and_prefix(0);
+    load_header({}, this->db2, BlockHeader{.number = 0});
+    this->tdb2.set_block_and_prefix(0);
     Db &db1 = this->tdb1;
     Db &db2 = this->tdb2;
 

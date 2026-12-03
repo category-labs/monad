@@ -119,6 +119,9 @@ public:
     // bound timeline. An empty key returns the start cursor as is.
     Result<NodeCursor>
     find(NodeCursor const &, NibblesView, uint64_t block_id) const;
+    // Overloads taking a version instead of a root use the last root written
+    // for it, else its root on disk. An in-memory Db has no history: every
+    // version names the root of its latest upsert.
     Result<NodeCursor> find(NibblesView prefix, uint64_t block_id) const;
 
     Node::SharedPtr load_root_for_version(uint64_t block_id) const;
@@ -127,11 +130,20 @@ public:
         Node::SharedPtr src_root, NibblesView src_prefix,
         Node::SharedPtr dest_root, NibblesView dest_prefix,
         uint64_t dest_version, bool write_root = true);
+    // `src_version` must have a root; the copy starts from an empty trie if
+    // `dest_version` has none.
+    void copy_trie(
+        uint64_t src_version, NibblesView src_prefix, NibblesView dest_prefix,
+        uint64_t dest_version, bool write_root = true);
 
     Node::SharedPtr upsert(
         Node::SharedPtr root, UpdateList, uint64_t block_id,
         bool enable_compaction = true, bool can_write_to_fast = true,
         bool write_root = true);
+    // Starts from an empty trie if `version` has no root.
+    void upsert(
+        UpdateList, uint64_t version, bool enable_compaction = true,
+        bool can_write_to_fast = true, bool write_root = true);
 
     void update_finalized_version(uint64_t version);
     void update_verified_version(uint64_t version);

@@ -42,10 +42,12 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <functional>
 #include <limits>
 #include <memory>
+#include <regex>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -4829,6 +4831,100 @@ TEST(Emitter, AsmLogLabelsEachInstruction)
         "//     0x0f: Stop",
         "// calldataload bounded loads"};
     EXPECT_EQ(labels, expected);
+}
+
+template <runtime::Memory::Version memory_version>
+static std::vector<std::string>
+memory_offset_asm_test_impl(Emitter::LocationType const loc)
+{
+    auto const path =
+        std::filesystem::temp_directory_path() / "monad_vm_memory_offset_asm.s";
+    // The emitter calls below follow this bytecode.
+    std::vector<uint8_t> const bytecode{
+        PUSH1, 64, MLOAD, POP, PUSH1, 96, DUP1, MLOAD, POP, MLOAD, POP, STOP};
+    auto const ir = basic_blocks::BasicBlocksIR::unsafe_from(bytecode);
+
+    asmjit::JitRuntime rt;
+    {
+        CompilerConfig config{};
+        config.asm_log_path = path.c_str();
+        TestEmitter emit{rt, ir.codesize, config};
+        (void)emit.begin_new_block(ir.blocks().at(0));
+
+        // Checked path, offset not live afterwards.
+        emit.push(64);
+        mov_literal_to_location_type(emit, 0, loc);
+        emit.mload<memory_version>();
+        emit.pop();
+
+        // Checked path with the offset still live, then the elided path on
+        // the same offset.
+        emit.push(96);
+        mov_literal_to_location_type(emit, 0, loc);
+        emit.dup(1);
+        emit.mload<memory_version>();
+        emit.pop();
+        emit.mload<memory_version>();
+        emit.pop();
+        emit.stop();
+
+        entrypoint_t entry = emit.finish_contract(rt);
+        TxContext tx_context{};
+        auto ctx = test_context(&tx_context);
+        auto stack_memory = test_stack_memory();
+        entry(&*ctx, stack_memory.get());
+        EXPECT_EQ(ctx->result.status, runtime::StatusCode::Success);
+        EXPECT_EQ(ctx->memory.size, 128);
+    }
+
+    std::ifstream log{path};
+    std::vector<std::string> lines;
+    for (std::string line; std::getline(log, line);) {
+        if (!line.starts_with("//") && !line.empty()) {
+            lines.push_back(line);
+        }
+    }
+    std::filesystem::remove(path);
+    return lines;
+}
+
+// Every EVM memory address is `memory.data` plus an offset that was last
+// written to `eax` with a 32-bit write, so it is at most 4 GB past
+// `memory.data` whatever the bound checks did.
+TEST(Emitter, MemoryOffsetIs32Bit)
+{
+    auto const data_operand = std::format(
+        "add rax, qword ptr [rbx+{}]", runtime::context_offset_memory_data);
+    // An instruction whose destination is `rax` or `eax`.
+    std::regex const writes_rax{"^(?!test |cmp )[a-z]+ (rax|eax),"};
+    for (auto const loc :
+         {Emitter::LocationType::GeneralReg,
+          Emitter::LocationType::AvxReg,
+          Emitter::LocationType::StackOffset}) {
+        for (auto const &lines :
+             {memory_offset_asm_test_impl<runtime::Memory::Version::V1>(loc),
+              memory_offset_asm_test_impl<runtime::Memory::Version::MIP3>(
+                  loc)}) {
+            size_t sites = 0;
+            for (size_t i = 0; i < lines.size(); ++i) {
+                if (lines[i] != data_operand) {
+                    continue;
+                }
+                ++sites;
+                // The memory expansion check between the two does not write
+                // `rax`.
+                size_t j = i;
+                while (j > 0 && !std::regex_search(lines[j - 1], writes_rax)) {
+                    --j;
+                }
+                ASSERT_GT(j, 0);
+                EXPECT_TRUE(lines[j - 1].contains(" eax,"))
+                    << "location " << static_cast<int>(loc) << ": `" << lines[i]
+                    << "` follows `" << lines[j - 1] << "`";
+            }
+            EXPECT_EQ(sites, 3) << "location " << static_cast<int>(loc);
+        }
+    }
 }
 
 TEST(Emitter, WriteGeneralRegWordsToFinalStackOffsets)

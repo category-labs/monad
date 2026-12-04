@@ -2033,6 +2033,29 @@ namespace monad::vm::compiler::native
         }
     }
 
+    void Emitter::mov_stack_elem_low32_to_gp(
+        StackElemRef const elem, x86::Gp const gp)
+    {
+        x86::Gp const gpd = gp.r32();
+        if (elem->general_reg()) {
+            auto const &gp256 = general_reg_to_gpq256(*elem->general_reg());
+            // Emitted even when `gp256[0]` is `gp`, to zero the upper bits.
+            as_.mov(gpd, gp256[0].r32());
+        }
+        else if (elem->literal()) {
+            as_.mov(gpd, static_cast<uint32_t>(elem->literal()->value));
+        }
+        else if (elem->avx_reg()) {
+            as_.vmovd(gpd, avx_reg_to_xmm(*elem->avx_reg()));
+        }
+        else {
+            MONAD_DEBUG_ASSERT(elem->stack_offset().has_value());
+            auto mem = stack_offset_to_mem(*elem->stack_offset());
+            mem.set_size(4);
+            as_.mov(gpd, mem);
+        }
+    }
+
     void Emitter::mov_literal_to_ymm(Literal const &lit, x86::Vec const &y)
     {
         if (lit.value == 0) {
@@ -6249,7 +6272,12 @@ namespace monad::vm::compiler::native
                 as_.jnz(skip_label);
                 return gpq[0];
             }
-            as_.mov(x86::rax, gpq[0]);
+            if constexpr (bits <= 32) {
+                as_.mov(x86::eax, gpq[0].r32());
+            }
+            else {
+                as_.mov(x86::rax, gpq[0]);
+            }
             if constexpr (bits < 32) {
                 as_.and_(gpq[0], mask);
             }
@@ -6291,6 +6319,9 @@ namespace monad::vm::compiler::native
             as_.test(rodata_.add8(mask), x86::rax);
         }
         as_.jnz(skip_label);
+        if constexpr (bits <= 32) {
+            as_.mov(x86::eax, x86::eax);
+        }
         return x86::rax;
     }
 
@@ -6322,7 +6353,8 @@ namespace monad::vm::compiler::native
         if (!offset->literal()) {
             // Memory never shrinks, so these checks need to pass only once.
             if (offset->touched_memory_size() >= read_size) {
-                mov_stack_elem_low64_to_gpq(offset, x86::rax);
+                // 32-bit load keeps the address within 4 GB of `memory.data`.
+                mov_stack_elem_low32_to_gp(offset, x86::rax);
                 as_.add(
                     x86::rax,
                     x86::qword_ptr(
@@ -6368,8 +6400,9 @@ namespace monad::vm::compiler::native
         else {
             MONAD_DEBUG_ASSERT(std::holds_alternative<x86::Gp>(offset_op));
             auto const r = std::get<x86::Gp>(offset_op);
+            // `is_bounded_by_bits` wrote a returned `rax` through `eax`.
             if (r != x86::rax) {
-                as_.mov(x86::rax, r);
+                as_.mov(x86::eax, r.r32());
             }
             release_volatile_general_reg(live);
             spill_avx_reg_range(5);

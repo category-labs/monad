@@ -431,6 +431,48 @@ static arguments parse_args(int const argc, char **const argv)
     return args;
 }
 
+class TimeoutWaitThread
+{
+    std::mutex mtx_;
+    std::condition_variable cv_;
+    bool done_;
+    std::thread thread_;
+
+    // A long timeout is required because the execution engines are running
+    // in debug_tstore mode, which causes transient storage operations, not
+    // accounted for by gas.
+    static constexpr auto timeout_ = std::chrono::minutes{7};
+
+public:
+    TimeoutWaitThread()
+        : done_{}
+        , thread_{[this] { this->timeout_wait(); }}
+    {
+    }
+
+    ~TimeoutWaitThread()
+    {
+        {
+            std::unique_lock<std::mutex> lock{mtx_};
+            done_ = true;
+        }
+        cv_.notify_one();
+        thread_.join();
+    }
+
+private:
+    void timeout_wait()
+    {
+        std::unique_lock<std::mutex> lock{mtx_};
+        auto const done =
+            cv_.wait_for(lock, timeout_, [this] { return done_; });
+        if (!done) {
+            std::cerr << "FUZZER TIMEOUT" << std::endl;
+            std::terminate();
+        }
+    }
+};
+
 template <Traits traits>
 static CallStatus fuzz_iteration(
     vm::Message const &msg, BlockHashBuffer const &block_hash_buffer,
@@ -446,8 +488,13 @@ static CallStatus fuzz_iteration(
         transition<traits>(spec_tstate, msg, block_hash_buffer, block_header);
 
     TransitionState monad_tstate{monad_state};
-    auto const monad_result =
-        transition<traits>(monad_tstate, msg, block_hash_buffer, block_header);
+    auto const monad_result = [&] {
+        // Time only the VM under test: the spec VM can take minutes on a
+        // high-gas message.
+        TimeoutWaitThread const timeout_wait_thread;
+        return transition<traits>(
+            monad_tstate, msg, block_hash_buffer, block_header);
+    }();
 
     // Ideally we will verify out-of-gas error strictly when testing the
     // interpreter. However the monad-ml evm does not agree on specific error
@@ -559,48 +606,6 @@ static BlockHeader generate_block_header(Engine &engine, uint64_t block_number)
     };
 }
 
-class TimeoutWaitThread
-{
-    std::mutex mtx_;
-    std::condition_variable cv_;
-    bool done_;
-    std::thread thread_;
-
-    // A long timeout is required because the execution engines are running
-    // in debug_tstore mode, which causes transient storage operations, not
-    // accounted for by gas.
-    static constexpr auto timeout_ = std::chrono::minutes{7};
-
-public:
-    TimeoutWaitThread()
-        : done_{}
-        , thread_{[this] { this->timeout_wait(); }}
-    {
-    }
-
-    ~TimeoutWaitThread()
-    {
-        {
-            std::unique_lock<std::mutex> lock{mtx_};
-            done_ = true;
-        }
-        cv_.notify_one();
-        thread_.join();
-    }
-
-private:
-    void timeout_wait()
-    {
-        std::unique_lock<std::mutex> lock{mtx_};
-        auto const done =
-            cv_.wait_for(lock, timeout_, [this] { return done_; });
-        if (!done) {
-            std::cerr << "FUZZER TIMEOUT" << std::endl;
-            std::terminate();
-        }
-    }
-};
-
 template <Traits traits>
 static void do_run(
     monad::vm::MemoryPool &memory_pool, std::size_t const run_index,
@@ -653,7 +658,6 @@ static void do_run(
     auto block_hash_buffer = generate_test_block_hash_buffer(engine);
 
     for (auto i = 0; i < args.iterations_per_run; ++i) {
-        TimeoutWaitThread timeout_wait_thread;
         using monad::vm::fuzzing::GeneratorFocus;
         auto const &focus =
             args.focus

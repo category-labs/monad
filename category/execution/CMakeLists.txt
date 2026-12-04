@@ -247,6 +247,7 @@ add_library(
   "monad/min_base_fee.cpp"
   "monad/min_base_fee.h"
   "monad/monad_precompiles.cpp"
+  "monad/domain_spoke.hpp"
   "monad/monad_precompiles.hpp"
   "monad/monad_precompiles_gas_cost_impl.cpp"
   "monad/monad_transaction_gas.cpp"

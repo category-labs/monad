@@ -18,6 +18,7 @@
 #include <category/core/address.hpp>
 #include <category/core/byte_string.hpp>
 #include <category/execution/domain/config.hpp>
+#include <category/execution/monad/domain_spoke.hpp>
 
 #include <cstdint>
 
@@ -28,11 +29,6 @@ class State;
 MONAD_NAMESPACE_END
 
 MONAD_DOMAIN_NAMESPACE_BEGIN
-
-// The address of the DomainSpoke of every private domain. A domain's genesis
-// state holds its spoke: see PROTOCOL.md in category-labs/monad-domains.
-inline constexpr Address DOMAIN_SPOKE{
-    0x000000000000000000446f6d61696e53706f6b65_address};
 
 // The code of the spoke of domain `domain_chain_id` of the L1 `l1_chain_id`
 // whose DomainHub is `hub`: what DomainSpoke's constructor deploys for them.

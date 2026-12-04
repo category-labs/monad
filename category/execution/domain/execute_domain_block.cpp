@@ -19,7 +19,9 @@
 #include <category/core/bytes.hpp>
 #include <category/core/fiber/priority_pool.hpp>
 #include <category/core/int.hpp>
+#include <category/core/monad_exception.hpp>
 #include <category/core/result.hpp>
+#include <category/execution/domain/chain_id.hpp>
 #include <category/execution/domain/config.hpp>
 #include <category/execution/domain/derive_domain_block.hpp>
 #include <category/execution/domain/execute_domain_block.hpp>
@@ -58,6 +60,9 @@ DomainChain::DomainChain(
     : l1_chain_{l1_chain}
     , domain_chain_id_{domain_chain_id}
 {
+    MONAD_ASSERT_THROW(
+        (domain_chain_id & NETWORK_CHAIN_ID_MASK) == l1_chain.get_chain_id(),
+        "the private domain is not a domain of the L1 chain");
 }
 
 uint256_t DomainChain::get_chain_id() const

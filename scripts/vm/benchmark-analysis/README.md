@@ -51,3 +51,15 @@ $ uv run --directory scripts/vm/benchmark-analysis \
 ```
 to generate a table showing the speedup of the `compiler` implementation over
 `interpreter`.
+
+## Replay basic cases on external Ethereum VMs
+
+The binary `contract` and `calldata` fixtures can also be run with the [EVMC 12.1 CLI](https://github.com/ipsilon/evmc/releases/tag/v12.1.0) and Python 3. For example, to run Guillotine and an ABI-12 build of evmone:
+
+```sh
+python3 scripts/vm/benchmark-analysis/basic_evmc.py \
+  test/vm/data/execution_benchmarks/basic/push_1 \
+  --vm /path/to/libguillotine.so --reference /path/to/libevmone.so
+```
+
+This runs one fixture on both external engines under Cancun with the same 150,000,000 message gas limit as the native basic cases. It verifies successful status, gas used and return bytes, and reports the EVMC tool's mean wall time and iteration count. The native Monad interpreter and compiler use Monad revision rules and Google Benchmark CPU measurements. Keep their results in their own benchmark report.

@@ -19,8 +19,9 @@
 #include <category/core/assert.h>
 #include <category/core/byte_string.hpp>
 #include <category/core/bytes.hpp>
-#include <category/core/event/event_iterator.h>
+#include <category/core/event/event_def.h>
 #include <category/core/event/event_ring.h>
+#include <category/core/event/event_ring_iter.h>
 #include <category/core/event/event_ring_util.h>
 #include <category/core/hex.hpp>
 #include <category/core/int.hpp>
@@ -5479,7 +5480,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_simple_transfer_exec_events)
         .payload_buf_shift = 28,
         .context_large_pages = 0,
         .content_type = MONAD_EVENT_CONTENT_TYPE_EXEC,
-        .schema_hash = g_monad_exec_event_schema_hash,
+        .schema_hash = &g_monad_exec_event_schema_hash,
     };
 
     int rc = monad_event_ring_create_ephemeral(
@@ -5522,18 +5523,18 @@ TEST_F(EthCallFixture, eth_simulate_v1_simple_transfer_exec_events)
 
     // Check that the events are as expected
     monad_event_descriptor event{};
-    monad_event_iterator event_iter;
-    monad_event_iter_result iter_result;
+    monad_event_ring_iter event_iter;
+    monad_event_ring_result_t iter_result;
     unsigned event_count = 0;
     unsigned txn_count = 0;
     unsigned call_frame_count = 0;
     rc = monad_event_ring_init_iterator(&event_ring, &event_iter);
     ASSERT_EQ(rc, 0);
-    monad_event_iterator_set_seqno(&event_iter, 1);
+    monad_event_ring_iter_set_seqno(&event_iter, 1);
 
 ReadNextEvent:
-    iter_result = monad_event_iterator_try_next(&event_iter, &event);
-    ASSERT_EQ(iter_result, MONAD_EVENT_SUCCESS);
+    iter_result = monad_event_ring_iter_try_next(&event_iter, &event);
+    ASSERT_EQ(iter_result, MONAD_EVENT_RING_SUCCESS);
     void const *const event_payload =
         monad_event_ring_payload_peek(&event_ring, &event);
     ASSERT_NE(event_payload, nullptr);

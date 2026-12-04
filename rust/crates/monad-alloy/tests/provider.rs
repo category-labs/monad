@@ -220,25 +220,25 @@ async fn native_type_survives_chain_nonce_gas_and_fee_filling() {
 
 #[tokio::test]
 async fn native_fee_filling_preserves_either_explicit_cap() {
-    for keep_max in [false, true] {
+    let gwei = 1_000_000_000;
+    for (cap, tip, expected_cap, expected_tip) in [
+        (Some(50 * gwei), None, 50 * gwei, 2 * gwei),
+        (Some(1_500_000_000), None, 1_500_000_000, 1_500_000_000),
+        (None, Some(123), 4 * gwei, 123),
+        (None, Some(10 * gwei), 12 * gwei, 10 * gwei),
+        (None, Some(u128::MAX), u128::MAX, u128::MAX),
+    ] {
         let server = Server::new(default_response).await;
         let provider = provider_builder()
             .wallet(EthereumWallet::from(signer()))
             .connect_http(server.url.parse().unwrap());
         let mut request = complete();
-        if keep_max {
-            request.inner.max_priority_fee_per_gas = None;
-        } else {
-            request.inner.max_fee_per_gas = None;
-            request.inner.max_priority_fee_per_gas = Some(123);
-        }
+        request.inner.max_fee_per_gas = cap;
+        request.inner.max_priority_fee_per_gas = tip;
         let _ = provider.send_transaction(request).await.unwrap();
         let tx = submitted(&server.calls("eth_sendRawTransaction")[0]);
-        if keep_max {
-            assert_eq!(tx.max_fee_per_gas(), 50_000_000_000);
-        } else {
-            assert_eq!(tx.max_priority_fee_per_gas(), Some(123));
-        }
+        assert_eq!(tx.max_fee_per_gas(), expected_cap);
+        assert_eq!(tx.max_priority_fee_per_gas(), Some(expected_tip));
     }
 }
 

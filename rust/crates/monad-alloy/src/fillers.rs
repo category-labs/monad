@@ -66,15 +66,18 @@ impl TxFiller<MonadNetwork> for MonadGasFiller {
                 max_fee_per_gas,
                 max_priority_fee_per_gas,
             },
-            _ => {
-                let estimate = provider.estimate_eip1559_fees().await?;
-                Eip1559Estimation {
-                    max_fee_per_gas: tx.inner.max_fee_per_gas.unwrap_or(estimate.max_fee_per_gas),
-                    max_priority_fee_per_gas: tx
-                        .inner
-                        .max_priority_fee_per_gas
-                        .unwrap_or(estimate.max_priority_fee_per_gas),
+            (cap, tip) => {
+                let mut estimate = provider.estimate_eip1559_fees().await?;
+                if let Some(cap) = cap {
+                    estimate.max_fee_per_gas = cap;
+                    estimate.max_priority_fee_per_gas = estimate.max_priority_fee_per_gas.min(cap);
+                } else if let Some(tip) = tip {
+                    // Retain the estimator's base-fee allowance when raising the tip.
+                    let extra_tip = tip.saturating_sub(estimate.max_priority_fee_per_gas);
+                    estimate.max_fee_per_gas = estimate.max_fee_per_gas.saturating_add(extra_tip);
+                    estimate.max_priority_fee_per_gas = tip;
                 }
+                estimate
             }
         };
         if estimate.max_priority_fee_per_gas > estimate.max_fee_per_gas {

@@ -86,6 +86,11 @@ void NoopCallTracer::on_self_destruct(
 {
 }
 
+void NoopCallTracer::on_native_transfer(
+    Address const &, Address const &, uint256_t const &)
+{
+}
+
 void NoopCallTracer::on_finish(uint64_t const) {}
 
 void NoopCallTracer::reset() {}
@@ -348,6 +353,11 @@ void CallTracer::on_self_destruct(
         .depth = parent.depth + 1,
         .logs = std::vector<CallFrame::Log>{},
     });
+}
+
+void CallTracer::on_native_transfer(
+    Address const &, Address const &, uint256_t const &)
+{
 }
 
 void CallTracer::on_finish(uint64_t const gas_used)

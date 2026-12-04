@@ -49,11 +49,9 @@ class StakingContract
 {
     State &state_;
     CallTracerBase &call_tracer_;
-    bool const log_native_transfers_;
 
 public:
-    StakingContract(
-        State &, CallTracerBase &, bool log_native_transfers = false);
+    StakingContract(State &, CallTracerBase &);
 
     struct WithdrawalRequest
     {

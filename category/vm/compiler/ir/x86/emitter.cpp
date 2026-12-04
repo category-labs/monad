@@ -4898,6 +4898,10 @@ namespace monad::vm::compiler::native
         auto byte_mem = base_mem;
         byte_mem.set_size(1);
         byte_mem.set_index(x86::rax);
+        // A no-op for `eax <= 31`. Keeps the byte read inside the 32-byte
+        // source, and SIGNEXTEND by 31 or more leaves the value unchanged.
+        as_.cmp(x86::eax, 31);
+        as_.cmova(x86::eax, rodata_.add4(31));
         as_.vpbroadcastb(tmp_y, byte_mem);
         // tmp_y = {sign_byte, sign_byte, ...}
         as_.vpsraw(tmp_y, tmp_y, 15);
@@ -5319,6 +5323,10 @@ namespace monad::vm::compiler::native
         as_.vmovd(tmp1.xmm(), x86::eax);
         as_.vpand(tmp1.xmm(), tmp1.xmm(), bit_mask);
         as_.shr(x86::eax, 3);
+        // A no-op for `k <= 32`. Keeps both loads inside the 96-byte table, and
+        // every shift of 256 or more gives 0, or all ones for a negative SAR.
+        as_.cmp(x86::eax, 32);
+        as_.cmova(x86::eax, rodata_.add4(32));
         if constexpr (shift_type == ShiftType::SHL) {
             as_.neg(x86::rax);
         }

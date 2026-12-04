@@ -1644,7 +1644,7 @@ struct monad_executor
              call_tracer_max_size = call_tracer_max_size,
              tracer_config = tracer_config,
              gas_specified = gas_specified,
-             execution_mode = Simulation{false},
+             execution_mode = Simulation{false, ChainKind::Public},
              active_pool = &active_pool] {
                 active_pool->queued_count.fetch_sub(
                     1, std::memory_order_relaxed);
@@ -2204,7 +2204,7 @@ struct monad_executor
              gas_limit = gas_limit,
              max_blocks = max_blocks,
              max_size = max_size,
-             execution_mode = Simulation{validation},
+             execution_mode = Simulation{validation, ChainKind::Public},
              emit_native_transfer_logs = emit_native_transfer_logs,
              fiber_group = &trace_block_group_,
              tx_exec_group = &trace_tx_exec_group_,

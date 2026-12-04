@@ -33,14 +33,34 @@ namespace test
 // Modalities
 //
 
-// The live execution modality always enforces strict validation.
-struct LiveExecution
+// Whose rules execution runs by: the public chain's or a private domain's.
+enum class ChainKind : bool
 {
+    Public,
+    PrivateDomain,
+};
+
+// The live execution modality always enforces strict validation.
+class LiveExecution
+{
+    ChainKind chain_kind_{ChainKind::Public};
+
+public:
     constexpr explicit LiveExecution() = default;
+
+    constexpr explicit LiveExecution(ChainKind const chain_kind)
+        : chain_kind_{chain_kind}
+    {
+    }
 
     static constexpr bool strict_validation()
     {
         return true;
+    }
+
+    constexpr bool private_domain() const
+    {
+        return chain_kind_ == ChainKind::PrivateDomain;
     }
 };
 
@@ -54,9 +74,12 @@ class Simulation
     friend struct test::SimulationTestAccess;
 
     bool strict_validation_;
+    ChainKind chain_kind_;
 
-    constexpr explicit Simulation(bool const strict_validation)
+    constexpr explicit Simulation(
+        bool const strict_validation, ChainKind const chain_kind)
         : strict_validation_{strict_validation}
+        , chain_kind_{chain_kind}
     {
     }
 
@@ -64,6 +87,11 @@ public:
     constexpr bool strict_validation() const
     {
         return strict_validation_;
+    }
+
+    constexpr bool private_domain() const
+    {
+        return chain_kind_ == ChainKind::PrivateDomain;
     }
 };
 
@@ -119,6 +147,16 @@ constexpr bool access_list_prefetch(ExecutionMode const &execution_mode)
     return std::holds_alternative<LiveExecution>(execution_mode);
 }
 
+// Determines whether to execute by a private domain's rules rather than the
+// public chain's: nothing is charged, there is no native token, and
+// DOMAIN_SYSTEM_RELAYER delivers the L1's messages. Only Monad has private
+// domains: see PROTOCOL.md in category-labs/monad-domains.
+constexpr bool private_domain(ExecutionMode const &execution_mode)
+{
+    return std::visit(
+        [](auto const &mode) { return mode.private_domain(); }, execution_mode);
+}
+
 //
 // Safety checks
 //
@@ -126,7 +164,7 @@ constexpr bool access_list_prefetch(ExecutionMode const &execution_mode)
 // Ensure that the simulation modality cannot be default-constructed or directly
 // constructed outside of the monad executor.
 static_assert(!std::is_default_constructible_v<Simulation>);
-static_assert(!std::is_constructible_v<Simulation, bool>);
+static_assert(!std::is_constructible_v<Simulation, bool, ChainKind>);
 // Ensure that execution mode defaults to the live execution modality, and that
 // strict validation is enforced. It would be catastrophic if live execution
 // somehow ended up with strict validation disabled. This check and this comment
@@ -140,5 +178,7 @@ static_assert(
 // Live execution must perform every sender check.
 static_assert(
     sender_nonce_check(ExecutionMode{}) && sender_eoa_check(ExecutionMode{}));
+// Execution mode defaults to the public chain's rules.
+static_assert(!private_domain(ExecutionMode{}));
 
 MONAD_NAMESPACE_END

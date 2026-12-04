@@ -24,7 +24,7 @@ pub mod rpc;
 mod typed;
 pub use envelope::{TxEnvelope, TxType};
 pub use native::TxMonad;
-pub use receipt::ReceiptEnvelope;
+pub use receipt::{MonadReceipt, ReceiptEnvelope};
 pub use typed::TypedTransaction;
 
 /// Universal transaction type selected by the main transaction design.

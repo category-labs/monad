@@ -31,6 +31,28 @@ fn receipt(transaction_type: u8) -> Value {
 }
 
 #[test]
+fn native_rpc_receipts_require_status_and_legacy_receipts_accept_a_root() {
+    let mut value = receipt(0x40);
+    for (status, success) in [("0x0", false), ("0x1", true)] {
+        value["status"] = json!(status);
+        let decoded: TransactionReceipt = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(decoded.inner.is_success(), success);
+        assert_eq!(serde_json::to_value(decoded).unwrap()["status"], status);
+    }
+
+    value.as_object_mut().unwrap().remove("status");
+    assert!(serde_json::from_value::<TransactionReceipt>(value.clone()).is_err());
+    value["root"] = json!(B256::repeat_byte(3));
+    assert!(serde_json::from_value::<TransactionReceipt>(value.clone()).is_err());
+    value["status"] = json!("0x2");
+    assert!(serde_json::from_value::<TransactionReceipt>(value.clone()).is_err());
+    value.as_object_mut().unwrap().remove("status");
+    value["type"] = json!("0x0");
+    let legacy: TransactionReceipt = serde_json::from_value(value.clone()).unwrap();
+    assert_eq!(serde_json::to_value(legacy).unwrap()["root"], value["root"]);
+}
+
+#[test]
 fn receipt_price_defaults_only_missing_or_null_to_zero() {
     for transaction_type in [0, 1, 2, 3, 4, 0x40] {
         for field in [None, Some("effectiveGasPrice"), Some("gasPrice")] {

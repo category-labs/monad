@@ -217,39 +217,27 @@ impl ExecutedBlock {
 
             let logs_bloom = alloy_primitives::logs_bloom(logs.iter().map(|log| &log.inner));
 
-            let receipt_with_bloom = alloy_consensus::ReceiptWithBloom {
-                receipt: alloy_consensus::Receipt {
-                    status: alloy_consensus::Eip658Value::Eip658(tx.receipt.status),
-                    cumulative_gas_used,
-                    logs,
-                },
-                logs_bloom,
-            };
-
-            let receipt = match tx.header.txn_type {
-                ffi::MONAD_TXN_LEGACY => {
-                    monad_transaction::ReceiptEnvelope::Legacy(receipt_with_bloom)
-                }
-                ffi::MONAD_TXN_EIP2930 => {
-                    monad_transaction::ReceiptEnvelope::Eip2930(receipt_with_bloom)
-                }
-                ffi::MONAD_TXN_EIP1559 => {
-                    monad_transaction::ReceiptEnvelope::Eip1559(receipt_with_bloom)
-                }
+            let receipt_type = match tx.header.txn_type {
+                ffi::MONAD_TXN_LEGACY => monad_transaction::TxType::Legacy,
+                ffi::MONAD_TXN_EIP2930 => monad_transaction::TxType::Eip2930,
+                ffi::MONAD_TXN_EIP1559 => monad_transaction::TxType::Eip1559,
                 ffi::MONAD_TXN_EIP4844 => {
                     unreachable!("ExecutedTxn encountered unsupported EIP4844 tx type");
                 }
-                ffi::MONAD_TXN_EIP7702 => {
-                    monad_transaction::ReceiptEnvelope::Eip7702(receipt_with_bloom)
-                }
-                ffi::MONAD_TXN_MONAD => {
-                    monad_transaction::ReceiptEnvelope::Monad(receipt_with_bloom)
-                }
+                ffi::MONAD_TXN_EIP7702 => monad_transaction::TxType::Eip7702,
+                ffi::MONAD_TXN_MONAD => monad_transaction::TxType::Monad,
                 _ => panic!(
                     "ExecutedTxn encountered unknown tx type {}",
                     tx.header.txn_type
                 ),
             };
+            let receipt = monad_transaction::ReceiptEnvelope::from_status(
+                receipt_type,
+                tx.receipt.status,
+                cumulative_gas_used,
+                logs,
+                logs_bloom,
+            );
 
             let from = alloy_primitives::Address::from(tx.sender.bytes);
 

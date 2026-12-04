@@ -72,7 +72,7 @@ fn receipts() -> Vec<ReceiptEnvelope> {
         TxType::Monad,
     ]
     .into_iter()
-    .map(|ty| ReceiptEnvelope::from_typed(ty, Receipt::default().with_bloom()))
+    .map(|ty| ReceiptEnvelope::try_from_typed(ty, Receipt::default().with_bloom()).unwrap())
     .collect()
 }
 

@@ -20,7 +20,7 @@ use alloy_consensus::{
 use alloy_eips::{Decodable2718, Encodable2718};
 use alloy_primitives::{keccak256, Address, Bloom, Signature, B256, U256};
 use alloy_rlp::{Decodable, Encodable, Header};
-use monad_transaction::{rpc, ReceiptEnvelope, TxEnvelope};
+use monad_transaction::{rpc, ReceiptEnvelope, TxEnvelope, TxType};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -201,6 +201,21 @@ fn low_s_is_a_validity_rule_and_never_a_decode_rewrite() {
 }
 
 #[test]
+fn post_state_receipts_can_only_be_constructed_for_ethereum() {
+    let receipt = Receipt::<alloy_primitives::Log> {
+        status: B256::repeat_byte(3).into(),
+        ..Default::default()
+    }
+    .with_bloom();
+    assert!(ReceiptEnvelope::try_from_typed(TxType::Monad, receipt.clone()).is_err());
+    let legacy = ReceiptEnvelope::try_from_typed(TxType::Legacy, receipt).unwrap();
+    assert_eq!(
+        ReceiptEnvelope::decode_2718_exact(&legacy.encoded_2718()).unwrap(),
+        legacy
+    );
+}
+
+#[test]
 fn receipt_requires_fifth_empty_extension_field() {
     let receipt = ReceiptWithBloom {
         receipt: Receipt {
@@ -210,7 +225,7 @@ fn receipt_requires_fifth_empty_extension_field() {
         },
         logs_bloom: Bloom::ZERO,
     };
-    let native = ReceiptEnvelope::Monad(receipt.clone());
+    let native = ReceiptEnvelope::Monad(receipt.clone().try_into().unwrap());
     let mut fields = alloy_rlp::encode(true);
     21000u64.encode(&mut fields);
     Bloom::ZERO.encode(&mut fields);
@@ -326,14 +341,7 @@ fn trie_roots_commit_canonical_transactions_and_five_field_receipts() {
         single_leaf_root(&bytes(&vector.submission))
     );
 
-    let receipt = ReceiptEnvelope::Monad(ReceiptWithBloom {
-        receipt: Receipt {
-            status: true.into(),
-            cumulative_gas_used: 21000,
-            logs: vec![],
-        },
-        logs_bloom: Bloom::ZERO,
-    });
+    let receipt = ReceiptEnvelope::from_status(TxType::Monad, true, 21000, vec![], Bloom::ZERO);
     assert_eq!(
         alloy_consensus::proofs::calculate_receipt_root(std::slice::from_ref(&receipt)),
         single_leaf_root(&receipt.encoded_2718())

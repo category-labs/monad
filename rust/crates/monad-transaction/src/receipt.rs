@@ -27,6 +27,25 @@ use crate::{
     TxType, MONAD_TX_TYPE,
 };
 
+/// A native receipt always carries a success or failure status.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    try_from = "ReceiptWithBloom<Receipt<T>>",
+    bound(deserialize = "T: Deserialize<'de>")
+)]
+pub struct MonadReceipt<T = Log>(ReceiptWithBloom<Receipt<T>>);
+
+impl<T> TryFrom<ReceiptWithBloom<Receipt<T>>> for MonadReceipt<T> {
+    type Error = &'static str;
+
+    fn try_from(receipt: ReceiptWithBloom<Receipt<T>>) -> Result<Self, Self::Error> {
+        if receipt.receipt.status.is_post_state() {
+            return Err("native receipts require a status");
+        }
+        Ok(Self(receipt))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum ReceiptEnvelope<T = Log> {
@@ -41,19 +60,40 @@ pub enum ReceiptEnvelope<T = Log> {
     #[serde(rename = "0x4", alias = "0x04")]
     Eip7702(ReceiptWithBloom<Receipt<T>>),
     #[serde(rename = "0x40")]
-    Monad(ReceiptWithBloom<Receipt<T>>),
+    Monad(MonadReceipt<T>),
 }
 
 impl<T> ReceiptEnvelope<T> {
-    pub fn from_typed(ty: TxType, receipt: impl Into<ReceiptWithBloom<Receipt<T>>>) -> Self {
-        match ty {
-            TxType::Legacy => Self::Legacy(receipt.into()),
-            TxType::Eip2930 => Self::Eip2930(receipt.into()),
-            TxType::Eip1559 => Self::Eip1559(receipt.into()),
-            TxType::Eip4844 => Self::Eip4844(receipt.into()),
-            TxType::Eip7702 => Self::Eip7702(receipt.into()),
-            TxType::Monad => Self::Monad(receipt.into()),
-        }
+    pub fn try_from_typed(
+        ty: TxType,
+        receipt: impl Into<ReceiptWithBloom<Receipt<T>>>,
+    ) -> Result<Self, &'static str> {
+        let receipt = receipt.into();
+        Ok(match ty {
+            TxType::Legacy => Self::Legacy(receipt),
+            TxType::Eip2930 => Self::Eip2930(receipt),
+            TxType::Eip1559 => Self::Eip1559(receipt),
+            TxType::Eip4844 => Self::Eip4844(receipt),
+            TxType::Eip7702 => Self::Eip7702(receipt),
+            TxType::Monad => Self::Monad(receipt.try_into()?),
+        })
+    }
+    pub fn from_status(
+        ty: TxType,
+        status: bool,
+        cumulative_gas_used: u64,
+        logs: Vec<T>,
+        logs_bloom: Bloom,
+    ) -> Self {
+        let receipt = ReceiptWithBloom {
+            receipt: Receipt {
+                status: status.into(),
+                cumulative_gas_used,
+                logs,
+            },
+            logs_bloom,
+        };
+        Self::try_from_typed(ty, receipt).expect("a boolean status is valid for every receipt type")
     }
     pub fn tx_type(&self) -> TxType {
         match self {
@@ -71,8 +111,8 @@ impl<T> ReceiptEnvelope<T> {
             | Self::Eip2930(r)
             | Self::Eip1559(r)
             | Self::Eip4844(r)
-            | Self::Eip7702(r)
-            | Self::Monad(r) => r,
+            | Self::Eip7702(r) => r,
+            Self::Monad(r) => &r.0,
         }
     }
     pub fn as_receipt_with_bloom(&self) -> Option<&ReceiptWithBloom<Receipt<T>>> {
@@ -87,8 +127,8 @@ impl<T> ReceiptEnvelope<T> {
             | Self::Eip2930(r)
             | Self::Eip1559(r)
             | Self::Eip4844(r)
-            | Self::Eip7702(r)
-            | Self::Monad(r) => r.receipt,
+            | Self::Eip7702(r) => r.receipt,
+            Self::Monad(r) => r.0.receipt,
         }
     }
     pub fn status(&self) -> bool {
@@ -119,7 +159,7 @@ impl<T> ReceiptEnvelope<T> {
             Self::Eip1559(r) => ReceiptEnvelope::Eip1559(r.map_logs(f)),
             Self::Eip4844(r) => ReceiptEnvelope::Eip4844(r.map_logs(f)),
             Self::Eip7702(r) => ReceiptEnvelope::Eip7702(r.map_logs(f)),
-            Self::Monad(r) => ReceiptEnvelope::Monad(r.map_logs(f)),
+            Self::Monad(r) => ReceiptEnvelope::Monad(MonadReceipt(r.0.map_logs(f))),
         }
     }
 }
@@ -204,14 +244,13 @@ impl Decodable2718 for ReceiptEnvelope {
             let logs = Vec::<Log>::decode(&mut payload)?;
             finish(Header::decode_bytes(&mut payload, true)?)?;
             finish(payload)?;
-            return Ok(Self::Monad(ReceiptWithBloom {
-                receipt: Receipt {
-                    status: status.into(),
-                    cumulative_gas_used,
-                    logs,
-                },
+            return Ok(Self::from_status(
+                TxType::Monad,
+                status,
+                cumulative_gas_used,
+                logs,
                 logs_bloom,
-            }));
+            ));
         }
         let receipt = ReceiptWithBloom::<Receipt>::decode(buf)?;
         match ty {

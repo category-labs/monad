@@ -55,7 +55,7 @@ fn submitted(request: &Value) -> TxEnvelope {
 }
 fn receipt(tx: &TxEnvelope) -> Value {
     let inner: ReceiptEnvelope<alloy_rpc_types_eth::Log> =
-        ReceiptEnvelope::Monad(Receipt::default().with_bloom());
+        ReceiptEnvelope::Monad(Receipt::default().with_bloom().try_into().unwrap());
     let mut result = serde_json::to_value(inner).unwrap();
     let object = result.as_object_mut().unwrap();
     object.extend(json!({

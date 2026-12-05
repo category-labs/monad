@@ -147,7 +147,7 @@ Result<std::vector<Receipt::Log>> decode_logs(byte_string_view &enc)
 }
 
 Result<Receipt>
-decode_untyped_receipt(byte_string_view &enc, bool native = false)
+decode_untyped_receipt(byte_string_view &enc, bool const native = false)
 {
     Receipt receipt;
     BOOST_OUTCOME_TRY(auto payload, parse_list_metadata(enc));
@@ -157,7 +157,7 @@ decode_untyped_receipt(byte_string_view &enc, bool native = false)
     BOOST_OUTCOME_TRY(receipt.logs, decode_logs(payload));
 
     if (native) {
-        BOOST_OUTCOME_TRY(auto extensions, parse_list_metadata(payload));
+        BOOST_OUTCOME_TRY(auto const extensions, parse_list_metadata(payload));
         if (!extensions.empty() || receipt.status > 1) {
             return DecodeError::NonCanonical;
         }

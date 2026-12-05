@@ -143,7 +143,8 @@ byte_string encode_eip2718_base(Transaction const &txn)
 
 namespace
 {
-    byte_string encode_monad_transaction(Transaction const &txn, bool signing)
+    byte_string
+    encode_monad_transaction(Transaction const &txn, bool const signing)
     {
         auto const field = [](uint8_t key, byte_string const &value) {
             return encode_list2(encode_unsigned(key), value);

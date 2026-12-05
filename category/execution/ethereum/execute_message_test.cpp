@@ -23,6 +23,7 @@
 #include <category/execution/ethereum/chain/chain.hpp>
 #include <category/execution/ethereum/chain/ethereum_mainnet.hpp>
 #include <category/execution/ethereum/core/account.hpp>
+#include <category/execution/ethereum/core/units.hpp>
 #include <category/execution/ethereum/create_contract_address.hpp>
 #include <category/execution/ethereum/db/trie_db.hpp>
 #include <category/execution/ethereum/db/util.hpp>
@@ -31,6 +32,7 @@
 #include <category/execution/ethereum/state2/state_deltas.hpp>
 #include <category/execution/ethereum/state3/state.hpp>
 #include <category/execution/ethereum/state_host.hpp>
+#include <category/execution/ethereum/trace/call_frame.hpp>
 #include <category/execution/ethereum/trace/call_tracer.hpp>
 #include <category/execution/ethereum/trace/state_tracer.hpp>
 #include <category/execution/ethereum/tx_context.hpp>
@@ -39,6 +41,7 @@
 #include <category/vm/evm/access_status.hpp>
 #include <category/vm/evm/call_status.hpp>
 #include <category/vm/evm/message.hpp>
+#include <category/vm/evm/monad/revision.h>
 #include <category/vm/evm/opcodes.hpp>
 #include <category/vm/evm/result.hpp>
 #include <category/vm/evm/revision.hpp>
@@ -52,6 +55,8 @@
 
 #include <monad/test/traits_test.hpp>
 #include <test_resource_data.h>
+
+#include <ankerl/unordered_dense.h>
 
 #include <nlohmann/json.hpp>
 
@@ -1576,6 +1581,470 @@ TEST(ExecuteMessage, CallFailuresDoNotReadUnresolvedCalleeCode)
             EXPECT_TRUE(host.accounts.empty());
         }
     }
+}
+
+TEST(ExecuteMessage, FailedDepthZeroCallPreservesStatusOnReserveDip)
+{
+    using namespace monad::vm::utils;
+    using Trait = MonadTraits<MONAD_NINE>;
+    static_assert(Trait::reserve_balance_active());
+    static_assert(Trait::eip_7702_active());
+
+    static constexpr auto sender =
+        0x0000000000000000000000000000000011111111_address;
+    static constexpr auto delegated_eoa =
+        0x0000000000000000000000000000000022222222_address;
+    static constexpr auto contract =
+        0x0000000000000000000000000000000033333333_address;
+    static constexpr auto helper =
+        0x0000000000000000000000000000000044444444_address;
+
+    static constexpr int64_t low_gas_limit = 8'100'000;
+    static constexpr int64_t high_gas_limit = 20'000'000;
+    static constexpr uint64_t keccak_size = 0x100000;
+    static constexpr uint64_t keccak_iters = 50;
+
+    auto const delegated_eoa_code =
+        from_hex("0xef01000000000000000000000000000000000033333333").value();
+    auto const delegated_eoa_code_hash =
+        to_bytes(keccak256(delegated_eoa_code));
+    auto const delegated_eoa_icode =
+        vm::make_shared_intercode(delegated_eoa_code);
+
+    auto const helper_eb =
+        evm_as::EvmBuilder<Trait>{}
+            .calldatasize()
+            .jumpi("repay")
+            .stop()
+            .jumpdest("repay")
+            .call(100'000, delegated_eoa, 5_ether, 0, 0, 0, 0)
+            .pop()
+            .stop();
+    ASSERT_TRUE(evm_as::validate(helper_eb));
+    std::vector<uint8_t> helper_bytes{};
+    evm_as::compile(helper_eb, helper_bytes);
+    byte_string_view const helper_view{
+        helper_bytes.data(), helper_bytes.size()};
+    auto const helper_code_hash = to_bytes(keccak256(helper_view));
+    auto const helper_icode = vm::make_shared_intercode(helper_view);
+
+    auto const contract_eb =
+        evm_as::EvmBuilder<Trait>{}
+            .callvalue()
+            .jumpi("accept")
+            .call(100'000, helper, 5_ether, 0, 0, 0, 0)
+            .pop()
+            // Burn ~9.83M gas via 50x KECCAK256(0, 1 MiB) so 8.1M hits OOG
+            // while 20M completes and repays delegated_eoa.
+            .push(keccak_iters)
+            .jumpdest("burn")
+            .push(keccak_size)
+            .push0()
+            .sha3()
+            .pop()
+            .push(1)
+            .swap1()
+            .sub()
+            .dup1()
+            .jumpi("burn")
+            .pop()
+            .call(100'000, helper, 0, 0, 1, 0, 0)
+            .pop()
+            .jumpdest("accept")
+            .stop();
+    ASSERT_TRUE(evm_as::validate(contract_eb));
+    std::vector<uint8_t> contract_bytes{};
+    evm_as::compile(contract_eb, contract_bytes);
+    byte_string_view const contract_view{
+        contract_bytes.data(), contract_bytes.size()};
+    auto const contract_code_hash = to_bytes(keccak256(contract_view));
+    auto const contract_icode = vm::make_shared_intercode(contract_view);
+
+    mpt::Db db{std::make_unique<InMemoryMachine>()};
+    db_t tdb{db};
+    commit_sequential(
+        tdb,
+        StateDeltas{
+            {sender,
+             StateDelta{
+                 .account = {std::nullopt, Account{.balance = 100_ether}}}},
+            {delegated_eoa,
+             StateDelta{
+                 .account =
+                     {std::nullopt,
+                      Account{
+                          .balance = 7_ether,
+                          .code_hash = delegated_eoa_code_hash}}}},
+            {contract,
+             StateDelta{
+                 .account =
+                     {std::nullopt, Account{.code_hash = contract_code_hash}}}},
+            {helper,
+             StateDelta{
+                 .account =
+                     {std::nullopt,
+                      Account{
+                          .balance = 10_ether,
+                          .code_hash = helper_code_hash}}}}},
+        Code{
+            {delegated_eoa_code_hash, delegated_eoa_icode},
+            {contract_code_hash, contract_icode},
+            {helper_code_hash, helper_icode}},
+        BlockHeader{});
+
+    vm::VM vm;
+    BlockState bs{tdb, vm};
+    BlockHashBufferFinalized const block_hash_buffer;
+    std::vector<Address> const senders{sender};
+    std::vector<std::vector<std::optional<Address>>> const authorities{{}};
+    ankerl::unordered_dense::segmented_set<Address> const empty_set{};
+    ankerl::unordered_dense::segmented_set<Address> const
+        senders_and_authorities{sender};
+    ChainContext<Trait> const chain_ctx{
+        .grandparent_senders_and_authorities = empty_set,
+        .parent_senders_and_authorities = empty_set,
+        .senders_and_authorities = senders_and_authorities,
+        .senders = senders,
+        .authorities = authorities};
+
+    auto run_with_gas = [&](int64_t const gas) {
+        State state{bs, Incarnation{0, 1}};
+        NoopCallTracer call_tracer;
+        trace::StateTracer noop_state_tracer = std::monostate{};
+        Transaction const tx{
+            .gas_limit = static_cast<uint64_t>(gas), .to = delegated_eoa};
+        uint256_t const base_fee{0};
+        StateHost<Trait> host{
+            call_tracer,
+            noop_state_tracer,
+            EMPTY_TX_CONTEXT,
+            block_hash_buffer,
+            state,
+            tx,
+            base_fee,
+            0,
+            chain_ctx};
+        init_rb_for_test<Trait>(state, host, sender);
+        auto msg_memory = vm.message_memory_ref();
+        vm::Message const msg{
+            .kind = vm::CallKind::Call,
+            .flags = std::to_underlying(vm::CallFlags::Delegated),
+            .depth = 0,
+            .gas = gas,
+            .recipient = delegated_eoa,
+            .sender = sender,
+            .code_address = contract,
+            .memory_handle = msg_memory.get(),
+            .memory = msg_memory.get(),
+            .memory_capacity = vm.message_memory_capacity()};
+        auto res = execute_call_message<Trait>(&host, state, msg);
+        EXPECT_EQ(state.get_balance(delegated_eoa), 7_ether);
+        return res;
+    };
+
+    auto const low_res = run_with_gas(low_gas_limit);
+    EXPECT_EQ(low_res.status_code, CallStatus::OutOfGas);
+
+    auto const high_res = run_with_gas(high_gas_limit);
+    EXPECT_EQ(high_res.status_code, CallStatus::Success);
+}
+
+TEST(ExecuteMessage, FailedDepthZeroCreatePreservesStatusOnReserveDip)
+{
+    using namespace monad::vm::utils;
+    using Trait = MonadTraits<MONAD_NINE>;
+    static_assert(Trait::reserve_balance_active());
+    static_assert(Trait::eip_7702_active());
+
+    static constexpr auto sender =
+        0x0000000000000000000000000000000011111111_address;
+    static constexpr auto delegated_eoa =
+        0x0000000000000000000000000000000022222222_address;
+    static constexpr auto contract =
+        0x0000000000000000000000000000000033333333_address;
+    static constexpr auto helper =
+        0x0000000000000000000000000000000044444444_address;
+
+    static constexpr int64_t low_gas_limit = 8'100'000;
+    static constexpr int64_t high_gas_limit = 20'000'000;
+    static constexpr uint64_t keccak_size = 0x100000;
+    static constexpr uint64_t keccak_iters = 50;
+
+    auto const delegated_eoa_code =
+        from_hex("0xef01000000000000000000000000000000000033333333").value();
+    auto const delegated_eoa_code_hash =
+        to_bytes(keccak256(delegated_eoa_code));
+    auto const delegated_eoa_icode =
+        vm::make_shared_intercode(delegated_eoa_code);
+
+    auto const helper_eb =
+        evm_as::EvmBuilder<Trait>{}
+            .calldatasize()
+            .jumpi("repay")
+            .stop()
+            .jumpdest("repay")
+            .call(100'000, delegated_eoa, 5_ether, 0, 0, 0, 0)
+            .pop()
+            .stop();
+    ASSERT_TRUE(evm_as::validate(helper_eb));
+    std::vector<uint8_t> helper_bytes{};
+    evm_as::compile(helper_eb, helper_bytes);
+    byte_string_view const helper_view{
+        helper_bytes.data(), helper_bytes.size()};
+    auto const helper_code_hash = to_bytes(keccak256(helper_view));
+    auto const helper_icode = vm::make_shared_intercode(helper_view);
+
+    auto const contract_eb = evm_as::EvmBuilder<Trait>{}
+                                 .callvalue()
+                                 .jumpi("accept")
+                                 .call(100'000, helper, 5_ether, 0, 0, 0, 0)
+                                 .pop()
+                                 .jumpdest("accept")
+                                 .stop();
+    ASSERT_TRUE(evm_as::validate(contract_eb));
+    std::vector<uint8_t> contract_bytes{};
+    evm_as::compile(contract_eb, contract_bytes);
+    byte_string_view const contract_view{
+        contract_bytes.data(), contract_bytes.size()};
+    auto const contract_code_hash = to_bytes(keccak256(contract_view));
+    auto const contract_icode = vm::make_shared_intercode(contract_view);
+
+    auto const initcode_eb = evm_as::EvmBuilder<Trait>{}
+                                 .call(100'000, delegated_eoa, 0, 0, 0, 0, 0)
+                                 .pop()
+                                 .push(keccak_iters)
+                                 .jumpdest("burn")
+                                 .push(keccak_size)
+                                 .push0()
+                                 .sha3()
+                                 .pop()
+                                 .push(1)
+                                 .swap1()
+                                 .sub()
+                                 .dup1()
+                                 .jumpi("burn")
+                                 .pop()
+                                 .call(100'000, helper, 0, 0, 1, 0, 0)
+                                 .pop()
+                                 .stop();
+    ASSERT_TRUE(evm_as::validate(initcode_eb));
+    std::vector<uint8_t> initcode_bytes{};
+    evm_as::compile(initcode_eb, initcode_bytes);
+
+    mpt::Db db{std::make_unique<InMemoryMachine>()};
+    db_t tdb{db};
+    commit_sequential(
+        tdb,
+        StateDeltas{
+            {sender,
+             StateDelta{
+                 .account = {std::nullopt, Account{.balance = 100_ether}}}},
+            {delegated_eoa,
+             StateDelta{
+                 .account =
+                     {std::nullopt,
+                      Account{
+                          .balance = 7_ether,
+                          .code_hash = delegated_eoa_code_hash}}}},
+            {contract,
+             StateDelta{
+                 .account =
+                     {std::nullopt, Account{.code_hash = contract_code_hash}}}},
+            {helper,
+             StateDelta{
+                 .account =
+                     {std::nullopt,
+                      Account{
+                          .balance = 10_ether,
+                          .code_hash = helper_code_hash}}}}},
+        Code{
+            {delegated_eoa_code_hash, delegated_eoa_icode},
+            {contract_code_hash, contract_icode},
+            {helper_code_hash, helper_icode}},
+        BlockHeader{});
+
+    vm::VM vm;
+    BlockState bs{tdb, vm};
+    BlockHashBufferFinalized const block_hash_buffer;
+    std::vector<Address> const senders{sender};
+    std::vector<std::vector<std::optional<Address>>> const authorities{{}};
+    ankerl::unordered_dense::segmented_set<Address> const empty_set{};
+    ankerl::unordered_dense::segmented_set<Address> const
+        senders_and_authorities{sender};
+    ChainContext<Trait> const chain_ctx{
+        .grandparent_senders_and_authorities = empty_set,
+        .parent_senders_and_authorities = empty_set,
+        .senders_and_authorities = senders_and_authorities,
+        .senders = senders,
+        .authorities = authorities};
+
+    auto run_with_gas = [&](int64_t const gas) {
+        State state{bs, Incarnation{0, 1}};
+        NoopCallTracer call_tracer;
+        trace::StateTracer noop_state_tracer = std::monostate{};
+        Transaction const tx{
+            .gas_limit = static_cast<uint64_t>(gas),
+            .to = std::nullopt,
+            .data = byte_string{initcode_bytes.data(), initcode_bytes.size()}};
+        uint256_t const base_fee{0};
+        StateHost<Trait> host{
+            call_tracer,
+            noop_state_tracer,
+            EMPTY_TX_CONTEXT,
+            block_hash_buffer,
+            state,
+            tx,
+            base_fee,
+            0,
+            chain_ctx};
+        init_rb_for_test<Trait>(state, host, sender);
+        auto msg_memory = vm.message_memory_ref();
+        vm::Message const msg{
+            .kind = vm::CallKind::Create,
+            .depth = 0,
+            .gas = gas,
+            .sender = sender,
+            .input_data = initcode_bytes.data(),
+            .input_size = initcode_bytes.size(),
+            .memory_handle = msg_memory.get(),
+            .memory = msg_memory.get(),
+            .memory_capacity = vm.message_memory_capacity()};
+        auto res = execute_create_message<Trait>(&host, state, msg);
+        EXPECT_EQ(state.get_balance(delegated_eoa), 7_ether);
+        return res;
+    };
+
+    auto const low_res = run_with_gas(low_gas_limit);
+    EXPECT_EQ(low_res.status_code, CallStatus::OutOfGas);
+
+    auto const high_res = run_with_gas(high_gas_limit);
+    EXPECT_EQ(high_res.status_code, CallStatus::Success);
+}
+
+TEST(ExecuteMessage, DepthZeroCreateReserveBalancePreservesGasLeft)
+{
+    using namespace monad::vm::utils;
+    using Trait = MonadTraits<MONAD_NINE>;
+    static_assert(Trait::reserve_balance_active());
+    static_assert(Trait::eip_7702_active());
+
+    static constexpr auto sender =
+        0x0000000000000000000000000000000011111111_address;
+    static constexpr auto delegated_eoa =
+        0x0000000000000000000000000000000022222222_address;
+    static constexpr auto contract =
+        0x0000000000000000000000000000000033333333_address;
+    static constexpr auto recipient =
+        0x0000000000000000000000000000000044444444_address;
+
+    auto const delegated_eoa_code =
+        from_hex("0xef01000000000000000000000000000000000033333333").value();
+    auto const delegated_eoa_code_hash =
+        to_bytes(keccak256(delegated_eoa_code));
+    auto const delegated_eoa_icode =
+        vm::make_shared_intercode(delegated_eoa_code);
+
+    auto const contract_code =
+        from_hex("0x5f5f5f5f674563918244f40000730000000000000000000000000"
+                 "0000000444444445af1")
+            .value();
+    auto const contract_code_hash = to_bytes(keccak256(contract_code));
+    auto const contract_icode = vm::make_shared_intercode(contract_code);
+
+    auto const initcode_eb = evm_as::EvmBuilder<Trait>{}
+                                 .call(100'000, delegated_eoa, 0, 0, 0, 0, 0)
+                                 .pop()
+                                 .stop();
+    ASSERT_TRUE(evm_as::validate(initcode_eb));
+    std::vector<uint8_t> initcode_bytes{};
+    evm_as::compile(initcode_eb, initcode_bytes);
+
+    mpt::Db db{std::make_unique<InMemoryMachine>()};
+    db_t tdb{db};
+    commit_sequential(
+        tdb,
+        StateDeltas{
+            {sender,
+             StateDelta{
+                 .account = {std::nullopt, Account{.balance = 100_ether}}}},
+            {delegated_eoa,
+             StateDelta{
+                 .account =
+                     {std::nullopt,
+                      Account{
+                          .balance = 7_ether,
+                          .code_hash = delegated_eoa_code_hash}}}},
+            {contract,
+             StateDelta{
+                 .account =
+                     {std::nullopt, Account{.code_hash = contract_code_hash}}}},
+            {recipient, StateDelta{.account = {std::nullopt, Account{}}}}},
+        Code{
+            {delegated_eoa_code_hash, delegated_eoa_icode},
+            {contract_code_hash, contract_icode}},
+        BlockHeader{});
+
+    vm::VM vm;
+    BlockState bs{tdb, vm};
+    BlockHashBufferFinalized const block_hash_buffer;
+    State state{bs, Incarnation{0, 1}};
+    std::vector<Address> const senders{sender};
+    std::vector<std::vector<std::optional<Address>>> const authorities{{}};
+    ankerl::unordered_dense::segmented_set<Address> const empty_set{};
+    ankerl::unordered_dense::segmented_set<Address> const
+        senders_and_authorities{sender};
+    ChainContext<Trait> const chain_ctx{
+        .grandparent_senders_and_authorities = empty_set,
+        .parent_senders_and_authorities = empty_set,
+        .senders_and_authorities = senders_and_authorities,
+        .senders = senders,
+        .authorities = authorities};
+
+    static constexpr int64_t msg_gas = 200'000;
+    Transaction const tx{
+        .gas_limit = static_cast<uint64_t>(msg_gas),
+        .to = std::nullopt,
+        .data = byte_string{initcode_bytes.data(), initcode_bytes.size()}};
+    std::vector<CallFrame> call_frames;
+    CallTracer call_tracer{tx, call_frames};
+    trace::StateTracer noop_state_tracer = std::monostate{};
+    uint256_t const base_fee{0};
+    StateHost<Trait> host{
+        call_tracer,
+        noop_state_tracer,
+        EMPTY_TX_CONTEXT,
+        block_hash_buffer,
+        state,
+        tx,
+        base_fee,
+        0,
+        chain_ctx};
+    init_rb_for_test<Trait>(state, host, sender);
+
+    auto msg_memory = vm.message_memory_ref();
+    vm::Message const msg{
+        .kind = vm::CallKind::Create,
+        .depth = 0,
+        .gas = msg_gas,
+        .sender = sender,
+        .input_data = initcode_bytes.data(),
+        .input_size = initcode_bytes.size(),
+        .memory_handle = msg_memory.get(),
+        .memory = msg_memory.get(),
+        .memory_capacity = vm.message_memory_capacity()};
+
+    auto const result = execute_create_message<Trait>(&host, state, msg);
+    EXPECT_EQ(result.status_code, CallStatus::ReserveBalanceViolation);
+    EXPECT_GT(result.gas_left, 0);
+    EXPECT_LT(result.gas_left, msg_gas);
+    EXPECT_EQ(result.gas_refund, 0);
+    EXPECT_EQ(state.get_balance(delegated_eoa), 7_ether);
+
+    ASSERT_FALSE(call_frames.empty());
+    EXPECT_EQ(call_frames[0].status, CallStatus::ReserveBalanceViolation);
+    EXPECT_EQ(
+        call_frames[0].gas_used,
+        static_cast<uint64_t>(msg_gas - result.gas_left));
 }
 
 #undef PUSH3

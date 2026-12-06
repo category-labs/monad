@@ -52,13 +52,20 @@ Result<void> static_validate_transaction(
 {
     static_assert(traits::evm_rev() >= EvmRevision::Berlin);
 
-    // The phase-0 native profile shares Alloy's outer chain-ID and fee bounds.
-    // Keep structural decoding and event storage wide.
-    if (tx.type == TransactionType::monad &&
-        ((tx.sc.chain_id &&
-          *tx.sc.chain_id > std::numeric_limits<uint64_t>::max()) ||
-         tx.max_fee_per_gas >> 128 || tx.max_priority_fee_per_gas >> 128)) {
-        return TransactionError::NativeQuantityOverflow;
+    if (tx.type == TransactionType::monad) {
+        if constexpr (!traits::monad_tx_active()) {
+            return TransactionError::TypeNotSupported;
+        }
+        if (MONAD_UNLIKELY(!tx.sc.chain_id.has_value())) {
+            return TransactionError::TypeNotSupported;
+        }
+        // The native profile shares Alloy's outer chain-ID and fee bounds.
+        if (MONAD_UNLIKELY(
+                *tx.sc.chain_id > std::numeric_limits<uint64_t>::max() ||
+                tx.max_fee_per_gas >> 128 ||
+                tx.max_priority_fee_per_gas >> 128)) {
+            return TransactionError::NativeQuantityOverflow;
+        }
     }
 
     // EIP-155
@@ -76,8 +83,7 @@ Result<void> static_validate_transaction(
          traits::eip_1559_header_active()) ||
         (tx.type == TransactionType::eip4844 && traits::eip_4844_active()) ||
         (tx.type == TransactionType::eip7702 && traits::eip_7702_active()) ||
-        (tx.type == TransactionType::monad && traits::monad_tx_active() &&
-         tx.sc.chain_id.has_value());
+        tx.type == TransactionType::monad;
     if (MONAD_UNLIKELY(!type_supported)) {
         return TransactionError::TypeNotSupported;
     }

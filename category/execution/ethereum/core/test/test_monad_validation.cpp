@@ -74,6 +74,12 @@ TYPED_TEST(TraitsTest, native_transaction_activation)
     }
     else {
         EXPECT_EQ(result.error(), TransactionError::TypeNotSupported);
+        EXPECT_EQ(
+            validate<T>(transaction(5)).error(),
+            TransactionError::TypeNotSupported);
+        EXPECT_EQ(
+            validate<T>(transaction(7)).error(),
+            TransactionError::TypeNotSupported);
     }
 }
 

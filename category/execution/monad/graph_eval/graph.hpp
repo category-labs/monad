@@ -27,7 +27,6 @@
 
 #include <boost/outcome/try.hpp>
 
-#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -202,6 +201,12 @@ inline Result<void> expect_next(std::span<uint8_t const> &input)
 
 template <typename T>
 [[gnu::always_inline]] inline T take(uint8_t const *&code) = delete;
+
+template <>
+[[gnu::always_inline]] inline std::monostate take(uint8_t const *&)
+{
+    return std::monostate();
+}
 
 template <dtype_t T>
 [[gnu::always_inline]] inline T take(uint8_t const *&code)

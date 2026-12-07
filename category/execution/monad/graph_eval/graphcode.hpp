@@ -478,6 +478,22 @@ public:
         return node_locations_[node_id];
     }
 
+    constexpr uint8_t const *
+    node_address(size_t const node_id, uint8_t const *arena) const
+    {
+        auto const loc = node_location(node_id);
+        return (loc & CODE_LOCATION) ? ops() + (loc & ~CODE_LOCATION)
+                                     : arena + loc;
+    }
+
+    constexpr uint8_t *
+    node_address_in_arena(size_t const node_id, uint8_t *arena) const
+    {
+        auto const loc = node_location(node_id);
+        MONAD_ASSERT(!(loc & CODE_LOCATION));
+        return arena + loc;
+    }
+
     constexpr uint8_t const *ops() const
     {
         return ops_;
@@ -507,7 +523,6 @@ public:
     {
         return tensor_types_[node_id];
     }
-
 };
 
 Graphcode validate(std::span<uint8_t const>);

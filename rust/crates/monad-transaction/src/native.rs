@@ -30,7 +30,7 @@ pub struct TxMonad {
     pub chain_id: u64,
     #[serde(with = "quantity")]
     pub nonce: u64,
-    #[serde(rename = "gas", with = "quantity")]
+    #[serde(rename = "gas", alias = "gasLimit", with = "quantity")]
     pub gas_limit: u64,
     #[serde(with = "quantity_u128")]
     pub max_priority_fee_per_gas: u128,

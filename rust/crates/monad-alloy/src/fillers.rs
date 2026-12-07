@@ -44,7 +44,18 @@ impl TxFiller<MonadNetwork> for MonadGasFiller {
     type Fillable = GasFillable;
 
     fn status(&self, tx: &MonadTransactionRequest) -> FillerControlFlow {
-        <GasFiller as TxFiller<MonadNetwork>>::status(&self.ethereum, tx)
+        if !tx.is_native() {
+            return <GasFiller as TxFiller<MonadNetwork>>::status(&self.ethereum, tx);
+        }
+        if tx.inner.gas.is_some()
+            && tx.inner.max_fee_per_gas.is_some()
+            && tx.inner.max_priority_fee_per_gas.is_some()
+            && tx.validate().is_ok()
+        {
+            FillerControlFlow::Finished
+        } else {
+            FillerControlFlow::Ready
+        }
     }
     fn fill_sync(&self, _tx: &mut SendableTx<MonadNetwork>) {}
 

@@ -276,3 +276,57 @@ async fn ethereum_wallet_paths_preserve_types_and_hashes() {
         assert_eq!(actual.hash(), expected.hash());
     }
 }
+
+#[test]
+fn native_filler_checks_gas_caps_and_rejects_conflicting_fields() {
+    use alloy_provider::fillers::{FillerControlFlow, TxFiller};
+    let filler = monad_alloy::MonadGasFiller::default();
+    let valid = complete();
+    assert!(matches!(filler.status(&valid), FillerControlFlow::Finished));
+    for field in ["gas", "cap", "tip", "gasPrice", "priority", "authorization"] {
+        let mut tx = valid.clone();
+        match field {
+            "gas" => tx.inner.gas = None,
+            "cap" => tx.inner.max_fee_per_gas = None,
+            "tip" => tx.inner.max_priority_fee_per_gas = None,
+            "gasPrice" => tx.inner.gas_price = Some(1),
+            "priority" => tx.inner.max_priority_fee_per_gas = Some(u128::MAX),
+            _ => tx.inner.authorization_list = Some(vec![]),
+        }
+        assert!(
+            matches!(filler.status(&tx), FillerControlFlow::Ready),
+            "{field}"
+        );
+    }
+    let eth = MonadTransactionRequest::default()
+        .with_gas_limit(21_000)
+        .with_gas_price(1);
+    assert!(matches!(filler.status(&eth), FillerControlFlow::Finished));
+}
+
+#[test]
+fn signed_creation_accepts_omitted_to_and_gas_limit_alias() {
+    let v: Value =
+        serde_json::from_str(include_str!("fixtures/monad_type40_vectors.json")).unwrap();
+    let raw = v["vectors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["name"] == "creation")
+        .unwrap()["canonical"]
+        .as_str()
+        .unwrap();
+    let bytes: Bytes = raw.parse().unwrap();
+    let tx = TxEnvelope::decode_2718_exact(&bytes).unwrap();
+    let mut json = serde_json::to_value(&tx).unwrap();
+    let fields = json.as_object_mut().unwrap();
+    assert!(fields.remove("to").unwrap().is_null());
+    let gas = fields.remove("gas").unwrap();
+    fields.insert("gasLimit".into(), gas);
+    let decoded: TxEnvelope = serde_json::from_value(json).unwrap();
+    assert_eq!(decoded.encoded_2718(), bytes);
+    assert_eq!(decoded.hash(), tx.hash());
+    let output = serde_json::to_value(decoded).unwrap();
+    assert!(output.get("gas").is_some());
+    assert!(output.get("gasLimit").is_none());
+}

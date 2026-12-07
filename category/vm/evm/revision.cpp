@@ -54,6 +54,8 @@ char const *to_string(EvmRevision const rev)
         return "Osaka";
     case EvmRevision::Amsterdam:
         return "Amsterdam";
+    case EvmRevision::Bogota:
+        return "Bogota";
     case EvmRevision::Experimental:
         return "Experimental";
     }

@@ -36,6 +36,7 @@ inline std::unordered_map<
      {"Prague", EvmRevision::Prague},
      {"Osaka", EvmRevision::Osaka},
      {"Amsterdam", EvmRevision::Amsterdam},
+     {"Bogota", EvmRevision::Bogota},
      {"BPO1", EvmRevision::Osaka},
      {"BPO2", EvmRevision::Osaka},
      {"OsakaToBPO1AtTime15k", EvmRevision::Osaka},
@@ -52,6 +53,7 @@ inline std::unordered_map<
      {"MONAD_NINE", MONAD_NINE},
      {"MONAD_TEN", MONAD_TEN},
      {"MONAD_NEXT", MONAD_NEXT},
-     {"MONAD_NEXT_AMSTERDAM", MONAD_NEXT_AMSTERDAM}};
+     {"MONAD_NEXT_AMSTERDAM", MONAD_NEXT_AMSTERDAM},
+     {"MONAD_NEXT_FRAMES", MONAD_NEXT_FRAMES}};
 
 MONAD_TEST_NAMESPACE_END

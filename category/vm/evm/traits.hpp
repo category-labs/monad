@@ -108,11 +108,13 @@ namespace monad
         { T::eip_7951_active() } -> std::same_as<bool>;
         { T::eip_7981_active() } -> std::same_as<bool>;
         { T::eip_8024_active() } -> std::same_as<bool>;
+        { T::eip_8141_active() } -> std::same_as<bool>;
         { T::eip_8246_active() } -> std::same_as<bool>;
         { T::mip_3_active() } -> std::same_as<bool>;
         { T::mip_4_active() } -> std::same_as<bool>;
         { T::mip_8_active() } -> std::same_as<bool>;
         { T::mip_11_active() } -> std::same_as<bool>;
+        { T::mip_frame_tx_modifications_active() } -> std::same_as<bool>;
         { T::can_create_inside_delegated() } -> std::same_as<bool>;
         { T::charges_gas_limit() } -> std::same_as<bool>;
         { T::bumps_nonce_on_unfunded_create() } -> std::same_as<bool>;
@@ -317,6 +319,11 @@ namespace monad
             return Rev >= EvmRevision::Amsterdam;
         }
 
+        static consteval bool eip_8141_active() noexcept
+        {
+            return Rev >= EvmRevision::Bogota;
+        }
+
         static consteval bool eip_8246_active() noexcept
         {
             return Rev >= EvmRevision::Amsterdam;
@@ -338,6 +345,11 @@ namespace monad
         }
 
         static consteval bool mip_11_active() noexcept
+        {
+            return false;
+        }
+
+        static consteval bool mip_frame_tx_modifications_active() noexcept
         {
             return false;
         }
@@ -613,6 +625,11 @@ namespace monad
             return evm_rev() >= EvmRevision::Amsterdam;
         }
 
+        static consteval bool eip_8141_active() noexcept
+        {
+            return Rev == MONAD_NEXT_FRAMES;
+        }
+
         static consteval bool eip_8246_active() noexcept
         {
             return evm_rev() >= EvmRevision::Amsterdam;
@@ -631,6 +648,12 @@ namespace monad
         static consteval bool mip_11_active() noexcept
         {
             return false;
+        }
+
+        // Monad's adaptations to EIP-8141; not yet assigned a MIP number.
+        static consteval bool mip_frame_tx_modifications_active() noexcept
+        {
+            return Rev == MONAD_NEXT_FRAMES;
         }
 
         static consteval bool can_create_inside_delegated() noexcept

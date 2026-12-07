@@ -115,6 +115,14 @@ std::optional<PrecompiledContract> resolve_precompile(Address const &address)
         CASE(0x0100, p256_verify_gas_cost, p256_verify_execute);
     }
 
+    // Monad precompiles
+    if constexpr (traits::mip_24_active()) {
+        CASE(
+            0x1003,
+            slhdsa_sha2_128s_verify_gas_cost,
+            slhdsa_sha2_128s_verify_execute);
+    }
+
 #undef CASE
 
     return std::nullopt;
@@ -428,6 +436,17 @@ PrecompileResult p256_verify_execute(byte_string_view const input)
         std::free(out);
         return {CallStatus::Success, nullptr, 0};
     }
+    return {CallStatus::Success, result.data, result.size};
+}
+
+PrecompileResult slhdsa_sha2_128s_verify_execute(byte_string_view const input)
+{
+    // MIP-24: the output is always one 32-byte word and the call never fails
+    // once its gas is paid
+    auto *const out = static_cast<uint8_t *>(std::malloc(32));
+    MONAD_ASSERT(out != nullptr);
+    auto const result =
+        slhdsa_sha2_128s_verify_impl(input, std::span<uint8_t, 32>{out, 32});
     return {CallStatus::Success, result.data, result.size};
 }
 

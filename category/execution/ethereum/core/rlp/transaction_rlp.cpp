@@ -154,9 +154,9 @@ namespace
         features += field(
             3,
             encode_list2(
-                field(1, encode_address(txn.to)),
-                field(2, encode_unsigned(txn.value)),
-                field(3, encode_string2(txn.data))));
+                field(8, encode_address(txn.to)),
+                field(9, encode_unsigned(txn.value)),
+                field(10, encode_string2(txn.data))));
         if (txn.monad_access_list_present || !txn.access_list.empty()) {
             features += field(4, encode_access_list(txn.access_list));
         }
@@ -394,18 +394,18 @@ namespace
             case 3: {
                 BOOST_OUTCOME_TRY(auto call, parse_list_metadata(value));
                 uint8_t call_previous = 0;
-                for (uint8_t expected = 1; expected <= 3; ++expected) {
+                for (uint8_t expected = 8; expected <= 10; ++expected) {
                     BOOST_OUTCOME_TRY(
                         auto call_pair, decode_feature(call, call_previous));
                     auto &[call_key, field] = call_pair;
                     if (call_key != expected) {
                         return DecodeError::NonCanonical;
                     }
-                    if (call_key == 1) {
+                    if (call_key == 8) {
                         BOOST_OUTCOME_TRY(
                             txn.to, decode_optional_address(field));
                     }
-                    else if (call_key == 2) {
+                    else if (call_key == 9) {
                         BOOST_OUTCOME_TRY(
                             txn.value, decode_unsigned<uint256_t>(field));
                     }

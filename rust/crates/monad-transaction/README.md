@@ -2,7 +2,7 @@
 
 This crate is the shared Rust boundary for the baseline Monad `0x40` development profile. It lives in the execution repository's existing Rust workspace, alongside the separate `monad-alloy` client crate. Execution event readers, the execution bridge, consensus/RPC and the client adapter consume this one implementation. The crate has no provider, transport, C++ or node build dependency.
 
-The authoritative input is the main injection-based universal transaction draft (SHA-256 `79ce4f8c4910a71e3a2932c1083312577e2ef99774a98ddba081bf20face1cb9`). The approved phase-0 amendment (2026-11-16) limits outer chain IDs to uint64 and both fee caps to uint128. Values and signature scalars remain uint256; nonce and gas remain uint64. The block revision controls native execution. Devnet selects `MONAD_NEXT` at its configured fork timestamp. This deliberately narrows the draft's uint256 fee domain; the preserved draft is unchanged.
+The universal transaction specification (SHA-256 \`48d720dc86f3fc1f6b0fccee761df24228ab0e354ce149167d9b1e7402f24813\`) assigns CALL fields \`0x08\` (destination), \`0x09\` (value) and \`0x0a\` (input). The phase-0 node profile uses uint64 for chain ID, nonce and gas and Alloy's uint128 for both fee caps. The specification defines uint256 fee caps. Values and signature scalars are uint256. Devnet activates the profile at its configured fork timestamp.
 
 - `TxMonad` holds required features 1, 2, 3, 6 and 7, with optional access-list feature 4. The signature is stored in `Signed<TxMonad>` and injected into feature 6 during canonical serialization.
 - `TxEnvelope` preserves existing signed Alloy variants and adds the native variant. Both envelopes implement Alloy 2.0.4's `Transaction`; `TxMonad` also implements `SignableTransaction<Signature>`. Import those traits for their accessors and signing methods.
@@ -24,7 +24,7 @@ cargo test --locked -p monad-transaction
 python3 ../scripts/fixtures/check-monad-rust-fixtures.py
 ```
 
-Regenerate the vectors using execution's `scripts/fixtures/generate-monad-transactions.cjs`, then deliberately update both workspace snapshots and rerun Rust/C++ comparisons. The fixture check detects drift between the copies. The paired node development profile records the required MONAD_TEN/pre-NEXT setting and execution-event schema requirements; this extraction does not change them.
+Regenerate the vectors using execution's `scripts/fixtures/generate-monad-transactions.cjs`, then deliberately update both workspace snapshots and rerun Rust/C++ comparisons. The fixture check detects drift between the copies. The paired node development profile records the required MONAD_NEXT/pre-NEXT setting and execution-event schema requirements; this extraction does not change them.
 
 ## Numeric bounds and compatibility
 

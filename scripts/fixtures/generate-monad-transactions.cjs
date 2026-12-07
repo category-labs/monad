@@ -15,8 +15,10 @@
 
 // Run with a path to the viem-monad package built from the reference SDK revision.
 const fs = require('node:fs');
+const { execFileSync } = require('node:child_process');
 const path = require('node:path');
 const { createRequire } = require('node:module');
+const sdkRevision = execFileSync('git', ['-C', process.argv[2], 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
 const sdk = createRequire(path.resolve(process.argv[2], 'package.json'));
 const { Transaction, Submission } = sdk('./_cjs/monad/index.js');
 const { privateKeyToAccount } = sdk('./_cjs/accounts/index.js');
@@ -45,5 +47,5 @@ const cases = [
       submission: Submission.serialize(signed) });
   }
   fs.writeFileSync(path.join(__dirname, '../../category/execution/ethereum/core/test/monad_type40_vectors.json'),
-    JSON.stringify({ sdkRevision: '40e3a58c1c8c9c0326558eee8991992173059ea4', vectors }, null, 2) + '\n');
+    JSON.stringify({ sdkRevision, vectors }, null, 2) + '\n');
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -87,9 +87,9 @@ impl TxMonad {
         feature(1, alloy_rlp::encode(self.nonce), &mut features);
         feature(2, alloy_rlp::encode(self.gas_limit), &mut features);
         let mut call = Vec::new();
-        feature(1, alloy_rlp::encode(self.to), &mut call);
-        feature(2, alloy_rlp::encode(self.value), &mut call);
-        feature(3, alloy_rlp::encode(&self.input), &mut call);
+        feature(8, alloy_rlp::encode(self.to), &mut call);
+        feature(9, alloy_rlp::encode(self.value), &mut call);
+        feature(10, alloy_rlp::encode(&self.input), &mut call);
         feature(3, list(&call), &mut features);
         if let Some(access_list) = &self.access_list {
             feature(4, alloy_rlp::encode(access_list), &mut features);
@@ -145,15 +145,15 @@ impl TxMonad {
                 3 => {
                     let mut call = Header::decode_bytes(&mut value, true)?;
                     let mut call_previous = 0;
-                    for expected in 1..=3 {
+                    for expected in 8..=10 {
                         let (key, mut field) = entry(&mut call, &mut call_previous)?;
                         if key != expected {
                             return Err(Error::Custom("missing call field"));
                         }
                         match key {
-                            1 => tx.to = TxKind::decode(&mut field)?,
-                            2 => tx.value = U256::decode(&mut field)?,
-                            3 => tx.input = Bytes::decode(&mut field)?,
+                            8 => tx.to = TxKind::decode(&mut field)?,
+                            9 => tx.value = U256::decode(&mut field)?,
+                            10 => tx.input = Bytes::decode(&mut field)?,
                             _ => unreachable!(),
                         }
                         finish(field)?;

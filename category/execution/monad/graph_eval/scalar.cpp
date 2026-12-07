@@ -1290,10 +1290,14 @@ MONAD_GRAPH_EVAL_ANONYMOUS_NAMESPACE_END
 
 MONAD_GRAPH_EVAL_NAMESPACE_BEGIN
 
-Result<uint8_t const *> ScalarEval::run(Tensor const &out)
+Result<uint8_t const *> run_scalar(
+    Graphcode const &graphcode, uint8_t *arena, node_id_t out_id,
+    uint8_t const *code)
 {
-    auto const output_shape = out.type().shape();
-    auto const output_size = out.type().shape().size();
+    auto const &output_type = graphcode.node_type(out_id);
+    auto const &output_shape = output_type.shape();
+    auto const output_size = output_shape.size();
+    uint8_t *const output_ptr = graphcode.node_address_in_arena(out_id, arena);
     auto const first_block_size = std::min(output_size, SCALAR_BLOCK_SIZE);
     auto const n_blocks =
         (output_size + (SCALAR_BLOCK_SIZE - 1)) / SCALAR_BLOCK_SIZE;
@@ -1309,34 +1313,39 @@ Result<uint8_t const *> ScalarEval::run(Tensor const &out)
         registers[i] = blob[i];
     }
 
+    // Skip the Scalar node's output shape (fetched from graphcode)
+    skip<Shape>(code);
+
     // Prepare node inputs: replicate size-1 inputs and compute broadcast
     // schedules
     std::array<ScalarInput, MAX_SCALAR_INPUTS> scalar_inputs;
 
-    for (size_t i = 0; i < n_inputs_; i++) {
-        auto const *input_tensor = inputs_[i];
-        auto const &input_type = input_tensor->type();
+    auto const n_inputs = take<uint8_t>(code);
+
+    for (size_t i = 0; i < n_inputs; i++) {
+        auto const input_id = take<node_id_t>(code);
+        auto const &input_type = graphcode.node_type(input_id);
+        uint8_t const *input_ptr = graphcode.node_address(input_id, arena);
 
         register_dtypes[i] = input_type.dtype();
         if (input_type.shape().size() == output_size) {
             scalar_inputs[i].kind = InputKind::Exact;
-            scalar_inputs[i].data = input_tensor->data();
+            scalar_inputs[i].data = input_ptr;
             scalar_inputs[i].elt_size = dtype_size(input_type.dtype());
         }
         else if (input_type.shape().size() == 1) {
             scalar_inputs[i].kind = InputKind::Uniform;
-            // Scalar inputs are copied to a register once.
-            uint8_t const *const input_data = input_tensor->data();
+            // Uniform inputs are copied to a register once.
             uint8_t *const reg_data = registers[i];
             fill_register(
                 reg_data,
-                input_data,
+                input_ptr,
                 dtype_size(input_type.dtype()),
                 first_block_size);
         }
         else {
             scalar_inputs[i].kind = InputKind::Broadcast;
-            scalar_inputs[i].data = input_tensor->data();
+            scalar_inputs[i].data = input_ptr;
             scalar_inputs[i].elt_size = dtype_size(input_type.dtype());
             auto const &input_shape = input_type.shape();
             prepare_broadcast_input(
@@ -1345,26 +1354,26 @@ Result<uint8_t const *> ScalarEval::run(Tensor const &out)
     }
 
     // Load constants into registers
-    auto const n_constants = take<uint8_t>(code_);
-    for (size_t i = n_inputs_; i < n_inputs_ + n_constants; i++) {
-        auto const dtype = take<Dtype>(code_);
+    auto const n_constants = take<uint8_t>(code);
+    for (size_t i = n_inputs; i < n_inputs + n_constants; i++) {
+        auto const dtype = take<Dtype>(code);
         auto const elt_size = dtype_size(dtype);
         register_dtypes[i] = dtype;
-        fill_register(registers[i], code_, elt_size, first_block_size);
-        code_ += elt_size;
+        fill_register(registers[i], code, elt_size, first_block_size);
+        code += elt_size;
     }
 
-    auto const n_fns = take<uint8_t>(code_);
-    auto const *code_ptr = code_;
+    auto const n_fns = take<uint8_t>(code);
+    auto const *code_ptr = code;
     for (size_t block = 0; block < n_blocks; block++) {
-        code_ptr = code_;
+        code_ptr = code;
         auto const block_size = std::min(
             SCALAR_BLOCK_SIZE, output_size - block * SCALAR_BLOCK_SIZE);
 
         registers[OUTPUT_REGISTER] =
-            out.data() +
-            block * SCALAR_BLOCK_SIZE * dtype_size(out.type().dtype());
-        for (size_t i = 0; i < n_inputs_; i++) {
+            output_ptr +
+            block * SCALAR_BLOCK_SIZE * dtype_size(output_type.dtype());
+        for (size_t i = 0; i < n_inputs; i++) {
             switch (scalar_inputs[i].kind) {
             case InputKind::Exact: {
                 // No need for broadcasting, set the register to point

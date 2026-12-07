@@ -16,36 +16,14 @@
 #pragma once
 
 #include <category/core/result.hpp>
-#include <category/execution/monad/graph_eval/config.hpp>
-#include <category/execution/monad/graph_eval/constants.hpp>
 #include <category/execution/monad/graph_eval/graphcode.hpp>
-#include <category/execution/monad/graph_eval/references.hpp>
-#include <category/execution/monad/graph_eval/tensor.hpp>
 
 #include <cstdint>
 
 MONAD_GRAPH_EVAL_NAMESPACE_BEGIN
 
-class ScalarEval
-{
-    size_t n_inputs_;
-    std::array<Tensor const *, MAX_SCALAR_INPUTS> const &inputs_;
-    uint8_t const *code_;
-
-public:
-    ScalarEval(
-        size_t n_inputs,
-        std::array<Tensor const *, MAX_SCALAR_INPUTS> const &inputs,
-        uint8_t const *const code)
-        : n_inputs_(n_inputs)
-        , inputs_(inputs)
-        , code_(code)
-    {
-    }
-
-    // `out` must be an arena tensor: run may write past its last element, up
-    // to its size rounded up to a multiple of TENSOR_DATA_ALIGNMENT (64)
-    Result<uint8_t const *> run(Tensor const &out);
-};
+Result<uint8_t const *> run_scalar(
+    Graphcode const &graphcode, uint8_t *arena, node_id_t out_id,
+    uint8_t const *code);
 
 MONAD_GRAPH_EVAL_NAMESPACE_END

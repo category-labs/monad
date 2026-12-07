@@ -16,6 +16,7 @@
 #include <category/core/likely.h>
 #include <category/execution/monad/graph_eval/config.hpp>
 #include <category/execution/monad/graph_eval/constants.hpp>
+#include <category/execution/monad/graph_eval/fixed_point.hpp>
 #include <category/execution/monad/graph_eval/graph_eval_error.hpp>
 #include <category/execution/monad/graph_eval/graphcode.hpp>
 #include <category/execution/monad/graph_eval/scalar.hpp>
@@ -30,9 +31,15 @@
 
 MONAD_GRAPH_EVAL_ANONYMOUS_NAMESPACE_BEGIN
 
+constexpr size_t VECTOR_WIDTH = 64; // AVX512
+
 // Scalar kernels
 
-constexpr size_t VECTOR_WIDTH = 64; // AVX512
+// TODO: add an explanation
+// * Mention the masked store fwd failure
+// * Mention the requirement for out to have extra capacity
+// * Mention we can remove the masked load often, but we need more
+//   bytecode padding to ensure we can read past graph literals
 
 template <dtype_t T, dtype_t R = T, typename F>
 [[gnu::always_inline]] inline void unary_kernel(
@@ -68,11 +75,10 @@ template <dtype_t T, dtype_t R = T, typename F>
         std::memcpy(out + i * sizeof(R), &rv, out_bytes);
     }
     if (i < n_elts) {
-        size_t const n = n_elts - i;
-        __mmask64 const in_mask = _bzhi_u64(~uint64_t{0}, n * sizeof(T));
-        __mmask64 const out_mask = _bzhi_u64(~uint64_t{0}, n * sizeof(R));
-        __m512i const xv = _mm512_maskz_loadu_epi8(in_mask, x + i * sizeof(T));
-        _mm512_mask_storeu_epi8(out + i * sizeof(R), out_mask, f(xv));
+        __mmask64 const mask =
+            _bzhi_u64(~uint64_t{0}, (n_elts - i) * sizeof(T));
+        __m512i const rv = f(_mm512_maskz_loadu_epi8(mask, x + i * sizeof(T)));
+        std::memcpy(out + i * sizeof(R), &rv, out_bytes);
     }
 }
 
@@ -92,12 +98,12 @@ template <dtype_t T, dtype_t R = T, typename F>
         std::memcpy(out + i * sizeof(R), &rv, elts_per_vector * sizeof(R));
     }
     if (i < n_elts) {
-        size_t const n = n_elts - i;
-        __mmask64 const in_mask = _bzhi_u64(~uint64_t{0}, n * sizeof(T));
-        __mmask64 const out_mask = _bzhi_u64(~uint64_t{0}, n * sizeof(R));
-        __m512i const xv = _mm512_maskz_loadu_epi8(in_mask, x + i * sizeof(T));
-        __m512i const yv = _mm512_maskz_loadu_epi8(in_mask, y + i * sizeof(T));
-        _mm512_mask_storeu_epi8(out + i * sizeof(R), out_mask, f(xv, yv));
+        __mmask64 const mask =
+            _bzhi_u64(~uint64_t{0}, (n_elts - i) * sizeof(T));
+        __m512i const xv = _mm512_maskz_loadu_epi8(mask, x + i * sizeof(T));
+        __m512i const yv = _mm512_maskz_loadu_epi8(mask, y + i * sizeof(T));
+        __m512i const rv = f(xv, yv);
+        std::memcpy(out + i * sizeof(R), &rv, elts_per_vector * sizeof(R));
     }
 }
 
@@ -150,27 +156,178 @@ GraphEvalError sub_kernel(
 template <dtype_t T>
     requires std::is_unsigned_v<T>
 GraphEvalError mul_kernel(
-    uint8_t *__restrict, uint8_t const *__restrict, uint8_t const *__restrict,
-    size_t)
+    uint8_t *__restrict out, uint8_t const *__restrict x,
+    uint8_t const *__restrict y, size_t n_elts)
 {
-    MONAD_ABORT();
+    binary_kernel<T>(out, x, y, n_elts, [](__m512i const x, __m512i const y) {
+        if constexpr (sizeof(T) == 1) {
+            // AVX512 does not have a native 8x8->8 multiply, so we emulate it
+            // by doing two 16x16->16 multiplies.
+            __m512i const even_bytes = _mm512_mullo_epi16(x, y);
+            __m512i const odd_bytes = _mm512_mullo_epi16(
+                _mm512_srli_epi16(x, 8),
+                _mm512_and_si512(y, _mm512_set1_epi16(-256)));
+            // TODO: make sure this is being hoisted out of the loop
+            __mmask64 const mask = uint64_t{0xAAAAAAAAAAAAAAAA};
+            return _mm512_mask_blend_epi8(mask, even_bytes, odd_bytes);
+        }
+        else if constexpr (sizeof(T) == 2) {
+            return _mm512_mullo_epi16(x, y);
+        }
+        else if constexpr (sizeof(T) == 4) {
+            return _mm512_mullo_epi32(x, y);
+        }
+        else {
+            return _mm512_mullo_epi64(x, y);
+        }
+    });
+    return GraphEvalError::Success;
 }
 
 template <dtype_t T>
-    requires std::is_unsigned_v<T>
-GraphEvalError div_kernel(
-    uint8_t *__restrict, uint8_t const *__restrict, uint8_t const *__restrict,
-    size_t)
+GraphEvalError qmul_kernel(
+    uint8_t frac_bits, uint8_t *__restrict p_out, uint8_t const *__restrict p_x,
+    uint8_t const *__restrict p_y, size_t n_elts)
 {
-    MONAD_ABORT();
+    if constexpr (sizeof(T) == 8) {
+        // TODO: look into vectorizing
+        for (size_t i = 0; i < n_elts; i++) {
+            T x;
+            std::memcpy(&x, p_x + i * sizeof(T), sizeof(T));
+            T y;
+            std::memcpy(&y, p_y + i * sizeof(T), sizeof(T));
+            T const prod = q_mul(x, y, frac_bits);
+            std::memcpy(p_out + i * sizeof(T), &prod, sizeof(T));
+        }
+    }
+    else {
+        // Vectorized wide multiplication then shift.
+        // For 8/32 bits this is done by separating even and odd elements,
+        // widening to 16/64 bits and multiplying.
+        // For 16 bits, AVX512 has mulhi/mullo so we don't need the split.
+        // For the post-shift, we never need arithmetic shift: the full
+        // product has 2w bits and the requantization right-shifts by at
+        // most w so we never read any bits past the most significant bit
+        // of the full product.
+        constexpr int w = 8 * sizeof(T);
+        __m128i const right = _mm_cvtsi32_si128(frac_bits);
+        __m128i const left = _mm_cvtsi32_si128(w - frac_bits);
+        binary_kernel<T>(
+            p_out,
+            p_x,
+            p_y,
+            n_elts,
+            [right, left](__m512i const x, __m512i const y) -> __m512i {
+                if constexpr (sizeof(T) == 1) {
+                    __m512i const high_bytes = _mm512_set1_epi16(-256);
+                    __m512i const x_even = _mm512_slli_epi16(x, 8);
+                    __m512i const y_even = _mm512_slli_epi16(y, 8);
+                    __m512i const x_odd = _mm512_and_si512(x, high_bytes);
+                    __m512i const y_odd = _mm512_and_si512(y, high_bytes);
+                    __m512i even;
+                    __m512i odd;
+                    if constexpr (std::is_signed_v<T>) {
+                        even = _mm512_mulhi_epi16(x_even, y_even);
+                        odd = _mm512_mulhi_epi16(x_odd, y_odd);
+                    }
+                    else {
+                        even = _mm512_mulhi_epu16(x_even, y_even);
+                        odd = _mm512_mulhi_epu16(x_odd, y_odd);
+                    }
+                    __mmask64 const odd_bytes = 0xAAAAAAAAAAAAAAAA;
+                    return _mm512_mask_blend_epi8(
+                        odd_bytes,
+                        _mm512_srl_epi16(even, right),
+                        _mm512_sll_epi16(odd, left));
+                }
+                else if constexpr (sizeof(T) == 2) {
+                    __m512i const low = _mm512_mullo_epi16(x, y);
+                    __m512i high;
+                    if constexpr (std::is_signed_v<T>) {
+                        high = _mm512_mulhi_epi16(x, y);
+                    }
+                    else {
+                        high = _mm512_mulhi_epu16(x, y);
+                    }
+                    return _mm512_or_si512(
+                        _mm512_srl_epi16(low, right),
+                        _mm512_sll_epi16(high, left));
+                }
+                else {
+                    static_assert(sizeof(T) == 4);
+                    __m512i const x_odd = _mm512_srli_epi64(x, 32);
+                    __m512i const y_odd = _mm512_srli_epi64(y, 32);
+                    __m512i even;
+                    __m512i odd;
+                    if constexpr (std::is_signed_v<T>) {
+                        even = _mm512_mul_epi32(x, y);
+                        odd = _mm512_mul_epi32(x_odd, y_odd);
+                    }
+                    else {
+                        even = _mm512_mul_epu32(x, y);
+                        odd = _mm512_mul_epu32(x_odd, y_odd);
+                    }
+                    __mmask16 const odd_elements = 0xAAAA;
+                    return _mm512_mask_blend_epi32(
+                        odd_elements,
+                        _mm512_srl_epi64(even, right),
+                        _mm512_sll_epi64(odd, left));
+                }
+            });
+    }
+    return GraphEvalError::Success;
 }
 
 template <dtype_t T>
-    requires std::is_unsigned_v<T>
-GraphEvalError
-divc_kernel(uint64_t, uint8_t *__restrict, uint8_t const *__restrict, size_t)
+GraphEvalError qdiv_kernel(
+    uint8_t frac_bits, uint8_t *__restrict p_out, uint8_t const *__restrict p_x,
+    uint8_t const *__restrict p_y, size_t n_elts)
 {
-    MONAD_ABORT();
+    // TODO: Replace with a faster version
+    // See https://sneller.ai/blog/avx512-int-div/
+    for (size_t i = 0; i < n_elts; i++) {
+        T x;
+        std::memcpy(&x, p_x + i * sizeof(T), sizeof(T));
+        T y;
+        std::memcpy(&y, p_y + i * sizeof(T), sizeof(T));
+        if (MONAD_UNLIKELY(y == T{0})) {
+            // TODO: the zero check could be done as a vectorized prelude. Not
+            // clear whether it's worth it.
+            return GraphEvalError::DivisionByZero;
+        }
+        T const d = q_div(x, y, frac_bits);
+        std::memcpy(p_out + i * sizeof(T), &d, sizeof(T));
+    }
+    return GraphEvalError::Success;
+}
+
+template <dtype_t T>
+GraphEvalError divc_kernel(
+    uint64_t const divisor, uint8_t *__restrict p_out,
+    uint8_t const *__restrict p_x, size_t n_elts)
+{
+    // TODO: use shift once we have a shift kernel
+    // Validation has already checked for a zero divisor
+    for (size_t i = 0; i < n_elts; i++) {
+        // TODO: simplify this.
+        T x;
+        std::memcpy(&x, p_x + i * sizeof(T), sizeof(T));
+
+        T quot;
+        if constexpr (std::is_signed_v<T>) {
+            uint64_t const magnitude =
+                x < 0 ? uint64_t{0} - static_cast<uint64_t>(x)
+                      : static_cast<uint64_t>(x);
+            uint64_t const quotient = magnitude / divisor;
+            quot = static_cast<T>(x < 0 ? uint64_t{0} - quotient : quotient);
+        }
+        else {
+            quot = static_cast<T>(static_cast<uint64_t>(x) / divisor);
+        }
+
+        std::memcpy(p_out + i * sizeof(T), &quot, sizeof(T));
+    }
+    return GraphEvalError::Success;
 }
 
 template <dtype_t T>
@@ -773,7 +930,7 @@ GraphEvalError eval_fn<ScalarFn::Divc>(
     register_dtypes[output_reg] = dtype;
     return visit_dtype(
         dtype, [divisor, out, x, n]<dtype_t T>() -> GraphEvalError {
-            return divc_kernel<std::make_unsigned_t<T>>(divisor, out, x, n);
+            return divc_kernel<T>(divisor, out, x, n);
         });
 }
 
@@ -791,7 +948,7 @@ GraphEvalError eval_fn<ScalarFn::Div>(
     auto const dtype = register_dtypes[input_regs[0]];
     register_dtypes[output_reg] = dtype;
     return visit_dtype(dtype, [out, x, y, n]<dtype_t T>() -> GraphEvalError {
-        return div_kernel<std::make_unsigned_t<T>>(out, x, y, n);
+        return qdiv_kernel<T>(0, out, x, y, n);
     });
 }
 
@@ -914,8 +1071,7 @@ GraphEvalError eval_fn<ScalarFn::Where>(
                     _mm512_maskz_loadu_epi8(data_mask, x + i * sizeof(T));
                 __m512i const yv =
                     _mm512_maskz_loadu_epi8(data_mask, y + i * sizeof(T));
-                _mm512_mask_storeu_epi8(
-                    out + i * sizeof(T), data_mask, f(mask, xv, yv));
+                _mm512_storeu_si512(out + i * sizeof(T), f(mask, xv, yv));
             }
             return GraphEvalError::Success;
         });
@@ -978,6 +1134,131 @@ GraphEvalError eval_fn<ScalarFn::Saturate>(
         });
 }
 
+template <>
+GraphEvalError eval_fn<ScalarFn::QMul>(
+    size_t n, registers_t const &registers, register_dtypes_t &register_dtypes,
+    FnParams<ScalarFn::QMul> const &frac_bits,
+    std::array<uint8_t, FnArity<ScalarFn::QMul>> const &input_regs,
+    uint8_t output_reg)
+{
+    auto const *const x = registers[input_regs[0]];
+    auto const *const y = registers[input_regs[1]];
+    auto *const out = registers[output_reg];
+
+    auto const dtype = register_dtypes[input_regs[0]];
+    register_dtypes[output_reg] = dtype;
+    return visit_dtype(
+        dtype, [frac_bits, out, x, y, n]<dtype_t T>() -> GraphEvalError {
+            return qmul_kernel<T>(frac_bits, out, x, y, n);
+        });
+}
+
+template <>
+GraphEvalError eval_fn<ScalarFn::QDiv>(
+    size_t n, registers_t const &registers, register_dtypes_t &register_dtypes,
+    FnParams<ScalarFn::QDiv> const &frac_bits,
+    std::array<uint8_t, FnArity<ScalarFn::QDiv>> const &input_regs,
+    uint8_t output_reg)
+{
+    auto const *const x = registers[input_regs[0]];
+    auto const *const y = registers[input_regs[1]];
+    auto *const out = registers[output_reg];
+
+    auto const dtype = register_dtypes[input_regs[0]];
+    register_dtypes[output_reg] = dtype;
+    return visit_dtype(
+        dtype, [frac_bits, out, x, y, n]<dtype_t T>() -> GraphEvalError {
+            return qdiv_kernel<T>(frac_bits, out, x, y, n);
+        });
+}
+
+template <>
+GraphEvalError eval_fn<ScalarFn::QExp>(
+    size_t n, registers_t const &registers, register_dtypes_t &register_dtypes,
+    FnParams<ScalarFn::QExp> const &frac_bits,
+    std::array<uint8_t, FnArity<ScalarFn::QExp>> const &input_regs,
+    uint8_t output_reg)
+{
+    auto const *const p_x = registers[input_regs[0]];
+    auto *const p_out = registers[output_reg];
+
+    auto const dtype = register_dtypes[input_regs[0]];
+    register_dtypes[output_reg] = dtype;
+    return visit_dtype(
+        dtype, [frac_bits, p_out, p_x, n]<dtype_t T>() -> GraphEvalError {
+            for (size_t i = 0; i < n; i++) {
+                T x;
+                std::memcpy(&x, p_x + i * sizeof(T), sizeof(T));
+                auto const exp = q_exp(x, frac_bits);
+                std::memcpy(p_out + i * sizeof(T), &exp, sizeof(T));
+            }
+            return GraphEvalError::Success;
+        });
+}
+
+template <>
+GraphEvalError eval_fn<ScalarFn::QInvSqrt>(
+    size_t n, registers_t const &registers, register_dtypes_t &register_dtypes,
+    FnParams<ScalarFn::QInvSqrt> const &frac_bits,
+    std::array<uint8_t, FnArity<ScalarFn::QInvSqrt>> const &input_regs,
+    uint8_t output_reg)
+{
+    auto const *const p_x = registers[input_regs[0]];
+    auto *const p_out = registers[output_reg];
+
+    auto const dtype = register_dtypes[input_regs[0]];
+    register_dtypes[output_reg] = dtype;
+    return visit_dtype(
+        dtype, [frac_bits, p_out, p_x, n]<dtype_t T>() -> GraphEvalError {
+            for (size_t i = 0; i < n; i++) {
+                T x;
+                std::memcpy(&x, p_x + i * sizeof(T), sizeof(T));
+                if (MONAD_UNLIKELY(x == T{0})) {
+                    return GraphEvalError::DivisionByZero;
+                }
+                if constexpr (std::is_signed_v<T>) {
+                    if (MONAD_UNLIKELY(x < T{0})) {
+                        return GraphEvalError::DomainError;
+                    }
+                }
+                T const inv_sqrt = q_inv_sqrt(x, frac_bits);
+                std::memcpy(p_out + i * sizeof(T), &inv_sqrt, sizeof(T));
+            }
+            return GraphEvalError::Success;
+        });
+}
+
+template <>
+GraphEvalError eval_fn<ScalarFn::ISqrt>(
+    size_t n, registers_t const &registers, register_dtypes_t &register_dtypes,
+    FnParams<ScalarFn::ISqrt> const &,
+    std::array<uint8_t, FnArity<ScalarFn::ISqrt>> const &input_regs,
+    uint8_t output_reg)
+{
+    auto const *const p_x = registers[input_regs[0]];
+    auto *const p_out = registers[output_reg];
+
+    auto const dtype = register_dtypes[input_regs[0]];
+    register_dtypes[output_reg] = dtype;
+    return visit_dtype(dtype, [p_out, p_x, n]<dtype_t T>() -> GraphEvalError {
+        for (size_t i = 0; i < n; i++) {
+            T x;
+            std::memcpy(&x, p_x + i * sizeof(T), sizeof(T));
+            if constexpr (std::is_signed_v<T>) {
+                if (MONAD_UNLIKELY(x < T{0})) {
+                    return GraphEvalError::DomainError;
+                }
+            }
+            // A signed x isn't negative here, so its unsigned value is the
+            // same
+            auto const root = static_cast<T>(
+                floor_sqrt(static_cast<std::make_unsigned_t<T>>(x)));
+            std::memcpy(p_out + i * sizeof(T), &root, sizeof(T));
+        }
+        return GraphEvalError::Success;
+    });
+}
+
 MONAD_GRAPH_EVAL_ANONYMOUS_NAMESPACE_END
 
 MONAD_GRAPH_EVAL_NAMESPACE_BEGIN
@@ -993,8 +1274,8 @@ Result<uint8_t const *> ScalarEval::run(Tensor const &out)
     // Initialize the register file. Note additional register for the output
     registers_t registers;
     register_dtypes_t register_dtypes;
-    alignas(64) uint8_t blob[MAX_SCALAR_REGISTERS]
-                            [SCALAR_BLOCK_SIZE * sizeof(uint64_t)];
+    alignas(TENSOR_DATA_ALIGNMENT)
+        uint8_t blob[MAX_SCALAR_REGISTERS][SCALAR_BLOCK_BYTE_SIZE];
     for (size_t i = 0; i < MAX_SCALAR_REGISTERS; i++) {
         // Registers corresponding to exact inputs will have their pointer
         // overwritten later

@@ -15,10 +15,9 @@
 
 #pragma once
 
-#include "category/execution/monad/graph_eval/constants.hpp"
 #include <category/core/result.hpp>
-#include <category/execution/ethereum/state3/state.hpp>
 #include <category/execution/monad/graph_eval/config.hpp>
+#include <category/execution/monad/graph_eval/constants.hpp>
 #include <category/execution/monad/graph_eval/graphcode.hpp>
 #include <category/execution/monad/graph_eval/references.hpp>
 #include <category/execution/monad/graph_eval/tensor.hpp>
@@ -44,7 +43,9 @@ public:
     {
     }
 
-    Result<uint8_t const*> run(Tensor const &out);
+    // `out` must be an arena tensor: run may write past its last element, up
+    // to its size rounded up to a multiple of TENSOR_DATA_ALIGNMENT (64)
+    Result<uint8_t const *> run(Tensor const &out);
 };
 
 MONAD_GRAPH_EVAL_NAMESPACE_END

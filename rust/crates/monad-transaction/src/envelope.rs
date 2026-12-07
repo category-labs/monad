@@ -466,16 +466,36 @@ impl<'de> Deserialize<'de> for TxEnvelope {
                 serde_json::from_value::<alloy_primitives::U128>(price.clone())
                     .map_err(serde::de::Error::custom)?;
             }
+            let executed = value.get("calls").is_some_and(serde_json::Value::is_array)
+                && value
+                    .get("feePayer")
+                    .is_some_and(serde_json::Value::is_string);
             let signed: Signed<TxMonad> =
                 serde_json::from_value(value).map_err(serde::de::Error::custom)?;
             let (tx, signature, claimed_hash) = signed.into_parts();
-            let signed = tx.into_signed(signature);
-            if *signed.hash() != claimed_hash {
-                return Err(serde::de::Error::custom(
-                    "incorrect native transaction hash",
-                ));
+            let mut signed = tx.into_signed(signature);
+            if *signed.hash() == claimed_hash {
+                return Ok(Self::Monad(signed));
             }
-            Ok(Self::Monad(signed))
+            // An executed RPC object reports [] for an absent signed access-list feature.
+            // Resolve its presence using the canonical hash before returning an envelope.
+            if executed
+                && signed
+                    .tx()
+                    .access_list
+                    .as_ref()
+                    .is_some_and(|list| list.is_empty())
+            {
+                let mut tx = signed.strip_signature();
+                tx.access_list = None;
+                signed = tx.into_signed(signature);
+                if *signed.hash() == claimed_hash {
+                    return Ok(Self::Monad(signed));
+                }
+            }
+            Err(serde::de::Error::custom(
+                "incorrect native transaction hash",
+            ))
         } else {
             serde_json::from_value::<alloy_consensus::TxEnvelope>(value)
                 .map(Into::into)

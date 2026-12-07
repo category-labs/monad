@@ -497,3 +497,26 @@ fn raw_submission_classifies_only_well_framed_unsupported_features() {
         ));
     }
 }
+
+#[test]
+fn public_empty_access_lists_recover_the_signed_presence_from_the_hash() {
+    for name in ["devnet-transfer", "empty-access-list"] {
+        let v = vectors().into_iter().find(|v| v.name == name).unwrap();
+        let tx = TxEnvelope::decode_2718_exact(&bytes(&v.canonical)).unwrap();
+        let mut json = serde_json::to_value(&tx).unwrap();
+        json["accessList"] = serde_json::json!([]);
+        if name == "devnet-transfer" {
+            assert!(serde_json::from_value::<TxEnvelope>(json.clone()).is_err());
+        }
+        let call =
+            serde_json::json!({"to": json["to"], "value": json["value"], "input": json["input"]});
+        json["calls"] = serde_json::json!([call]);
+        json["feePayer"] = serde_json::json!(v.sender);
+        json["from"] = serde_json::json!(v.sender);
+        let rpc: rpc::Transaction = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(rpc.inner.encoded_2718(), bytes(&v.canonical));
+        assert_eq!(rpc.inner.signature_hash(), v.signing_hash);
+        json["hash"] = serde_json::json!(B256::ZERO);
+        assert!(serde_json::from_value::<rpc::Transaction>(json).is_err());
+    }
+}

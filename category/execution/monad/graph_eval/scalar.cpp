@@ -37,13 +37,13 @@ constexpr size_t VECTOR_WIDTH = 64; // AVX512
 
 // TODO: add an explanation
 // * Mention the masked store fwd failure
-// * Mention the requirement for out to have extra capacity
+// * Mention the requirement for p_out to have extra capacity
 // * Mention we can remove the masked load often, but we need more
 //   bytecode padding to ensure we can read past graph literals
 
 template <dtype_t T, dtype_t R = T, typename F>
 [[gnu::always_inline]] inline void unary_kernel(
-    uint8_t *__restrict out, uint8_t const *__restrict x, size_t n_elts,
+    uint8_t *__restrict p_out, uint8_t const *__restrict p_x, size_t n_elts,
     F const f)
 {
     constexpr size_t elts_per_vector =
@@ -52,135 +52,139 @@ template <dtype_t T, dtype_t R = T, typename F>
     constexpr size_t out_bytes = elts_per_vector * sizeof(R);
     size_t i = 0;
     for (; i + elts_per_vector <= n_elts; i += elts_per_vector) {
-        uint8_t const *const p = x + i * sizeof(T);
-        __m512i xv;
+        uint8_t const *const p = p_x + i * sizeof(T);
+        __m512i v_x;
         // Load in_bytes into a vector register
         if constexpr (in_bytes == 64) {
-            xv = _mm512_loadu_si512(p);
+            v_x = _mm512_loadu_si512(p);
         }
         else if constexpr (in_bytes == 32) {
-            xv = _mm512_castsi256_si512(
+            v_x = _mm512_castsi256_si512(
                 _mm256_loadu_si256(reinterpret_cast<__m256i const *>(p)));
         }
         else if constexpr (in_bytes == 16) {
-            xv = _mm512_castsi128_si512(
+            v_x = _mm512_castsi128_si512(
                 _mm_loadu_si128(reinterpret_cast<__m128i const *>(p)));
         }
         else {
             static_assert(in_bytes == 8);
-            xv = _mm512_castsi128_si512(_mm_loadu_si64(p));
+            v_x = _mm512_castsi128_si512(_mm_loadu_si64(p));
         }
-        __m512i const rv = f(xv);
+        __m512i const v_out = f(v_x);
         // GCC makes this one plain store of 64, 32, 16 or 8 bytes
-        std::memcpy(out + i * sizeof(R), &rv, out_bytes);
+        std::memcpy(p_out + i * sizeof(R), &v_out, out_bytes);
     }
     if (i < n_elts) {
         __mmask64 const mask =
             _bzhi_u64(~uint64_t{0}, (n_elts - i) * sizeof(T));
-        __m512i const rv = f(_mm512_maskz_loadu_epi8(mask, x + i * sizeof(T)));
-        std::memcpy(out + i * sizeof(R), &rv, out_bytes);
+        __m512i const v_out =
+            f(_mm512_maskz_loadu_epi8(mask, p_x + i * sizeof(T)));
+        std::memcpy(p_out + i * sizeof(R), &v_out, out_bytes);
     }
 }
 
 template <dtype_t T, dtype_t R = T, typename F>
 [[gnu::always_inline]] inline void binary_kernel(
-    uint8_t *__restrict out, uint8_t const *__restrict x,
-    uint8_t const *__restrict y, size_t n_elts, F const f)
+    uint8_t *__restrict p_out, uint8_t const *__restrict p_x,
+    uint8_t const *__restrict p_y, size_t n_elts, F const f)
 {
     static_assert(sizeof(R) <= sizeof(T));
     constexpr size_t elts_per_vector = VECTOR_WIDTH / sizeof(T);
     size_t i = 0;
     for (; i + elts_per_vector <= n_elts; i += elts_per_vector) {
-        __m512i const xv = _mm512_loadu_si512(x + i * sizeof(T));
-        __m512i const yv = _mm512_loadu_si512(y + i * sizeof(T));
-        __m512i const rv = f(xv, yv);
+        __m512i const v_x = _mm512_loadu_si512(p_x + i * sizeof(T));
+        __m512i const v_y = _mm512_loadu_si512(p_y + i * sizeof(T));
+        __m512i const v_out = f(v_x, v_y);
         // GCC makes this one plain store of 64, 32, 16 or 8 bytes
-        std::memcpy(out + i * sizeof(R), &rv, elts_per_vector * sizeof(R));
+        std::memcpy(p_out + i * sizeof(R), &v_out, elts_per_vector * sizeof(R));
     }
     if (i < n_elts) {
         __mmask64 const mask =
             _bzhi_u64(~uint64_t{0}, (n_elts - i) * sizeof(T));
-        __m512i const xv = _mm512_maskz_loadu_epi8(mask, x + i * sizeof(T));
-        __m512i const yv = _mm512_maskz_loadu_epi8(mask, y + i * sizeof(T));
-        __m512i const rv = f(xv, yv);
-        std::memcpy(out + i * sizeof(R), &rv, elts_per_vector * sizeof(R));
+        __m512i const v_x = _mm512_maskz_loadu_epi8(mask, p_x + i * sizeof(T));
+        __m512i const v_y = _mm512_maskz_loadu_epi8(mask, p_y + i * sizeof(T));
+        __m512i const v_out = f(v_x, v_y);
+        std::memcpy(p_out + i * sizeof(R), &v_out, elts_per_vector * sizeof(R));
     }
 }
 
 template <dtype_t T>
     requires std::is_unsigned_v<T>
 GraphEvalError add_kernel(
-    uint8_t *__restrict out, uint8_t const *__restrict x,
-    uint8_t const *__restrict y, size_t n_elts)
+    uint8_t *__restrict p_out, uint8_t const *__restrict p_x,
+    uint8_t const *__restrict p_y, size_t n_elts)
 {
-    binary_kernel<T>(out, x, y, n_elts, [](__m512i const x, __m512i const y) {
-        if constexpr (sizeof(T) == 1) {
-            return _mm512_add_epi8(x, y);
-        }
-        else if constexpr (sizeof(T) == 2) {
-            return _mm512_add_epi16(x, y);
-        }
-        else if constexpr (sizeof(T) == 4) {
-            return _mm512_add_epi32(x, y);
-        }
-        else {
-            return _mm512_add_epi64(x, y);
-        }
-    });
+    binary_kernel<T>(
+        p_out, p_x, p_y, n_elts, [](__m512i const v_x, __m512i const v_y) {
+            if constexpr (sizeof(T) == 1) {
+                return _mm512_add_epi8(v_x, v_y);
+            }
+            else if constexpr (sizeof(T) == 2) {
+                return _mm512_add_epi16(v_x, v_y);
+            }
+            else if constexpr (sizeof(T) == 4) {
+                return _mm512_add_epi32(v_x, v_y);
+            }
+            else {
+                return _mm512_add_epi64(v_x, v_y);
+            }
+        });
     return GraphEvalError::Success;
 }
 
 template <dtype_t T>
     requires std::is_unsigned_v<T>
 GraphEvalError sub_kernel(
-    uint8_t *__restrict out, uint8_t const *__restrict x,
-    uint8_t const *__restrict y, size_t n_elts)
+    uint8_t *__restrict p_out, uint8_t const *__restrict p_x,
+    uint8_t const *__restrict p_y, size_t n_elts)
 {
-    binary_kernel<T>(out, x, y, n_elts, [](__m512i const x, __m512i const y) {
-        if constexpr (sizeof(T) == 1) {
-            return _mm512_sub_epi8(x, y);
-        }
-        else if constexpr (sizeof(T) == 2) {
-            return _mm512_sub_epi16(x, y);
-        }
-        else if constexpr (sizeof(T) == 4) {
-            return _mm512_sub_epi32(x, y);
-        }
-        else {
-            return _mm512_sub_epi64(x, y);
-        }
-    });
+    binary_kernel<T>(
+        p_out, p_x, p_y, n_elts, [](__m512i const v_x, __m512i const v_y) {
+            if constexpr (sizeof(T) == 1) {
+                return _mm512_sub_epi8(v_x, v_y);
+            }
+            else if constexpr (sizeof(T) == 2) {
+                return _mm512_sub_epi16(v_x, v_y);
+            }
+            else if constexpr (sizeof(T) == 4) {
+                return _mm512_sub_epi32(v_x, v_y);
+            }
+            else {
+                return _mm512_sub_epi64(v_x, v_y);
+            }
+        });
     return GraphEvalError::Success;
 }
 
 template <dtype_t T>
     requires std::is_unsigned_v<T>
 GraphEvalError mul_kernel(
-    uint8_t *__restrict out, uint8_t const *__restrict x,
-    uint8_t const *__restrict y, size_t n_elts)
+    uint8_t *__restrict p_out, uint8_t const *__restrict p_x,
+    uint8_t const *__restrict p_y, size_t n_elts)
 {
-    binary_kernel<T>(out, x, y, n_elts, [](__m512i const x, __m512i const y) {
-        if constexpr (sizeof(T) == 1) {
-            // AVX512 does not have a native 8x8->8 multiply, so we emulate it
-            // by doing two 16x16->16 multiplies.
-            __m512i const even_bytes = _mm512_mullo_epi16(x, y);
-            __m512i const odd_bytes = _mm512_mullo_epi16(
-                _mm512_srli_epi16(x, 8),
-                _mm512_and_si512(y, _mm512_set1_epi16(-256)));
-            // TODO: make sure this is being hoisted out of the loop
-            __mmask64 const mask = uint64_t{0xAAAAAAAAAAAAAAAA};
-            return _mm512_mask_blend_epi8(mask, even_bytes, odd_bytes);
-        }
-        else if constexpr (sizeof(T) == 2) {
-            return _mm512_mullo_epi16(x, y);
-        }
-        else if constexpr (sizeof(T) == 4) {
-            return _mm512_mullo_epi32(x, y);
-        }
-        else {
-            return _mm512_mullo_epi64(x, y);
-        }
-    });
+    binary_kernel<T>(
+        p_out, p_x, p_y, n_elts, [](__m512i const v_x, __m512i const v_y) {
+            if constexpr (sizeof(T) == 1) {
+                // AVX512 does not have a native 8x8->8 multiply, so we emulate
+                // it by doing two 16x16->16 multiplies.
+                __m512i const even_bytes = _mm512_mullo_epi16(v_x, v_y);
+                __m512i const odd_bytes = _mm512_mullo_epi16(
+                    _mm512_srli_epi16(v_x, 8),
+                    _mm512_and_si512(v_y, _mm512_set1_epi16(-256)));
+                // TODO: make sure this is being hoisted out of the loop
+                __mmask64 const mask = uint64_t{0xAAAAAAAAAAAAAAAA};
+                return _mm512_mask_blend_epi8(mask, even_bytes, odd_bytes);
+            }
+            else if constexpr (sizeof(T) == 2) {
+                return _mm512_mullo_epi16(v_x, v_y);
+            }
+            else if constexpr (sizeof(T) == 4) {
+                return _mm512_mullo_epi32(v_x, v_y);
+            }
+            else {
+                return _mm512_mullo_epi64(v_x, v_y);
+            }
+        });
     return GraphEvalError::Success;
 }
 
@@ -196,8 +200,8 @@ GraphEvalError qmul_kernel(
             std::memcpy(&x, p_x + i * sizeof(T), sizeof(T));
             T y;
             std::memcpy(&y, p_y + i * sizeof(T), sizeof(T));
-            T const prod = q_mul(x, y, frac_bits);
-            std::memcpy(p_out + i * sizeof(T), &prod, sizeof(T));
+            T const out = q_mul(x, y, frac_bits);
+            std::memcpy(p_out + i * sizeof(T), &out, sizeof(T));
         }
     }
     else {
@@ -217,37 +221,37 @@ GraphEvalError qmul_kernel(
             p_x,
             p_y,
             n_elts,
-            [right, left](__m512i const x, __m512i const y) -> __m512i {
+            [right, left](__m512i const v_x, __m512i const v_y) -> __m512i {
                 if constexpr (sizeof(T) == 1) {
                     __m512i const high_bytes = _mm512_set1_epi16(-256);
-                    __m512i const x_even = _mm512_slli_epi16(x, 8);
-                    __m512i const y_even = _mm512_slli_epi16(y, 8);
-                    __m512i const x_odd = _mm512_and_si512(x, high_bytes);
-                    __m512i const y_odd = _mm512_and_si512(y, high_bytes);
+                    __m512i const v_x_even = _mm512_slli_epi16(v_x, 8);
+                    __m512i const v_y_even = _mm512_slli_epi16(v_y, 8);
+                    __m512i const v_x_odd = _mm512_and_si512(v_x, high_bytes);
+                    __m512i const v_y_odd = _mm512_and_si512(v_y, high_bytes);
                     __m512i even;
                     __m512i odd;
                     if constexpr (std::is_signed_v<T>) {
-                        even = _mm512_mulhi_epi16(x_even, y_even);
-                        odd = _mm512_mulhi_epi16(x_odd, y_odd);
+                        even = _mm512_mulhi_epi16(v_x_even, v_y_even);
+                        odd = _mm512_mulhi_epi16(v_x_odd, v_y_odd);
                     }
                     else {
-                        even = _mm512_mulhi_epu16(x_even, y_even);
-                        odd = _mm512_mulhi_epu16(x_odd, y_odd);
+                        even = _mm512_mulhi_epu16(v_x_even, v_y_even);
+                        odd = _mm512_mulhi_epu16(v_x_odd, v_y_odd);
                     }
-                    __mmask64 const odd_bytes = 0xAAAAAAAAAAAAAAAA;
+                    __mmask64 const odd_bytes_mask = 0xAAAAAAAAAAAAAAAA;
                     return _mm512_mask_blend_epi8(
-                        odd_bytes,
+                        odd_bytes_mask,
                         _mm512_srl_epi16(even, right),
                         _mm512_sll_epi16(odd, left));
                 }
                 else if constexpr (sizeof(T) == 2) {
-                    __m512i const low = _mm512_mullo_epi16(x, y);
+                    __m512i const low = _mm512_mullo_epi16(v_x, v_y);
                     __m512i high;
                     if constexpr (std::is_signed_v<T>) {
-                        high = _mm512_mulhi_epi16(x, y);
+                        high = _mm512_mulhi_epi16(v_x, v_y);
                     }
                     else {
-                        high = _mm512_mulhi_epu16(x, y);
+                        high = _mm512_mulhi_epu16(v_x, v_y);
                     }
                     return _mm512_or_si512(
                         _mm512_srl_epi16(low, right),
@@ -255,17 +259,17 @@ GraphEvalError qmul_kernel(
                 }
                 else {
                     static_assert(sizeof(T) == 4);
-                    __m512i const x_odd = _mm512_srli_epi64(x, 32);
-                    __m512i const y_odd = _mm512_srli_epi64(y, 32);
+                    __m512i const v_x_odd = _mm512_srli_epi64(v_x, 32);
+                    __m512i const v_y_odd = _mm512_srli_epi64(v_y, 32);
                     __m512i even;
                     __m512i odd;
                     if constexpr (std::is_signed_v<T>) {
-                        even = _mm512_mul_epi32(x, y);
-                        odd = _mm512_mul_epi32(x_odd, y_odd);
+                        even = _mm512_mul_epi32(v_x, v_y);
+                        odd = _mm512_mul_epi32(v_x_odd, v_y_odd);
                     }
                     else {
-                        even = _mm512_mul_epu32(x, y);
-                        odd = _mm512_mul_epu32(x_odd, y_odd);
+                        even = _mm512_mul_epu32(v_x, v_y);
+                        odd = _mm512_mul_epu32(v_x_odd, v_y_odd);
                     }
                     __mmask16 const odd_elements = 0xAAAA;
                     return _mm512_mask_blend_epi32(
@@ -295,8 +299,8 @@ GraphEvalError qdiv_kernel(
             // clear whether it's worth it.
             return GraphEvalError::DivisionByZero;
         }
-        T const d = q_div(x, y, frac_bits);
-        std::memcpy(p_out + i * sizeof(T), &d, sizeof(T));
+        T const out = q_div(x, y, frac_bits);
+        std::memcpy(p_out + i * sizeof(T), &out, sizeof(T));
     }
     return GraphEvalError::Success;
 }
@@ -313,54 +317,54 @@ GraphEvalError divc_kernel(
         T x;
         std::memcpy(&x, p_x + i * sizeof(T), sizeof(T));
 
-        T quot;
+        T out;
         if constexpr (std::is_signed_v<T>) {
             uint64_t const magnitude =
                 x < 0 ? uint64_t{0} - static_cast<uint64_t>(x)
                       : static_cast<uint64_t>(x);
             uint64_t const quotient = magnitude / divisor;
-            quot = static_cast<T>(x < 0 ? uint64_t{0} - quotient : quotient);
+            out = static_cast<T>(x < 0 ? uint64_t{0} - quotient : quotient);
         }
         else {
-            quot = static_cast<T>(static_cast<uint64_t>(x) / divisor);
+            out = static_cast<T>(static_cast<uint64_t>(x) / divisor);
         }
 
-        std::memcpy(p_out + i * sizeof(T), &quot, sizeof(T));
+        std::memcpy(p_out + i * sizeof(T), &out, sizeof(T));
     }
     return GraphEvalError::Success;
 }
 
 template <dtype_t T>
 GraphEvalError lt_kernel(
-    uint8_t *__restrict out, uint8_t const *__restrict x,
-    uint8_t const *__restrict y, size_t n_elts)
+    uint8_t *__restrict p_out, uint8_t const *__restrict p_x,
+    uint8_t const *__restrict p_y, size_t n_elts)
 {
     binary_kernel<T, uint8_t>(
-        out, x, y, n_elts, [](__m512i const x, __m512i const y) {
+        p_out, p_x, p_y, n_elts, [](__m512i const v_x, __m512i const v_y) {
             __mmask64 lt;
             if constexpr (std::is_same_v<T, uint8_t>) {
-                lt = _mm512_cmplt_epu8_mask(x, y);
+                lt = _mm512_cmplt_epu8_mask(v_x, v_y);
             }
             else if constexpr (std::is_same_v<T, int8_t>) {
-                lt = _mm512_cmplt_epi8_mask(x, y);
+                lt = _mm512_cmplt_epi8_mask(v_x, v_y);
             }
             else if constexpr (std::is_same_v<T, uint16_t>) {
-                lt = _mm512_cmplt_epu16_mask(x, y);
+                lt = _mm512_cmplt_epu16_mask(v_x, v_y);
             }
             else if constexpr (std::is_same_v<T, int16_t>) {
-                lt = _mm512_cmplt_epi16_mask(x, y);
+                lt = _mm512_cmplt_epi16_mask(v_x, v_y);
             }
             else if constexpr (std::is_same_v<T, uint32_t>) {
-                lt = _mm512_cmplt_epu32_mask(x, y);
+                lt = _mm512_cmplt_epu32_mask(v_x, v_y);
             }
             else if constexpr (std::is_same_v<T, int32_t>) {
-                lt = _mm512_cmplt_epi32_mask(x, y);
+                lt = _mm512_cmplt_epi32_mask(v_x, v_y);
             }
             else if constexpr (std::is_same_v<T, uint64_t>) {
-                lt = _mm512_cmplt_epu64_mask(x, y);
+                lt = _mm512_cmplt_epu64_mask(v_x, v_y);
             }
             else {
-                lt = _mm512_cmplt_epi64_mask(x, y);
+                lt = _mm512_cmplt_epi64_mask(v_x, v_y);
             }
             // Byte j is 1 if element j of x is less than element j of y,
             // and 0 otherwise
@@ -371,35 +375,35 @@ GraphEvalError lt_kernel(
 
 template <dtype_t T>
 GraphEvalError le_kernel(
-    uint8_t *__restrict out, uint8_t const *__restrict x,
-    uint8_t const *__restrict y, size_t n_elts)
+    uint8_t *__restrict p_out, uint8_t const *__restrict p_x,
+    uint8_t const *__restrict p_y, size_t n_elts)
 {
     binary_kernel<T, uint8_t>(
-        out, x, y, n_elts, [](__m512i const x, __m512i const y) {
+        p_out, p_x, p_y, n_elts, [](__m512i const v_x, __m512i const v_y) {
             __mmask64 le;
             if constexpr (std::is_same_v<T, uint8_t>) {
-                le = _mm512_cmple_epu8_mask(x, y);
+                le = _mm512_cmple_epu8_mask(v_x, v_y);
             }
             else if constexpr (std::is_same_v<T, int8_t>) {
-                le = _mm512_cmple_epi8_mask(x, y);
+                le = _mm512_cmple_epi8_mask(v_x, v_y);
             }
             else if constexpr (std::is_same_v<T, uint16_t>) {
-                le = _mm512_cmple_epu16_mask(x, y);
+                le = _mm512_cmple_epu16_mask(v_x, v_y);
             }
             else if constexpr (std::is_same_v<T, int16_t>) {
-                le = _mm512_cmple_epi16_mask(x, y);
+                le = _mm512_cmple_epi16_mask(v_x, v_y);
             }
             else if constexpr (std::is_same_v<T, uint32_t>) {
-                le = _mm512_cmple_epu32_mask(x, y);
+                le = _mm512_cmple_epu32_mask(v_x, v_y);
             }
             else if constexpr (std::is_same_v<T, int32_t>) {
-                le = _mm512_cmple_epi32_mask(x, y);
+                le = _mm512_cmple_epi32_mask(v_x, v_y);
             }
             else if constexpr (std::is_same_v<T, uint64_t>) {
-                le = _mm512_cmple_epu64_mask(x, y);
+                le = _mm512_cmple_epu64_mask(v_x, v_y);
             }
             else {
-                le = _mm512_cmple_epi64_mask(x, y);
+                le = _mm512_cmple_epi64_mask(v_x, v_y);
             }
             // Byte j is 1 if element j of x is less than or equal to element j
             // of y, and 0 otherwise
@@ -413,23 +417,23 @@ GraphEvalError le_kernel(
 template <dtype_t T>
     requires std::is_unsigned_v<T>
 GraphEvalError eq_kernel(
-    uint8_t *__restrict out, uint8_t const *__restrict x,
-    uint8_t const *__restrict y, size_t n_elts)
+    uint8_t *__restrict p_out, uint8_t const *__restrict p_x,
+    uint8_t const *__restrict p_y, size_t n_elts)
 {
     binary_kernel<T, uint8_t>(
-        out, x, y, n_elts, [](__m512i const x, __m512i const y) {
+        p_out, p_x, p_y, n_elts, [](__m512i const v_x, __m512i const v_y) {
             __mmask64 eq;
             if constexpr (sizeof(T) == 1) {
-                eq = _mm512_cmpeq_epi8_mask(x, y);
+                eq = _mm512_cmpeq_epi8_mask(v_x, v_y);
             }
             else if constexpr (sizeof(T) == 2) {
-                eq = _mm512_cmpeq_epi16_mask(x, y);
+                eq = _mm512_cmpeq_epi16_mask(v_x, v_y);
             }
             else if constexpr (sizeof(T) == 4) {
-                eq = _mm512_cmpeq_epi32_mask(x, y);
+                eq = _mm512_cmpeq_epi32_mask(v_x, v_y);
             }
             else {
-                eq = _mm512_cmpeq_epi64_mask(x, y);
+                eq = _mm512_cmpeq_epi64_mask(v_x, v_y);
             }
             // Byte j is 1 if element j of x is equal to element j of y,
             // and 0 otherwise
@@ -440,186 +444,188 @@ GraphEvalError eq_kernel(
 
 template <dtype_t T>
 GraphEvalError min_kernel(
-    uint8_t *__restrict out, uint8_t const *__restrict x,
-    uint8_t const *__restrict y, size_t n_elts)
+    uint8_t *__restrict p_out, uint8_t const *__restrict p_x,
+    uint8_t const *__restrict p_y, size_t n_elts)
 {
-    binary_kernel<T>(out, x, y, n_elts, [](__m512i const x, __m512i const y) {
-        if constexpr (std::is_same_v<T, uint8_t>) {
-            return _mm512_min_epu8(x, y);
-        }
-        else if constexpr (std::is_same_v<T, int8_t>) {
-            return _mm512_min_epi8(x, y);
-        }
-        else if constexpr (std::is_same_v<T, uint16_t>) {
-            return _mm512_min_epu16(x, y);
-        }
-        else if constexpr (std::is_same_v<T, int16_t>) {
-            return _mm512_min_epi16(x, y);
-        }
-        else if constexpr (std::is_same_v<T, uint32_t>) {
-            return _mm512_min_epu32(x, y);
-        }
-        else if constexpr (std::is_same_v<T, int32_t>) {
-            return _mm512_min_epi32(x, y);
-        }
-        else if constexpr (std::is_same_v<T, uint64_t>) {
-            return _mm512_min_epu64(x, y);
-        }
-        else {
-            return _mm512_min_epi64(x, y);
-        }
-    });
+    binary_kernel<T>(
+        p_out, p_x, p_y, n_elts, [](__m512i const v_x, __m512i const v_y) {
+            if constexpr (std::is_same_v<T, uint8_t>) {
+                return _mm512_min_epu8(v_x, v_y);
+            }
+            else if constexpr (std::is_same_v<T, int8_t>) {
+                return _mm512_min_epi8(v_x, v_y);
+            }
+            else if constexpr (std::is_same_v<T, uint16_t>) {
+                return _mm512_min_epu16(v_x, v_y);
+            }
+            else if constexpr (std::is_same_v<T, int16_t>) {
+                return _mm512_min_epi16(v_x, v_y);
+            }
+            else if constexpr (std::is_same_v<T, uint32_t>) {
+                return _mm512_min_epu32(v_x, v_y);
+            }
+            else if constexpr (std::is_same_v<T, int32_t>) {
+                return _mm512_min_epi32(v_x, v_y);
+            }
+            else if constexpr (std::is_same_v<T, uint64_t>) {
+                return _mm512_min_epu64(v_x, v_y);
+            }
+            else {
+                return _mm512_min_epi64(v_x, v_y);
+            }
+        });
     return GraphEvalError::Success;
 }
 
 template <dtype_t T>
 GraphEvalError max_kernel(
-    uint8_t *__restrict out, uint8_t const *__restrict x,
-    uint8_t const *__restrict y, size_t n_elts)
+    uint8_t *__restrict p_out, uint8_t const *__restrict p_x,
+    uint8_t const *__restrict p_y, size_t n_elts)
 {
-    binary_kernel<T>(out, x, y, n_elts, [](__m512i const x, __m512i const y) {
-        if constexpr (std::is_same_v<T, uint8_t>) {
-            return _mm512_max_epu8(x, y);
-        }
-        else if constexpr (std::is_same_v<T, int8_t>) {
-            return _mm512_max_epi8(x, y);
-        }
-        else if constexpr (std::is_same_v<T, uint16_t>) {
-            return _mm512_max_epu16(x, y);
-        }
-        else if constexpr (std::is_same_v<T, int16_t>) {
-            return _mm512_max_epi16(x, y);
-        }
-        else if constexpr (std::is_same_v<T, uint32_t>) {
-            return _mm512_max_epu32(x, y);
-        }
-        else if constexpr (std::is_same_v<T, int32_t>) {
-            return _mm512_max_epi32(x, y);
-        }
-        else if constexpr (std::is_same_v<T, uint64_t>) {
-            return _mm512_max_epu64(x, y);
-        }
-        else {
-            return _mm512_max_epi64(x, y);
-        }
-    });
+    binary_kernel<T>(
+        p_out, p_x, p_y, n_elts, [](__m512i const v_x, __m512i const v_y) {
+            if constexpr (std::is_same_v<T, uint8_t>) {
+                return _mm512_max_epu8(v_x, v_y);
+            }
+            else if constexpr (std::is_same_v<T, int8_t>) {
+                return _mm512_max_epi8(v_x, v_y);
+            }
+            else if constexpr (std::is_same_v<T, uint16_t>) {
+                return _mm512_max_epu16(v_x, v_y);
+            }
+            else if constexpr (std::is_same_v<T, int16_t>) {
+                return _mm512_max_epi16(v_x, v_y);
+            }
+            else if constexpr (std::is_same_v<T, uint32_t>) {
+                return _mm512_max_epu32(v_x, v_y);
+            }
+            else if constexpr (std::is_same_v<T, int32_t>) {
+                return _mm512_max_epi32(v_x, v_y);
+            }
+            else if constexpr (std::is_same_v<T, uint64_t>) {
+                return _mm512_max_epu64(v_x, v_y);
+            }
+            else {
+                return _mm512_max_epi64(v_x, v_y);
+            }
+        });
     return GraphEvalError::Success;
 }
 
 template <dtype_t InT, dtype_t OutT>
 [[gnu::always_inline]]
-inline __m512i unsigned_widen_kernel(__m512i x)
+inline __m512i unsigned_widen(__m512i v_x)
     requires std::is_unsigned_v<InT> && std::is_unsigned_v<OutT> &&
              (sizeof(InT) < sizeof(OutT))
 {
     if constexpr (sizeof(InT) == 1 && sizeof(OutT) == 2) {
-        return _mm512_cvtepu8_epi16(_mm512_castsi512_si256(x));
+        return _mm512_cvtepu8_epi16(_mm512_castsi512_si256(v_x));
     }
     else if constexpr (sizeof(InT) == 1 && sizeof(OutT) == 4) {
-        return _mm512_cvtepu8_epi32(_mm512_castsi512_si128(x));
+        return _mm512_cvtepu8_epi32(_mm512_castsi512_si128(v_x));
     }
     else if constexpr (sizeof(InT) == 1 && sizeof(OutT) == 8) {
-        return _mm512_cvtepu8_epi64(_mm512_castsi512_si128(x));
+        return _mm512_cvtepu8_epi64(_mm512_castsi512_si128(v_x));
     }
     else if constexpr (sizeof(InT) == 2 && sizeof(OutT) == 4) {
-        return _mm512_cvtepu16_epi32(_mm512_castsi512_si256(x));
+        return _mm512_cvtepu16_epi32(_mm512_castsi512_si256(v_x));
     }
     else if constexpr (sizeof(InT) == 2 && sizeof(OutT) == 8) {
-        return _mm512_cvtepu16_epi64(_mm512_castsi512_si128(x));
+        return _mm512_cvtepu16_epi64(_mm512_castsi512_si128(v_x));
     }
     else {
         static_assert(sizeof(InT) == 4 && sizeof(OutT) == 8);
-        return _mm512_cvtepu32_epi64(_mm512_castsi512_si256(x));
+        return _mm512_cvtepu32_epi64(_mm512_castsi512_si256(v_x));
     }
 }
 
 template <dtype_t InT, dtype_t OutT>
 [[gnu::always_inline]]
-inline __m512i unsigned_narrow_kernel(__m512i x)
+inline __m512i unsigned_narrow(__m512i v_x)
     requires std::is_unsigned_v<InT> && std::is_unsigned_v<OutT> &&
              (sizeof(InT) > sizeof(OutT))
 {
     if constexpr (sizeof(InT) == 8 && sizeof(OutT) == 1) {
-        return _mm512_castsi128_si512(_mm512_cvtusepi64_epi8(x));
+        return _mm512_castsi128_si512(_mm512_cvtusepi64_epi8(v_x));
     }
     else if constexpr (sizeof(InT) == 8 && sizeof(OutT) == 2) {
-        return _mm512_castsi128_si512(_mm512_cvtusepi64_epi16(x));
+        return _mm512_castsi128_si512(_mm512_cvtusepi64_epi16(v_x));
     }
     else if constexpr (sizeof(InT) == 8 && sizeof(OutT) == 4) {
-        return _mm512_castsi256_si512(_mm512_cvtusepi64_epi32(x));
+        return _mm512_castsi256_si512(_mm512_cvtusepi64_epi32(v_x));
     }
     else if constexpr (sizeof(InT) == 4 && sizeof(OutT) == 1) {
-        return _mm512_castsi128_si512(_mm512_cvtusepi32_epi8(x));
+        return _mm512_castsi128_si512(_mm512_cvtusepi32_epi8(v_x));
     }
     else if constexpr (sizeof(InT) == 4 && sizeof(OutT) == 2) {
-        return _mm512_castsi256_si512(_mm512_cvtusepi32_epi16(x));
+        return _mm512_castsi256_si512(_mm512_cvtusepi32_epi16(v_x));
     }
     else {
         static_assert(sizeof(InT) == 2 && sizeof(OutT) == 1);
-        return _mm512_castsi256_si512(_mm512_cvtusepi16_epi8(x));
+        return _mm512_castsi256_si512(_mm512_cvtusepi16_epi8(v_x));
     }
 }
 
 template <dtype_t InT, dtype_t OutT>
 [[gnu::always_inline]]
-inline __m512i signed_widen_kernel(__m512i x)
+inline __m512i signed_widen(__m512i v_x)
     requires std::is_signed_v<InT> && std::is_signed_v<OutT> &&
              (sizeof(InT) < sizeof(OutT))
 {
     if constexpr (sizeof(InT) == 1 && sizeof(OutT) == 2) {
-        return _mm512_cvtepi8_epi16(_mm512_castsi512_si256(x));
+        return _mm512_cvtepi8_epi16(_mm512_castsi512_si256(v_x));
     }
     else if constexpr (sizeof(InT) == 1 && sizeof(OutT) == 4) {
-        return _mm512_cvtepi8_epi32(_mm512_castsi512_si128(x));
+        return _mm512_cvtepi8_epi32(_mm512_castsi512_si128(v_x));
     }
     else if constexpr (sizeof(InT) == 1 && sizeof(OutT) == 8) {
-        return _mm512_cvtepi8_epi64(_mm512_castsi512_si128(x));
+        return _mm512_cvtepi8_epi64(_mm512_castsi512_si128(v_x));
     }
     else if constexpr (sizeof(InT) == 2 && sizeof(OutT) == 4) {
-        return _mm512_cvtepi16_epi32(_mm512_castsi512_si256(x));
+        return _mm512_cvtepi16_epi32(_mm512_castsi512_si256(v_x));
     }
     else if constexpr (sizeof(InT) == 2 && sizeof(OutT) == 8) {
-        return _mm512_cvtepi16_epi64(_mm512_castsi512_si128(x));
+        return _mm512_cvtepi16_epi64(_mm512_castsi512_si128(v_x));
     }
     else {
         static_assert(sizeof(InT) == 4 && sizeof(OutT) == 8);
-        return _mm512_cvtepi32_epi64(_mm512_castsi512_si256(x));
+        return _mm512_cvtepi32_epi64(_mm512_castsi512_si256(v_x));
     }
 }
 
 template <dtype_t InT, dtype_t OutT>
 [[gnu::always_inline]]
-inline __m512i signed_narrow_kernel(__m512i x)
+inline __m512i signed_narrow(__m512i v_x)
     requires std::is_signed_v<InT> && std::is_signed_v<OutT> &&
              (sizeof(InT) > sizeof(OutT))
 {
     if constexpr (sizeof(InT) == 8 && sizeof(OutT) == 1) {
-        return _mm512_castsi128_si512(_mm512_cvtsepi64_epi8(x));
+        return _mm512_castsi128_si512(_mm512_cvtsepi64_epi8(v_x));
     }
     else if constexpr (sizeof(InT) == 8 && sizeof(OutT) == 2) {
-        return _mm512_castsi128_si512(_mm512_cvtsepi64_epi16(x));
+        return _mm512_castsi128_si512(_mm512_cvtsepi64_epi16(v_x));
     }
     else if constexpr (sizeof(InT) == 8 && sizeof(OutT) == 4) {
-        return _mm512_castsi256_si512(_mm512_cvtsepi64_epi32(x));
+        return _mm512_castsi256_si512(_mm512_cvtsepi64_epi32(v_x));
     }
     else if constexpr (sizeof(InT) == 4 && sizeof(OutT) == 1) {
-        return _mm512_castsi128_si512(_mm512_cvtsepi32_epi8(x));
+        return _mm512_castsi128_si512(_mm512_cvtsepi32_epi8(v_x));
     }
     else if constexpr (sizeof(InT) == 4 && sizeof(OutT) == 2) {
-        return _mm512_castsi256_si512(_mm512_cvtsepi32_epi16(x));
+        return _mm512_castsi256_si512(_mm512_cvtsepi32_epi16(v_x));
     }
     else {
         static_assert(sizeof(InT) == 2 && sizeof(OutT) == 1);
-        return _mm512_castsi256_si512(_mm512_cvtsepi16_epi8(x));
+        return _mm512_castsi256_si512(_mm512_cvtsepi16_epi8(v_x));
     }
 }
 
 template <dtype_t InT, dtype_t OutT>
 GraphEvalError saturate_kernel(
-    uint8_t *__restrict out, uint8_t const *__restrict x, size_t n_elts)
+    uint8_t *__restrict p_out, uint8_t const *__restrict p_x, size_t n_elts)
 {
     if constexpr (std::is_same_v<InT, OutT>) {
-        std::memcpy(out, x, n_elts * sizeof(InT));
+        std::memcpy(p_out, p_x, n_elts * sizeof(InT));
     }
     else {
         __m512i const zero = _mm512_setzero_si512();
@@ -644,73 +650,72 @@ GraphEvalError saturate_kernel(
                 signed_out_max = _mm512_set1_epi64(static_cast<int64_t>(m));
             }
         }
-        unary_kernel<
-            InT,
-            OutT>(out, x, n_elts, [zero, signed_out_max](__m512i x) -> __m512i {
-            // These are only used in the unsigned and signed paths
-            // respectively.
-            (void)zero;
-            (void)signed_out_max;
-            if constexpr (std::is_unsigned_v<OutT>) {
-                if constexpr (std::is_signed_v<InT>) {
-                    // Clamp to positive before narrowing or widening
-                    if constexpr (std::is_same_v<InT, int8_t>) {
-                        x = _mm512_max_epi8(x, zero);
+        unary_kernel<InT, OutT>(
+            p_out, p_x, n_elts, [zero, signed_out_max](__m512i v_x) -> __m512i {
+                // These are only used in the unsigned and signed paths
+                // respectively.
+                (void)zero;
+                (void)signed_out_max;
+                if constexpr (std::is_unsigned_v<OutT>) {
+                    if constexpr (std::is_signed_v<InT>) {
+                        // Clamp to positive before narrowing or widening
+                        if constexpr (std::is_same_v<InT, int8_t>) {
+                            v_x = _mm512_max_epi8(v_x, zero);
+                        }
+                        else if constexpr (std::is_same_v<InT, int16_t>) {
+                            v_x = _mm512_max_epi16(v_x, zero);
+                        }
+                        else if constexpr (std::is_same_v<InT, int32_t>) {
+                            v_x = _mm512_max_epi32(v_x, zero);
+                        }
+                        else {
+                            static_assert(std::is_same_v<InT, int64_t>);
+                            v_x = _mm512_max_epi64(v_x, zero);
+                        }
                     }
-                    else if constexpr (std::is_same_v<InT, int16_t>) {
-                        x = _mm512_max_epi16(x, zero);
+                    if constexpr (sizeof(OutT) > sizeof(InT)) {
+                        v_x = unsigned_widen<std::make_unsigned_t<InT>, OutT>(
+                            v_x);
                     }
-                    else if constexpr (std::is_same_v<InT, int32_t>) {
-                        x = _mm512_max_epi32(x, zero);
+                    else if constexpr (sizeof(OutT) < sizeof(InT)) {
+                        v_x = unsigned_narrow<std::make_unsigned_t<InT>, OutT>(
+                            v_x);
                     }
                     else {
-                        static_assert(std::is_same_v<InT, int64_t>);
-                        x = _mm512_max_epi64(x, zero);
+                        // Nothing to be done
                     }
                 }
-                if constexpr (sizeof(OutT) > sizeof(InT)) {
-                    x = unsigned_widen_kernel<std::make_unsigned_t<InT>, OutT>(
-                        x);
-                }
-                else if constexpr (sizeof(OutT) < sizeof(InT)) {
-                    x = unsigned_narrow_kernel<std::make_unsigned_t<InT>, OutT>(
-                        x);
+                else if constexpr (
+                    std::is_unsigned_v<InT> && sizeof(OutT) > sizeof(InT)) {
+                    // Every InT value fits in OutT, zero-extend as unsigned.
+                    v_x = unsigned_widen<InT, std::make_unsigned_t<OutT>>(v_x);
                 }
                 else {
-                    // Nothing to be done
-                }
-            }
-            else if constexpr (
-                std::is_unsigned_v<InT> && sizeof(OutT) > sizeof(InT)) {
-                // Every InT value fits in OutT, zero-extend as unsigned.
-                x = unsigned_widen_kernel<InT, std::make_unsigned_t<OutT>>(x);
-            }
-            else {
-                if constexpr (std::is_unsigned_v<InT>) {
-                    // Clamp to OutT's maximum before narrowing or widening
-                    if constexpr (std::is_same_v<InT, uint8_t>) {
-                        x = _mm512_min_epu8(x, signed_out_max);
+                    if constexpr (std::is_unsigned_v<InT>) {
+                        // Clamp to OutT's maximum before narrowing or widening
+                        if constexpr (std::is_same_v<InT, uint8_t>) {
+                            v_x = _mm512_min_epu8(v_x, signed_out_max);
+                        }
+                        else if constexpr (std::is_same_v<InT, uint16_t>) {
+                            v_x = _mm512_min_epu16(v_x, signed_out_max);
+                        }
+                        else if constexpr (std::is_same_v<InT, uint32_t>) {
+                            v_x = _mm512_min_epu32(v_x, signed_out_max);
+                        }
+                        else {
+                            static_assert(std::is_same_v<InT, uint64_t>);
+                            v_x = _mm512_min_epu64(v_x, signed_out_max);
+                        }
                     }
-                    else if constexpr (std::is_same_v<InT, uint16_t>) {
-                        x = _mm512_min_epu16(x, signed_out_max);
+                    if constexpr (sizeof(OutT) > sizeof(InT)) {
+                        v_x = signed_widen<std::make_signed_t<InT>, OutT>(v_x);
                     }
-                    else if constexpr (std::is_same_v<InT, uint32_t>) {
-                        x = _mm512_min_epu32(x, signed_out_max);
-                    }
-                    else {
-                        static_assert(std::is_same_v<InT, uint64_t>);
-                        x = _mm512_min_epu64(x, signed_out_max);
+                    else if constexpr (sizeof(OutT) < sizeof(InT)) {
+                        v_x = signed_narrow<std::make_signed_t<InT>, OutT>(v_x);
                     }
                 }
-                if constexpr (sizeof(OutT) > sizeof(InT)) {
-                    x = signed_widen_kernel<std::make_signed_t<InT>, OutT>(x);
-                }
-                else if constexpr (sizeof(OutT) < sizeof(InT)) {
-                    x = signed_narrow_kernel<std::make_signed_t<InT>, OutT>(x);
-                }
-            }
-            return x;
-        });
+                return v_x;
+            });
     }
     return GraphEvalError::Success;
 }
@@ -737,11 +742,11 @@ struct ScalarInput
 };
 
 void fill_register(
-    uint8_t *reg, uint8_t const *input, size_t elt_size, size_t n_elts)
+    uint8_t *p_out, uint8_t const *p_x, size_t elt_size, size_t n_elts)
 {
     auto const fill = [&]<typename T>() {
-        auto *dst = reinterpret_cast<unaligned_t<T> *>(reg);
-        auto const *src = reinterpret_cast<unaligned_t<T> const *>(input);
+        auto *dst = reinterpret_cast<unaligned_t<T> *>(p_out);
+        auto const *src = reinterpret_cast<unaligned_t<T> const *>(p_x);
         std::fill_n(dst, n_elts, *src);
     };
 
@@ -798,25 +803,25 @@ void prepare_broadcast_input(
 
 template <typename E>
 void broadcast_elements(
-    ScalarInput &input, size_t const n, uint8_t *const out_bytes)
+    uint8_t *const p_out, ScalarInput &input, size_t const n_elts)
 {
-    auto const *const in = as_elements<E>(input.data);
-    E *const out = reinterpret_cast<E *>(out_bytes);
+    auto const *const src = as_elements<E>(input.data);
+    E *const dst = reinterpret_cast<E *>(p_out);
     auto const &dims = input.dims;
     auto const &strides = input.strides;
     auto &index = input.index;
     uint64_t const inner_dim = dims[0];
     uint64_t const inner_stride = strides[0];
     size_t done = 0;
-    while (done < n) {
+    while (done < n_elts) {
         uint64_t const offset = input.row + index[0] * inner_stride;
         auto const run = static_cast<size_t>(
-            std::min<uint64_t>(inner_dim - index[0], n - done));
+            std::min<uint64_t>(inner_dim - index[0], n_elts - done));
         if (inner_stride != 0) {
-            std::memcpy(out + done, in + offset, run * sizeof(E));
+            std::memcpy(dst + done, src + offset, run * sizeof(E));
         }
         else {
-            std::fill_n(out + done, run, E{in[offset]});
+            std::fill_n(dst + done, run, E{src[offset]});
         }
         done += run;
         index[0] += run;
@@ -835,210 +840,220 @@ void broadcast_elements(
     }
 }
 
-void broadcast_block(ScalarInput &input, size_t const n, uint8_t *const out)
+void broadcast_block(
+    uint8_t *const p_out, ScalarInput &input, size_t const n_elts)
 {
     switch (input.elt_size) {
     case 1:
-        return broadcast_elements<uint8_t>(input, n, out);
+        return broadcast_elements<uint8_t>(p_out, input, n_elts);
     case 2:
-        return broadcast_elements<uint16_t>(input, n, out);
+        return broadcast_elements<uint16_t>(p_out, input, n_elts);
     case 4:
-        return broadcast_elements<uint32_t>(input, n, out);
+        return broadcast_elements<uint32_t>(p_out, input, n_elts);
     case 8:
-        return broadcast_elements<uint64_t>(input, n, out);
+        return broadcast_elements<uint64_t>(p_out, input, n_elts);
     default:
         MONAD_ABORT();
     }
 }
 
-constexpr uint8_t OUTPUT_REGISTER = MAX_SCALAR_REGISTERS;
+constexpr register_id_t OUTPUT_REGISTER = MAX_SCALAR_REGISTERS;
 
 using registers_t = std::array<uint8_t *, MAX_SCALAR_REGISTERS + 1>;
 using register_dtypes_t = std::array<Dtype, MAX_SCALAR_REGISTERS + 1>;
 
 template <ScalarFn Fn>
 GraphEvalError eval_fn(
-    size_t n, registers_t const &registers, register_dtypes_t &register_dtypes,
-    FnParams<Fn> const &params,
-    std::array<uint8_t, FnArity<Fn>> const &input_regs, uint8_t output_reg);
+    size_t n_elts, registers_t const &registers,
+    register_dtypes_t &register_dtypes, FnParams<Fn> const &params,
+    std::array<register_id_t, FnArity<Fn>> const &input_regs,
+    register_id_t output_reg);
 
 template <>
 GraphEvalError eval_fn<ScalarFn::Add>(
-    size_t n, registers_t const &registers, register_dtypes_t &register_dtypes,
-    FnParams<ScalarFn::Add> const &,
-    std::array<uint8_t, FnArity<ScalarFn::Add>> const &input_regs,
-    uint8_t output_reg)
+    size_t n_elts, registers_t const &registers,
+    register_dtypes_t &register_dtypes, FnParams<ScalarFn::Add> const &,
+    std::array<register_id_t, FnArity<ScalarFn::Add>> const &input_regs,
+    register_id_t output_reg)
 {
-    auto const *const x = registers[input_regs[0]];
-    auto const *const y = registers[input_regs[1]];
-    auto *const out = registers[output_reg];
-
-    auto const dtype = register_dtypes[input_regs[0]];
-    register_dtypes[output_reg] = dtype;
-    return visit_dtype(dtype, [out, x, y, n]<dtype_t T>() -> GraphEvalError {
-        return add_kernel<std::make_unsigned_t<T>>(out, x, y, n);
-    });
-}
-
-template <>
-GraphEvalError eval_fn<ScalarFn::Sub>(
-    size_t n, registers_t const &registers, register_dtypes_t &register_dtypes,
-    FnParams<ScalarFn::Sub> const &,
-    std::array<uint8_t, FnArity<ScalarFn::Sub>> const &input_regs,
-    uint8_t output_reg)
-{
-    auto const *const x = registers[input_regs[0]];
-    auto const *const y = registers[input_regs[1]];
-    auto *const out = registers[output_reg];
-
-    auto const dtype = register_dtypes[input_regs[0]];
-    register_dtypes[output_reg] = dtype;
-    return visit_dtype(dtype, [out, x, y, n]<dtype_t T>() -> GraphEvalError {
-        return sub_kernel<std::make_unsigned_t<T>>(out, x, y, n);
-    });
-}
-
-template <>
-GraphEvalError eval_fn<ScalarFn::Mul>(
-    size_t n, registers_t const &registers, register_dtypes_t &register_dtypes,
-    FnParams<ScalarFn::Mul> const &,
-    std::array<uint8_t, FnArity<ScalarFn::Mul>> const &input_regs,
-    uint8_t output_reg)
-{
-    auto const *const x = registers[input_regs[0]];
-    auto const *const y = registers[input_regs[1]];
-    auto *const out = registers[output_reg];
-
-    auto const dtype = register_dtypes[input_regs[0]];
-    register_dtypes[output_reg] = dtype;
-    return visit_dtype(dtype, [out, x, y, n]<dtype_t T>() -> GraphEvalError {
-        return mul_kernel<std::make_unsigned_t<T>>(out, x, y, n);
-    });
-}
-
-template <>
-GraphEvalError eval_fn<ScalarFn::Divc>(
-    size_t n, registers_t const &registers, register_dtypes_t &register_dtypes,
-    FnParams<ScalarFn::Divc> const &divisor,
-    std::array<uint8_t, FnArity<ScalarFn::Divc>> const &input_regs,
-    uint8_t output_reg)
-{
-    auto const *const x = registers[input_regs[0]];
-    auto *const out = registers[output_reg];
+    auto const *const p_x = registers[input_regs[0]];
+    auto const *const p_y = registers[input_regs[1]];
+    auto *const p_out = registers[output_reg];
 
     auto const dtype = register_dtypes[input_regs[0]];
     register_dtypes[output_reg] = dtype;
     return visit_dtype(
-        dtype, [divisor, out, x, n]<dtype_t T>() -> GraphEvalError {
-            return divc_kernel<T>(divisor, out, x, n);
+        dtype, [p_out, p_x, p_y, n_elts]<dtype_t T>() -> GraphEvalError {
+            return add_kernel<std::make_unsigned_t<T>>(p_out, p_x, p_y, n_elts);
+        });
+}
+
+template <>
+GraphEvalError eval_fn<ScalarFn::Sub>(
+    size_t n_elts, registers_t const &registers,
+    register_dtypes_t &register_dtypes, FnParams<ScalarFn::Sub> const &,
+    std::array<register_id_t, FnArity<ScalarFn::Sub>> const &input_regs,
+    register_id_t output_reg)
+{
+    auto const *const p_x = registers[input_regs[0]];
+    auto const *const p_y = registers[input_regs[1]];
+    auto *const p_out = registers[output_reg];
+
+    auto const dtype = register_dtypes[input_regs[0]];
+    register_dtypes[output_reg] = dtype;
+    return visit_dtype(
+        dtype, [p_out, p_x, p_y, n_elts]<dtype_t T>() -> GraphEvalError {
+            return sub_kernel<std::make_unsigned_t<T>>(p_out, p_x, p_y, n_elts);
+        });
+}
+
+template <>
+GraphEvalError eval_fn<ScalarFn::Mul>(
+    size_t n_elts, registers_t const &registers,
+    register_dtypes_t &register_dtypes, FnParams<ScalarFn::Mul> const &,
+    std::array<register_id_t, FnArity<ScalarFn::Mul>> const &input_regs,
+    register_id_t output_reg)
+{
+    auto const *const p_x = registers[input_regs[0]];
+    auto const *const p_y = registers[input_regs[1]];
+    auto *const p_out = registers[output_reg];
+
+    auto const dtype = register_dtypes[input_regs[0]];
+    register_dtypes[output_reg] = dtype;
+    return visit_dtype(
+        dtype, [p_out, p_x, p_y, n_elts]<dtype_t T>() -> GraphEvalError {
+            return mul_kernel<std::make_unsigned_t<T>>(p_out, p_x, p_y, n_elts);
+        });
+}
+
+template <>
+GraphEvalError eval_fn<ScalarFn::Divc>(
+    size_t n_elts, registers_t const &registers,
+    register_dtypes_t &register_dtypes, FnParams<ScalarFn::Divc> const &divisor,
+    std::array<register_id_t, FnArity<ScalarFn::Divc>> const &input_regs,
+    register_id_t output_reg)
+{
+    auto const *const p_x = registers[input_regs[0]];
+    auto *const p_out = registers[output_reg];
+
+    auto const dtype = register_dtypes[input_regs[0]];
+    register_dtypes[output_reg] = dtype;
+    return visit_dtype(
+        dtype, [divisor, p_out, p_x, n_elts]<dtype_t T>() -> GraphEvalError {
+            return divc_kernel<T>(divisor, p_out, p_x, n_elts);
         });
 }
 
 template <>
 GraphEvalError eval_fn<ScalarFn::Div>(
-    size_t n, registers_t const &registers, register_dtypes_t &register_dtypes,
-    FnParams<ScalarFn::Div> const &,
-    std::array<uint8_t, FnArity<ScalarFn::Div>> const &input_regs,
-    uint8_t output_reg)
+    size_t n_elts, registers_t const &registers,
+    register_dtypes_t &register_dtypes, FnParams<ScalarFn::Div> const &,
+    std::array<register_id_t, FnArity<ScalarFn::Div>> const &input_regs,
+    register_id_t output_reg)
 {
-    auto const *const x = registers[input_regs[0]];
-    auto const *const y = registers[input_regs[1]];
-    auto *const out = registers[output_reg];
+    auto const *const p_x = registers[input_regs[0]];
+    auto const *const p_y = registers[input_regs[1]];
+    auto *const p_out = registers[output_reg];
 
     auto const dtype = register_dtypes[input_regs[0]];
     register_dtypes[output_reg] = dtype;
-    return visit_dtype(dtype, [out, x, y, n]<dtype_t T>() -> GraphEvalError {
-        return qdiv_kernel<T>(0, out, x, y, n);
-    });
+    return visit_dtype(
+        dtype, [p_out, p_x, p_y, n_elts]<dtype_t T>() -> GraphEvalError {
+            return qdiv_kernel<T>(0, p_out, p_x, p_y, n_elts);
+        });
 }
 
 template <>
 GraphEvalError eval_fn<ScalarFn::Lt>(
-    size_t n, registers_t const &registers, register_dtypes_t &register_dtypes,
-    FnParams<ScalarFn::Lt> const &,
-    std::array<uint8_t, FnArity<ScalarFn::Lt>> const &input_regs,
-    uint8_t output_reg)
+    size_t n_elts, registers_t const &registers,
+    register_dtypes_t &register_dtypes, FnParams<ScalarFn::Lt> const &,
+    std::array<register_id_t, FnArity<ScalarFn::Lt>> const &input_regs,
+    register_id_t output_reg)
 {
-    auto const *const x = registers[input_regs[0]];
-    auto const *const y = registers[input_regs[1]];
-    auto *const out = registers[output_reg];
+    auto const *const p_x = registers[input_regs[0]];
+    auto const *const p_y = registers[input_regs[1]];
+    auto *const p_out = registers[output_reg];
 
     auto const dtype = register_dtypes[input_regs[0]];
     register_dtypes[output_reg] = Dtype::uint8;
-    return visit_dtype(dtype, [out, x, y, n]<dtype_t T>() -> GraphEvalError {
-        return lt_kernel<T>(out, x, y, n);
-    });
+    return visit_dtype(
+        dtype, [p_out, p_x, p_y, n_elts]<dtype_t T>() -> GraphEvalError {
+            return lt_kernel<T>(p_out, p_x, p_y, n_elts);
+        });
 }
 
 template <>
 GraphEvalError eval_fn<ScalarFn::Le>(
-    size_t n, registers_t const &registers, register_dtypes_t &register_dtypes,
-    FnParams<ScalarFn::Le> const &,
-    std::array<uint8_t, FnArity<ScalarFn::Le>> const &input_regs,
-    uint8_t output_reg)
+    size_t n_elts, registers_t const &registers,
+    register_dtypes_t &register_dtypes, FnParams<ScalarFn::Le> const &,
+    std::array<register_id_t, FnArity<ScalarFn::Le>> const &input_regs,
+    register_id_t output_reg)
 {
-    auto const *const x = registers[input_regs[0]];
-    auto const *const y = registers[input_regs[1]];
-    auto *const out = registers[output_reg];
+    auto const *const p_x = registers[input_regs[0]];
+    auto const *const p_y = registers[input_regs[1]];
+    auto *const p_out = registers[output_reg];
 
     auto const dtype = register_dtypes[input_regs[0]];
     register_dtypes[output_reg] = Dtype::uint8;
-    return visit_dtype(dtype, [out, x, y, n]<dtype_t T>() -> GraphEvalError {
-        return le_kernel<T>(out, x, y, n);
-    });
+    return visit_dtype(
+        dtype, [p_out, p_x, p_y, n_elts]<dtype_t T>() -> GraphEvalError {
+            return le_kernel<T>(p_out, p_x, p_y, n_elts);
+        });
 }
 
 template <>
 GraphEvalError eval_fn<ScalarFn::Eq>(
-    size_t n, registers_t const &registers, register_dtypes_t &register_dtypes,
-    FnParams<ScalarFn::Eq> const &,
-    std::array<uint8_t, FnArity<ScalarFn::Eq>> const &input_regs,
-    uint8_t output_reg)
+    size_t n_elts, registers_t const &registers,
+    register_dtypes_t &register_dtypes, FnParams<ScalarFn::Eq> const &,
+    std::array<register_id_t, FnArity<ScalarFn::Eq>> const &input_regs,
+    register_id_t output_reg)
 {
-    auto const *const x = registers[input_regs[0]];
-    auto const *const y = registers[input_regs[1]];
-    auto *const out = registers[output_reg];
+    auto const *const p_x = registers[input_regs[0]];
+    auto const *const p_y = registers[input_regs[1]];
+    auto *const p_out = registers[output_reg];
 
     auto const dtype = register_dtypes[input_regs[0]];
     register_dtypes[output_reg] = Dtype::uint8;
-    return visit_dtype(dtype, [out, x, y, n]<dtype_t T>() -> GraphEvalError {
-        return eq_kernel<std::make_unsigned_t<T>>(out, x, y, n);
-    });
+    return visit_dtype(
+        dtype, [p_out, p_x, p_y, n_elts]<dtype_t T>() -> GraphEvalError {
+            return eq_kernel<std::make_unsigned_t<T>>(p_out, p_x, p_y, n_elts);
+        });
 }
 
 template <>
 GraphEvalError eval_fn<ScalarFn::Where>(
-    size_t n, registers_t const &registers, register_dtypes_t &register_dtypes,
-    FnParams<ScalarFn::Where> const &,
-    std::array<uint8_t, FnArity<ScalarFn::Where>> const &input_regs,
-    uint8_t output_reg)
+    size_t n_elts, registers_t const &registers,
+    register_dtypes_t &register_dtypes, FnParams<ScalarFn::Where> const &,
+    std::array<register_id_t, FnArity<ScalarFn::Where>> const &input_regs,
+    register_id_t output_reg)
 {
-    auto const *const cond = registers[input_regs[0]];
-    auto const *const x = registers[input_regs[1]];
-    auto const *const y = registers[input_regs[2]];
-    auto *const out = registers[output_reg];
+    auto const *const p_cond = registers[input_regs[0]];
+    auto const *const p_x = registers[input_regs[1]];
+    auto const *const p_y = registers[input_regs[2]];
+    auto *const p_out = registers[output_reg];
 
     auto const dtype = register_dtypes[input_regs[1]];
     register_dtypes[output_reg] = dtype;
     return visit_dtype(
-        dtype, [out, cond, x, y, n]<dtype_t T>() -> GraphEvalError {
+        dtype,
+        [p_out, p_cond, p_x, p_y, n_elts]<dtype_t T>() -> GraphEvalError {
             auto const f = [](__mmask64 const mask,
-                              __m512i const xv,
-                              __m512i const yv) -> __m512i {
+                              __m512i const v_x,
+                              __m512i const v_y) -> __m512i {
                 if constexpr (sizeof(T) == 1) {
-                    return _mm512_mask_blend_epi8(mask, yv, xv);
+                    return _mm512_mask_blend_epi8(mask, v_y, v_x);
                 }
                 else if constexpr (sizeof(T) == 2) {
                     return _mm512_mask_blend_epi16(
-                        static_cast<__mmask32>(mask), yv, xv);
+                        static_cast<__mmask32>(mask), v_y, v_x);
                 }
                 else if constexpr (sizeof(T) == 4) {
                     return _mm512_mask_blend_epi32(
-                        static_cast<__mmask16>(mask), yv, xv);
+                        static_cast<__mmask16>(mask), v_y, v_x);
                 }
                 else {
                     return _mm512_mask_blend_epi64(
-                        static_cast<__mmask8>(mask), yv, xv);
+                        static_cast<__mmask8>(mask), v_y, v_x);
                 }
             };
             // Only Where uses this format for now so there's not much gained by
@@ -1050,28 +1065,28 @@ GraphEvalError eval_fn<ScalarFn::Where>(
                 elts_per_vector == 64 ? ~__mmask64{0}
                                       : (__mmask64{1} << elts_per_vector) - 1;
             size_t i = 0;
-            for (; i + elts_per_vector <= n; i += elts_per_vector) {
+            for (; i + elts_per_vector <= n_elts; i += elts_per_vector) {
                 // TODO: for wider dtypes, this does redundant cond loads
-                __m512i const condv =
-                    _mm512_maskz_loadu_epi8(cond_mask, cond + i);
-                __mmask64 const mask = _mm512_test_epi8_mask(condv, condv);
-                __m512i const xv = _mm512_loadu_si512(x + i * sizeof(T));
-                __m512i const yv = _mm512_loadu_si512(y + i * sizeof(T));
-                _mm512_storeu_si512(out + i * sizeof(T), f(mask, xv, yv));
+                __m512i const v_cond =
+                    _mm512_maskz_loadu_epi8(cond_mask, p_cond + i);
+                __mmask64 const mask = _mm512_test_epi8_mask(v_cond, v_cond);
+                __m512i const v_x = _mm512_loadu_si512(p_x + i * sizeof(T));
+                __m512i const v_y = _mm512_loadu_si512(p_y + i * sizeof(T));
+                _mm512_storeu_si512(p_out + i * sizeof(T), f(mask, v_x, v_y));
             }
-            if (i < n) {
-                size_t const remaining = n - i;
+            if (i < n_elts) {
+                size_t const remaining = n_elts - i;
                 __mmask64 const data_mask =
                     _bzhi_u64(~uint64_t{0}, remaining * sizeof(T));
                 __mmask64 const cond_mask = _bzhi_u64(~uint64_t{0}, remaining);
-                __m512i const condv =
-                    _mm512_maskz_loadu_epi8(cond_mask, cond + i);
-                __mmask64 const mask = _mm512_test_epi8_mask(condv, condv);
-                __m512i const xv =
-                    _mm512_maskz_loadu_epi8(data_mask, x + i * sizeof(T));
-                __m512i const yv =
-                    _mm512_maskz_loadu_epi8(data_mask, y + i * sizeof(T));
-                _mm512_storeu_si512(out + i * sizeof(T), f(mask, xv, yv));
+                __m512i const v_cond =
+                    _mm512_maskz_loadu_epi8(cond_mask, p_cond + i);
+                __mmask64 const mask = _mm512_test_epi8_mask(v_cond, v_cond);
+                __m512i const v_x =
+                    _mm512_maskz_loadu_epi8(data_mask, p_x + i * sizeof(T));
+                __m512i const v_y =
+                    _mm512_maskz_loadu_epi8(data_mask, p_y + i * sizeof(T));
+                _mm512_storeu_si512(p_out + i * sizeof(T), f(mask, v_x, v_y));
             }
             return GraphEvalError::Success;
         });
@@ -1079,105 +1094,115 @@ GraphEvalError eval_fn<ScalarFn::Where>(
 
 template <>
 GraphEvalError eval_fn<ScalarFn::Min>(
-    size_t n, registers_t const &registers, register_dtypes_t &register_dtypes,
-    FnParams<ScalarFn::Min> const &,
-    std::array<uint8_t, FnArity<ScalarFn::Min>> const &input_regs,
-    uint8_t output_reg)
+    size_t n_elts, registers_t const &registers,
+    register_dtypes_t &register_dtypes, FnParams<ScalarFn::Min> const &,
+    std::array<register_id_t, FnArity<ScalarFn::Min>> const &input_regs,
+    register_id_t output_reg)
 {
-    auto const *const x = registers[input_regs[0]];
-    auto const *const y = registers[input_regs[1]];
-    auto *const out = registers[output_reg];
+    auto const *const p_x = registers[input_regs[0]];
+    auto const *const p_y = registers[input_regs[1]];
+    auto *const p_out = registers[output_reg];
 
     auto const dtype = register_dtypes[input_regs[0]];
     register_dtypes[output_reg] = dtype;
-    return visit_dtype(dtype, [out, x, y, n]<dtype_t T>() -> GraphEvalError {
-        return min_kernel<T>(out, x, y, n);
-    });
+    return visit_dtype(
+        dtype, [p_out, p_x, p_y, n_elts]<dtype_t T>() -> GraphEvalError {
+            return min_kernel<T>(p_out, p_x, p_y, n_elts);
+        });
 }
 
 template <>
 GraphEvalError eval_fn<ScalarFn::Max>(
-    size_t n, registers_t const &registers, register_dtypes_t &register_dtypes,
-    FnParams<ScalarFn::Max> const &,
-    std::array<uint8_t, FnArity<ScalarFn::Max>> const &input_regs,
-    uint8_t output_reg)
+    size_t n_elts, registers_t const &registers,
+    register_dtypes_t &register_dtypes, FnParams<ScalarFn::Max> const &,
+    std::array<register_id_t, FnArity<ScalarFn::Max>> const &input_regs,
+    register_id_t output_reg)
 {
-    auto const *const x = registers[input_regs[0]];
-    auto const *const y = registers[input_regs[1]];
-    auto *const out = registers[output_reg];
+    auto const *const p_x = registers[input_regs[0]];
+    auto const *const p_y = registers[input_regs[1]];
+    auto *const p_out = registers[output_reg];
 
     auto const dtype = register_dtypes[input_regs[0]];
     register_dtypes[output_reg] = dtype;
-    return visit_dtype(dtype, [out, x, y, n]<dtype_t T>() -> GraphEvalError {
-        return max_kernel<T>(out, x, y, n);
-    });
+    return visit_dtype(
+        dtype, [p_out, p_x, p_y, n_elts]<dtype_t T>() -> GraphEvalError {
+            return max_kernel<T>(p_out, p_x, p_y, n_elts);
+        });
 }
 
 template <>
 GraphEvalError eval_fn<ScalarFn::Saturate>(
-    size_t n, registers_t const &registers, register_dtypes_t &register_dtypes,
+    size_t n_elts, registers_t const &registers,
+    register_dtypes_t &register_dtypes,
     FnParams<ScalarFn::Saturate> const &out_dtype,
-    std::array<uint8_t, FnArity<ScalarFn::Saturate>> const &input_regs,
-    uint8_t output_reg)
+    std::array<register_id_t, FnArity<ScalarFn::Saturate>> const &input_regs,
+    register_id_t output_reg)
 {
-    auto const *const x = registers[input_regs[0]];
-    auto *const out = registers[output_reg];
+    auto const *const p_x = registers[input_regs[0]];
+    auto *const p_out = registers[output_reg];
 
     auto const in_dtype = register_dtypes[input_regs[0]];
     register_dtypes[output_reg] = out_dtype;
     return visit_dtype(
-        in_dtype, [out_dtype, out, x, n]<dtype_t InT>() -> GraphEvalError {
+        in_dtype,
+        [out_dtype, p_out, p_x, n_elts]<dtype_t InT>() -> GraphEvalError {
             return visit_dtype(
-                out_dtype, [out, x, n]<dtype_t OutT>() -> GraphEvalError {
-                    return saturate_kernel<InT, OutT>(out, x, n);
+                out_dtype,
+                [p_out, p_x, n_elts]<dtype_t OutT>() -> GraphEvalError {
+                    return saturate_kernel<InT, OutT>(p_out, p_x, n_elts);
                 });
         });
 }
 
 template <>
 GraphEvalError eval_fn<ScalarFn::QMul>(
-    size_t n, registers_t const &registers, register_dtypes_t &register_dtypes,
+    size_t n_elts, registers_t const &registers,
+    register_dtypes_t &register_dtypes,
     FnParams<ScalarFn::QMul> const &frac_bits,
-    std::array<uint8_t, FnArity<ScalarFn::QMul>> const &input_regs,
-    uint8_t output_reg)
+    std::array<register_id_t, FnArity<ScalarFn::QMul>> const &input_regs,
+    register_id_t output_reg)
 {
-    auto const *const x = registers[input_regs[0]];
-    auto const *const y = registers[input_regs[1]];
-    auto *const out = registers[output_reg];
+    auto const *const p_x = registers[input_regs[0]];
+    auto const *const p_y = registers[input_regs[1]];
+    auto *const p_out = registers[output_reg];
 
     auto const dtype = register_dtypes[input_regs[0]];
     register_dtypes[output_reg] = dtype;
     return visit_dtype(
-        dtype, [frac_bits, out, x, y, n]<dtype_t T>() -> GraphEvalError {
-            return qmul_kernel<T>(frac_bits, out, x, y, n);
+        dtype,
+        [frac_bits, p_out, p_x, p_y, n_elts]<dtype_t T>() -> GraphEvalError {
+            return qmul_kernel<T>(frac_bits, p_out, p_x, p_y, n_elts);
         });
 }
 
 template <>
 GraphEvalError eval_fn<ScalarFn::QDiv>(
-    size_t n, registers_t const &registers, register_dtypes_t &register_dtypes,
+    size_t n_elts, registers_t const &registers,
+    register_dtypes_t &register_dtypes,
     FnParams<ScalarFn::QDiv> const &frac_bits,
-    std::array<uint8_t, FnArity<ScalarFn::QDiv>> const &input_regs,
-    uint8_t output_reg)
+    std::array<register_id_t, FnArity<ScalarFn::QDiv>> const &input_regs,
+    register_id_t output_reg)
 {
-    auto const *const x = registers[input_regs[0]];
-    auto const *const y = registers[input_regs[1]];
-    auto *const out = registers[output_reg];
+    auto const *const p_x = registers[input_regs[0]];
+    auto const *const p_y = registers[input_regs[1]];
+    auto *const p_out = registers[output_reg];
 
     auto const dtype = register_dtypes[input_regs[0]];
     register_dtypes[output_reg] = dtype;
     return visit_dtype(
-        dtype, [frac_bits, out, x, y, n]<dtype_t T>() -> GraphEvalError {
-            return qdiv_kernel<T>(frac_bits, out, x, y, n);
+        dtype,
+        [frac_bits, p_out, p_x, p_y, n_elts]<dtype_t T>() -> GraphEvalError {
+            return qdiv_kernel<T>(frac_bits, p_out, p_x, p_y, n_elts);
         });
 }
 
 template <>
 GraphEvalError eval_fn<ScalarFn::QExp>(
-    size_t n, registers_t const &registers, register_dtypes_t &register_dtypes,
+    size_t n_elts, registers_t const &registers,
+    register_dtypes_t &register_dtypes,
     FnParams<ScalarFn::QExp> const &frac_bits,
-    std::array<uint8_t, FnArity<ScalarFn::QExp>> const &input_regs,
-    uint8_t output_reg)
+    std::array<register_id_t, FnArity<ScalarFn::QExp>> const &input_regs,
+    register_id_t output_reg)
 {
     auto const *const p_x = registers[input_regs[0]];
     auto *const p_out = registers[output_reg];
@@ -1185,12 +1210,12 @@ GraphEvalError eval_fn<ScalarFn::QExp>(
     auto const dtype = register_dtypes[input_regs[0]];
     register_dtypes[output_reg] = dtype;
     return visit_dtype(
-        dtype, [frac_bits, p_out, p_x, n]<dtype_t T>() -> GraphEvalError {
-            for (size_t i = 0; i < n; i++) {
+        dtype, [frac_bits, p_out, p_x, n_elts]<dtype_t T>() -> GraphEvalError {
+            for (size_t i = 0; i < n_elts; i++) {
                 T x;
                 std::memcpy(&x, p_x + i * sizeof(T), sizeof(T));
-                auto const exp = q_exp(x, frac_bits);
-                std::memcpy(p_out + i * sizeof(T), &exp, sizeof(T));
+                auto const out = q_exp(x, frac_bits);
+                std::memcpy(p_out + i * sizeof(T), &out, sizeof(T));
             }
             return GraphEvalError::Success;
         });
@@ -1198,10 +1223,11 @@ GraphEvalError eval_fn<ScalarFn::QExp>(
 
 template <>
 GraphEvalError eval_fn<ScalarFn::QInvSqrt>(
-    size_t n, registers_t const &registers, register_dtypes_t &register_dtypes,
+    size_t n_elts, registers_t const &registers,
+    register_dtypes_t &register_dtypes,
     FnParams<ScalarFn::QInvSqrt> const &frac_bits,
-    std::array<uint8_t, FnArity<ScalarFn::QInvSqrt>> const &input_regs,
-    uint8_t output_reg)
+    std::array<register_id_t, FnArity<ScalarFn::QInvSqrt>> const &input_regs,
+    register_id_t output_reg)
 {
     auto const *const p_x = registers[input_regs[0]];
     auto *const p_out = registers[output_reg];
@@ -1209,8 +1235,8 @@ GraphEvalError eval_fn<ScalarFn::QInvSqrt>(
     auto const dtype = register_dtypes[input_regs[0]];
     register_dtypes[output_reg] = dtype;
     return visit_dtype(
-        dtype, [frac_bits, p_out, p_x, n]<dtype_t T>() -> GraphEvalError {
-            for (size_t i = 0; i < n; i++) {
+        dtype, [frac_bits, p_out, p_x, n_elts]<dtype_t T>() -> GraphEvalError {
+            for (size_t i = 0; i < n_elts; i++) {
                 T x;
                 std::memcpy(&x, p_x + i * sizeof(T), sizeof(T));
                 if (MONAD_UNLIKELY(x == T{0})) {
@@ -1221,8 +1247,8 @@ GraphEvalError eval_fn<ScalarFn::QInvSqrt>(
                         return GraphEvalError::DomainError;
                     }
                 }
-                T const inv_sqrt = q_inv_sqrt(x, frac_bits);
-                std::memcpy(p_out + i * sizeof(T), &inv_sqrt, sizeof(T));
+                T const out = q_inv_sqrt(x, frac_bits);
+                std::memcpy(p_out + i * sizeof(T), &out, sizeof(T));
             }
             return GraphEvalError::Success;
         });
@@ -1230,33 +1256,34 @@ GraphEvalError eval_fn<ScalarFn::QInvSqrt>(
 
 template <>
 GraphEvalError eval_fn<ScalarFn::ISqrt>(
-    size_t n, registers_t const &registers, register_dtypes_t &register_dtypes,
-    FnParams<ScalarFn::ISqrt> const &,
-    std::array<uint8_t, FnArity<ScalarFn::ISqrt>> const &input_regs,
-    uint8_t output_reg)
+    size_t n_elts, registers_t const &registers,
+    register_dtypes_t &register_dtypes, FnParams<ScalarFn::ISqrt> const &,
+    std::array<register_id_t, FnArity<ScalarFn::ISqrt>> const &input_regs,
+    register_id_t output_reg)
 {
     auto const *const p_x = registers[input_regs[0]];
     auto *const p_out = registers[output_reg];
 
     auto const dtype = register_dtypes[input_regs[0]];
     register_dtypes[output_reg] = dtype;
-    return visit_dtype(dtype, [p_out, p_x, n]<dtype_t T>() -> GraphEvalError {
-        for (size_t i = 0; i < n; i++) {
-            T x;
-            std::memcpy(&x, p_x + i * sizeof(T), sizeof(T));
-            if constexpr (std::is_signed_v<T>) {
-                if (MONAD_UNLIKELY(x < T{0})) {
-                    return GraphEvalError::DomainError;
+    return visit_dtype(
+        dtype, [p_out, p_x, n_elts]<dtype_t T>() -> GraphEvalError {
+            for (size_t i = 0; i < n_elts; i++) {
+                T x;
+                std::memcpy(&x, p_x + i * sizeof(T), sizeof(T));
+                if constexpr (std::is_signed_v<T>) {
+                    if (MONAD_UNLIKELY(x < T{0})) {
+                        return GraphEvalError::DomainError;
+                    }
                 }
+                // A signed x isn't negative here, so its unsigned value is the
+                // same
+                auto const out = static_cast<T>(
+                    floor_sqrt(static_cast<std::make_unsigned_t<T>>(x)));
+                std::memcpy(p_out + i * sizeof(T), &out, sizeof(T));
             }
-            // A signed x isn't negative here, so its unsigned value is the
-            // same
-            auto const root = static_cast<T>(
-                floor_sqrt(static_cast<std::make_unsigned_t<T>>(x)));
-            std::memcpy(p_out + i * sizeof(T), &root, sizeof(T));
-        }
-        return GraphEvalError::Success;
-    });
+            return GraphEvalError::Success;
+        });
 }
 
 MONAD_GRAPH_EVAL_ANONYMOUS_NAMESPACE_END
@@ -1350,7 +1377,7 @@ Result<uint8_t const *> ScalarEval::run(Tensor const &out)
                 break;
             }
             case InputKind::Broadcast: {
-                broadcast_block(scalar_inputs[i], block_size, registers[i]);
+                broadcast_block(registers[i], scalar_inputs[i], block_size);
                 break;
             }
             case InputKind::Uniform:
@@ -1362,13 +1389,13 @@ Result<uint8_t const *> ScalarEval::run(Tensor const &out)
             GraphEvalError result =
                 visit_fn(fn, [&]<ScalarFn Fn>() -> GraphEvalError {
                     FnParams<Fn> params = take<FnParams<Fn>>(code_ptr);
-                    std::array<uint8_t, FnArity<Fn>> input_regs;
+                    std::array<register_id_t, FnArity<Fn>> input_regs;
                     for (size_t j = 0; j < FnArity<Fn>; j++) {
-                        input_regs[j] = take<uint8_t>(code_ptr);
+                        input_regs[j] = take<register_id_t>(code_ptr);
                     }
-                    uint8_t output_reg = i + 1 == n_fns
-                                             ? OUTPUT_REGISTER
-                                             : take<uint8_t>(code_ptr);
+                    register_id_t output_reg =
+                        i + 1 == n_fns ? OUTPUT_REGISTER
+                                       : take<register_id_t>(code_ptr);
                     return eval_fn<Fn>(
                         block_size,
                         registers,

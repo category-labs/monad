@@ -467,15 +467,19 @@ fn encoded_lengths_match_at_rlp_boundaries() {
     }
 }
 
+fn with_auxiliary(canonical: &[u8], auxiliary: &[u8]) -> Vec<u8> {
+    let mut body = &canonical[1..];
+    let fields = Header::decode_bytes(&mut body, true).unwrap();
+    [vec![0x40], list(&[fields, auxiliary].concat())].concat()
+}
+
 #[test]
 fn raw_submission_classifies_only_well_framed_unsupported_features() {
     use monad_transaction::SubmissionDecodeError::{Malformed, UnsupportedFeature};
     let raw = bytes(&vectors()[1].canonical);
     let submit = |entries: &[Vec<u8>]| {
         let canonical = change_features(&raw, |features| features.extend_from_slice(entries));
-        let mut body = &canonical[1..];
-        let fields = Header::decode_bytes(&mut body, true).unwrap();
-        [vec![0x40], list(&[fields, &[0xc0]].concat())].concat()
+        with_auxiliary(&canonical, &[0xc0])
     };
     let feature = |payload: &[u8]| list(&[&[0x21], payload].concat());
     let unknown = feature(&[0xc1, 0xc0]);
@@ -493,6 +497,61 @@ fn raw_submission_classifies_only_well_framed_unsupported_features() {
     ] {
         assert!(matches!(
             TxEnvelope::decode_submission_with_error(&invalid),
+            Err(Malformed(_))
+        ));
+    }
+}
+
+#[test]
+fn future_features_can_supply_missing_call_fields_and_auxiliary_witnesses() {
+    use monad_transaction::SubmissionDecodeError::{Malformed, UnsupportedFeature};
+
+    let base = bytes(&vectors()[1].canonical);
+    let entry = |key: u8, value: &[u8]| list(&[&[key][..], value].concat());
+    let partial = change_features(&base, |features| {
+        // Only the destination is in cleartext.
+        features[2] = entry(3, &list(&entry(8, &alloy_rlp::encode([1u8; 20]))));
+    });
+    // These keys stand in for future features with no numeric assignment yet.
+    let encrypted = change_features(&partial, |features| {
+        features.push(entry(
+            0x21,
+            &list(&[vec![1], alloy_rlp::encode([2u8; 32])].concat()),
+        ));
+    });
+    let flex_auth = change_features(&base, |features| {
+        features.remove(3); // Replaces the baseline ECDSA signature.
+        features.push(entry(0x22, &list(&[1, 0x80, 0x80])));
+    });
+    let witness = entry(1, &alloy_rlp::encode(&b"witness"[..]));
+    let aux = list(&witness);
+    let invalid_destination = change_features(&encrypted, |features| {
+        features[2] = entry(3, &list(&entry(8, &[1])));
+    });
+    for (canonical, auxiliary, key) in [
+        (&encrypted, &aux[..], 0x21),
+        (&encrypted, &[0xc0][..], 0x21),
+        (&flex_auth, &aux[..], 0x22),
+    ] {
+        assert!(matches!(
+            TxEnvelope::decode_submission_with_error(&with_auxiliary(canonical, auxiliary)),
+            Err(UnsupportedFeature(k)) if k == key
+        ));
+        assert!(TxEnvelope::decode_2718_exact(canonical).is_err());
+    }
+    for raw in [
+        with_auxiliary(&partial, &[0xc0]),
+        with_auxiliary(&base, &aux),
+        with_auxiliary(&invalid_destination, &aux),
+        with_auxiliary(&encrypted, &[0x80]),
+        with_auxiliary(&encrypted, &list(&[0x01])),
+        with_auxiliary(&encrypted, &list(&entry(1, &[]))),
+        with_auxiliary(&encrypted, &list(&entry(1, &[0xc0, 0x80]))),
+        with_auxiliary(&encrypted, &list(&entry(1, &[0xc1, 0xbf]))),
+        with_auxiliary(&encrypted, &list(&[witness.clone(), witness].concat())),
+    ] {
+        assert!(matches!(
+            TxEnvelope::decode_submission_with_error(&raw),
             Err(Malformed(_))
         ));
     }

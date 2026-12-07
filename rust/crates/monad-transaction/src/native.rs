@@ -214,9 +214,11 @@ impl TxMonad {
         let mut body = Header::decode_bytes(buf, true)?;
         let chain_id = u64::decode(&mut body)?;
         let mut features = Header::decode_bytes(&mut body, true)?;
-        if submission {
-            finish(Header::decode_bytes(&mut body, true)?)?;
-        }
+        let mut auxiliary = if submission {
+            Header::decode_bytes(&mut body, true)?
+        } else {
+            &[]
+        };
         finish(body)?;
 
         let mut tx = Self {
@@ -226,6 +228,7 @@ impl TxMonad {
         let mut signature = None;
         let mut previous = 0;
         let mut present = 0u8;
+        let mut call_fields = 0;
         let mut unsupported = None;
         while !features.is_empty() {
             let (key, mut value) = entry(&mut features, &mut previous)?;
@@ -235,20 +238,17 @@ impl TxMonad {
                 3 => {
                     let mut call = Header::decode_bytes(&mut value, true)?;
                     let mut call_previous = 0;
-                    for expected in 8..=10 {
+                    while !call.is_empty() {
                         let (key, mut field) = entry(&mut call, &mut call_previous)?;
-                        if key != expected {
-                            return Err(Error::Custom("missing call field").into());
-                        }
                         match key {
                             8 => tx.to = TxKind::decode(&mut field)?,
                             9 => tx.value = U256::decode(&mut field)?,
                             10 => tx.input = Bytes::decode(&mut field)?,
-                            _ => unreachable!(),
+                            _ => return Err(Error::Custom("unknown call field").into()),
                         }
                         finish(field)?;
+                        call_fields += 1;
                     }
-                    finish(call)?;
                 }
                 4 => tx.access_list = Some(AccessList::decode(&mut value)?),
                 6 => {
@@ -279,10 +279,21 @@ impl TxMonad {
             finish(value)?;
         }
         if let Some(key) = unsupported {
+            // Future features can supply encrypted CALL fields or carry auxiliary witnesses.
+            let mut previous = 0;
+            while !auxiliary.is_empty() {
+                let (_, mut value) = entry(&mut auxiliary, &mut previous)?;
+                skip_feature_value(&mut value)?;
+                finish(value)?;
+            }
             return Err(SubmissionDecodeError::UnsupportedFeature(key));
         }
+        finish(auxiliary)?;
         if present & 0xce != 0xce {
             return Err(Error::Custom("missing baseline feature").into());
+        }
+        if call_fields != 3 {
+            return Err(Error::Custom("missing call field").into());
         }
         Ok(tx.into_signed(signature.ok_or(Error::Custom("missing sender signature"))?))
     }

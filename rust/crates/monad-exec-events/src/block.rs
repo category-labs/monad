@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #[cfg(feature = "alloy")]
-use alloy_consensus::{SignableTransaction, Transaction};
+use alloy_consensus::{transaction::RlpEcdsaEncodableTx, Transaction};
 #[cfg(feature = "alloy")]
 use itertools::Itertools;
 
@@ -402,14 +402,17 @@ impl ExecutedTxn {
                 value,
                 input,
                 access_list: (self.header.monad_access_list_present != 0).then_some(access_list),
-            }
-            .into_signed(txn_signature);
-            assert_eq!(
-                *tx.hash(),
+            };
+            debug_assert_eq!(
+                tx.tx_hash(&txn_signature),
                 txn_hash,
                 "native event transaction commitment mismatch"
             );
-            return monad_transaction::TxEnvelope::Monad(tx);
+            return monad_transaction::TxEnvelope::Monad(alloy_consensus::Signed::new_unchecked(
+                tx,
+                txn_signature,
+                txn_hash,
+            ));
         }
 
         let chain_id = TryInto::<u64>::try_into(alloy_primitives::U256::from_limbs(
@@ -590,6 +593,7 @@ pub struct ExecutedTxnSignedAuthorization {
 
 #[cfg(all(test, feature = "alloy"))]
 mod native_tests {
+    use alloy_consensus::SignableTransaction;
     use alloy_eips::{Decodable2718, Encodable2718};
     use alloy_primitives::U256;
     use monad_transaction::TxEnvelope;
@@ -709,6 +713,16 @@ mod native_tests {
             boundary.header.value = quantity(U256::MAX);
             boundary.hash.bytes = boundary_tx.hash().0;
             assert_eq!(boundary.to_alloy(), TxEnvelope::Monad(boundary_tx));
+
+            let mut mismatched = event.clone();
+            mismatched.hash.bytes[0] ^= 1;
+            if cfg!(debug_assertions) {
+                assert!(std::panic::catch_unwind(|| mismatched.to_alloy()).is_err());
+            } else {
+                let projected = mismatched.to_alloy();
+                assert_eq!(projected.hash().0, mismatched.hash.bytes);
+                assert_eq!(projected.encoded_2718(), bytes);
+            }
 
             // Invalid event quantities must fail before reconstruction can truncate them.
             for field in 0..3 {

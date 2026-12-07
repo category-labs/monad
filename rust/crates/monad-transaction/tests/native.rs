@@ -429,3 +429,40 @@ fn native_rpc_gas_price_never_saturates() {
     json["gasPrice"] = serde_json::json!(format!("{:#x}", U256::ONE << 128));
     assert!(serde_json::from_value::<rpc::Transaction>(json).is_err());
 }
+
+#[test]
+fn encoded_lengths_match_at_rlp_boundaries() {
+    for v in vectors().into_iter().filter(|v| {
+        matches!(
+            v.name.as_str(),
+            "devnet-transfer" | "access-list" | "empty-access-list" | "creation"
+        )
+    }) {
+        let fixture = TxEnvelope::decode_2718_exact(&bytes(&v.canonical)).unwrap();
+        for (size, byte) in [
+            (0, 0),
+            (1, 0x7f),
+            (1, 0x80),
+            (54, 0),
+            (55, 0),
+            (56, 1),
+            (255, 0xff),
+            (256, 1),
+            (65536, 0),
+        ] {
+            let mut tx = fixture.as_monad().unwrap().tx().clone();
+            tx.input = vec![byte; size].into();
+            let digest = tx.encoded_for_signing();
+            assert_eq!(tx.payload_len_for_signature(), digest.len());
+            let signed: TxEnvelope = tx.into_signed(*fixture.signature()).into();
+            let canonical = signed.encoded_2718();
+            assert_eq!(canonical.len(), signed.encode_2718_len());
+            assert_eq!(signed.length(), alloy_rlp::encode(&signed).len());
+            assert_eq!(TxEnvelope::decode_2718_exact(&canonical).unwrap(), signed);
+            assert_eq!(
+                TxEnvelope::decode_submission(&signed.encode_submission()).unwrap(),
+                signed
+            );
+        }
+    }
+}

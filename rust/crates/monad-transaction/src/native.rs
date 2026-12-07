@@ -54,10 +54,36 @@ pub(crate) fn list(payload: &[u8]) -> Vec<u8> {
     out
 }
 
-fn feature(key: u8, value: impl AsRef<[u8]>, out: &mut Vec<u8>) {
-    let mut entry = vec![key];
-    entry.extend_from_slice(value.as_ref());
-    out.extend_from_slice(&list(&entry));
+fn list_header(payload_length: usize) -> Header {
+    Header {
+        list: true,
+        payload_length,
+    }
+}
+
+// All baseline feature and CALL keys occupy one RLP byte.
+fn entry_header(value_len: usize) -> Header {
+    list_header(1 + value_len)
+}
+
+fn encode_entry(key: u8, value: &impl Encodable, out: &mut dyn BufMut) {
+    entry_header(value.length()).encode(out);
+    out.put_u8(key);
+    value.encode(out);
+}
+
+fn begin_list_entry(key: u8, value: &Header, out: &mut dyn BufMut) {
+    entry_header(value.length_with_payload()).encode(out);
+    out.put_u8(key);
+    value.encode(out);
+}
+
+struct NativeHeaders {
+    call: Header,
+    signature: Header,
+    fees: Header,
+    features: Header,
+    body: Header,
 }
 
 pub(crate) fn finish(buf: &[u8]) -> alloy_rlp::Result<()> {
@@ -82,37 +108,73 @@ fn entry<'a>(buf: &mut &'a [u8], previous: &mut u8) -> alloy_rlp::Result<(u8, &'
 }
 
 impl TxMonad {
-    fn fields(&self, signature: Option<&Signature>) -> Vec<u8> {
-        let mut features = Vec::new();
-        feature(1, alloy_rlp::encode(self.nonce), &mut features);
-        feature(2, alloy_rlp::encode(self.gas_limit), &mut features);
-        let mut call = Vec::new();
-        feature(8, alloy_rlp::encode(self.to), &mut call);
-        feature(9, alloy_rlp::encode(self.value), &mut call);
-        feature(10, alloy_rlp::encode(&self.input), &mut call);
-        feature(3, list(&call), &mut features);
-        if let Some(access_list) = &self.access_list {
-            feature(4, alloy_rlp::encode(access_list), &mut features);
+    fn headers(&self, signature: Option<&Signature>, submission: bool) -> NativeHeaders {
+        let entry_len = |n| entry_header(n).length_with_payload();
+        let call = list_header(
+            entry_len(self.to.length())
+                + entry_len(self.value.length())
+                + entry_len(self.input.length()),
+        );
+        let signature = list_header(signature.map_or(0, |sig| 1 + sig.rlp_rs_len()));
+        let fees =
+            list_header(self.max_priority_fee_per_gas.length() + self.max_fee_per_gas.length());
+        let features = list_header(
+            entry_len(self.nonce.length())
+                + entry_len(self.gas_limit.length())
+                + entry_len(call.length_with_payload())
+                + self
+                    .access_list
+                    .as_ref()
+                    .map_or(0, |list| entry_len(list.length()))
+                + entry_len(signature.length_with_payload())
+                + entry_len(fees.length_with_payload()),
+        );
+        let body = list_header(
+            self.chain_id.length() + features.length_with_payload() + usize::from(submission),
+        );
+        NativeHeaders {
+            call,
+            signature,
+            fees,
+            features,
+            body,
         }
-        let mut sig = Vec::new();
-        if let Some(signature) = signature {
-            signature.write_rlp_vrs(&mut sig, signature.v());
+    }
+
+    fn encode_fields(
+        &self,
+        headers: &NativeHeaders,
+        signature: Option<&Signature>,
+        out: &mut dyn BufMut,
+    ) {
+        self.chain_id.encode(out);
+        headers.features.encode(out);
+        encode_entry(1, &self.nonce, out);
+        encode_entry(2, &self.gas_limit, out);
+        begin_list_entry(3, &headers.call, out);
+        encode_entry(8, &self.to, out);
+        encode_entry(9, &self.value, out);
+        encode_entry(10, &self.input, out);
+        if let Some(list) = &self.access_list {
+            encode_entry(4, list, out);
         }
-        feature(6, list(&sig), &mut features);
-        let mut fees = alloy_rlp::encode(self.max_priority_fee_per_gas);
-        self.max_fee_per_gas.encode(&mut fees);
-        feature(7, list(&fees), &mut features);
-        let mut fields = alloy_rlp::encode(self.chain_id);
-        fields.extend_from_slice(&list(&features));
-        fields
+        begin_list_entry(6, &headers.signature, out);
+        if let Some(sig) = signature {
+            sig.write_rlp_vrs(out, sig.v());
+        }
+        begin_list_entry(7, &headers.fees, out);
+        self.max_priority_fee_per_gas.encode(out);
+        self.max_fee_per_gas.encode(out);
     }
 
     /// Encode the RPC-only wrapper. The auxiliary data is always an empty list.
     pub fn encode_submission(&self, signature: &Signature) -> Vec<u8> {
-        let mut fields = self.fields(Some(signature));
-        fields.push(0xc0);
-        let mut out = vec![MONAD_TX_TYPE];
-        out.extend_from_slice(&list(&fields));
+        let headers = self.headers(Some(signature), true);
+        let mut out = Vec::with_capacity(1 + headers.body.length_with_payload());
+        out.put_u8(MONAD_TX_TYPE);
+        headers.body.encode(&mut out);
+        self.encode_fields(&headers, Some(signature), &mut out);
+        out.put_u8(alloy_rlp::EMPTY_LIST_CODE);
         out
     }
 
@@ -260,28 +322,29 @@ impl SignableTransaction<Signature> for TxMonad {
     }
     fn encode_for_signing(&self, out: &mut dyn BufMut) {
         out.put_u8(MONAD_TX_TYPE);
-        out.put_slice(&list(&self.fields(None)));
+        let headers = self.headers(None, false);
+        headers.body.encode(out);
+        self.encode_fields(&headers, None, out);
     }
     fn payload_len_for_signature(&self) -> usize {
-        1 + list(&self.fields(None)).len()
+        1 + self.headers(None, false).body.length_with_payload()
     }
 }
 
 impl RlpEcdsaEncodableTx for TxMonad {
     fn rlp_encoded_fields_length(&self) -> usize {
-        self.fields(None).len()
+        self.headers(None, false).body.payload_length
     }
     fn rlp_encode_fields(&self, out: &mut dyn BufMut) {
-        out.put_slice(&self.fields(None));
+        self.encode_fields(&self.headers(None, false), None, out);
     }
     fn rlp_header_signed(&self, signature: &Signature) -> Header {
-        Header {
-            list: true,
-            payload_length: self.fields(Some(signature)).len(),
-        }
+        self.headers(Some(signature), false).body
     }
     fn rlp_encode_signed(&self, signature: &Signature, out: &mut dyn BufMut) {
-        out.put_slice(&list(&self.fields(Some(signature))));
+        let headers = self.headers(Some(signature), false);
+        headers.body.encode(out);
+        self.encode_fields(&headers, Some(signature), out);
     }
 }
 

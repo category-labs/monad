@@ -31,7 +31,6 @@
 #include <concepts>
 #include <cstdint>
 #include <cstring>
-#include <optional>
 #include <span>
 #include <variant>
 
@@ -45,9 +44,9 @@ struct BroadcastLoop
 struct Shape
 {
     constexpr Shape() noexcept
-        : rank_(0)
+        : size_(1)
         , dimensions_{}
-        , size_(1)
+        , rank_(0)
     {
     }
 
@@ -85,7 +84,9 @@ struct Shape
         if (rank > MAX_RANK) {
             return GraphEvalError::RankError;
         }
-        size_t size = 1;
+        // In a valid graph, every shape will fit in the arena so we only
+        // need 32 bits to store the size.
+        uint32_t size = 1;
         for (size_t i = 0; i < rank; ++i) {
             if (MONAD_UNLIKELY(dimensions[i] == 0)) {
                 return GraphEvalError::ShapeError;
@@ -123,25 +124,33 @@ struct Shape
     }
 
 private:
-    uint8_t rank_;
+    uint32_t size_;
     std::array<uint16_t, MAX_RANK>
         dimensions_; // Indices are valid up to rank_-1
-    size_t size_;
+    uint8_t rank_;
 
     constexpr Shape(
         uint8_t rank, std::array<uint16_t, 8> const &dimensions,
-        size_t size) noexcept
-        : rank_(rank)
+        uint32_t size) noexcept
+        : size_(size)
         , dimensions_(dimensions)
-        , size_(size)
+        , rank_(rank)
     {
     }
 };
 
+static_assert(sizeof(Shape) == 24);
+
 struct TensorType
 {
     constexpr TensorType() noexcept
-        : TensorType(Dtype::int8, Shape(), 1)
+        : TensorType(Dtype::int8, Shape())
+    {
+    }
+
+    constexpr TensorType(Dtype dtype, Shape shape) noexcept
+        : dtype_(dtype)
+        , shape_(shape)
     {
     }
 
@@ -157,18 +166,7 @@ struct TensorType
 
     constexpr size_t size_bytes() const noexcept
     {
-        return size_bytes_;
-    }
-
-    static constexpr Result<TensorType>
-    checked(Dtype dtype, Shape shape) noexcept
-    {
-        auto size_bytes = shape.size();
-        if (MONAD_UNLIKELY(__builtin_mul_overflow(
-                size_bytes, dtype_size(dtype), &size_bytes))) {
-            return GraphEvalError::ShapeError;
-        }
-        return TensorType(dtype, shape, size_bytes);
+        return shape_.size() * dtype_size(dtype_);
     }
 
     constexpr bool operator==(TensorType const &other) const noexcept
@@ -181,15 +179,10 @@ struct TensorType
 private:
     Dtype dtype_;
     Shape shape_;
-    size_t size_bytes_;
-
-    constexpr TensorType(Dtype dtype, Shape shape, size_t size_bytes) noexcept
-        : dtype_(dtype)
-        , shape_(shape)
-        , size_bytes_(size_bytes)
-    {
-    }
 };
+
+// A Graphcode keeps one of these for every node
+static_assert(sizeof(TensorType) == 28);
 
 // Solidity:
 // struct TensorType {

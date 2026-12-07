@@ -21,6 +21,7 @@
 #include "category/execution/monad/graph_eval/types.hpp"
 #include <category/execution/monad/graph_eval/graphcode.hpp>
 
+#include <algorithm>
 #include <array>
 #include <optional>
 #include <utility>
@@ -709,6 +710,15 @@ Result<void> GraphcodeValidator::validate()
     }
 
     graphcode_.ops_ = code_.data();
+
+    // Room for every node's type and location at once, so the vectors don't
+    // grow to up to twice what they hold. Every op takes at least its opcode
+    // byte, so code that claims more ops than it has bytes left gets room for
+    // no more than that: a graph that fails validation keeps the vectors
+    size_t const max_nodes = graphcode_.n_inputs_ +
+                             std::min<size_t>(graphcode_.n_ops_, code_.size());
+    graphcode_.tensor_types_.reserve(max_nodes);
+    graphcode_.node_locations_.reserve(max_nodes);
 
     for (size_t i = 0; i < graphcode_.n_ops_; i++) {
         BOOST_OUTCOME_TRY(auto const opcode, read_next<Opcode>(code_));

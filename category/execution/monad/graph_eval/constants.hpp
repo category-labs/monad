@@ -42,6 +42,13 @@ constexpr std::size_t MAX_SCALAR_REGISTERS = 14;
 constexpr std::size_t MAX_SCALAR_FNS = 255;
 
 // Elements processed per scalar block
+// TODO: revisit the block size. Each block pays fn dispatch once per fn,
+// which with the AVX-512 kernels may be comparable to a cheap fn's work at
+// 256 elements. Larger blocks spread that over more elements, but the
+// registers (MAX_SCALAR_REGISTERS x SCALAR_BLOCK_BYTE_SIZE) outgrow Zen 4's
+// L1 above 256 and its L2 above about 8192. Measure by sweeping this (and the
+// Interpreter's SCALAR_CHUNK) over the bench battery's addfns and newton
+// families, at sizes on both sides of those limits
 constexpr std::size_t SCALAR_BLOCK_SIZE = 256;
 constexpr std::size_t SCALAR_BLOCK_BYTE_SIZE = SCALAR_BLOCK_SIZE * dtype_size(Dtype::uint64);
 

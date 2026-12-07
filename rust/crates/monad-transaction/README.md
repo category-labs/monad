@@ -17,7 +17,7 @@ Node decoders reject unknown features and authorization-list feature 5, includin
 
 Storage framing belongs to the paired BFT database adapters. C++ TrieDB records contain raw EIP-2718 bytes inside a byte string; existing Rust archive records contain network RLP bytes inside that field. Those adapters explicitly support both representations with exact record/field bounds. Archive writes retain their existing format; this compatibility does not relax block or IPC parsing.
 
-Tests use the [SDK fixtures](tests/fixtures/monad_type40_vectors.json), generated from Viem commit `40e3a58c1c8c9c0326558eee8991992173059ea4`, plus malformed-input regressions. The vectors are included in the crate so tests do not require an execution checkout. From the workspace root:
+Tests use the [SDK fixtures](tests/fixtures/monad_type40_vectors.json), generated from Viem commit `04a83e04a783932e7aae1bd260d0de7ffa259671`, plus malformed-input regressions. The vectors are included in the crate so tests do not require an execution checkout. From the workspace root:
 
 ```sh
 cargo test --locked -p monad-transaction

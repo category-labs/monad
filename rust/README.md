@@ -13,7 +13,7 @@ The dependency direction is `monad-alloy → monad-transaction → Alloy primiti
 
 Native transactions are explicit opt-in: `MonadTransactionRequest::native()`. Default requests retain Ethereum type inference. Phase 0 supports a sender-paid single call or creation, with optional access lists. Sponsorship, batching, native authorization lists, blob fields and nonempty auxiliary data are rejected. Nodes enable this experimental profile only on development chain **20143**; the generic codec represents any uint64 chain ID.
 
-The authoritative format is the main universal transaction draft, SHA-256 `79ce4f8c4910a71e3a2932c1083312577e2ef99774a98ddba081bf20face1cb9`, with the approved 2026-11-16 amendment: uint128 fee caps and uint64 outer chain IDs. Values and signature scalars remain uint256. Access-list omission and an explicitly empty access list have different commitments.
+The authoritative format is the main universal transaction draft, SHA-256 `48d720dc86f3fc1f6b0fccee761df24228ab0e354ce149167d9b1e7402f24813`, with ordered CALL keys 0x08, 0x09 and 0x0a. The node profile uses uint128 fee caps and uint64 outer chain IDs. Values and signature scalars remain uint256. Access-list omission and an explicitly empty access list have different commitments.
 
 ```text
 signing preimage = 0x40 || RLP([chainId, features with signature feature 0x06 = []])

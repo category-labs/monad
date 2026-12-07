@@ -36,9 +36,10 @@ enum monad_revision
     // MONAD_NEXT* revisions are unordered siblings; compare them only with ==.
     MONAD_NEXT = 11,
     MONAD_NEXT_AMSTERDAM = 12,
+    MONAD_NEXT_FRAMES = 13,
 
     // The maximum Monad revision supported.
-    MONAD_MAX_REVISION = MONAD_NEXT_AMSTERDAM,
+    MONAD_MAX_REVISION = MONAD_NEXT_FRAMES,
 
     // The latest known Monad revision with finalized specification.
     MONAD_LATEST_STABLE_REVISION = MONAD_TEN
@@ -73,6 +74,8 @@ inline char const *monad_revision_to_string(enum monad_revision const rev)
         return "MONAD_NEXT";
     case MONAD_NEXT_AMSTERDAM:
         return "MONAD_NEXT_AMSTERDAM";
+    case MONAD_NEXT_FRAMES:
+        return "MONAD_NEXT_FRAMES";
     }
     return ""; // unreachable
 }

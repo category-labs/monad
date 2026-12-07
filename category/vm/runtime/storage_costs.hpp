@@ -253,4 +253,10 @@ namespace monad::vm::runtime
         : StorageCostTable<MonadTraits<MONAD_NEXT_AMSTERDAM>::evm_base>
     {
     };
+
+    template <>
+    struct StorageCostTable<MonadTraits<MONAD_NEXT_FRAMES>>
+        : StorageCostTable<MonadTraits<MONAD_NEXT_FRAMES>::evm_base>
+    {
+    };
 }

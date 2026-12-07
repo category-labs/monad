@@ -664,6 +664,8 @@ namespace monad::vm::compiler::native
         }
         for (auto const &[lbl, fn, back] : load_bounded_le_handlers_) {
             as_.bind(lbl);
+            // `calldataload` leaves the calldata pointer in `rax`.
+            as_.mov(x86::rdi, x86::rax);
             as_.call(fn);
             as_.jmp(back);
         }
@@ -3273,9 +3275,8 @@ namespace monad::vm::compiler::native
             }
         }
 
-        // Make sure reg_context is rbx, because the function
-        // monad_vm_runtime_load_bounded_le_raw expects context to be passed
-        // in rbx.
+        // monad_vm_runtime_load_bounded_le_raw preserves rbx, so the context
+        // survives the slow-path call.
         static_assert(reg_context == x86::rbx);
 
         // It is later assumed that volatile_general_reg coincides with
@@ -3293,48 +3294,35 @@ namespace monad::vm::compiler::native
 
         auto const offset_op =
             is_bounded_by_bits<32>(std::move(offset), done_label, {});
+        MONAD_DEBUG_ASSERT(
+            !stack_.general_reg_stack_elem(volatile_general_reg));
 
         auto const data_offset = runtime::context_offset_env_input_data;
         auto const size_offset = runtime::context_offset_env_input_data_size;
 
-        if (auto const *lit = std::get_if<uint64_t>(&offset_op)) {
-            as_.mov(x86::rdi, x86::qword_ptr(reg_context, data_offset));
-            as_.mov(x86::esi, x86::dword_ptr(reg_context, size_offset));
-
-            if (*lit <= std::numeric_limits<int32_t>::max()) {
-                if (*lit != 0) {
-                    as_.add(x86::rdi, *lit);
-                    as_.sub(x86::rsi, *lit);
-                }
+        auto const *const lit = std::get_if<uint64_t>(&offset_op);
+        auto const *const r = std::get_if<x86::Gp>(&offset_op);
+        if ((lit && *lit != 0) || r) {
+            if (lit) {
+                // Past the end, `rsi` goes negative and the helper reads
+                // nothing.
+                as_.mov(x86::eax, static_cast<uint32_t>(*lit));
             }
-            else {
-                as_.mov(x86::rax, rodata_.add8(*lit));
-                as_.add(x86::rdi, x86::rax);
-                as_.sub(x86::rsi, x86::rax);
+            else if (*r != x86::rax) {
+                as_.mov(x86::rax, *r);
             }
-        }
-        else if (std::holds_alternative<x86::Gp>(offset_op)) {
-            auto const r = std::get<x86::Gp>(offset_op);
-            // We always have `r` not part of the volatile general reg:
-            // According to `is_bounded_by_bits`, if `r` is part of volatile
-            // general reg, then the stack elem `offset` is live (the case
-            // where `gpq[0]` is returned by `is_bounded_by_bits`). But
-            // `offset` can only hold the volatile general reg in case the
-            // `offset` was updated to be the released stack elem `e`. This
-            // stack elem is not on the stack and therefore `is_live` was false
-            // in `is_bounded_by_bits`. Hence `r` cannot be part of the volatile
-            // general reg and in particular cannot be rdi or rsi, so no need to
-            // worry about overwriting the value of `r` here.
-            MONAD_DEBUG_ASSERT(r != x86::rdi && r != x86::rsi);
-            as_.mov(x86::rdi, x86::qword_ptr(reg_context, data_offset));
             as_.mov(x86::esi, x86::dword_ptr(reg_context, size_offset));
-            as_.add(x86::rdi, r);
-            as_.sub(x86::rsi, r);
+            if (r) {
+                // Keeps the read inside the calldata for any 64-bit offset.
+                // Past the end, the result is already 0.
+                as_.cmp(x86::rax, x86::rsi);
+                as_.ja(done_label);
+            }
+            as_.sub(x86::rsi, x86::rax);
+            as_.add(x86::rax, x86::qword_ptr(reg_context, data_offset));
         }
         else {
-            MONAD_DEBUG_ASSERT(
-                std::holds_alternative<std::monostate>(offset_op));
-            as_.mov(x86::rdi, x86::qword_ptr(reg_context, data_offset));
+            as_.mov(x86::rax, x86::qword_ptr(reg_context, data_offset));
             as_.mov(x86::esi, x86::dword_ptr(reg_context, size_offset));
         }
 
@@ -3347,7 +3335,7 @@ namespace monad::vm::compiler::native
 
         as_.cmp(x86::rsi, 32);
         as_.jl(load_bounded_label);
-        as_.vmovups(x86::ymm15, x86::byte_ptr(x86::rdi));
+        as_.vmovups(x86::ymm15, x86::byte_ptr(x86::rax));
 
         as_.bind(bswap_label);
         bswap_to_ymm(x86::ymm15, result_y);
@@ -3949,10 +3937,10 @@ namespace monad::vm::compiler::native
         auto [dst, _] = alloc_general_reg();
         Gpq256 const &gpq = general_reg_to_gpq256(*dst->general_reg());
         as_.mov(
-            gpq[3],
+            x86::rax,
             x86::qword_ptr(
                 reg_context, runtime::context_offset_env_tx_context));
-        x86::Mem m = x86::qword_ptr(gpq[3], offset);
+        x86::Mem m = x86::qword_ptr(x86::rax, offset);
         m.set_size(4);
         as_.movbe(gpq[2].r32(), m);
         m.add_offset(4);
@@ -4006,10 +3994,10 @@ namespace monad::vm::compiler::native
         auto [dst, _] = alloc_general_reg();
         Gpq256 const &gpq = general_reg_to_gpq256(*dst->general_reg());
         as_.mov(
-            gpq[0],
+            x86::rax,
             x86::qword_ptr(
                 reg_context, runtime::context_offset_env_tx_context));
-        as_.mov(gpq[0], x86::qword_ptr(gpq[0], offset));
+        as_.mov(gpq[0], x86::qword_ptr(x86::rax, offset));
         if (stack_.has_deferred_comparison()) {
             as_.mov(gpq[1].r32(), 0);
             as_.mov(gpq[2].r32(), 0);

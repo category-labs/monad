@@ -23,6 +23,7 @@
 #include <category/vm/runtime/types.hpp>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <generator>
 
@@ -594,6 +595,94 @@ TEST_F(RuntimeTest, RuntimeIncreaseMemoryMIP3)
         this->ctx_, [this](Bin<29> const s) {
             monad_vm_runtime_increase_memory_mip3(s, &ctx_);
         });
+}
+
+TEST_F(RuntimeTest, RuntimeIncreaseMemoryRawV1PreservesRegisters)
+{
+    using enum TestRegisters::Gpr;
+
+    TestRegisters in{};
+    for (size_t i = 0; i < in.gpr.size(); ++i) {
+        in.gpr[i] = 0x0101010101010101 * (0x10 + i);
+    }
+    for (size_t i = 0; i < in.ymm.size(); ++i) {
+        for (size_t k = 0; k < 4; ++k) {
+            in.ymm[i][k] = 0x0101010101010101 * (0x80 + 4 * i + k);
+        }
+    }
+    in.gpr[rbx] = reinterpret_cast<uint64_t>(&ctx_);
+
+    // Within capacity.
+    in.gpr[rdi] = 64;
+    TestRegisters out{};
+    tests_call_with_registers(
+        monad_vm_runtime_increase_memory_raw_v1, &in, &out);
+    ASSERT_EQ(ctx_.memory.size, 64u);
+    ASSERT_EQ(ctx_.memory.capacity, TestMemory::capacity);
+    for (auto const r : {rax, rbx, rbp, r8, r9, r10, r11, r12, r13, r14, r15}) {
+        EXPECT_EQ(out.gpr[r], in.gpr[r]) << r;
+    }
+    for (size_t i = 0; i < 5; ++i) {
+        EXPECT_EQ(out.ymm[i], in.ymm[i]) << i;
+    }
+
+    // Past capacity, which calls into C++.
+    in.gpr[rdi] = TestMemory::capacity + 32;
+    out = {};
+    tests_call_with_registers(
+        monad_vm_runtime_increase_memory_raw_v1, &in, &out);
+    ASSERT_EQ(ctx_.memory.size, TestMemory::capacity + 32);
+    ASSERT_GT(ctx_.memory.capacity, TestMemory::capacity);
+    for (auto const r : {rax, rbx, rbp, r8, r9, r10, r11, r12, r13, r14, r15}) {
+        EXPECT_EQ(out.gpr[r], in.gpr[r]) << r;
+    }
+    for (size_t i = 0; i < 5; ++i) {
+        EXPECT_EQ(out.ymm[i], in.ymm[i]) << i;
+    }
+}
+
+TEST_F(RuntimeTest, RuntimeIncreaseMemoryRawMIP3PreservesRegisters)
+{
+    using enum TestRegisters::Gpr;
+
+    TestRegisters in{};
+    for (size_t i = 0; i < in.gpr.size(); ++i) {
+        in.gpr[i] = 0x0101010101010101 * (0x10 + i);
+    }
+    for (size_t i = 0; i < in.ymm.size(); ++i) {
+        for (size_t k = 0; k < 4; ++k) {
+            in.ymm[i][k] = 0x0101010101010101 * (0x80 + 4 * i + k);
+        }
+    }
+    in.gpr[rbx] = reinterpret_cast<uint64_t>(&ctx_);
+
+    // Within capacity.
+    in.gpr[rdi] = 64;
+    TestRegisters out{};
+    tests_call_with_registers(
+        monad_vm_runtime_increase_memory_raw_mip3, &in, &out);
+    ASSERT_EQ(ctx_.memory.size, 64u);
+    ASSERT_EQ(ctx_.memory.capacity, TestMemory::capacity);
+    for (auto const r : {rax, rbx, rbp, r8, r9, r10, r11, r12, r13, r14, r15}) {
+        EXPECT_EQ(out.gpr[r], in.gpr[r]) << r;
+    }
+    for (size_t i = 0; i < 5; ++i) {
+        EXPECT_EQ(out.ymm[i], in.ymm[i]) << i;
+    }
+
+    // Past capacity, which calls into C++.
+    in.gpr[rdi] = TestMemory::capacity + 32;
+    out = {};
+    tests_call_with_registers(
+        monad_vm_runtime_increase_memory_raw_mip3, &in, &out);
+    ASSERT_EQ(ctx_.memory.size, TestMemory::capacity + 32);
+    ASSERT_GT(ctx_.memory.capacity, TestMemory::capacity);
+    for (auto const r : {rax, rbx, rbp, r8, r9, r10, r11, r12, r13, r14, r15}) {
+        EXPECT_EQ(out.gpr[r], in.gpr[r]) << r;
+    }
+    for (size_t i = 0; i < 5; ++i) {
+        EXPECT_EQ(out.ymm[i], in.ymm[i]) << i;
+    }
 }
 
 TEST_F(RuntimeTest, MemoryTestMachineV1)

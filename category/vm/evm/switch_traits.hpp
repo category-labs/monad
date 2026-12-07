@@ -21,6 +21,9 @@
 
 #define SWITCH_EVM_TRAITS(f, ...)                                              \
     switch (rev) {                                                             \
+    case ::monad::EvmRevision::Bogota:                                         \
+        return f<::monad::EvmTraits<::monad::EvmRevision::Bogota>>(            \
+            __VA_ARGS__);                                                      \
     case ::monad::EvmRevision::Amsterdam:                                      \
         return f<::monad::EvmTraits<::monad::EvmRevision::Amsterdam>>(         \
             __VA_ARGS__);                                                      \
@@ -77,6 +80,8 @@
         return f<::monad::MonadTraits<MONAD_NEXT>>(__VA_ARGS__);               \
     case MONAD_NEXT_AMSTERDAM:                                                 \
         return f<::monad::MonadTraits<MONAD_NEXT_AMSTERDAM>>(__VA_ARGS__);     \
+    case MONAD_NEXT_BOGOTA:                                                    \
+        return f<::monad::MonadTraits<MONAD_NEXT_BOGOTA>>(__VA_ARGS__);        \
     }
 
 // NOLINTEND(bugprone-macro-parentheses)

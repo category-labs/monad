@@ -160,7 +160,7 @@ TEST(async_compile_test, trait_ids_distinct)
 {
     // One revision per line so the roster stays readable and diffs cleanly.
     // clang-format off
-    std::array<uint64_t, 21> const ids{
+    std::array<uint64_t, 23> const ids{
         EvmTraits<EvmRevision::Berlin>::id(),
         EvmTraits<EvmRevision::London>::id(),
         EvmTraits<EvmRevision::Paris>::id(),
@@ -169,6 +169,7 @@ TEST(async_compile_test, trait_ids_distinct)
         EvmTraits<EvmRevision::Prague>::id(),
         EvmTraits<EvmRevision::Osaka>::id(),
         EvmTraits<EvmRevision::Amsterdam>::id(),
+        EvmTraits<EvmRevision::Bogota>::id(),
         MonadTraits<MONAD_ZERO>::id(),
         MonadTraits<MONAD_ONE>::id(),
         MonadTraits<MONAD_TWO>::id(),
@@ -181,16 +182,17 @@ TEST(async_compile_test, trait_ids_distinct)
         MonadTraits<MONAD_NINE>::id(),
         MonadTraits<MONAD_TEN>::id(),
         MonadTraits<MONAD_NEXT>::id(),
-        MonadTraits<MONAD_NEXT_AMSTERDAM>::id()};
+        MonadTraits<MONAD_NEXT_AMSTERDAM>::id(),
+        MonadTraits<MONAD_NEXT_BOGOTA>::id()};
     // clang-format on
 
     // Trip-wire: adding a revision to either family shifts these sentinels,
     // forcing the id list above to be extended so coverage stays exhaustive.
     static_assert(
-        MONAD_MAX_REVISION == 12,
+        MONAD_MAX_REVISION == 13,
         "a monad_revision was added; extend the list above");
     static_assert(
-        std::to_underlying(EvmRevision::Experimental) == 16,
+        std::to_underlying(EvmRevision::Experimental) == 17,
         "an EvmRevision was added; extend the list above");
 
     std::unordered_set<uint64_t> const unique(ids.begin(), ids.end());

@@ -73,7 +73,9 @@ namespace monad::vm
             set_warm_cache_kb(std::numeric_limits<uint32_t>::max());
         }
 
-        // Cache weight of the given code size.
+        // Cache weight of an entry of `code_size` bytes: its code, its native
+        // code's estimated size and, for graphcode, its Graphcode's
+        // footprint.
         static uint32_t code_size_to_cache_weight(uint32_t code_size);
 
         /// Get approximate total weight of the cached elements.

@@ -412,7 +412,7 @@ class GraphcodeValidator
         dimensions[dim] = 1;
         BOOST_OUTCOME_TRY(
             auto const shape, Shape::checked(x->shape().rank(), dimensions));
-        return TensorType::checked(x->dtype(), shape);
+        return TensorType(x->dtype(), shape);
     }
 
     // ArgMin's and ArgMax's checks and shape are ReduceMax's, with Uint16
@@ -421,7 +421,7 @@ class GraphcodeValidator
     Result<TensorType> validate_arg_reduce(uint8_t const axis)
     {
         BOOST_OUTCOME_TRY(auto const reduced, validate_dim_reduce(axis));
-        return TensorType::checked(Dtype::uint16, reduced.shape());
+        return TensorType(Dtype::uint16, reduced.shape());
     }
 
     Result<void> validate();
@@ -433,20 +433,22 @@ public:
         auto const validation_result = validator.validate();
         if (!validation_result.has_error()) {
             validator.graphcode_.validation_result_ = GraphEvalError::Success;
+            return std::move(validator.graphcode_);
         }
-        else if (
-            validation_result.error().domain() ==
+
+        // An invalid graph is never evaluated, only asked for its validation
+        // result, so it keeps none of the tables built before the failure
+        Graphcode invalid;
+        if (validation_result.error().domain() ==
             system_error2::quick_status_code_from_enum_code<
                 GraphEvalError>::domain_type::get()) {
-            validator.graphcode_.validation_result_ =
+            invalid.validation_result_ =
                 static_cast<GraphEvalError>(validation_result.error().value());
         }
         else {
-            validator.graphcode_.validation_result_ =
-                GraphEvalError::InternalError;
+            invalid.validation_result_ = GraphEvalError::InternalError;
         }
-
-        return std::move(validator.graphcode_);
+        return invalid;
     }
 };
 
@@ -470,7 +472,7 @@ GraphcodeValidator::validate_op<Opcode::Scalar>(Shape const &output_shape)
     auto const &[code, dtype] = result;
     code_ = code;
 
-    return TensorType::checked(dtype, output_shape);
+    return TensorType(dtype, output_shape);
 }
 
 template <>
@@ -510,7 +512,7 @@ GraphcodeValidator::validate_op<Opcode::Reshape>(Shape const &shape)
     // A view of its input's data
     view_location_ = graphcode_.node_locations_[static_cast<size_t>(
         input - graphcode_.tensor_types_.data())];
-    return TensorType::checked(input->dtype(), shape);
+    return TensorType(input->dtype(), shape);
 }
 
 template <>
@@ -527,7 +529,7 @@ Result<TensorType> GraphcodeValidator::validate_op<Opcode::Transpose>(
     std::swap(dimensions[axis0], dimensions[axis1]);
     BOOST_OUTCOME_TRY(
         auto const shape, Shape::checked(x->shape().rank(), dimensions));
-    return TensorType::checked(x->dtype(), shape);
+    return TensorType(x->dtype(), shape);
 }
 
 template <>
@@ -572,7 +574,7 @@ Result<TensorType> GraphcodeValidator::validate_op<Opcode::Concat>(
     dimensions[axis] = static_cast<uint16_t>(concat_len);
     BOOST_OUTCOME_TRY(
         auto const shape, Shape::checked(x->shape().rank(), dimensions));
-    return TensorType::checked(x->dtype(), shape);
+    return TensorType(x->dtype(), shape);
 }
 
 template <>
@@ -600,7 +602,7 @@ Result<TensorType> GraphcodeValidator::validate_op<Opcode::QMatMul>(
     dimensions[0] = x->shape().dimensions()[0];
     dimensions[1] = y->shape().dimensions()[0];
     BOOST_OUTCOME_TRY(auto const shape, Shape::checked(2, dimensions));
-    BOOST_OUTCOME_TRY(auto const type, TensorType::checked(out_dtype, shape));
+    TensorType const type(out_dtype, shape);
     return type;
 }
 
@@ -669,7 +671,7 @@ GraphcodeValidator::validate_op<Opcode::Gather>(uint8_t const &dim)
         dimensions[idx->shape().rank() + i - 1] = x->shape().dimensions()[i];
     }
     BOOST_OUTCOME_TRY(auto const shape, Shape::checked(rank, dimensions));
-    return TensorType::checked(x->dtype(), shape);
+    return TensorType(x->dtype(), shape);
 }
 
 Result<void> GraphcodeValidator::validate()
@@ -714,7 +716,7 @@ Result<void> GraphcodeValidator::validate()
     // Room for every node's type and location at once, so the vectors don't
     // grow to up to twice what they hold. Every op takes at least its opcode
     // byte, so code that claims more ops than it has bytes left gets room for
-    // no more than that: a graph that fails validation keeps the vectors
+    // no more than that, even while it's being validated
     size_t const max_nodes = graphcode_.n_inputs_ +
                              std::min<size_t>(graphcode_.n_ops_, code_.size());
     graphcode_.tensor_types_.reserve(max_nodes);

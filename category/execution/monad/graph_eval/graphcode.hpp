@@ -523,6 +523,19 @@ public:
     {
         return tensor_types_[node_id];
     }
+
+    // Approximate in-memory footprint in bytes, which the VM's code cache
+    // counts in an entry's weight, as storage_page_t::byte_size is for the
+    // storage cache: this object and its tables' capacity. The tables take 32
+    // bytes for each of up to MAX_GRAPH_INPUTS + MAX_GRAPH_OPS nodes, many
+    // times the code's own size
+    constexpr size_t byte_size() const noexcept
+    {
+        return sizeof(Graphcode) +
+               tensor_types_.capacity() * sizeof(TensorType) +
+               node_locations_.capacity() * sizeof(uint32_t) +
+               output_ids_.capacity() * sizeof(node_id_t);
+    }
 };
 
 Graphcode validate(std::span<uint8_t const>);

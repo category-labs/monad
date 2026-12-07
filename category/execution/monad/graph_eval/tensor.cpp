@@ -172,7 +172,7 @@ Result<TensorInput> abi_decode_tensor_input(byte_string_view &enc)
         auto const payload, abi_decode_padded_bytes(enc, payload_size));
 
     BOOST_OUTCOME_TRY(Shape const shape, Shape::checked(rank, dimensions));
-    BOOST_OUTCOME_TRY(TensorType const type, TensorType::checked(dtype, shape));
+    TensorType const type(dtype, shape);
     switch (location) {
     case Location::Literal:
         return TensorInput{type, payload};

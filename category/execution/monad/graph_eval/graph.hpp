@@ -114,7 +114,7 @@ inline Result<TensorType> read_next<TensorType>(std::span<uint8_t const> &input)
 {
     BOOST_OUTCOME_TRY(auto const dtype, read_next<Dtype>(input));
     BOOST_OUTCOME_TRY(auto const shape, read_next<Shape>(input));
-    return TensorType::checked(dtype, shape);
+    return TensorType(dtype, shape);
 }
 
 template <>
@@ -239,7 +239,7 @@ template <>
 {
     auto const dtype = take<Dtype>(code);
     auto const shape = take<Shape>(code);
-    return TensorType::checked(dtype, shape).assume_value();
+    return TensorType(dtype, shape);
 }
 
 template <>

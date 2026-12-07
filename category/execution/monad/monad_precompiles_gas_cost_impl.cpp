@@ -15,11 +15,13 @@
 
 #include <category/core/byte_string.hpp>
 #include <category/core/config.hpp>
+#include <category/crypto/slh_dsa.hpp>
 #include <category/execution/ethereum/precompiles.hpp>
 #include <category/vm/evm/explicit_traits.hpp>
 #include <category/vm/evm/revision.hpp>
 #include <category/vm/evm/traits.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 
@@ -103,5 +105,19 @@ uint64_t point_evaluation_gas_cost(byte_string_view)
 }
 
 EXPLICIT_MONAD_TRAITS(point_evaluation_gas_cost);
+
+uint64_t slhdsa_sha2_128s_verify_gas_cost(byte_string_view const input)
+{
+    // MIP-24: GAS_BASE + GAS_PER_WORD * ceil(max(0, L - 7888) / 32), charged
+    // whether or not the input is long enough to hold a signature
+    constexpr uint64_t gas_base = 30'000;
+    constexpr uint64_t gas_per_word = 12;
+    constexpr size_t fixed_size =
+        slh_dsa::SHA2_128S_PUBLIC_KEY_SIZE + slh_dsa::SHA2_128S_SIGNATURE_SIZE;
+
+    size_t const message_size =
+        input.size() > fixed_size ? input.size() - fixed_size : 0;
+    return gas_base + gas_per_word * ((message_size + 31) / 32);
+}
 
 MONAD_NAMESPACE_END

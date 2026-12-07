@@ -46,35 +46,47 @@ namespace
 TEST(PrivateDomainSystemTransaction, encodes_solidity_reference_calldata)
 {
     // Generated independently with cast:
-    // cast calldata "relayL1Message(uint64,address,address,bytes,uint256)"
-    //   20143 0x11..11 0x22..22 0xdeadbeef 7
+    // cast calldata
+    //   "relayL1Message((uint64,uint64,address,address,bytes,uint256))"
+    //   "(20143,85679,0x11..11,0x22..22,0xdeadbeef,7)"
     byte_string const expected = *from_hex(
-        "70c0a876"
+        "085c18b5"
+        "0000000000000000000000000000000000000000000000000000000000000020"
         "0000000000000000000000000000000000000000000000000000000000004eaf"
+        "0000000000000000000000000000000000000000000000000000000000014eaf"
         "0000000000000000000000001111111111111111111111111111111111111111"
         "0000000000000000000000002222222222222222222222222222222222222222"
-        "00000000000000000000000000000000000000000000000000000000000000a0"
+        "00000000000000000000000000000000000000000000000000000000000000c0"
         "0000000000000000000000000000000000000000000000000000000000000007"
         "0000000000000000000000000000000000000000000000000000000000000004"
         "deadbeef00000000000000000000000000000000000000000000000000000000");
     EXPECT_EQ(
         encode_relay_l1_message(
-            NETWORK_CHAIN_ID, FROM, TO, byte_string{0xde, 0xad, 0xbe, 0xef}, 7),
+            NETWORK_CHAIN_ID,
+            DOMAIN_CHAIN_ID,
+            FROM,
+            TO,
+            byte_string{0xde, 0xad, 0xbe, 0xef},
+            7),
         expected);
 }
 
 TEST(PrivateDomainSystemTransaction, encodes_empty_payload_calldata)
 {
     byte_string const expected = *from_hex(
-        "70c0a876"
+        "085c18b5"
+        "0000000000000000000000000000000000000000000000000000000000000020"
         "0000000000000000000000000000000000000000000000000000000000004eaf"
+        "0000000000000000000000000000000000000000000000000000000000014eaf"
         "0000000000000000000000001111111111111111111111111111111111111111"
         "0000000000000000000000002222222222222222222222222222222222222222"
-        "00000000000000000000000000000000000000000000000000000000000000a0"
+        "00000000000000000000000000000000000000000000000000000000000000c0"
         "0000000000000000000000000000000000000000000000000000000000000000"
         "0000000000000000000000000000000000000000000000000000000000000000");
     EXPECT_EQ(
-        encode_relay_l1_message(NETWORK_CHAIN_ID, FROM, TO, {}, 0), expected);
+        encode_relay_l1_message(
+            NETWORK_CHAIN_ID, DOMAIN_CHAIN_ID, FROM, TO, {}, 0),
+        expected);
 }
 
 TEST(PrivateDomainSystemTransaction, encodes_forwarded_domain_source)
@@ -83,15 +95,16 @@ TEST(PrivateDomainSystemTransaction, encodes_forwarded_domain_source)
     // its source; the client passes it through to the spoke unchanged.
     constexpr uint64_t SOURCE_DOMAIN =
         (2u << NETWORK_CHAIN_ID_BITS) | NETWORK_CHAIN_ID;
-    auto const calldata =
-        encode_relay_l1_message(SOURCE_DOMAIN, FROM, TO, {}, 0);
-    ASSERT_EQ(calldata.size(), 4 + 6 * 32);
-    for (size_t i = 4; i < 4 + 29; ++i) {
+    auto const calldata = encode_relay_l1_message(
+        SOURCE_DOMAIN, DOMAIN_CHAIN_ID, FROM, TO, {}, 0);
+    ASSERT_EQ(calldata.size(), 4 + 8 * 32);
+    constexpr size_t SOURCE = 4 + 32;
+    for (size_t i = SOURCE; i < SOURCE + 29; ++i) {
         EXPECT_EQ(calldata[i], 0) << i;
     }
-    EXPECT_EQ(calldata[4 + 29], 0x02);
-    EXPECT_EQ(calldata[4 + 30], 0x4e);
-    EXPECT_EQ(calldata[4 + 31], 0xaf);
+    EXPECT_EQ(calldata[SOURCE + 29], 0x02);
+    EXPECT_EQ(calldata[SOURCE + 30], 0x4e);
+    EXPECT_EQ(calldata[SOURCE + 31], 0xaf);
 }
 
 TEST(PrivateDomainSystemTransaction, builds_gasless_legacy_delivery)
@@ -124,7 +137,7 @@ TEST(PrivateDomainSystemTransaction, builds_gasless_legacy_delivery)
     EXPECT_EQ(
         tx.data,
         encode_relay_l1_message(
-            NETWORK_CHAIN_ID, FROM, TO, byte_string{0x01}, 9));
+            NETWORK_CHAIN_ID, DOMAIN_CHAIN_ID, FROM, TO, byte_string{0x01}, 9));
     EXPECT_TRUE(tx.access_list.empty());
     EXPECT_TRUE(tx.authorization_list.empty());
     EXPECT_TRUE(tx.sc.signature.is_valid());
@@ -138,21 +151,23 @@ TEST(PrivateDomainSystemTransaction, signs_reference_transaction)
     // cast mktx --legacy --chain 85679 --nonce 9 --gas-price 50000000000
     //   --gas-limit 300000 --value 0 --private-key <system sender key> 0x5F..a3
     //   "$(cast calldata
-    //     "relayL1Message(uint64,address,address,bytes,uint256)"
-    //     20143 0x11..11 0x22..22 0x01 9)"
+    //     "relayL1Message((uint64,uint64,address,address,bytes,uint256))"
+    //     "(20143,85679,0x11..11,0x22..22,0x01,9)")"
     byte_string const expected = *from_hex(
-        "f9014d09850ba43b7400830493e0945fbdb2315678afecb367f032d93f642f64180aa3"
-        "80b8e470c0a876"
+        "f9018e09850ba43b7400830493e0945fbdb2315678afecb367f032d93f642f64180aa3"
+        "80b90124085c18b5"
+        "0000000000000000000000000000000000000000000000000000000000000020"
         "0000000000000000000000000000000000000000000000000000000000004eaf"
+        "0000000000000000000000000000000000000000000000000000000000014eaf"
         "0000000000000000000000001111111111111111111111111111111111111111"
         "0000000000000000000000002222222222222222222222222222222222222222"
-        "00000000000000000000000000000000000000000000000000000000000000a0"
+        "00000000000000000000000000000000000000000000000000000000000000c0"
         "0000000000000000000000000000000000000000000000000000000000000009"
         "0000000000000000000000000000000000000000000000000000000000000001"
         "0100000000000000000000000000000000000000000000000000000000000000"
-        "83029d81"
-        "a099e74cf5d1463412280289695b0845f72b5793b3127983f641892a327bcb2e11"
-        "a04f2a6e6286ff5cdb5e04e8a596913742ec8a2e2c72aa473f9ae500c4d72294fa");
+        "83029d82"
+        "a026f5fd407fb4bf29b0698e8ab4a8b112df42cbca5c111a369ac7fb3a802806ef"
+        "a07e29b3c4d8d2d678c3b752dd7ba07eff8fc572a9353b469ee08b22595e833f51");
     EXPECT_EQ(
         rlp::encode_transaction(make_domain_system_transaction(
             DOMAIN_CHAIN_ID,

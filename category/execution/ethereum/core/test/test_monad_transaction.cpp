@@ -219,7 +219,7 @@ TEST(MonadTransaction, RejectsMalformedFeaturesAndParentOverflow)
     mutated = features;
     // The superseded destination, value and data keys cannot identify a CALL.
     mutated[2] = rlp::encode_list2(
-        rlp::encode_unsigned(3u),
+        byte_string{0x03},
         rlp::encode_list2(
             byte_string{0xc2, 1, 0x80},
             byte_string{0xc2, 2, 0x80},

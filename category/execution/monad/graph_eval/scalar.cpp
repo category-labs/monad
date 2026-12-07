@@ -25,6 +25,7 @@
 #include <cstdint>
 #include <cstring>
 #include <immintrin.h>
+#include <limits>
 #include <type_traits>
 
 MONAD_GRAPH_EVAL_ANONYMOUS_NAMESPACE_BEGIN
@@ -40,12 +41,31 @@ template <dtype_t T, dtype_t R = T, typename F>
 {
     constexpr size_t elts_per_vector =
         VECTOR_WIDTH / std::max(sizeof(T), sizeof(R));
+    constexpr size_t in_bytes = elts_per_vector * sizeof(T);
+    constexpr size_t out_bytes = elts_per_vector * sizeof(R);
     size_t i = 0;
     for (; i + elts_per_vector <= n_elts; i += elts_per_vector) {
-        __m512i const xv = _mm512_loadu_si512(x + i * sizeof(T));
+        uint8_t const *const p = x + i * sizeof(T);
+        __m512i xv;
+        // Load in_bytes into a vector register
+        if constexpr (in_bytes == 64) {
+            xv = _mm512_loadu_si512(p);
+        }
+        else if constexpr (in_bytes == 32) {
+            xv = _mm512_castsi256_si512(
+                _mm256_loadu_si256(reinterpret_cast<__m256i const *>(p)));
+        }
+        else if constexpr (in_bytes == 16) {
+            xv = _mm512_castsi128_si512(
+                _mm_loadu_si128(reinterpret_cast<__m128i const *>(p)));
+        }
+        else {
+            static_assert(in_bytes == 8);
+            xv = _mm512_castsi128_si512(_mm_loadu_si64(p));
+        }
         __m512i const rv = f(xv);
         // GCC makes this one plain store of 64, 32, 16 or 8 bytes
-        std::memcpy(out + i * sizeof(R), &rv, elts_per_vector * sizeof(R));
+        std::memcpy(out + i * sizeof(R), &rv, out_bytes);
     }
     if (i < n_elts) {
         size_t const n = n_elts - i;
@@ -446,21 +466,26 @@ GraphEvalError saturate_kernel(
     }
     else {
         __m512i const zero = _mm512_setzero_si512();
-        __m512i signed_out_max;
-        if constexpr (std::is_same_v<OutT, int8_t>) {
-            signed_out_max = _mm512_set1_epi8(INT8_MAX);
-        }
-        else if constexpr (std::is_same_v<OutT, int16_t>) {
-            signed_out_max = _mm512_set1_epi16(INT16_MAX);
-        }
-        else if constexpr (std::is_same_v<OutT, int32_t>) {
-            signed_out_max = _mm512_set1_epi32(INT32_MAX);
-        }
-        else if constexpr (std::is_same_v<OutT, int64_t>) {
-            signed_out_max = _mm512_set1_epi32(INT64_MAX);
-        }
-        else {
-            signed_out_max = _mm512_setzero_si512();
+        // When narrowing an unsigned InT to a signed OutT, clamp to
+        // signed_out_max first.
+        __m512i signed_out_max = _mm512_setzero_si512();
+        if constexpr (
+            std::is_unsigned_v<InT> && std::is_signed_v<OutT> &&
+            sizeof(OutT) <= sizeof(InT)) {
+            constexpr OutT m = std::numeric_limits<OutT>::max();
+            if constexpr (sizeof(InT) == 1) {
+                signed_out_max = _mm512_set1_epi8(static_cast<int8_t>(m));
+            }
+            else if constexpr (sizeof(InT) == 2) {
+                signed_out_max = _mm512_set1_epi16(static_cast<int16_t>(m));
+            }
+            else if constexpr (sizeof(InT) == 4) {
+                signed_out_max = _mm512_set1_epi32(static_cast<int32_t>(m));
+            }
+            else {
+                static_assert(sizeof(InT) == 8);
+                signed_out_max = _mm512_set1_epi64(static_cast<int64_t>(m));
+            }
         }
         unary_kernel<
             InT,
@@ -498,9 +523,14 @@ GraphEvalError saturate_kernel(
                     // Nothing to be done
                 }
             }
+            else if constexpr (
+                std::is_unsigned_v<InT> && sizeof(OutT) > sizeof(InT)) {
+                // Every InT value fits in OutT, zero-extend as unsigned.
+                x = unsigned_widen_kernel<InT, std::make_unsigned_t<OutT>>(x);
+            }
             else {
                 if constexpr (std::is_unsigned_v<InT>) {
-                    // Clamp to the signed max before narrowing or widening
+                    // Clamp to OutT's maximum before narrowing or widening
                     if constexpr (std::is_same_v<InT, uint8_t>) {
                         x = _mm512_min_epu8(x, signed_out_max);
                     }

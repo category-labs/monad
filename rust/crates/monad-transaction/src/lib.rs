@@ -22,7 +22,7 @@ mod native;
 mod receipt;
 pub mod rpc;
 mod typed;
-pub use envelope::{TxEnvelope, TxType};
+pub use envelope::{SubmissionDecodeError, TxEnvelope, TxType};
 pub use native::TxMonad;
 pub use receipt::{MonadReceipt, ReceiptEnvelope};
 pub use typed::TypedTransaction;

@@ -19,7 +19,7 @@ use alloy_primitives::{Bytes, Signature, TxKind, B256, U256};
 use alloy_rlp::{BufMut, Decodable, Encodable, Error, Header};
 use serde::{Deserialize, Serialize};
 
-use crate::MONAD_TX_TYPE;
+use crate::{SubmissionDecodeError, MONAD_TX_TYPE};
 
 /// The baseline cleartext, single-call, sender-paid universal transaction profile.
 /// An absent access-list feature and an explicitly empty feature have different hashes.
@@ -107,6 +107,33 @@ fn entry<'a>(buf: &mut &'a [u8], previous: &mut u8) -> alloy_rlp::Result<(u8, &'
     Ok((key[0], pair))
 }
 
+// Future feature values are opaque, but must be exactly one well-formed RLP item.
+// Walk nested lists iteratively so that depth cannot exhaust the call stack.
+fn skip_feature_value(value: &mut &[u8]) -> alloy_rlp::Result<()> {
+    let header = Header::decode(value)?;
+    let (mut children, rest) = value.split_at(header.payload_length);
+    *value = rest;
+    if header.list {
+        let mut siblings = Vec::new();
+        loop {
+            if children.is_empty() {
+                let Some(next) = siblings.pop() else { break };
+                children = next;
+            }
+            let child = Header::decode(&mut children)?;
+            let (payload, rest) = children.split_at(child.payload_length);
+            children = rest;
+            if child.list && !payload.is_empty() {
+                if !rest.is_empty() {
+                    siblings.push(rest);
+                }
+                children = payload;
+            }
+        }
+    }
+    Ok(())
+}
+
 impl TxMonad {
     fn headers(&self, signature: Option<&Signature>, submission: bool) -> NativeHeaders {
         let entry_len = |n| entry_header(n).length_with_payload();
@@ -183,7 +210,7 @@ impl TxMonad {
     pub(crate) fn decode_body(
         buf: &mut &[u8],
         submission: bool,
-    ) -> alloy_rlp::Result<Signed<Self>> {
+    ) -> Result<Signed<Self>, SubmissionDecodeError> {
         let mut body = Header::decode_bytes(buf, true)?;
         let chain_id = u64::decode(&mut body)?;
         let mut features = Header::decode_bytes(&mut body, true)?;
@@ -199,6 +226,7 @@ impl TxMonad {
         let mut signature = None;
         let mut previous = 0;
         let mut present = 0u8;
+        let mut unsupported = None;
         while !features.is_empty() {
             let (key, mut value) = entry(&mut features, &mut previous)?;
             match key {
@@ -210,7 +238,7 @@ impl TxMonad {
                     for expected in 8..=10 {
                         let (key, mut field) = entry(&mut call, &mut call_previous)?;
                         if key != expected {
-                            return Err(Error::Custom("missing call field"));
+                            return Err(Error::Custom("missing call field").into());
                         }
                         match key {
                             8 => tx.to = TxKind::decode(&mut field)?,
@@ -227,7 +255,7 @@ impl TxMonad {
                     let mut sig = Header::decode_bytes(&mut value, true)?;
                     let parity = u8::decode(&mut sig)?;
                     if parity > 1 {
-                        return Err(Error::Custom("invalid signature parity"));
+                        return Err(Error::Custom("invalid signature parity").into());
                     }
                     let r = U256::decode(&mut sig)?;
                     let s = U256::decode(&mut sig)?;
@@ -240,13 +268,21 @@ impl TxMonad {
                     tx.max_fee_per_gas = u128::decode(&mut fees)?;
                     finish(fees)?;
                 }
-                _ => return Err(Error::Custom("unsupported Monad feature")),
+                _ => {
+                    skip_feature_value(&mut value)?;
+                    finish(value)?;
+                    unsupported.get_or_insert(key);
+                    continue;
+                }
             }
             present |= 1 << key;
             finish(value)?;
         }
+        if let Some(key) = unsupported {
+            return Err(SubmissionDecodeError::UnsupportedFeature(key));
+        }
         if present & 0xce != 0xce {
-            return Err(Error::Custom("missing baseline feature"));
+            return Err(Error::Custom("missing baseline feature").into());
         }
         Ok(tx.into_signed(signature.ok_or(Error::Custom("missing sender signature"))?))
     }

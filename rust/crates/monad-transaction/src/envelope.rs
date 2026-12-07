@@ -20,7 +20,7 @@ use alloy_consensus::{
     TxLegacy,
 };
 use alloy_eips::{
-    eip2718::{Decodable2718, Eip2718Result, Encodable2718, IsTyped2718},
+    eip2718::{Decodable2718, Eip2718Error, Eip2718Result, Encodable2718, IsTyped2718},
     eip2930::AccessList,
     eip7702::SignedAuthorization,
     Typed2718,
@@ -30,6 +30,41 @@ use alloy_rlp::{BufMut, Decodable, Encodable};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::{native::finish, TxMonad, MONAD_TX_TYPE};
+
+/// Distinguishes an unsupported feature from malformed raw transaction bytes.
+#[derive(Clone, Copy, Debug)]
+pub enum SubmissionDecodeError {
+    UnsupportedFeature(u8),
+    Malformed(Eip2718Error),
+}
+
+impl From<alloy_rlp::Error> for SubmissionDecodeError {
+    fn from(error: alloy_rlp::Error) -> Self {
+        Self::Malformed(error.into())
+    }
+}
+
+impl From<SubmissionDecodeError> for Eip2718Error {
+    fn from(error: SubmissionDecodeError) -> Self {
+        match error {
+            SubmissionDecodeError::UnsupportedFeature(_) => {
+                alloy_rlp::Error::Custom("unsupported Monad feature").into()
+            }
+            SubmissionDecodeError::Malformed(err) => err,
+        }
+    }
+}
+
+impl std::fmt::Display for SubmissionDecodeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UnsupportedFeature(key) => write!(f, "unsupported Monad feature 0x{key:02x}"),
+            Self::Malformed(err) => err.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for SubmissionDecodeError {}
 
 /// A canonical envelope shared by pool, block, execution bridge and RPC readers.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -206,13 +241,18 @@ impl TxEnvelope {
 
     /// Only the RPC edge accepts the three-field native submission wrapper.
     pub fn decode_submission(bytes: &[u8]) -> Eip2718Result<Self> {
+        Self::decode_submission_with_error(bytes).map_err(Into::into)
+    }
+
+    /// Decode raw RPC input while preserving the unsupported feature's registry key.
+    pub fn decode_submission_with_error(bytes: &[u8]) -> Result<Self, SubmissionDecodeError> {
         if bytes.first() != Some(&MONAD_TX_TYPE) {
-            return Self::decode_2718_exact(bytes);
+            return Self::decode_2718_exact(bytes).map_err(SubmissionDecodeError::Malformed);
         }
         let mut body = &bytes[1..];
-        let tx = TxMonad::decode_body(&mut body, true)?;
+        let tx = TxMonad::decode_body(&mut body, true);
         finish(body)?;
-        Ok(Self::Monad(tx))
+        Ok(Self::Monad(tx?))
     }
 }
 

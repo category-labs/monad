@@ -466,3 +466,34 @@ fn encoded_lengths_match_at_rlp_boundaries() {
         }
     }
 }
+
+#[test]
+fn raw_submission_classifies_only_well_framed_unsupported_features() {
+    use monad_transaction::SubmissionDecodeError::{Malformed, UnsupportedFeature};
+    let raw = bytes(&vectors()[1].canonical);
+    let submit = |entries: &[Vec<u8>]| {
+        let canonical = change_features(&raw, |features| features.extend_from_slice(entries));
+        let mut body = &canonical[1..];
+        let fields = Header::decode_bytes(&mut body, true).unwrap();
+        [vec![0x40], list(&[fields, &[0xc0]].concat())].concat()
+    };
+    let feature = |payload: &[u8]| list(&[&[0x21], payload].concat());
+    let unknown = feature(&[0xc1, 0xc0]);
+    let valid = submit(std::slice::from_ref(&unknown));
+    assert!(matches!(
+        TxEnvelope::decode_submission_with_error(&valid),
+        Err(UnsupportedFeature(0x21))
+    ));
+    for invalid in [
+        submit(&[unknown.clone(), unknown]),
+        submit(&[feature(&[])]),
+        submit(&[feature(&[0xc0, 0x80])]),
+        submit(&[feature(&[0xc1, 0xbf])]),
+        [valid, vec![0xc0]].concat(),
+    ] {
+        assert!(matches!(
+            TxEnvelope::decode_submission_with_error(&invalid),
+            Err(Malformed(_))
+        ));
+    }
+}

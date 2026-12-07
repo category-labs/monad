@@ -95,6 +95,7 @@ MONAD_AWS_RENAME(ERR_clear_error)
 #include <category/crypto/silkpre_vendor/bn128.hpp>
 #include <category/crypto/silkpre_vendor/rmd160.h>
 #include <category/crypto/silkpre_vendor/sha256.h>
+#include <category/crypto/slh_dsa.hpp>
 #include <category/execution/ethereum/core/signature.hpp>
 #include <category/execution/ethereum/precompiles.hpp>
 #include <category/execution/ethereum/precompiles_bls12.hpp>
@@ -473,6 +474,30 @@ p256_verify_impl(byte_string_view const input, std::span<uint8_t, 32> const out)
     // Return 0x000...1
     std::memset(out.data(), 0, 32);
     out.data()[31] = 1;
+    return {out.data(), 32};
+}
+
+// Monad precompiles
+
+// MIP-24: pubkey (32) || signature (7856) || message, verified as pure
+// SLH-DSA-SHA2-128s with an empty context. Writes the word 1 if the signature
+// is valid and 0 otherwise, including when the input is too short.
+[[gnu::always_inline]] inline PrecompileImplResult slhdsa_sha2_128s_verify_impl(
+    byte_string_view const input, std::span<uint8_t, 32> const out)
+{
+    constexpr size_t pk_size = slh_dsa::SHA2_128S_PUBLIC_KEY_SIZE;
+    constexpr size_t sig_size = slh_dsa::SHA2_128S_SIGNATURE_SIZE;
+
+    std::span<uint8_t const> const in{input};
+    bool const verified =
+        in.size() >= pk_size + sig_size && slh_dsa::sha2_128s_verify(
+                                               in.first(pk_size),
+                                               in.subspan(pk_size, sig_size),
+                                               {},
+                                               in.subspan(pk_size + sig_size));
+
+    std::memset(out.data(), 0, 32);
+    out.data()[31] = verified ? 1 : 0;
     return {out.data(), 32};
 }
 

@@ -13,9 +13,9 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-# Hash and signature primitives, in C so that they carry no dependency on
-# monad_core. monad_core links this library for monad_keccak256(), which its
-# category/core/keccak.hpp wraps to return a monad_hash256.
+# Hash and signature primitives, with no dependency on monad_core. monad_core
+# links this library for monad_keccak256(), which its category/core/keccak.hpp
+# wraps to return a monad_hash256.
 
 add_library(monad_crypto STATIC)
 
@@ -24,7 +24,11 @@ monad_compile_options(monad_crypto)
 target_sources(monad_crypto PRIVATE
   "hash256.h"
   "keccak.c"
-  "keccak.h")
+  "keccak.h"
+  "sha256.cpp"
+  "sha256.hpp"
+  "slh_dsa.cpp"
+  "slh_dsa.hpp")
 
 target_include_directories(monad_crypto PUBLIC "${CATEGORY_MAIN_DIR}")
 
@@ -69,3 +73,7 @@ set_source_files_properties(
   "${SILKPRE_VENDOR_DIR}/category/crypto/silkpre_vendor/bn128.cpp"
   TARGET_DIRECTORY monad_crypto
   PROPERTIES COMPILE_OPTIONS "-Wno-conversion;-Wno-sign-conversion")
+
+if(NOT CMAKE_CROSSCOMPILING)
+  monad_add_test_folder("${CMAKE_CURRENT_SOURCE_DIR}")
+endif()

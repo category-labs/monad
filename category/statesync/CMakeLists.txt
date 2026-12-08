@@ -23,6 +23,7 @@ add_library(
   "statesync_client.h"
   "statesync_client_context.cpp"
   "statesync_client_context.hpp"
+  "statesync_cursor.hpp"
   "statesync_messages.h"
   "statesync_protocol.hpp"
   "statesync_protocol.cpp"

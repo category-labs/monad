@@ -27,6 +27,7 @@
 #include <category/mpt/util.hpp>
 #include <category/statesync/statesync_client.h>
 #include <category/statesync/statesync_client_context.hpp>
+#include <category/statesync/statesync_cursor.hpp>
 #include <category/statesync/statesync_messages.h>
 #include <category/statesync/statesync_protocol.hpp>
 #include <category/statesync/statesync_version.h>
@@ -251,4 +252,13 @@ void monad_statesync_client_context_destroy(
     monad_statesync_client_context *const ctx)
 {
     delete ctx;
+}
+
+bool monad_statesync_client_cursor_advances(
+    monad_sync_request const *const rq, monad_sync_cursor const *const from,
+    monad_sync_cursor const *const next)
+{
+    MONAD_ASSERT(is_well_formed(*from));
+    return is_well_formed(*next) && lies_in_pass(*rq, *next) &&
+           compare(*from, *next) < 0;
 }

@@ -149,6 +149,8 @@ add_library(
   "ethereum/execute_transaction.hpp"
   "ethereum/execution_modalities.hpp"
   "ethereum/fmt/event_trace_fmt.hpp"
+  "ethereum/frame_transaction.cpp"
+  "ethereum/frame_transaction.hpp"
   "ethereum/native_transfer_log.cpp"
   "ethereum/native_transfer_log.hpp"
   "ethereum/process_requests.cpp"

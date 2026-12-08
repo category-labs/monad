@@ -50,6 +50,8 @@
 #include <category/mpt/update.hpp>
 #include <category/mpt/util.hpp>
 
+#include <boost/container/flat_map.hpp>
+#include <boost/container/small_vector.hpp>
 #include <boost/fiber/operations.hpp>
 
 #include <algorithm>
@@ -64,6 +66,7 @@
 #include <cstring>
 #include <filesystem>
 #include <functional>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -114,6 +117,30 @@ struct Db::Impl
         NodeCursor const &root, NibblesView const &key, uint64_t version) = 0;
     virtual size_t prefetch_fiber_blocking(Node::SharedPtr const &) = 0;
     virtual Node::SharedPtr load_root_for_version(uint64_t version) = 0;
+
+    virtual find_cursor_result_type
+    find_version_fiber_blocking(NibblesView const &key, uint64_t const version)
+    {
+        auto root = load_root_for_version(version);
+        if (root == nullptr) {
+            return {NodeCursor{}, find_result::version_no_longer_exist};
+        }
+        return find_fiber_blocking(NodeCursor{std::move(root)}, key, version);
+    }
+
+    virtual void upsert_version_fiber_blocking(
+        UpdateList &&, uint64_t, bool /*enable_compaction*/,
+        bool /*can_write_to_fast*/, bool /*write_root*/)
+    {
+        MONAD_ABORT();
+    }
+
+    virtual void copy_trie_version_fiber_blocking(
+        uint64_t /*src_version*/, NibblesView /*src*/, NibblesView /*dest*/,
+        uint64_t /*dest_version*/, bool /*write_root*/)
+    {
+        MONAD_ABORT();
+    }
 
     virtual size_t poll(bool blocking, size_t count) = 0;
     virtual bool traverse_fiber_blocking(
@@ -299,6 +326,8 @@ class Db::InMemory final : public Db::Impl
 {
     UpdateAux aux_;
     std::unique_ptr<StateMachine> machine_;
+    // No history: every version names the root of the latest upsert.
+    Node::SharedPtr root_;
 
 public:
     explicit InMemory(std::unique_ptr<StateMachine> machine)
@@ -317,7 +346,7 @@ public:
         Node::SharedPtr root, UpdateList &&list, uint64_t const version, bool,
         bool, bool) override
     {
-        return aux_.do_update(
+        root_ = aux_.do_update(
             std::move(root),
             *machine_,
             std::move(list),
@@ -326,6 +355,20 @@ public:
             /*can_write_to_fast=*/true,
             /*write_root=*/true,
             timeline_id::primary);
+        return root_;
+    }
+
+    virtual void upsert_version_fiber_blocking(
+        UpdateList &&list, uint64_t const version, bool const enable_compaction,
+        bool const can_write_to_fast, bool const write_root) override
+    {
+        upsert_fiber_blocking(
+            std::move(root_),
+            std::move(list),
+            version,
+            enable_compaction,
+            can_write_to_fast,
+            write_root);
     }
 
     virtual Node::SharedPtr copy_trie_fiber_blocking(
@@ -366,7 +409,7 @@ public:
 
     virtual Node::SharedPtr load_root_for_version(uint64_t) override
     {
-        return nullptr;
+        return root_;
     }
 
     virtual timeline_id tid() const override
@@ -378,6 +421,81 @@ public:
     {
         MONAD_ASSERT(machine_);
         return machine_->kind();
+    }
+};
+
+// The latest root of each recent version of one timeline. A root written with
+// write_root=false exists only here; a flushed one saves a disk read. Touched
+// only by the RW worker, except clear() while no request is in flight.
+class VersionRoots
+{
+    struct Entry
+    {
+        Node::SharedPtr root;
+        bool flushed; // false: written with write_root=false, not on disk
+    };
+
+    // Inline capacity covers finalized through the newest proposal; more
+    // entries, while finalization stalls, spill to the heap.
+    boost::container::small_flat_map<uint64_t, Entry, 8> entries_;
+
+public:
+    // Null unless `version` has a root on disk or an unflushed one held here.
+    Node::SharedPtr
+    get(UpdateAux &aux, uint64_t const version, timeline_id const tid)
+    {
+        auto const offset =
+            aux.metadata_ctx().get_root_offset_at_version(version, tid);
+        if (auto const it = entries_.find(version); it != entries_.end()) {
+            if (!it->second.flushed || offset != INVALID_OFFSET) {
+                return it->second.root;
+            }
+            entries_.erase(it);
+            return nullptr;
+        }
+        if (offset == INVALID_OFFSET) {
+            return nullptr;
+        }
+        auto root = read_node_blocking(aux, offset, version, tid);
+        entries_.emplace(version, Entry{.root = root, .flushed = true});
+        return root;
+    }
+
+    Node::SharedPtr
+    take(UpdateAux &aux, uint64_t const version, timeline_id const tid)
+    {
+        auto root = get(aux, version, tid);
+        entries_.erase(version);
+        return root;
+    }
+
+    // Also drops what no later write starts from: versions below the latest
+    // finalized one (below `version` while none is), other versions'
+    // unflushed roots, which this write abandons, and other versions holding
+    // `root`, which copy_trie may have changed in place.
+    void
+    set(UpdateAux const &aux, uint64_t const version, Node::SharedPtr root,
+        bool const flushed)
+    {
+        for (auto it = entries_.begin(); it != entries_.end();) {
+            it = it->second.flushed && it->second.root != root
+                     ? std::next(it)
+                     : entries_.erase(it);
+        }
+        // INVALID_BLOCK_NUM is the largest version.
+        auto const keep_from = std::min(
+            aux.metadata_ctx().get_latest_finalized_version(), version);
+        entries_.erase(entries_.begin(), entries_.lower_bound(keep_from));
+        entries_.erase(version);
+        if (root != nullptr) {
+            entries_.emplace(
+                version, Entry{.root = std::move(root), .flushed = flushed});
+        }
+    }
+
+    void clear()
+    {
+        entries_.clear();
     }
 };
 
@@ -395,6 +513,8 @@ public:
         bool can_write_to_fast;
         bool write_root;
         timeline_id tid;
+        // Start from the root of `version` instead of `prev_root`.
+        bool prev_root_from_version{false};
     };
 
     struct FiberCopyTrieRequest
@@ -407,6 +527,17 @@ public:
         uint64_t dest_version;
         timeline_id tid;
         bool write_root;
+        // When set, the roots of `src_version` and `dest_version` replace
+        // `src_root` and `dest_root`.
+        std::optional<uint64_t> src_version{};
+    };
+
+    struct FiberFindVersionRequest
+    {
+        ::boost::fibers::promise<find_cursor_result_type> promise;
+        NibblesView key;
+        uint64_t version;
+        timeline_id tid;
     };
 
     struct FiberLoadAllFromBlockRequest
@@ -454,7 +585,7 @@ public:
         std::monostate, fiber_find_request_t, FiberUpsertRequest,
         FiberLoadAllFromBlockRequest, FiberTraverseRequest, MoveSubtrieRequest,
         FiberLoadRootVersionRequest, FiberCopyTrieRequest,
-        FiberFindOwningNodeRequest>;
+        FiberFindOwningNodeRequest, FiberFindVersionRequest>;
 
 private:
     ::moodycamel::ConcurrentQueue<Comms> comms_;
@@ -468,7 +599,13 @@ private:
         // Declared before aux so it outlives the aux that points at it.
         std::optional<DbStatsPublisher> stats_publisher;
         UpdateAux aux;
+        std::array<VersionRoots, NUM_TIMELINES> roots_by_timeline;
         std::atomic<bool> sleeping{false}, done{false};
+
+        VersionRoots &version_roots(timeline_id const tid)
+        {
+            return roots_by_timeline[static_cast<unsigned>(tid)];
+        }
 
         static constexpr uint64_t THREAD_IDLE_PUBLISH_INTERVAL_NS =
             1'000'000'000;
@@ -637,15 +774,20 @@ private:
                     }
                     else if (auto *req = std::get_if<2>(&request);
                              req != nullptr) {
-                        req->promise.set_value(aux.do_update(
-                            std::move(req->prev_root),
+                        auto &roots = version_roots(req->tid);
+                        auto root = aux.do_update(
+                            req->prev_root_from_version
+                                ? roots.take(aux, req->version, req->tid)
+                                : std::move(req->prev_root),
                             req->sm,
                             std::move(req->updates),
                             req->version,
                             req->enable_compaction,
                             req->can_write_to_fast,
                             req->write_root,
-                            req->tid));
+                            req->tid);
+                        roots.set(aux, req->version, root, req->write_root);
+                        req->promise.set_value(std::move(root));
                     }
                     else if (auto *req = std::get_if<3>(&request);
                              req != nullptr) {
@@ -673,23 +815,27 @@ private:
                              req != nullptr) {
                         aux.move_trie_version_forward(
                             req->src, req->dest, req->tid);
+                        version_roots(req->tid).clear();
                         req->promise.set_value();
                     }
                     else if (auto *req = std::get_if<6>(&request);
                              req != nullptr) {
-                        auto const root_offset =
-                            aux.metadata_ctx().get_root_offset_at_version(
-                                req->version, req->tid);
-                        if (root_offset == INVALID_OFFSET) {
-                            req->promise.set_value(nullptr);
-                        }
-                        else {
-                            req->promise.set_value(read_node_blocking(
-                                aux, root_offset, req->version, req->tid));
-                        }
+                        req->promise.set_value(version_roots(req->tid).get(
+                            aux, req->version, req->tid));
                     }
                     else if (auto *req = std::get_if<7>(&request);
                              req != nullptr) {
+                        auto &roots = version_roots(req->tid);
+                        if (req->src_version.has_value()) {
+                            req->src_root =
+                                roots.get(aux, *req->src_version, req->tid);
+                            MONAD_ASSERT_PRINTF(
+                                req->src_root != nullptr,
+                                "copy_trie: version %lu has no root",
+                                *req->src_version);
+                            req->dest_root =
+                                roots.take(aux, req->dest_version, req->tid);
+                        }
                         auto root = copy_trie_to_dest(
                             aux,
                             std::move(req->src_root),
@@ -699,7 +845,19 @@ private:
                             req->dest_version,
                             req->tid,
                             req->write_root);
+                        roots.set(
+                            aux, req->dest_version, root, req->write_root);
                         req->promise.set_value(std::move(root));
+                    }
+                    else if (auto *req =
+                                 std::get_if<FiberFindVersionRequest>(&request);
+                             req != nullptr) {
+                        find_notify_fiber_future(
+                            aux,
+                            std::move(req->promise),
+                            NodeCursor{version_roots(req->tid).get(
+                                aux, req->version, req->tid)},
+                            req->key);
                     }
                     did_nothing = false;
                     dequeued = true;
@@ -823,6 +981,14 @@ public:
         MONAD_ASSERT(worker_ != nullptr);
         return worker_->aux;
     }
+
+    // Touches worker-owned state from the caller's thread: no request may be
+    // in flight.
+    void clear_version_roots(timeline_id const tid)
+    {
+        MONAD_ASSERT(worker_ != nullptr);
+        worker_->version_roots(tid).clear();
+    }
 };
 
 class Db::RWOnDisk final : public Impl
@@ -839,6 +1005,53 @@ class Db::RWOnDisk final : public Impl
     // A write_root=false upsert leaves V unflushed on this RWOnDisk's
     // timeline. Per-RWOnDisk because tid_ is fixed at construction.
     uint64_t unflushed_version_{INVALID_BLOCK_NUM};
+
+    void note_write(uint64_t const version, bool const write_root)
+    {
+        if (unflushed_version_ != INVALID_BLOCK_NUM &&
+            unflushed_version_ != version) {
+            LOG_WARNING(
+                "Update version {} while db hasn't flushed the last update on "
+                "version {}, the unflushed progress will be lost after this "
+                "point",
+                version,
+                unflushed_version_);
+        }
+        unflushed_version_ = write_root ? INVALID_BLOCK_NUM : version;
+    }
+
+    Node::SharedPtr submit_upsert(
+        Node::SharedPtr root, bool const prev_root_from_version,
+        UpdateList &&updates, uint64_t const version,
+        bool const enable_compaction, bool const can_write_to_fast,
+        bool const write_root)
+    {
+        MONAD_ASSERT(machine_ != nullptr);
+        note_write(version, write_root);
+        ::boost::fibers::promise<Node::SharedPtr> promise;
+        auto fut = promise.get_future();
+        worker_thread_->submit(OnDiskDbServiceThread::FiberUpsertRequest{
+            .promise = std::move(promise),
+            .prev_root = std::move(root),
+            .sm = *machine_,
+            .updates = std::move(updates),
+            .version = version,
+            .enable_compaction = enable_compaction && compaction_,
+            .can_write_to_fast = can_write_to_fast,
+            .write_root = write_root,
+            .tid = tid_,
+            .prev_root_from_version = prev_root_from_version});
+        return fut.get();
+    }
+
+    Node::SharedPtr
+    submit_copy_trie(OnDiskDbServiceThread::FiberCopyTrieRequest request)
+    {
+        note_write(request.dest_version, request.write_root);
+        auto fut = request.promise.get_future();
+        worker_thread_->submit(std::move(request));
+        return fut.get();
+    }
 
 public:
     RWOnDisk(
@@ -877,6 +1090,11 @@ public:
         return worker_thread_.use_count();
     }
 
+    void clear_version_roots(timeline_id const tid)
+    {
+        worker_thread_->clear_version_roots(tid);
+    }
+
     virtual UpdateAux &aux() override
     {
         return worker_thread_->aux();
@@ -902,35 +1120,49 @@ public:
     }
 
     // threadsafe
+    virtual find_cursor_result_type find_version_fiber_blocking(
+        NibblesView const &key, uint64_t const version) override
+    {
+        ::boost::fibers::promise<find_cursor_result_type> promise;
+        auto fut = promise.get_future();
+        worker_thread_->submit(OnDiskDbServiceThread::FiberFindVersionRequest{
+            .promise = std::move(promise),
+            .key = key,
+            .version = version,
+            .tid = tid_});
+        return fut.get();
+    }
+
+    // threadsafe
     virtual Node::SharedPtr upsert_fiber_blocking(
         Node::SharedPtr root, UpdateList &&updates, uint64_t const version,
         bool const enable_compaction, bool const can_write_to_fast,
         bool const write_root) override
     {
-        MONAD_ASSERT(machine_ != nullptr);
-        if (unflushed_version_ != INVALID_BLOCK_NUM &&
-            unflushed_version_ != version) {
-            LOG_WARNING(
-                "Update version {} while db hasn't flushed the last update on "
-                "version {}, the unflushed progress will be lost after this "
-                "point",
-                version,
-                unflushed_version_);
-        }
-        unflushed_version_ = write_root ? INVALID_BLOCK_NUM : version;
-        ::boost::fibers::promise<Node::SharedPtr> promise;
-        auto fut = promise.get_future();
-        worker_thread_->submit(OnDiskDbServiceThread::FiberUpsertRequest{
-            .promise = std::move(promise),
-            .prev_root = std::move(root),
-            .sm = *machine_,
-            .updates = std::move(updates),
-            .version = version,
-            .enable_compaction = enable_compaction && compaction_,
-            .can_write_to_fast = can_write_to_fast,
-            .write_root = write_root,
-            .tid = tid_});
-        return fut.get();
+        return submit_upsert(
+            std::move(root),
+            false,
+            std::move(updates),
+            version,
+            enable_compaction,
+            can_write_to_fast,
+            write_root);
+    }
+
+    // threadsafe
+    virtual void upsert_version_fiber_blocking(
+        UpdateList &&updates, uint64_t const version,
+        bool const enable_compaction, bool const can_write_to_fast,
+        bool const write_root) override
+    {
+        submit_upsert(
+            nullptr,
+            true,
+            std::move(updates),
+            version,
+            enable_compaction,
+            can_write_to_fast,
+            write_root);
     }
 
     virtual void move_trie_version_fiber_blocking(
@@ -985,9 +1217,6 @@ public:
     virtual Node::SharedPtr
     load_root_for_version(uint64_t const version) override
     {
-        if (!aux().metadata_ctx().version_is_valid_ondisk(version, tid_)) {
-            return nullptr;
-        }
         ::boost::fibers::promise<Node::SharedPtr> promise;
         auto fut = promise.get_future();
         worker_thread_->submit(
@@ -1003,21 +1232,8 @@ public:
         Node::SharedPtr dest_root, NibblesView const dest_prefix,
         uint64_t const dest_version, bool const write_root = true) override
     {
-        if (unflushed_version_ != INVALID_BLOCK_NUM &&
-            unflushed_version_ != dest_version) {
-            LOG_WARNING(
-                "Update version {} while db hasn't flushed the last update on "
-                "version {}, the unflushed progress will be lost after this "
-                "point",
-                dest_version,
-                unflushed_version_);
-        }
-        unflushed_version_ = write_root ? INVALID_BLOCK_NUM : dest_version;
-
-        ::boost::fibers::promise<Node::SharedPtr> promise;
-        auto fut = promise.get_future();
-        worker_thread_->submit(OnDiskDbServiceThread::FiberCopyTrieRequest{
-            .promise = std::move(promise),
+        return submit_copy_trie(OnDiskDbServiceThread::FiberCopyTrieRequest{
+            .promise = {},
             .src_root = std::move(src_root),
             .src = src_prefix,
             .dest_root = std::move(dest_root),
@@ -1025,7 +1241,23 @@ public:
             .dest_version = dest_version,
             .tid = tid_,
             .write_root = write_root});
-        return fut.get();
+    }
+
+    virtual void copy_trie_version_fiber_blocking(
+        uint64_t const src_version, NibblesView const src_prefix,
+        NibblesView const dest_prefix, uint64_t const dest_version,
+        bool const write_root) override
+    {
+        submit_copy_trie(OnDiskDbServiceThread::FiberCopyTrieRequest{
+            .promise = {},
+            .src_root = nullptr,
+            .src = src_prefix,
+            .dest_root = nullptr,
+            .dest = dest_prefix,
+            .dest_version = dest_version,
+            .tid = tid_,
+            .write_root = write_root,
+            .src_version = src_version});
     }
 
     virtual timeline_id tid() const override
@@ -1237,6 +1469,20 @@ Db::Db(Db &&) noexcept = default;
 Db &Db::operator=(Db &&) noexcept = default;
 Db::~Db() = default;
 
+namespace
+{
+    Result<NodeCursor> to_find_result(find_cursor_result_type const &res)
+    {
+        auto const &[it, result] = res;
+        if (result != find_result::success) {
+            return find_result_to_db_error(result);
+        }
+        MONAD_ASSERT(it.node != nullptr);
+        MONAD_ASSERT(it.node->has_value());
+        return it;
+    }
+}
+
 Result<NodeCursor> Db::find(
     NodeCursor const &root, NibblesView const key,
     uint64_t const block_id) const
@@ -1248,22 +1494,18 @@ Result<NodeCursor> Db::find(
     if (key.empty()) {
         return root;
     }
-    auto const [it, result] = impl_->find_fiber_blocking(root, key, block_id);
-    if (result != find_result::success) {
-        return find_result_to_db_error(result);
-    }
-    MONAD_ASSERT(it.node != nullptr);
-    MONAD_ASSERT(it.node->has_value());
-    return it;
+    return to_find_result(impl_->find_fiber_blocking(root, key, block_id));
 }
 
 Result<NodeCursor>
 Db::find(NibblesView const key, uint64_t const block_id) const
 {
     MONAD_ASSERT(impl_);
-    MONAD_ASSERT(impl_->aux().is_on_disk());
-    auto const root = impl_->load_root_for_version(block_id);
-    return find(NodeCursor{root}, key, block_id);
+    if (key.empty()) {
+        return find(
+            NodeCursor{impl_->load_root_for_version(block_id)}, key, block_id);
+    }
+    return to_find_result(impl_->find_version_fiber_blocking(key, block_id));
 }
 
 Node::SharedPtr Db::load_root_for_version(uint64_t const block_id) const
@@ -1287,6 +1529,19 @@ Node::SharedPtr Db::upsert(
         write_root);
 }
 
+void Db::upsert(
+    UpdateList list, uint64_t const version, bool const enable_compaction,
+    bool const can_write_to_fast, bool const write_root)
+{
+    MONAD_ASSERT(impl_);
+    impl_->upsert_version_fiber_blocking(
+        std::move(list),
+        version,
+        enable_compaction,
+        can_write_to_fast,
+        write_root);
+}
+
 Node::SharedPtr Db::copy_trie(
     Node::SharedPtr src_root, NibblesView const src_prefix,
     Node::SharedPtr dest_root, NibblesView const dest_prefix,
@@ -1300,6 +1555,16 @@ Node::SharedPtr Db::copy_trie(
         dest_prefix,
         dest_version,
         write_root);
+}
+
+void Db::copy_trie(
+    uint64_t const src_version, NibblesView const src_prefix,
+    NibblesView const dest_prefix, uint64_t const dest_version,
+    bool const write_root)
+{
+    MONAD_ASSERT(impl_);
+    impl_->copy_trie_version_fiber_blocking(
+        src_version, src_prefix, dest_prefix, dest_version, write_root);
 }
 
 void Db::move_trie_version_forward(uint64_t const src, uint64_t const dest)
@@ -1565,6 +1830,8 @@ void Db::promote_secondary_to_primary()
     MONAD_ASSERT(rw->tid() == timeline_id::primary);
     MONAD_ASSERT(rw->worker_thread_use_count() == 1);
     rw->aux().promote_secondary_to_primary();
+    rw->clear_version_roots(timeline_id::primary);
+    rw->clear_version_roots(timeline_id::secondary);
     // The promoted trie was written with the secondary's machine; clear
     // this Db's binding so any stray upsert before the expected
     // close+reopen traps instead of silently corrupting hashes.
@@ -1579,6 +1846,7 @@ void Db::deactivate_secondary_timeline()
     MONAD_ASSERT(rw->tid() == timeline_id::primary);
     MONAD_ASSERT(rw->worker_thread_use_count() == 1);
     rw->aux().deactivate_secondary_timeline();
+    rw->clear_version_roots(timeline_id::secondary);
 }
 
 bool Db::timeline_active(timeline_id const tid) const

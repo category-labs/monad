@@ -895,7 +895,8 @@ TEST_F(EthCallFixture, failed_to_read)
     using namespace monad::vm::utils;
 
     // missing 256 previous blocks
-    tdb.reset_root(load_header(nullptr, db, BlockHeader{.number = 1199}), 1199);
+    load_header(nullptr, db, BlockHeader{.number = 1199});
+    tdb.set_block_and_prefix(1199);
     for (uint64_t i = 1200; i < 1256; ++i) {
         commit_sequential(tdb, StateDeltas({}), {}, BlockHeader{.number = i});
     }

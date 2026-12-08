@@ -34,6 +34,9 @@ enum monad_statesync_version_num : uint16_t
     // A page-encoded server sends each storage page leaf verbatim as one
     // record, so the client need not read the page back to merge into it.
     MONAD_STATESYNC_MINOR_3 = 3,
+    // The client pulls each pass as a series of bounded segments, each
+    // resuming at the cursor the previous one returned.
+    MONAD_STATESYNC_MINOR_4 = 4,
 };
 
 // A version as monad-bft's StateSyncVersion encodes it: major << 16 | minor.
@@ -43,6 +46,10 @@ enum monad_statesync_protocol_version : uint32_t
         MONAD_STATESYNC_MAJOR << 16 | MONAD_STATESYNC_MINOR_2,
     MONAD_STATESYNC_VERSION_1_3 =
         MONAD_STATESYNC_MAJOR << 16 | MONAD_STATESYNC_MINOR_3,
+    // A server answers segment requests from 1.4 peers, but this build does
+    // not claim 1.4 until bft can send them.
+    MONAD_STATESYNC_VERSION_1_4 =
+        MONAD_STATESYNC_MAJOR << 16 | MONAD_STATESYNC_MINOR_4,
 
     MONAD_STATESYNC_VERSION_MIN = MONAD_STATESYNC_VERSION_1_2,
     MONAD_STATESYNC_VERSION = MONAD_STATESYNC_VERSION_1_3,

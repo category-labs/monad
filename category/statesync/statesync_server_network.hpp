@@ -31,6 +31,7 @@
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <thread>
+#include <type_traits>
 #include <utility>
 
 struct monad_statesync_server_network
@@ -127,6 +128,8 @@ namespace
         case SYNC_TYPE_REQUEST:
         case SYNC_TYPE_TARGET:
         case SYNC_TYPE_DONE:
+        case SYNC_TYPE_SEGMENT_REQUEST:
+        case SYNC_TYPE_SEGMENT_DONE:
             return false;
         }
         return false;
@@ -280,6 +283,22 @@ inline void statesync_server_send_done(
         msg.n,
         std::chrono::duration_cast<std::chrono::microseconds>(
             std::chrono::steady_clock::now() - start));
+}
+
+// Sent verbatim, so it must have no padding bytes.
+static_assert(
+    std::has_unique_object_representations_v<monad_sync_segment_done>);
+
+inline void statesync_server_send_segment_done(
+    monad_statesync_server_network *const net,
+    monad_sync_segment_done const msg)
+{
+    net->obuf.push_back(SYNC_TYPE_SEGMENT_DONE);
+    net->obuf.append(
+        reinterpret_cast<unsigned char const *>(&msg), sizeof(msg));
+    send(net->fd, net->obuf);
+    net->obuf.clear();
+    LOG_DEBUG("sending segment done status={}", std::to_underlying(msg.status));
 }
 
 MONAD_NAMESPACE_END

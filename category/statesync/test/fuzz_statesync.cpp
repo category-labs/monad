@@ -121,6 +121,12 @@ void statesync_server_send_done(
     monad_statesync_client_handle_done(net->cctx, done);
 }
 
+void statesync_server_send_segment_done(
+    monad_statesync_server_network *, monad_sync_segment_done)
+{
+    MONAD_ABORT("the fuzzer only sends push requests");
+}
+
 namespace monad::mpt::test
 {
     // Friend-of-Db accessor (db.hpp friends monad::mpt::test::DbAccessor).
@@ -323,7 +329,8 @@ namespace
             &net,
             &statesync_server_recv,
             &statesync_server_send_upsert,
-            &statesync_server_send_done);
+            &statesync_server_send_done,
+            &statesync_server_send_segment_done);
 
         FuzzState state{};
 

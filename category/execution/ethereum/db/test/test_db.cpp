@@ -726,6 +726,120 @@ TYPED_TEST(DBTest, commit_receipts_transactions)
     verify_read_and_parse_transaction(second_block);
 }
 
+TYPED_TEST(DBTest, commit_eip8141_receipt_transaction)
+{
+    TrieDb tdb{this->db};
+
+    static constexpr auto sender{
+        0x3535353535353535353535353535353535353535_address};
+    static constexpr auto payer{
+        0xa0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0_address};
+
+    std::vector<Transaction> const transactions{Transaction{
+        .sc = {.chain_id = 5},
+        .nonce = 9,
+        .type = TransactionType::eip8141,
+        .max_priority_fee_per_gas = 1,
+        .frame = {
+            .sender = sender,
+            .frames =
+                {Frame{
+                     .mode = FrameMode::Verify,
+                     .flags = frame_flags::APPROVE_EXECUTION,
+                     .execution_gas_limit = 100'000},
+                 Frame{
+                     .mode = FrameMode::Verify,
+                     .flags = frame_flags::APPROVE_PAYMENT,
+                     .to = payer,
+                     .execution_gas_limit = 100'000},
+                 Frame{
+                     .mode = FrameMode::Sender,
+                     .to = payer,
+                     .execution_gas_limit = 50'000,
+                     .value = 1,
+                     .data = 0xdead_bytes}},
+            .signatures =
+                {FrameSignature{
+                     .scheme = FrameSignatureScheme::Secp256k1,
+                     .signer = byte_string{to_byte_string_view(sender.bytes)},
+                     .signature = byte_string(65, 0xaa)},
+                 FrameSignature{
+                     .scheme = FrameSignatureScheme::Secp256k1,
+                     .signer = byte_string{to_byte_string_view(payer.bytes)},
+                     .signature = byte_string(65, 0xbb)}},
+            .max_fee = 1'000'000'000}}};
+
+    Receipt receipt{
+        .gas_used = 65'092,
+        .type = TransactionType::eip8141,
+        .payer = payer,
+        .frames = {
+            FrameReceipt{
+                .status = FrameStatus::Success, .execution_gas_used = 3'000},
+            FrameReceipt{
+                .status = FrameStatus::Success, .execution_gas_used = 3'000},
+            FrameReceipt{
+                .status = FrameStatus::Success,
+                .execution_gas_used = 30'000,
+                .log_count = 1}}};
+    receipt.add_log(Receipt::Log{
+        .data = 0xdead_bytes,
+        .topics =
+            {0xf341246adaac6f497bc2a656f546ab9e182111d630394f0c57c710a59a2cb567_bytes32},
+        .address = payer});
+    std::vector<Receipt> const receipts{receipt};
+
+    std::vector<std::vector<CallFrame>> const call_frames(receipts.size());
+    std::vector<Address> const senders{sender};
+    constexpr uint64_t block_number = 1;
+    commit_sequential(
+        tdb,
+        StateDeltas({}),
+        Code{},
+        BlockHeader{.number = block_number},
+        receipts,
+        call_frames,
+        senders,
+        transactions);
+
+    auto const find = [&](unsigned char const table) {
+        return this->db.find(
+            tdb.get_root(),
+            mpt::concat(
+                FINALIZED_NIBBLE,
+                table,
+                mpt::NibblesView{rlp::encode_unsigned<unsigned>(0)}),
+            block_number);
+    };
+
+    auto const receipt_res = find(RECEIPT_NIBBLE);
+    ASSERT_TRUE(receipt_res.has_value());
+    auto receipt_value = receipt_res.value().node->value();
+    auto const decoded_receipt = decode_receipt_db(receipt_value);
+    ASSERT_TRUE(decoded_receipt.has_value());
+    EXPECT_EQ(decoded_receipt.value().first, receipts[0]);
+    EXPECT_EQ(decoded_receipt.value().second, 0u);
+
+    auto const transaction_res = find(TRANSACTION_NIBBLE);
+    ASSERT_TRUE(transaction_res.has_value());
+    auto transaction_value = transaction_res.value().node->value();
+    auto const decoded_transaction = decode_transaction_db(transaction_value);
+    ASSERT_TRUE(decoded_transaction.has_value());
+    EXPECT_EQ(decoded_transaction.value().first, transactions[0]);
+    EXPECT_EQ(decoded_transaction.value().second, sender);
+
+    auto const tx_hash = keccak256(rlp::encode_transaction(transactions[0]));
+    auto const tx_hash_res = this->db.find(
+        tdb.get_root(),
+        concat(FINALIZED_NIBBLE, TX_HASH_NIBBLE, mpt::NibblesView{tx_hash}),
+        block_number);
+    ASSERT_TRUE(tx_hash_res.has_value());
+    EXPECT_EQ(
+        tx_hash_res.value().node->value(),
+        rlp::encode_list2(
+            rlp::encode_unsigned(block_number), rlp::encode_unsigned(0u)));
+}
+
 TEST_F(OnDiskTrieDbWithFileFixture, get_transactions)
 {
 

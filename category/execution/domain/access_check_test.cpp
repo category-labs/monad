@@ -84,6 +84,7 @@ namespace
     Address const CALLING_POLICY{0xa1};
     Address const FORWARDER{0xf0};
     Address const GAUGE{0xf1};
+    Address const DELEGATOR{0xf2};
 
     // Increments slot 1.
     byte_string const COUNTER_CODE{
@@ -129,6 +130,11 @@ namespace
         0x02,
         0x55,
         0x00};
+
+    // Runs the code of the address in its calldata as its own, with all its
+    // gas, and ignores the outcome.
+    byte_string const DELEGATOR_CODE{
+        0x5f, 0x5f, 0x5f, 0x5f, 0x5f, 0x35, 0x5a, 0xf4, 0x50, 0x00};
 
     // Stores the gas it starts with in slot 0.
     byte_string const GAUGE_CODE{0x5a, 0x5f, 0x55, 0x00};
@@ -222,6 +228,7 @@ namespace
             add(CALLING_POLICY, CALLING_POLICY_CODE);
             add(FORWARDER, FORWARDER_CODE);
             add(GAUGE, GAUGE_CODE);
+            add(DELEGATOR, DELEGATOR_CODE);
             // Only the public chain charges STRANGER for gas.
             accounts.emplace(
                 STRANGER,
@@ -387,6 +394,28 @@ TEST_F(DomainAccessCheckTest, denied_frame_reverts_the_transaction)
     EXPECT_EQ(receipt.status, 0);
     EXPECT_EQ(storage(GUARDED, 1), bytes32_t{});
     EXPECT_EQ(storage(FORWARDER, 2), bytes32_t{});
+}
+
+// The delegator has no policy, and the frame that runs the guarded contract's
+// code as the delegator is checked against the guarded contract's all the
+// same.
+TEST_F(DomainAccessCheckTest, frame_is_checked_against_the_code_it_runs)
+{
+    auto const open = execute(STRANGER, transaction(DELEGATOR, word(OPEN)));
+    EXPECT_EQ(open.status, 1);
+    EXPECT_EQ(storage(DELEGATOR, 1), bytes32_t{1});
+
+    auto const denied =
+        execute(STRANGER, transaction(DELEGATOR, word(GUARDED)));
+    EXPECT_EQ(denied.status, 0);
+    EXPECT_EQ(storage(DELEGATOR, 1), bytes32_t{1});
+
+    // A delegated frame keeps its caller's caller: the policy sees MEMBER.
+    auto const admitted =
+        execute(MEMBER, transaction(DELEGATOR, word(GUARDED)));
+    EXPECT_EQ(admitted.status, 1);
+    EXPECT_EQ(storage(DELEGATOR, 1), bytes32_t{2});
+    EXPECT_EQ(storage(GUARDED, 1), bytes32_t{});
 }
 
 TEST_F(DomainAccessCheckTest, denied_frame_reverts_a_creation)

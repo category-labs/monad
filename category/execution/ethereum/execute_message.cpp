@@ -54,8 +54,8 @@ namespace
     constexpr int64_t DOMAIN_ACCESS_CHECK_GAS = 50'000;
 
     // Calldata of the spoke's canCall(address caller, address context, bytes
-    // data) for the frame `msg`.
-    byte_string encode_can_call(vm::Message const &msg)
+    // data) for the frame `msg` and its contract `context`.
+    byte_string encode_can_call(vm::Message const &msg, Address const &context)
     {
         constexpr uint32_t selector =
             abi_encode_selector("canCall(address,address,bytes)");
@@ -66,7 +66,7 @@ namespace
             static_cast<uint8_t>(selector)};
         AbiEncoder encoder;
         encoder.add_address(msg.sender);
-        encoder.add_address(msg.recipient);
+        encoder.add_address(context);
         encoder.add_bytes({msg.input_data, msg.input_size});
         calldata += encoder.encode_final();
         return calldata;
@@ -84,19 +84,24 @@ namespace
                    expected.bytes);
     }
 
-    // Asks `spoke` whether the frame `msg` of a private domain may run, in a
-    // static call that `gas`, the frame's gas, pays for. The spoke may call
-    // the policy of the frame's contract, which may call nothing. Anything but
-    // true from within DOMAIN_ACCESS_CHECK_GAS denies the frame.
+    // Asks `spoke` whether the frame `msg` of a private domain may run
+    // against the policy of `context`, in a static call that `gas`, the
+    // frame's gas, pays for. The spoke may call the policy, which may call
+    // nothing. Anything but true from within DOMAIN_ACCESS_CHECK_GAS denies
+    // the frame.
     template <Traits traits>
     bool check_domain_access(
         StateHost<traits> &host, State &state, vm::Message const &msg,
-        Address const &spoke, int64_t &gas)
+        Address const &context, Address const &spoke, int64_t &gas)
     {
         if (gas < DOMAIN_ACCESS_CHECK_GAS) {
             return false;
         }
-        auto const calldata = encode_can_call(msg);
+        auto const calldata = encode_can_call(msg, context);
+        // The check runs as a root frame on memory of its own. Were it a
+        // child of the frame's caller on the frame's memory, growing that
+        // memory would move it from under the frame and its calldata.
+        auto memory = state.vm().message_memory_ref();
         vm::Message const check{
             .kind = vm::CallKind::Call,
             .flags = std::to_underlying(vm::CallFlags::Static),
@@ -109,12 +114,13 @@ namespace
             .value = {},
             .create2_salt = {},
             .code_address = spoke,
-            .memory_handle = msg.memory_handle,
-            .memory = msg.memory,
-            .memory_capacity = msg.memory_capacity,
+            .memory_handle = memory.get(),
+            .memory = memory.get(),
+            .memory_capacity = state.vm().message_memory_capacity(),
         };
         host.domain_access_check_depth_ = check.depth;
-        auto const result = execute_call_message<traits>(&host, state, check);
+        auto const result = host.run_as_root(
+            [&] { return execute_call_message<traits>(&host, state, check); });
         host.domain_access_check_depth_ = -1;
         MONAD_ASSERT(
             result.gas_left >= 0 && result.gas_left <= DOMAIN_ACCESS_CHECK_GAS);
@@ -425,14 +431,28 @@ vm::Result execute_call_message(
 
     bool const private_domain = is_private_domain(host->chain_ctx_);
 
-    // The frame that runs: on a private domain it pays for its access check.
+    // The frame that runs: on a private domain it pays for its access
+    // checks. It is checked against the policy of the contract it runs as
+    // and, if it runs the code of another, against that contract's too: a
+    // DELEGATECALL, a CALLCODE or a call of a delegated EOA would otherwise
+    // run a contract's code past its policy.
     std::optional<vm::Message> checked;
     if (MONAD_UNLIKELY(private_domain)) {
         auto const *const spoke = domain_access_spoke(host->chain_ctx_);
         if (spoke != nullptr && host->domain_access_check_depth_ < 0) {
             checked.emplace(msg);
-            if (!check_domain_access<traits>(
-                    *host, state, msg, *spoke, checked->gas)) {
+            bool const admitted =
+                check_domain_access<traits>(
+                    *host, state, msg, msg.recipient, *spoke, checked->gas) &&
+                (msg.code_address == msg.recipient ||
+                 check_domain_access<traits>(
+                     *host,
+                     state,
+                     msg,
+                     msg.code_address,
+                     *spoke,
+                     checked->gas));
+            if (!admitted) {
                 host->domain_access_denied_ = true;
                 vm::Result result{CallStatus::Revert, checked->gas};
                 reject_frame(*host, state);

@@ -1,0 +1,17 @@
+# Monad transaction envelopes
+
+`TxEnvelope` represents Ethereum transactions and the sender-paid, single-call Monad profile. A native CALL uses field keys `0x08` for the destination, `0x09` for the value and `0x0a` for calldata. An empty destination creates a contract. The optional access-list feature `0x04` has its own commitment even when its value is empty.
+
+| Representation | Encoding |
+| --- | --- |
+| Canonical transaction | `0x40 ‖ RLP([chain_id, features])` |
+| Raw RPC submission | `0x40 ‖ RLP([chain_id, features, []])` |
+| Typed receipt | `0x40 ‖ RLP([status, cumulative_gas_used, logs_bloom, logs])` |
+
+The transaction hash is Keccak-256 of the canonical bytes. The ECDSA signing digest uses the same representation with an empty list in place of the signature value. The receipt status is the EIP-658 boolean. The codec enforces uint64 chain IDs, nonces and gas limits, uint128 fee caps, and uint256 values and signature scalars.
+
+Use `encoded_2718()` for commitments, `encode_submission()` for raw RPC input, and the RLP network codec for transactions embedded in lists. The raw-submission decoder reports the first unsupported feature of a structurally valid submission. This lets RPC return `-32010` for future Flex Auth features while enforcing the complete CALL and empty auxiliary data on the supported profile.
+
+The public `monad-rpc` transaction and full-block responses project absent access and authorization lists to empty arrays. The serializer for `monad_transaction::rpc::Transaction` preserves the signed access-list presence and omits the native authorization list. Its decoder accepts both representations and uses the canonical hash to distinguish an absent access list from an explicitly signed empty list. Bare `TxEnvelope` JSON must match its signed fields exactly.
+
+Activation is governed by the execution revision. Build producers and readers against the same event schema.

@@ -400,6 +400,18 @@ if(DEFINED MONAD_ZKVM_GUEST_TARGET)
         "genesis_state.cpp"
         "hive_net.cpp"
     )
+    # The guest state backend: its zkvm/ headers shadow the host ones by
+    # include order, and its sources replace the host ones.
+    monad_zkvm_drop_sources(monad_execution_ethereum
+        "state3/state.cpp"
+        "state3/account_state.cpp"
+        "state2/block_state.cpp"
+    )
+    target_sources(monad_execution_ethereum PRIVATE
+        "${MONAD_ROOT}/zkvm/category/execution/ethereum/state3/state.cpp"
+        "${MONAD_ROOT}/zkvm/category/execution/ethereum/state3/account_state.cpp"
+        "${MONAD_ROOT}/zkvm/category/execution/ethereum/state2/block_state.cpp"
+    )
     # Host-only link deps — their targets don't exist (or aren't wanted) in
     # the bare-metal guest. The shared deps (immer, unordered_dense,
     # blst, nlohmann_json) are inherited as-is. monad_crypto (vendored

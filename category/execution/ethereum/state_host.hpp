@@ -183,9 +183,12 @@ struct StateHost final : public StateHostBase
     {
         MONAD_TRY
         {
+            vm::Result result;
+
+            bool const denied = domain_access_denied_;
             if (msg.kind == vm::CallKind::Create ||
                 msg.kind == vm::CallKind::Create2) {
-                auto result =
+                result =
                     ::monad::execute_create_message<traits>(this, state_, msg);
 
                 // EIP-211
@@ -196,17 +199,33 @@ struct StateHost final : public StateHostBase
                         result.gas_refund,
                         result.create_address};
                 }
-                return result;
             }
             else {
-                return ::monad::execute_call_message<traits>(this, state_, msg);
+                result =
+                    ::monad::execute_call_message<traits>(this, state_, msg);
             }
+
+            maybe_reset_domain_access_denied(denied, result.status_code);
+
+            return result;
         }
         MONAD_CATCH(...)
         {
             capture_current_exception();
         }
         stack_unwind();
+    }
+
+    // Forgets the denials within a frame that halted exceptionally. The
+    // compiler may halt a frame ahead of a call that the interpreter makes
+    // first, and the two must agree on whether the transaction was denied. A
+    // frame that returns or reverts makes the same calls under both.
+    void maybe_reset_domain_access_denied(
+        bool const previous, CallStatus const status) noexcept
+    {
+        if (status != CallStatus::Success && status != CallStatus::Revert) {
+            domain_access_denied_ = previous;
+        }
     }
 
     virtual AccessStatus access_account(Address const &address) override

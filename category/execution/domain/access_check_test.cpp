@@ -85,6 +85,7 @@ namespace
     Address const FORWARDER{0xf0};
     Address const GAUGE{0xf1};
     Address const DELEGATOR{0xf2};
+    Address const HALTER{0xf3};
 
     // Increments slot 1.
     byte_string const COUNTER_CODE{
@@ -146,6 +147,14 @@ namespace
         return byte_string{0x5f, 0x5f, 0x5f, 0x5f, 0x5f, 0x73} +
                byte_string{target.bytes, sizeof(target.bytes)} +
                byte_string{0x5a, 0xf1, 0x00};
+    }
+
+    // Calls `target` with all its gas and then halts on an invalid opcode.
+    byte_string halting_code(Address const &target)
+    {
+        return byte_string{0x5f, 0x5f, 0x5f, 0x5f, 0x5f, 0x73} +
+               byte_string{target.bytes, sizeof(target.bytes)} +
+               byte_string{0x5a, 0xf1, 0xfe};
     }
 
     byte_string word(Address const &address)
@@ -229,6 +238,7 @@ namespace
             add(FORWARDER, FORWARDER_CODE);
             add(GAUGE, GAUGE_CODE);
             add(DELEGATOR, DELEGATOR_CODE);
+            add(HALTER, halting_code(GUARDED));
             // Only the public chain charges STRANGER for gas.
             accounts.emplace(
                 STRANGER,
@@ -416,6 +426,20 @@ TEST_F(DomainAccessCheckTest, frame_is_checked_against_the_code_it_runs)
     EXPECT_EQ(admitted.status, 1);
     EXPECT_EQ(storage(DELEGATOR, 1), bytes32_t{2});
     EXPECT_EQ(storage(GUARDED, 1), bytes32_t{});
+}
+
+// The compiler may halt the frame before it makes the denied call, so the
+// denial must not outlive the frame.
+TEST_F(DomainAccessCheckTest, exceptional_halt_forgets_the_denials_within_it)
+{
+    // The policy sees the halter as the caller, which it does not admit. The
+    // forwarder keeps a 64th of its gas, which must cover its store.
+    auto const receipt =
+        execute(MEMBER, transaction(FORWARDER, word(HALTER), 5'000'000));
+
+    EXPECT_EQ(receipt.status, 1);
+    EXPECT_EQ(storage(GUARDED, 1), bytes32_t{});
+    EXPECT_EQ(storage(FORWARDER, 2), bytes32_t{7});
 }
 
 TEST_F(DomainAccessCheckTest, denied_frame_reverts_a_creation)

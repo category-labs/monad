@@ -59,7 +59,7 @@ ADD --checksum=sha256:a19da286fec086ecd82ce06057e0afa3219d4f28bc1e07a3adffad2e1b
     https://github.com/monad-developers/execution-specs/releases/download/tests-monad@v1.3.0/fixtures_monad.tar.gz \
     /fixtures/
 
-FROM base AS build_and_test
+FROM base AS build
 
 COPY --from=test_fixtures /fixtures /fixtures
 ENV MONAD_TEST_FIXTURES_DIR=/fixtures
@@ -75,6 +75,19 @@ ARG GIT_COMMIT_HASH
 ENV GIT_COMMIT_HASH=$GIT_COMMIT_HASH
 
 RUN cd src && CC=${CC:?} CXX=${CXX:?} CMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE:?} CMAKE_TOOLCHAIN_FILE=category/core/toolchains/${TOOLCHAIN:?}.cmake ./scripts/configure.sh
+
+# The `runner` image only needs these three binaries, so build just them rather
+# than the `all` target (which also compiles the ~112 test executables). The
+# integration-test image build targets `runner`, so this keeps that build from
+# compiling and running the entire C++ test suite. CI builds the
+# `build_and_test` stage below, which still produces the full build + tests.
+RUN cd src && cmake --build build --target monad monad-cli monad-mpt
+
+FROM build AS build_and_test
+
+ARG CC
+ARG CXX
+ARG CMAKE_BUILD_TYPE
 
 RUN cd src && ./scripts/build.sh
 
@@ -236,6 +249,6 @@ ARG FUZZER_SECONDS
 RUN cd src && ./scripts/vm/fuzz.sh -c 26 -i 5 -s "${FUZZER_BASE_SEED:-143}" -t "${FUZZER_SECONDS:-420}"
 
 FROM base AS runner
-COPY --from=build_and_test /src/build/category/mpt/monad-mpt /usr/local/bin/
-COPY --from=build_and_test /src/build/cmd/monad-cli /usr/local/bin/
-COPY --from=build_and_test /src/build/cmd/monad /usr/local/bin/
+COPY --from=build /src/build/category/mpt/monad-mpt /usr/local/bin/
+COPY --from=build /src/build/cmd/monad-cli /usr/local/bin/
+COPY --from=build /src/build/cmd/monad /usr/local/bin/

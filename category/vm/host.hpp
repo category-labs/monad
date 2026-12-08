@@ -118,6 +118,27 @@ namespace monad::vm
             runtime_context_->stack_unwind();
         }
 
+        /// Calls `f` as if no frame were running: a frame that `f` executes
+        /// is a root frame. It hands its memory back to no caller, so it
+        /// must be given transaction memory of its own.
+        template <typename F>
+        decltype(auto) run_as_root(F const &f)
+        {
+            struct Restore
+            {
+                Host &host;
+                runtime::Context *const prev;
+
+                ~Restore()
+                {
+                    (void)host.set_runtime_context(prev);
+                }
+            };
+
+            Restore const restore{*this, set_runtime_context(nullptr)};
+            return f();
+        }
+
         std::optional<Address> resolve_delegation(Address const &addr) const
         {
             // Copy up to |code_size| bytes of the bytecode. Then test

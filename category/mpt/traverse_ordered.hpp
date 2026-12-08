@@ -182,7 +182,9 @@ struct OrderedTraverseMachine
     OrderedTraverseMachine(OrderedTraverseMachine const &) = delete;
     OrderedTraverseMachine(OrderedTraverseMachine &&) = delete;
 
-    virtual void visit(unsigned char parent_branch, Node const &node) = 0;
+    // Returning false ends the traversal: no node after this one in key order
+    // is visited, and no further read is issued.
+    virtual bool visit(unsigned char parent_branch, Node const &node) = 0;
 
     virtual std::unique_ptr<OrderedTraverseMachine>
     clone(unsigned char branch) const = 0;
@@ -383,7 +385,12 @@ namespace ordered_detail
             {
                 MONAD_ASSERT(buffer_);
                 --sender->outstanding_reads;
-                if (sender->version_expired_before_complete ||
+                if (sender->stopped) {
+                    // Issued before the stop: its nodes lie past the stop, and
+                    // their machines are gone.
+                }
+                else if (
+                    sender->version_expired_before_complete ||
                     !sender->aux.metadata_ctx().version_is_valid_ondisk(
                         sender->version, sender->tid)) {
                     sender->version_expired_before_complete = true;
@@ -429,6 +436,9 @@ namespace ordered_detail
             void visit_nodes(unsigned char const *const data, size_t const size)
             {
                 for (auto const &slice : node_slices) {
+                    if (sender->stopped) {
+                        return;
+                    }
                     size_t const buffer_off =
                         slice.chunk_off - uint32_t(rd_offset.offset);
                     MONAD_ASSERT(buffer_off < size);
@@ -455,8 +465,10 @@ namespace ordered_detail
         size_t outstanding_reads{0};
         size_t within_recursion_count{0};
         bool version_expired_before_complete{false};
+        // A machine's visit() returned false.
+        bool stopped{false};
         // Every live machine, in key order. A machine leaves the list once it
-        // has been visited or skipped.
+        // has been visited or skipped, or the traversal has stopped.
         TraverseList list;
         PendingReadsByKey pending_reads_by_key;
         PendingReadsByOffset pending_reads_by_offset;
@@ -494,7 +506,7 @@ namespace ordered_detail
             return async::success();
         }
 
-        // Whether the traverse ran to completion.
+        // False if the version was pruned before the traverse finished.
         async::result<bool> completed(
             async::erased_connected_operation *,
             async::result<void> res) noexcept
@@ -521,6 +533,14 @@ namespace ordered_detail
             pending_reads_by_key.clear();
             pending_reads_by_offset.clear_and_dispose(
                 [](auto *const r) { delete r; });
+        }
+
+        // Reads already in flight still complete, but visit nothing.
+        void stop()
+        {
+            stopped = true;
+            clear_pending_reads();
+            list.clear_and_dispose(delete_machine);
         }
 
         void issue_read(
@@ -714,17 +734,21 @@ namespace ordered_detail
                 if (front.node == nullptr) {
                     break;
                 }
-                front.visit(front.branch, *front.node);
+                bool const proceed = front.visit(front.branch, *front.node);
                 sender.list.pop_front_and_dispose(
                     TraverseSender::delete_machine);
+                if (!proceed) {
+                    sender.stop();
+                }
             }
         }
         --sender.within_recursion_count;
     }
 }
 
-// Returns whether the traversal ran to completion: false if the version was
-// pruned part way through. Drives the aux's AsyncIO on the calling thread.
+// Returns false if the version was pruned part way through; a machine that
+// stops the traversal does not make it fail. Drives the aux's AsyncIO on the
+// calling thread.
 inline bool preorder_traverse_ondisk_ordered(
     UpdateAux &aux, Node::SharedPtr node, OrderedTraverseMachine &machine,
     uint64_t const version, timeline_id const tid = timeline_id::primary,

@@ -21,5 +21,8 @@ hex = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 tracing = { workspace = true }
 
+[dev-dependencies]
+libc = { workspace = true }
+
 [build-dependencies]
 monad-build = { workspace = true, features = ["bindgen"] }

@@ -537,11 +537,10 @@ private:
             inflight_map_owning_t inflight;
             NodeCache node_cache{node_lru_max_mem};
 
-            Comms request;
             unsigned did_nothing_count = 0;
             while (!done.load(std::memory_order_acquire)) {
                 bool did_nothing = true;
-                if (parent->comms_.try_dequeue(request)) {
+                if (Comms request; parent->comms_.try_dequeue(request)) {
                     if (auto *req = std::get_if<8>(&request); req != nullptr) {
                         if (req->start.is_valid()) {
                             find_owning_notify_fiber_future(
@@ -617,7 +616,6 @@ private:
         // Runs in the triedb worker thread
         void rwdb_run()
         {
-            Comms request;
             unsigned did_nothing_count = 0;
             constexpr char thread_name[] = "triedb rw";
             pthread_setname_np(pthread_self(), thread_name);
@@ -630,7 +628,7 @@ private:
                 uint64_t const iteration_start_ns = monotonic_ns();
                 bool did_nothing = true;
                 bool dequeued = false;
-                if (parent->comms_.try_dequeue(request)) {
+                if (Comms request; parent->comms_.try_dequeue(request)) {
                     if (auto *req = std::get_if<1>(&request); req != nullptr) {
                         find_notify_fiber_future(
                             aux, std::move(req->promise), req->start, req->key);

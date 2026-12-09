@@ -18,9 +18,11 @@
 #include <category/core/result.hpp>
 #include <category/execution/ethereum/chain/chain.hpp>
 #include <category/execution/ethereum/core/receipt.hpp>
+#include <category/execution/ethereum/core/transaction.hpp>
 #include <category/execution/ethereum/execute_transaction.hpp>
 #include <category/execution/ethereum/trace/state_tracer.hpp>
 #include <category/execution/monad/dispatch_transaction.hpp>
+#include <category/execution/monad/execute_frame_transaction.hpp>
 #include <category/execution/monad/execute_system_transaction.hpp>
 #include <category/execution/monad/system_sender.hpp>
 #include <category/vm/evm/explicit_traits.hpp>
@@ -59,6 +61,25 @@ Result<Receipt> dispatch_transaction(
             call_tracer,
             state_tracer,
             exec_recorder}();
+    }
+    else if (
+        traits::eip_8141_active() &&
+        transaction.type == TransactionType::eip8141) {
+        return ExecuteFrameTransaction<traits>{
+            chain,
+            i,
+            transaction,
+            sender,
+            header,
+            block_hash_buffer,
+            block_state,
+            block_metrics,
+            prev,
+            call_tracer,
+            state_tracer,
+            chain_ctx,
+            exec_recorder,
+            trace_transfers}();
     }
     else {
         return ExecuteTransaction<traits>{

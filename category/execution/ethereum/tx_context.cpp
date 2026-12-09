@@ -29,14 +29,13 @@
 
 MONAD_NAMESPACE_BEGIN
 
-template <Traits traits>
-vm::TxContext get_tx_context(
-    Transaction const &tx, Address const &sender, BlockHeader const &hdr,
-    uint256_t const &chain_id, BlobSchedule const &blob_schedule)
+vm::TxContext make_tx_context(
+    Transaction const &tx, Address const &sender, uint256_t const &tx_gas_price,
+    BlockHeader const &hdr, uint256_t const &chain_id,
+    BlobSchedule const &blob_schedule)
 {
     return {
-        .tx_gas_price = store_be_as<bytes32_t>(
-            gas_price<traits>(tx, hdr.base_fee_per_gas.value_or(0))),
+        .tx_gas_price = store_be_as<bytes32_t>(tx_gas_price),
         .tx_origin = sender,
         .block_coinbase = hdr.beneficiary,
         .block_number = static_cast<int64_t>(hdr.number),
@@ -54,6 +53,20 @@ vm::TxContext get_tx_context(
         .blob_hashes_count = tx.blob_versioned_hashes.size(),
         .block_round = hdr.slot_number.value_or(0),
     };
+}
+
+template <Traits traits>
+vm::TxContext get_tx_context(
+    Transaction const &tx, Address const &sender, BlockHeader const &hdr,
+    uint256_t const &chain_id, BlobSchedule const &blob_schedule)
+{
+    return make_tx_context(
+        tx,
+        sender,
+        gas_price<traits>(tx, hdr.base_fee_per_gas.value_or(0)),
+        hdr,
+        chain_id,
+        blob_schedule);
 }
 
 EXPLICIT_TRAITS(get_tx_context);

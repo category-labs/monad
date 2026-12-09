@@ -52,7 +52,8 @@ enum class FrameStatus : uint8_t
 {
     Failure = 0,
     Success = 1,
-    // The frame never ran: an earlier frame of its atomic batch failed.
+    // The frame never ran: an earlier frame of its atomic batch failed, or
+    // an earlier ASSERT frame did.
     Skipped = 2,
 };
 

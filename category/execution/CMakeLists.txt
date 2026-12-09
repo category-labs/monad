@@ -143,6 +143,8 @@ add_library(
   "ethereum/execute_block.hpp"
   "ethereum/execute_block_header.cpp"
   "ethereum/execute_block_header.hpp"
+  "ethereum/execute_frames.cpp"
+  "ethereum/execute_frames.hpp"
   "ethereum/execute_message.cpp"
   "ethereum/execute_message.hpp"
   "ethereum/execute_transaction.cpp"
@@ -241,6 +243,8 @@ add_library(
   "monad/event/record_consensus_events.cpp"
   "monad/event/record_consensus_events.hpp"
   # monad/execution
+  "monad/execute_frame_transaction.cpp"
+  "monad/execute_frame_transaction.hpp"
   "monad/execute_system_transaction.cpp"
   "monad/execute_system_transaction.hpp"
   "monad/dispatch_transaction.cpp"

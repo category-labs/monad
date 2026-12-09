@@ -271,6 +271,22 @@ Result<FrameTransactionGas> frame_transaction_gas(Transaction const &tx)
 
 EXPLICIT_TRAITS(frame_transaction_gas);
 
+Result<uint256_t> frame_gas_price(
+    Transaction const &tx, FrameTransactionGas const &gas,
+    uint256_t const &base_fee_per_gas)
+{
+    MONAD_ASSERT(tx.type == TransactionType::eip8141);
+    MONAD_ASSERT(gas.gas_limit() > 0);
+
+    uint256_t const fee_cap_per_gas = tx.frame.max_fee / gas.gas_limit();
+    if (MONAD_UNLIKELY(fee_cap_per_gas < base_fee_per_gas)) {
+        return TransactionError::MaxFeeLessThanBase;
+    }
+    return base_fee_per_gas +
+           std::min(
+               tx.max_priority_fee_per_gas, fee_cap_per_gas - base_fee_per_gas);
+}
+
 template <Traits traits>
 Result<FrameTransactionValidation>
 static_validate_frame_transaction(Transaction const &tx)

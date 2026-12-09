@@ -35,6 +35,11 @@ std::optional<Address> recover_authority(AuthorizationEntry const &auth_entry)
 std::optional<Address> recover_sender(Transaction const &tx)
 {
     TRACE_TXN_EVENT(StartSenderRecovery);
+    // EIP-8141: the sender is a field of the transaction. Whether it signed
+    // is for the transaction's validation to decide.
+    if (tx.type == TransactionType::eip8141) {
+        return tx.frame.sender;
+    }
     byte_string const tx_encoding = rlp::encode_transaction_for_signing(tx);
     return recover_address(tx.sc.signature, tx_encoding);
 }

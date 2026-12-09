@@ -382,6 +382,19 @@ void State::set_transient_storage(
     current_account_state(address).set_transient_storage(key, value);
 }
 
+void State::clear_transient_storage()
+{
+    std::vector<Address> addresses;
+    for (auto const &[address, stack] : current_) {
+        if (!stack.recent().transient_storage_.empty()) {
+            addresses.push_back(address);
+        }
+    }
+    for (auto const &address : addresses) {
+        current_account_state(address).transient_storage_ = {};
+    }
+}
+
 void State::touch(Address const &address)
 {
     auto &account_state = current_account_state(address);

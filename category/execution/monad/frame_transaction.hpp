@@ -16,6 +16,7 @@
 #pragma once
 
 #include <category/core/config.hpp>
+#include <category/core/int.hpp>
 #include <category/core/result.hpp>
 #include <category/execution/ethereum/core/transaction.hpp>
 #include <category/execution/ethereum/frame_transaction.hpp>
@@ -43,5 +44,11 @@ template <Traits traits>
     requires is_monad_trait_v<traits>
 Result<void> validate_frame_transaction_admission(
     Transaction const &, FrameTransactionValidation const &, State &);
+
+// What the sender of a frame transaction is charged for gas: its whole gas
+// limit, as Monad charges every transaction, at `frame_gas_price`.
+Result<uint256_t> frame_gas_fee(
+    Transaction const &, FrameTransactionGas const &,
+    uint256_t const &base_fee_per_gas);
 
 MONAD_NAMESPACE_END

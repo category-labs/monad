@@ -53,6 +53,7 @@ enum class TransactionError
     InvalidFrame,
     NonceKeysNotSupported,
     BlobsNotSupported,
+    FrameValidationFailed,
 };
 
 MONAD_NAMESPACE_END

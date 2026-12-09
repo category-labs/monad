@@ -27,7 +27,8 @@
 #include <category/execution/monad/graph_eval/graph.hpp>
 #include <category/execution/monad/graph_eval/graph_eval.hpp>
 #include <category/execution/monad/graph_eval/graph_eval_error.hpp>
-#include <category/execution/monad/graph_eval/interpreter.hpp>
+#include <category/execution/monad/graph_eval/lite.hpp>
+#include <category/execution/monad/graph_eval/scalar.hpp>
 #include <category/execution/monad/graph_eval/tensor.hpp>
 #include <category/vm/evm/explicit_traits.hpp>
 
@@ -44,6 +45,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <span>
 #include <utility>
 #include <vector>
@@ -75,7 +77,7 @@ constexpr uint64_t FALLBACK_COST = 100;
 // TODO: delete this. For the testnet only: each successful evalGraph call emits
 // GraphEvalTiming(address indexed graph, uint64 eval_ns, uint64 total_ns), so
 // that clients can estimate gas from real transactions' receipts. eval_ns is
-// the Interpreter's construction and run, and total_ns is the whole of
+// Lite's construction and run, and total_ns is the whole of
 // precompile_eval_graph up to the log. The times differ between runs, and so
 // do the receipts, so this only works on a network with one executing node
 constexpr bytes32_t GRAPH_EVAL_TIMING_SIGNATURE =
@@ -151,14 +153,17 @@ Result<std::vector<T>> abi_decode_dynamic_array_tail(
     return result;
 }
 
-// Thread-local memory arena
+// Thread-local memory arena, and the register file Lite's Scalar nodes use,
+// allocated with it
 struct ThreadArena
 {
     uint8_t *const data;
+    std::unique_ptr<ScalarRegisterFile> const registers;
 
     ThreadArena()
         : data(static_cast<uint8_t *>(
               std::aligned_alloc(TENSOR_DATA_ALIGNMENT, ARENA_SIZE)))
+        , registers(std::make_unique<ScalarRegisterFile>())
     {
         MONAD_ASSERT(data != nullptr);
     }
@@ -172,14 +177,14 @@ struct ThreadArena
     ThreadArena &operator=(ThreadArena const &) = delete;
 };
 
-uint8_t *thread_arena()
+ThreadArena &thread_arena()
 {
     thread_local ThreadArena arena;
-    return arena.data;
+    return arena;
 }
 
-// Runs the graph in `graph_address`'s code on `inputs`, in the thread's arena.
-// TODO: delete this: `eval_ns` gets the time the Interpreter takes, from its
+// Runs the graph in `graph_address`'s code on `inputs` in Lite, in the thread's
+// arena. TODO: delete this: `eval_ns` gets the time Lite takes, from its
 // construction to the end of its run, for the timing log
 Result<GraphOutputs> run_graph(
     State &state, Address const &graph_address,
@@ -193,11 +198,12 @@ Result<GraphOutputs> run_graph(
         // execute code that wasn't a graph at all.
         return GraphEvalError::GraphValidationError;
     }
-    // TODO: delete eval_start, outputs and eval_ns, and return
-    // interpreter.run() directly
+    // TODO: delete eval_start, outputs and eval_ns, and return lite.run()
+    // directly
     auto const eval_start = std::chrono::steady_clock::now();
-    Interpreter interpreter{*graphcode, state, inputs, thread_arena()};
-    auto outputs = interpreter.run();
+    ThreadArena &arena = thread_arena();
+    Lite lite{*graphcode, state, inputs, arena.data, *arena.registers};
+    auto outputs = lite.run();
     eval_ns = nanoseconds_since(eval_start);
     return outputs;
 }

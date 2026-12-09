@@ -39,9 +39,13 @@ struct monad_statesync_server_network
     int shutdown_eventfd;
     monad::byte_string obuf;
     std::string path;
+    // A send stopped part way through a frame, so nothing more may be sent on
+    // this connection.
+    bool send_failed{false};
 
     void connect()
     {
+        send_failed = false;
         MONAD_ASSERT_PRINTF(
             path.size() < sizeof(sockaddr_un::sun_path),
             "statesync socket path is too long (%zu bytes, max %zu): %s",
@@ -132,27 +136,70 @@ namespace
         return false;
     }
 
-    void send(int const fd, byte_string_view const buf)
+    // False once shutdown has been signalled. A peer that has gone away
+    // still counts as writable, so that send() sees the error.
+    bool wait_writable(monad_statesync_server_network const &net)
     {
+        std::array<pollfd, 2> pfds{};
+        pfds[0].fd = net.fd;
+        pfds[0].events = POLLOUT;
+        pfds[1].fd = net.shutdown_eventfd;
+        pfds[1].events = POLLIN;
+        while (poll(pfds.data(), pfds.size(), -1) < 0) {
+            if (errno != EINTR) {
+                LOG_ERROR("poll error: {}", strerror(errno));
+                return false;
+            }
+        }
+        return !(pfds[1].revents & POLLIN);
+    }
+
+    // A frame cut short would corrupt every frame after it, so the connection
+    // is shut down; the next recv sees that and reconnects.
+    void fail_send(monad_statesync_server_network &net)
+    {
+        net.send_failed = true;
+        ::shutdown(net.fd, SHUT_RDWR);
+    }
+
+    // On shutdown or a connection error the rest of `buf` is dropped, and so
+    // is everything sent after it until the next recv reconnects.
+    void send(monad_statesync_server_network &net, byte_string_view const buf)
+    {
+        if (net.send_failed) {
+            return;
+        }
         size_t nsent = 0;
         while (nsent < buf.size()) {
-            ssize_t const res =
-                ::send(fd, buf.data() + nsent, buf.size() - nsent, 0);
-            if (res == -1) {
-                if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
-                    LOG_ERROR(
-                        "send error: {}, fd={}, nsent={}, size={}",
-                        strerror(errno),
-                        fd,
+            ssize_t const res = ::send(
+                net.fd,
+                buf.data() + nsent,
+                buf.size() - nsent,
+                MSG_DONTWAIT | MSG_NOSIGNAL);
+            if (res >= 0) {
+                nsent += static_cast<size_t>(res);
+            }
+            else if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                if (!wait_writable(net)) {
+                    LOG_WARNING(
+                        "send abandoned on shutdown, fd={}, nsent={}, size={}",
+                        net.fd,
                         nsent,
                         buf.size());
-                    break;
-                }
-                else {
-                    continue;
+                    fail_send(net);
+                    return;
                 }
             }
-            nsent += static_cast<size_t>(res);
+            else if (errno != EINTR) {
+                LOG_ERROR(
+                    "send error: {}, fd={}, nsent={}, size={}",
+                    strerror(errno),
+                    net.fd,
+                    nsent,
+                    buf.size());
+                fail_send(net);
+                return;
+            }
         }
     }
 }
@@ -249,7 +296,7 @@ inline void statesync_server_send_upsert(
     }
 
     if (net->obuf.size() >= SEND_BATCH_SIZE) {
-        send(net->fd, net->obuf);
+        send(*net, net->obuf);
         net->obuf.clear();
     }
 
@@ -271,7 +318,7 @@ inline void statesync_server_send_done(
     net->obuf.push_back(SYNC_TYPE_DONE);
     net->obuf.append(
         reinterpret_cast<unsigned char const *>(&msg), sizeof(msg));
-    send(net->fd, net->obuf);
+    send(*net, net->obuf);
     net->obuf.clear();
     LOG_DEBUG(
         "sending done success={} prefix={} n={} time={}",

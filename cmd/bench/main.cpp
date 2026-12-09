@@ -433,6 +433,7 @@ namespace
         std::filesystem::path const &path,
         std::filesystem::path const &calldata_path,
         std::optional<std::filesystem::path> const &accounts_path,
+        std::optional<std::filesystem::path> const &outputs_path,
         GraphModes const &modes, Timing const &timing)
     {
         byte_string const graphcode = read_hex(path);
@@ -494,6 +495,17 @@ namespace
         for (Tensor const &output :
              run.template operator()<Interpreter>("interpreted")) {
             expected.emplace_back(output.data(), output.type().size_bytes());
+        }
+        // --outputs: the interpreter's outputs, a line each, in hex, their
+        // elements little-endian, as they are in memory
+        if (outputs_path) {
+            std::ofstream file{*outputs_path};
+            for (byte_string const &output : expected) {
+                file << to_hex(output) << '\n';
+            }
+            if (!file) {
+                die("couldn't write " + outputs_path->string());
+            }
         }
         std::printf(
             "graph %s: %zu ops, %zu inputs, %zu outputs; outputs checked "
@@ -923,6 +935,7 @@ int main(int argc, char **argv)
     std::optional<std::filesystem::path> expect;
     std::optional<std::filesystem::path> storage;
     std::optional<std::filesystem::path> accounts;
+    std::optional<std::filesystem::path> outputs;
     bool deploy = false;
 
     app.add_option(
@@ -977,6 +990,11 @@ int main(int argc, char **argv)
            "calldata's code references, read; for bytecode, other accounts "
            "the code reads, as with EXTCODECOPY")
         ->check(CLI::ExistingFile);
+    app.add_option(
+        "--outputs",
+        outputs,
+        "Graph: a file to write the interpreter's outputs to, a line each, in "
+        "hex, their elements little-endian");
     app.add_flag(
         "--deploy",
         deploy,
@@ -996,6 +1014,9 @@ int main(int argc, char **argv)
     if (extension == ".bc") {
         if (graph_modes.lite) {
             die("--lite is for .gc files");
+        }
+        if (outputs) {
+            die("--outputs is for .gc files");
         }
         if (!interpreted && !compiled) {
             die("give --interpreted, --compiled, or both");
@@ -1042,7 +1063,7 @@ int main(int argc, char **argv)
             die("give --interpreted, --lite, or both");
         }
         print_environment(cpu);
-        bench_graph(input, *calldata, accounts, graph_modes, timing);
+        bench_graph(input, *calldata, accounts, outputs, graph_modes, timing);
     }
     else {
         die("the input must be a .gc or .bc file");

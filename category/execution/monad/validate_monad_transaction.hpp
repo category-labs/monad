@@ -47,6 +47,17 @@ enum class MonadTransactionError
     InsufficientBalanceForFee, ///< Account doesn't have enough balance to pay
                                ///< transaction fees
     SystemTransactionSenderIsAuthority,
+    // EIP-8141
+    FirstFrameNotVerify,
+    MultipleVerifyFrames,
+    VerifyFrameMissingApproval,
+    VerifyFrameGasTooLow,
+    ApprovalOutsideVerifyFrame,
+    FrameSignatureCountNotOne,
+    FrameSignatureDigestNotSupported,
+    FrameSignatureNotVerified,
+    FrameSignerNotSender,
+    FrameSenderHasCode,
 };
 
 template <Traits traits>

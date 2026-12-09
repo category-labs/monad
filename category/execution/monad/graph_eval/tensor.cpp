@@ -20,8 +20,11 @@
 #include <category/execution/monad/graph_eval/tensor.hpp>
 
 #include <algorithm>
+#include <array>
 #include <bit>
+#include <cstdint>
 #include <cstring>
+#include <immintrin.h>
 
 MONAD_GRAPH_EVAL_ANONYMOUS_NAMESPACE_BEGIN
 
@@ -34,11 +37,36 @@ copy_big_endian(uint8_t *const dst, std::span<uint8_t const> const src)
 {
     constexpr size_t element_size = sizeof(T);
     MONAD_DEBUG_ASSERT(src.size() % element_size == 0);
-    for (size_t i = 0; i < src.size() / element_size; i++) {
-        T value;
-        std::memcpy(&value, src.data() + element_size * i, element_size);
-        BigEndian<T> const value_be{value};
-        std::memcpy(dst + element_size * i, value_be.bytes, element_size);
+    __m128i const reversed = [] {
+        if constexpr (element_size == 2) {
+            return _mm_setr_epi8(
+                1, 0, 3, 2, 5, 4, 7, 6, 9, 8, 11, 10, 13, 12, 15, 14);
+        }
+        else if constexpr (element_size == 4) {
+            return _mm_setr_epi8(
+                3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12);
+        }
+        else if constexpr (element_size == 8) {
+            return _mm_setr_epi8(
+                7, 6, 5, 4, 3, 2, 1, 0, 15, 14, 13, 12, 11, 10, 9, 8);
+        }
+        else {
+            static_assert(false);
+        }
+    }();
+    __m512i const shuffle = _mm512_broadcast_i32x4(reversed);
+
+    uint8_t const *const p_src = src.data();
+    size_t const n_bytes = src.size();
+    size_t i = 0;
+    for (; i + sizeof(__m512i) <= n_bytes; i += sizeof(__m512i)) {
+        __m512i const v = _mm512_loadu_si512(p_src + i);
+        _mm512_storeu_si512(dst + i, _mm512_shuffle_epi8(v, shuffle));
+    }
+    if (i < n_bytes) {
+        __mmask64 const mask = _bzhi_u64(~uint64_t{0}, n_bytes - i);
+        __m512i const v = _mm512_maskz_loadu_epi8(mask, p_src + i);
+        _mm512_mask_storeu_epi8(dst + i, mask, _mm512_shuffle_epi8(v, shuffle));
     }
 }
 

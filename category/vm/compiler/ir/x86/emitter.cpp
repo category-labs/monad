@@ -7095,7 +7095,9 @@ namespace monad::vm::compiler::native
                         as_.mov(*spill_gpq, x86::rdx);
                     }
                     else {
-                        as_.push(x86::rdx);
+                        as_.mov(
+                            x86::qword_ptr(x86::rsp, sp_offset_temp_word2),
+                            x86::rdx);
                     }
                 }
             }
@@ -7151,7 +7153,8 @@ namespace monad::vm::compiler::native
                 as_.mov(x86::rdx, *spill_gpq);
             }
             else {
-                as_.pop(x86::rdx);
+                as_.mov(
+                    x86::rdx, x86::qword_ptr(x86::rsp, sp_offset_temp_word2));
             }
         }
         else if (preserve_dst_rdx) {

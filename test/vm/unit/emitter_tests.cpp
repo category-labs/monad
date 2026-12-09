@@ -1893,6 +1893,113 @@ TEST(Emitter, mul)
     }
 }
 
+TEST(Emitter, mul_preserves_rdx_without_free_general_reg)
+{
+    auto const path =
+        std::filesystem::temp_directory_path() / "monad_vm_mul_preserves_rdx.s";
+    auto const ir = basic_blocks::BasicBlocksIR::unsafe_from(
+        {PUSH0,
+         PUSH0,
+         PUSH0,
+         SWAP1,
+         POP,
+         PUSH0,
+         PUSH0,
+         MUL,
+         ADD,
+         ADD,
+         PUSH0,
+         RETURN});
+    uint256_t const live0{
+        0x0102030405060708,
+        0x1112131415161718,
+        0x2122232425262728,
+        0x3132333435363738};
+    uint256_t const live1{
+        0x4142434445464748,
+        0x5152535455565758,
+        0x6162636465666768,
+        0x7172737475767778};
+    uint256_t const live2{
+        0x8182838485868788,
+        0x9192939495969798,
+        0xa1a2a3a4a5a6a7a8,
+        0xb1b2b3b4b5b6b7b8};
+    uint256_t const b{
+        0xc1c2c3c4c5c6c7c8,
+        0xd1d2d3d4d5d6d7d8,
+        0xe1e2e3e4e5e6e7e8,
+        0xf1f2f3f4f5f6f7f8};
+
+    for (auto const loc :
+         {Emitter::LocationType::AvxReg, Emitter::LocationType::StackOffset}) {
+        // With only qword 3 nonzero, imul suffices and rdx isn't used.
+        for (size_t i = 0; i < 3; ++i) {
+            uint256_t a{};
+            a[i] = 0x0f0e0d0c0b0a0908;
+            uint256_t result{};
+            asmjit::JitRuntime rt;
+            {
+                CompilerConfig config{};
+                config.asm_log_path = path.c_str();
+                TestEmitter emit{rt, ir.codesize, config};
+                (void)emit.begin_new_block(ir.blocks().at(0));
+
+                // These take general registers 0, 1 and 2.
+                emit.push(live0);
+                mov_literal_to_location_type(
+                    emit, 0, Emitter::LocationType::GeneralReg);
+                emit.push(live1);
+                mov_literal_to_location_type(
+                    emit, 1, Emitter::LocationType::GeneralReg);
+                emit.push(live2);
+                mov_literal_to_location_type(
+                    emit, 2, Emitter::LocationType::GeneralReg);
+                // Frees register 1 for the result. rdx is a limb of live2.
+                emit.swap(1);
+                emit.pop();
+                emit.push(b);
+                mov_literal_to_location_type(emit, 2, loc);
+                emit.push(a);
+                emit.mul(std::numeric_limits<int32_t>::max());
+                emit.add();
+                emit.add();
+                emit.push(0);
+                emit.return_();
+
+                entrypoint_t entry = emit.finish_contract(rt);
+                TxContext const tx_context{};
+                auto ctx = test_context(&tx_context);
+                auto stack_memory = test_stack_memory();
+                entry(&*ctx, stack_memory.get());
+                ASSERT_EQ(ctx->result.status, runtime::StatusCode::Success);
+                result = load_le<uint256_t>(ctx->result.size);
+            }
+            EXPECT_EQ(result, a * b + live0 + live2)
+                << Emitter::location_type_to_string(loc) << " " << i;
+
+            std::ifstream log{path};
+            int saves = 0;
+            int restores = 0;
+            for (std::string line; std::getline(log, line);) {
+                EXPECT_NE(line, "push rdx");
+                EXPECT_NE(line, "pop rdx");
+                if (line == "mov qword ptr [rsp+88], rdx") {
+                    ++saves;
+                }
+                if (line == "mov rdx, qword ptr [rsp+88]") {
+                    ++restores;
+                }
+            }
+            std::filesystem::remove(path);
+            EXPECT_EQ(saves, 1)
+                << Emitter::location_type_to_string(loc) << " " << i;
+            EXPECT_EQ(restores, 1)
+                << Emitter::location_type_to_string(loc) << " " << i;
+        }
+    }
+}
+
 TEST(Emitter, udiv)
 {
     uint256_t bit256{0, 0, 0, static_cast<uint64_t>(1) << 63};
@@ -2372,6 +2479,97 @@ TEST(Emitter, mulmod)
                 expected);
         }
     }
+}
+
+TEST(Emitter, mulmod_preserves_rdx_without_free_general_reg)
+{
+    auto const path = std::filesystem::temp_directory_path() /
+                      "monad_vm_mulmod_preserves_rdx.s";
+    auto const ir = basic_blocks::BasicBlocksIR::unsafe_from(
+        {PUSH0,
+         PUSH0,
+         PUSH0,
+         PUSH0,
+         DUP2,
+         DUP4,
+         MULMOD,
+         ADD,
+         ADD,
+         ADD,
+         PUSH0,
+         RETURN});
+    uint256_t const live{
+        0x0102030405060708,
+        0x1112131415161718,
+        0x2122232425262728,
+        0x3132333435363738};
+    uint256_t const a{
+        0x4142434445464748,
+        0x5152535455565758,
+        0x6162636465666768,
+        0x7172737475767778};
+    uint256_t const b{
+        0x8182838485868788,
+        0x9192939495969798,
+        0xa1a2a3a4a5a6a7a8,
+        0xb1b2b3b4b5b6b7b8};
+    uint256_t const modulus = uint256_t{1} << 128;
+
+    uint256_t result{};
+    asmjit::JitRuntime rt;
+    {
+        CompilerConfig config{};
+        config.asm_log_path = path.c_str();
+        TestEmitter emit{rt, ir.codesize, config};
+        (void)emit.begin_new_block(ir.blocks().at(0));
+
+        // These take general registers 0, 1 and 2, so rdx is a limb of b
+        // that a 128-bit product doesn't read.
+        emit.push(live);
+        mov_literal_to_location_type(
+            emit, 0, Emitter::LocationType::GeneralReg);
+        emit.push(a);
+        mov_literal_to_location_type(
+            emit, 1, Emitter::LocationType::GeneralReg);
+        emit.push(b);
+        mov_literal_to_location_type(
+            emit, 2, Emitter::LocationType::GeneralReg);
+        emit.push(modulus);
+        emit.dup(2);
+        emit.dup(4);
+        emit.mulmod(std::numeric_limits<int32_t>::max());
+        emit.add();
+        emit.add();
+        emit.add();
+        emit.push(0);
+        emit.return_();
+
+        entrypoint_t entry = emit.finish_contract(rt);
+        TxContext const tx_context{};
+        auto ctx = test_context(&tx_context);
+        auto stack_memory = test_stack_memory();
+        entry(&*ctx, stack_memory.get());
+        ASSERT_EQ(ctx->result.status, runtime::StatusCode::Success);
+        result = load_le<uint256_t>(ctx->result.size);
+    }
+    EXPECT_EQ(result, mulmod(a, b, modulus) + a + b + live);
+
+    std::ifstream log{path};
+    int saves = 0;
+    int restores = 0;
+    for (std::string line; std::getline(log, line);) {
+        EXPECT_NE(line, "push rdx");
+        EXPECT_NE(line, "pop rdx");
+        if (line == "mov qword ptr [rsp+88], rdx") {
+            ++saves;
+        }
+        if (line == "mov rdx, qword ptr [rsp+88]") {
+            ++restores;
+        }
+    }
+    std::filesystem::remove(path);
+    EXPECT_EQ(saves, 1);
+    EXPECT_EQ(restores, 1);
 }
 
 TEST(Emitter, exp)

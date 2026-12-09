@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #include <category/core/likely.h>
+#include <category/core/runtime/uint256/intrinsics.hpp>
 #include <category/execution/monad/graph_eval/config.hpp>
 #include <category/execution/monad/graph_eval/constants.hpp>
 #include <category/execution/monad/graph_eval/fixed_point.hpp>
@@ -55,6 +56,9 @@ inline __m512i shl(__m512i x, uint8_t shift)
     else if constexpr (sizeof(T) == 8) {
         return _mm512_slli_epi64(x, shift);
     }
+    else {
+        static_assert(false);
+    }
 }
 
 template <dtype_t T>
@@ -73,6 +77,9 @@ inline __m512i set1(T x)
     else if constexpr (sizeof(T) == 8) {
         return _mm512_set1_epi64(static_cast<int64_t>(x));
     }
+    else {
+        static_assert(false);
+    }
 }
 
 template <dtype_t T>
@@ -87,8 +94,11 @@ template <dtype_t T>
     else if constexpr (sizeof(T) == 4) {
         return _mm512_add_epi32(x, y);
     }
-    else {
+    else if constexpr (sizeof(T) == 8) {
         return _mm512_add_epi64(x, y);
+    }
+    else {
+        static_assert(false);
     }
 }
 
@@ -104,8 +114,11 @@ template <dtype_t T>
     else if constexpr (sizeof(T) == 4) {
         return _mm512_sub_epi32(x, y);
     }
-    else {
+    else if constexpr (sizeof(T) == 8) {
         return _mm512_sub_epi64(x, y);
+    }
+    else {
+        static_assert(false);
     }
 }
 
@@ -137,8 +150,11 @@ template <dtype_t T>
         else if constexpr (sizeof(T) == 4) {
             return _mm512_srli_epi32(x, shift);
         }
-        else {
+        else if constexpr (sizeof(T) == 8) {
             return _mm512_srli_epi64(x, shift);
+        }
+        else {
+            static_assert(false);
         }
     }
     else {
@@ -148,8 +164,11 @@ template <dtype_t T>
         else if constexpr (sizeof(T) == 4) {
             return _mm512_srai_epi32(x, shift);
         }
-        else {
+        else if constexpr (sizeof(T) == 8) {
             return _mm512_srai_epi64(x, shift);
+        }
+        else {
+            static_assert(false);
         }
     }
 }
@@ -178,8 +197,11 @@ template <dtype_t T>
     else if constexpr (std::is_same_v<T, uint64_t>) {
         return _mm512_cmplt_epu64_mask(x, y);
     }
-    else {
+    else if constexpr (std::is_same_v<T, int64_t>) {
         return _mm512_cmplt_epi64_mask(x, y);
+    }
+    else {
+        static_assert(false);
     }
 }
 
@@ -207,8 +229,32 @@ template <dtype_t T>
     else if constexpr (std::is_same_v<T, uint64_t>) {
         return _mm512_cmple_epu64_mask(x, y);
     }
-    else {
+    else if constexpr (std::is_same_v<T, int64_t>) {
         return _mm512_cmple_epi64_mask(x, y);
+    }
+    else {
+        static_assert(false);
+    }
+}
+
+template <dtype_t T>
+    requires std::is_unsigned_v<T>
+[[gnu::always_inline]] inline __mmask64 eq(__m512i const x, __m512i const y)
+{
+    if constexpr (std::is_same_v<T, uint8_t>) {
+        return _mm512_cmpeq_epu8_mask(x, y);
+    }
+    else if constexpr (std::is_same_v<T, uint16_t>) {
+        return _mm512_cmpeq_epu16_mask(x, y);
+    }
+    else if constexpr (std::is_same_v<T, uint32_t>) {
+        return _mm512_cmpeq_epu32_mask(x, y);
+    }
+    else if constexpr (std::is_same_v<T, uint64_t>) {
+        return _mm512_cmpeq_epu64_mask(x, y);
+    }
+    else {
+        static_assert(false);
     }
 }
 
@@ -225,8 +271,11 @@ mask_add(__mmask64 const mask, __m512i const x, __m512i const y)
     else if constexpr (sizeof(T) == 4) {
         return _mm512_mask_add_epi32(x, static_cast<__mmask16>(mask), x, y);
     }
-    else {
+    else if constexpr (sizeof(T) == 8) {
         return _mm512_mask_add_epi64(x, static_cast<__mmask8>(mask), x, y);
+    }
+    else {
+        static_assert(false);
     }
 }
 
@@ -243,8 +292,11 @@ mask_sub(__mmask64 const mask, __m512i const x, __m512i const y)
     else if constexpr (sizeof(T) == 4) {
         return _mm512_mask_sub_epi32(x, static_cast<__mmask16>(mask), x, y);
     }
-    else {
+    else if constexpr (sizeof(T) == 8) {
         return _mm512_mask_sub_epi64(x, static_cast<__mmask8>(mask), x, y);
+    }
+    else {
+        static_assert(false);
     }
 }
 
@@ -272,8 +324,11 @@ template <dtype_t T>
     else if constexpr (std::is_same_v<T, uint64_t>) {
         return _mm512_max_epu64(x, y);
     }
-    else {
+    else if constexpr (std::is_same_v<T, int64_t>) {
         return _mm512_max_epi64(x, y);
+    }
+    else {
+        static_assert(false);
     }
 }
 
@@ -301,8 +356,11 @@ template <dtype_t T>
     else if constexpr (std::is_same_v<T, uint64_t>) {
         return _mm512_min_epu64(x, y);
     }
-    else {
+    else if constexpr (std::is_same_v<T, int64_t>) {
         return _mm512_min_epi64(x, y);
+    }
+    else {
+        static_assert(false);
     }
 }
 
@@ -339,9 +397,11 @@ template <dtype_t T, dtype_t R = T, typename F>
             v_x = _mm512_castsi128_si512(
                 _mm_loadu_si128(reinterpret_cast<__m128i const *>(p)));
         }
-        else {
-            static_assert(in_bytes == 8);
+        else if constexpr (in_bytes == 8) {
             v_x = _mm512_castsi128_si512(_mm_loadu_si64(p));
+        }
+        else {
+            static_assert(false);
         }
         __m512i const v_out = f(v_x);
         // GCC makes this one plain store of 64, 32, 16 or 8 bytes
@@ -432,8 +492,11 @@ GraphEvalError mul_kernel(
             else if constexpr (sizeof(T) == 4) {
                 return _mm512_mullo_epi32(v_x, v_y);
             }
-            else {
+            else if constexpr (sizeof(T) == 8) {
                 return _mm512_mullo_epi64(v_x, v_y);
+            }
+            else {
+                static_assert(false);
             }
         });
     return GraphEvalError::Success;
@@ -508,7 +571,7 @@ GraphEvalError qmul_kernel(
                         _mm512_srl_epi16(low, right),
                         _mm512_sll_epi16(high, left));
                 }
-                else {
+                else if constexpr (sizeof(T) == 4) {
                     static_assert(sizeof(T) == 4);
                     __m512i const v_x_odd = _mm512_srli_epi64(v_x, 32);
                     __m512i const v_y_odd = _mm512_srli_epi64(v_y, 32);
@@ -528,9 +591,55 @@ GraphEvalError qmul_kernel(
                         _mm512_srl_epi64(even, right),
                         _mm512_sll_epi64(odd, left));
                 }
+                else {
+                    static_assert(false);
+                }
             });
     }
     return GraphEvalError::Success;
+}
+
+// a * 2^bits / b, truncated toward zero and wrapping to T.
+// Requires b ≠ 0 and 0 ≤ bits ≤ 8 * sizeof(T)
+template <dtype_t T>
+[[gnu::always_inline]] inline T q_div(T const a, T const b, unsigned const bits)
+{
+    // TODO: delete the version in fixed_point.hpp
+    using TU = std::make_unsigned_t<T>;
+    auto abs_a = static_cast<TU>(a);
+    auto abs_b = static_cast<TU>(b);
+    bool negative = false;
+    if constexpr (std::is_signed_v<T>) {
+        if (a < 0) {
+            abs_a = static_cast<TU>(TU{0} - abs_a);
+        }
+        if (b < 0) {
+            abs_b = static_cast<TU>(TU{0} - abs_b);
+        }
+        negative = (a < 0) != (b < 0);
+    }
+    uint64_t quotient;
+    if constexpr (sizeof(T) <= 4) {
+        // |a| * 2^bits fits in 64 bits
+        quotient = (uint64_t{abs_a} << bits) / abs_b;
+    }
+    else if constexpr (sizeof(T) == 8) {
+        // The 128/64->64 division intrinsic traps if the quotient doesn't fit
+        // in 64 bits, so we pre-reduce the upper 64 bits modulo |b|. This is
+        // fine because it only affects the bits of the quotient that would get
+        // truncated anyway.
+        auto const dividend = static_cast<unsigned __int128>(abs_a) << bits;
+        auto hi = static_cast<uint64_t>(dividend >> 64);
+        auto const lo = static_cast<uint64_t>(dividend);
+        if (hi >= abs_b) {
+            hi %= abs_b;
+        }
+        quotient = monad::uint256::intrinsics::div(hi, lo, abs_b).quot;
+    }
+    else {
+        static_assert(false);
+    }
+    return static_cast<T>(negative ? uint64_t{0} - quotient : quotient);
 }
 
 template <dtype_t T>
@@ -538,6 +647,26 @@ GraphEvalError qdiv_kernel(
     uint8_t frac_bits, uint8_t *__restrict p_out, uint8_t const *__restrict p_x,
     uint8_t const *__restrict p_y, size_t n_elts)
 {
+    using TU = std::make_unsigned_t<T>;
+    constexpr size_t elts_per_vector = VECTOR_WIDTH / sizeof(T);
+    __m512i const ones = _mm512_set1_epi32(-1);
+    __m512i least = ones;
+    size_t checked = 0;
+    for (; checked + elts_per_vector <= n_elts; checked += elts_per_vector) {
+        least = min<TU>(least, _mm512_loadu_si512(p_y + checked * sizeof(T)));
+    }
+    if (checked < n_elts) {
+        __mmask64 const mask =
+            _bzhi_u64(~uint64_t{0}, (n_elts - checked) * sizeof(T));
+        // Unlike all other vector loop tails, elements past the last are
+        // read as 1 to ensure they don't fail as zero-divisors
+        least = min<TU>(
+            least,
+            _mm512_mask_loadu_epi8(ones, mask, p_y + checked * sizeof(T)));
+    }
+    if (MONAD_UNLIKELY(eq<TU>(least, _mm512_setzero_si512()) != 0)) {
+        return GraphEvalError::DivisionByZero;
+    }
     // TODO: Replace with a faster version
     // See https://sneller.ai/blog/avx512-int-div/
     for (size_t i = 0; i < n_elts; i++) {
@@ -545,11 +674,6 @@ GraphEvalError qdiv_kernel(
         std::memcpy(&x, p_x + i * sizeof(T), sizeof(T));
         T y;
         std::memcpy(&y, p_y + i * sizeof(T), sizeof(T));
-        if (MONAD_UNLIKELY(y == T{0})) {
-            // TODO: the zero check could be done as a vectorized prelude. Not
-            // clear whether it's worth it.
-            return GraphEvalError::DivisionByZero;
-        }
         T const out = q_div(x, y, frac_bits);
         std::memcpy(p_out + i * sizeof(T), &out, sizeof(T));
     }
@@ -598,8 +722,35 @@ GraphEvalError divc_kernel(
     uint64_t const divisor, uint8_t *__restrict p_out,
     uint8_t const *__restrict p_x, size_t n_elts)
 {
-    // TODO: use shift once we have a shift kernel
     // Validation has already checked for a zero divisor
+    if (std::has_single_bit(divisor)) {
+        // Division by a power of two implemented as a shift.
+        auto const shift = static_cast<uint8_t>(std::countr_zero(divisor));
+        if (shift >= 8 * sizeof(T)) {
+            // |x| < 2^shift, so every quotient is 0
+            std::memset(p_out, 0, n_elts * sizeof(T));
+            return GraphEvalError::Success;
+        }
+        if constexpr (std::is_signed_v<T>) {
+            // divc must round towards zero, as division does, so for negative
+            // numerators we need to add 2^shift-1 ahead of time (which cannot
+            // overflow).
+            __m512i const bias =
+                set1<T>(static_cast<T>((uint64_t{1} << shift) - 1));
+            unary_kernel<T>(
+                p_out, p_x, n_elts, [shift, bias](__m512i const v_x) {
+                    __mmask64 const negative =
+                        lt<T>(v_x, _mm512_setzero_si512());
+                    return shr<T>(mask_add<T>(negative, v_x, bias), shift);
+                });
+        }
+        else {
+            unary_kernel<T>(p_out, p_x, n_elts, [shift](__m512i const v_x) {
+                return shr<T>(v_x, shift);
+            });
+        }
+        return GraphEvalError::Success;
+    }
     for (size_t i = 0; i < n_elts; i++) {
         // TODO: simplify this.
         T x;
@@ -658,20 +809,8 @@ GraphEvalError eq_kernel(
 {
     binary_kernel<T, uint8_t>(
         p_out, p_x, p_y, n_elts, [](__m512i const v_x, __m512i const v_y) {
-            __mmask64 eq;
-            if constexpr (sizeof(T) == 1) {
-                eq = _mm512_cmpeq_epi8_mask(v_x, v_y);
-            }
-            else if constexpr (sizeof(T) == 2) {
-                eq = _mm512_cmpeq_epi16_mask(v_x, v_y);
-            }
-            else if constexpr (sizeof(T) == 4) {
-                eq = _mm512_cmpeq_epi32_mask(v_x, v_y);
-            }
-            else {
-                eq = _mm512_cmpeq_epi64_mask(v_x, v_y);
-            }
-            return _mm512_maskz_set1_epi8(eq, 1);
+            __mmask64 const eq_mask = eq<T>(v_x, v_y);
+            return _mm512_maskz_set1_epi8(eq_mask, 1);
         });
     return GraphEvalError::Success;
 }
@@ -721,9 +860,11 @@ inline __m512i unsigned_widen(__m512i v_x)
     else if constexpr (sizeof(InT) == 2 && sizeof(OutT) == 8) {
         return _mm512_cvtepu16_epi64(_mm512_castsi512_si128(v_x));
     }
-    else {
-        static_assert(sizeof(InT) == 4 && sizeof(OutT) == 8);
+    else if constexpr (sizeof(InT) == 4 && sizeof(OutT) == 8) {
         return _mm512_cvtepu32_epi64(_mm512_castsi512_si256(v_x));
+    }
+    else {
+        static_assert(false);
     }
 }
 
@@ -748,9 +889,11 @@ inline __m512i unsigned_narrow(__m512i v_x)
     else if constexpr (sizeof(InT) == 4 && sizeof(OutT) == 2) {
         return _mm512_castsi256_si512(_mm512_cvtusepi32_epi16(v_x));
     }
-    else {
-        static_assert(sizeof(InT) == 2 && sizeof(OutT) == 1);
+    else if constexpr (sizeof(InT) == 2 && sizeof(OutT) == 1) {
         return _mm512_castsi256_si512(_mm512_cvtusepi16_epi8(v_x));
+    }
+    else {
+        static_assert(false);
     }
 }
 
@@ -775,9 +918,11 @@ inline __m512i signed_widen(__m512i v_x)
     else if constexpr (sizeof(InT) == 2 && sizeof(OutT) == 8) {
         return _mm512_cvtepi16_epi64(_mm512_castsi512_si128(v_x));
     }
-    else {
-        static_assert(sizeof(InT) == 4 && sizeof(OutT) == 8);
+    else if constexpr (sizeof(InT) == 4 && sizeof(OutT) == 8) {
         return _mm512_cvtepi32_epi64(_mm512_castsi512_si256(v_x));
+    }
+    else {
+        static_assert(false);
     }
 }
 
@@ -802,9 +947,11 @@ inline __m512i signed_narrow(__m512i v_x)
     else if constexpr (sizeof(InT) == 4 && sizeof(OutT) == 2) {
         return _mm512_castsi256_si512(_mm512_cvtsepi32_epi16(v_x));
     }
-    else {
-        static_assert(sizeof(InT) == 2 && sizeof(OutT) == 1);
+    else if constexpr (sizeof(InT) == 2 && sizeof(OutT) == 1) {
         return _mm512_castsi256_si512(_mm512_cvtsepi16_epi8(v_x));
+    }
+    else {
+        static_assert(false);
     }
 }
 
@@ -864,6 +1011,9 @@ GraphEvalError saturate_kernel(
                     }
                     else if constexpr (sizeof(OutT) < sizeof(InT)) {
                         v_x = signed_narrow<std::make_signed_t<InT>, OutT>(v_x);
+                    }
+                    else {
+                        // Nothing to be done
                     }
                 }
                 return v_x;
@@ -1203,9 +1353,12 @@ GraphEvalError eval_fn<ScalarFn::Where>(
                     return _mm512_mask_blend_epi32(
                         static_cast<__mmask16>(mask), v_y, v_x);
                 }
-                else {
+                else if constexpr (sizeof(T) == 8) {
                     return _mm512_mask_blend_epi64(
                         static_cast<__mmask8>(mask), v_y, v_x);
+                }
+                else {
+                    static_assert(false);
                 }
             };
             // Only Where uses this format for now so there's not much gained by

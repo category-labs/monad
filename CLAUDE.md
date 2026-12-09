@@ -3,9 +3,9 @@
 ## Quick Reference
 
 ```bash
-# Configure (default GCC 15, RelWithDebInfo, AVX2)
+# Configure (default GCC 15, RelWithDebInfo, Zen4 AVX-512)
 CC=gcc-15 CXX=g++-15 cmake -G Ninja -B build \
-  -DCMAKE_TOOLCHAIN_FILE=category/core/toolchains/gcc-avx2.cmake \
+  -DCMAKE_TOOLCHAIN_FILE=category/core/toolchains/gcc-avx512.cmake \
   -DCMAKE_EXPORT_COMPILE_COMMANDS:BOOL=TRUE \
   -DCMAKE_BUILD_TYPE=RelWithDebInfo
 
@@ -30,9 +30,9 @@ Use `/build`, `/test`, `/lint`, `/format`, `/fuzz` skills for full options (sani
 
 | Toolchain | Compiler | Flags |
 |-----------|----------|-------|
-| `gcc-avx2.cmake` | GCC or Clang | `-march=haswell` (default) |
+| `gcc-avx512.cmake` | GCC or Clang | Zen4 AVX-512: `-march=x86-64-v4 -mtune=znver4` + ADX/AES/PCLMUL/SHA/VAES/VPCLMULQDQ/GFNI + AVX512 IFMA/VBMI/VBMI2/VNNI/BITALG/VPOPCNTDQ (default; the required node ISA) |
+| `gcc-avx2.cmake` | GCC or Clang | `-march=haswell` (x86-64-v3); CI/docker compatibility only, not a supported node target |
 | `gcc-avx2-ci.cmake` | GCC or Clang | `gcc-avx2` with line tables only (`-g1`); used by CI |
-| `gcc-avx512.cmake` | GCC or Clang | `-march=skylake-avx512` |
 | `gcc-asan.cmake` | GCC or Clang | ASAN + UBSAN. **Breaks VM interpreter under GCC** (must-tail incompatibility) |
 | `gcc-tsan.cmake` | GCC only | TSAN |
 | `clang-tsan.cmake` | Clang only | TSAN |
@@ -236,5 +236,5 @@ Test data paths are available via generated header `test/test_resource_data.h`:
 
 - **GCC + ASAN breaks the VM interpreter** — GCC's ASAN implementation is incompatible with the must-tail calling convention used by the interpreter. Use Clang for ASAN builds when working on VM code.
 - **Submodules in worktrees** — Fresh clones and git worktrees need `git submodule update --init --recursive` before configuring.
-- **Always use toolchain files** — Passing bare `-march=haswell` via `CFLAGS`/`CXXFLAGS` misses assembly sources (e.g., `keccak_impl.S`). Use `-DCMAKE_TOOLCHAIN_FILE=...` instead.
+- **Always use toolchain files** — Passing bare `-march=...` via `CFLAGS`/`CXXFLAGS` misses assembly sources (e.g., `keccak_impl.S`). Use `-DCMAKE_TOOLCHAIN_FILE=...` instead.
 - **`MONAD_COMPILER_TESTING` needs the `monad-spec` opam switch** — create it with `scripts/ubuntu-build/install-ocaml.sh` (as yourself, not root), and re-run that when a spec bump changes `monad-spec.opam`.

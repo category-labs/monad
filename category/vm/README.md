@@ -173,7 +173,7 @@ As an example, to set up and run the BurntPix benchmarks using GCC 14:
 $ CC=gcc-14 CXX=g++-14 cmake                                \
     -S . -B build                                           \
     -G Ninja                                                \
-    -DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/gcc-avx2.cmake  \
+    -DCMAKE_TOOLCHAIN_FILE=category/core/toolchains/gcc-avx512.cmake  \
     -DCMAKE_BUILD_TYPE=Release                              \
     -DMONAD_COMPILER_TESTING=Off                            \
     -DMONAD_COMPILER_BENCHMARKS=On
@@ -188,7 +188,7 @@ burntpix/0x0/0x7a120/compiler            509836576 ns    509846789 ns           
 ```
 
 Note the most important points for achieving accurate results (release build,
-testing mode disabled, AVX2 toolchain file selected).
+testing mode disabled, the production Zen4 AVX-512 toolchain file selected).
 
 ### Analysis Scripts
 
@@ -205,7 +205,7 @@ ten times and print statistics:
 $ CC=gcc-14 CXX=g++-14 cmake                                \
     -S . -B build                                           \
     -G Ninja                                                \
-    -DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/gcc-avx2.cmake  \
+    -DCMAKE_TOOLCHAIN_FILE=category/core/toolchains/gcc-avx512.cmake  \
     -DCMAKE_BUILD_TYPE=Release                              \
     -DMONAD_COMPILER_TESTING=Off                            \
     -DMONAD_COMPILER_BENCHMARKS=On                          \

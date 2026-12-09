@@ -39,6 +39,10 @@
 
 #include <gtest/gtest.h>
 
+#include <unistd.h>
+
+#include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -46,6 +50,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <regex>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -3125,6 +3130,283 @@ TEST(Emitter, shift_literal_by_non_literal_without_free_general_reg)
         test(SHR, &Emitter::shr, s, value >> s);
         test(SAR, &Emitter::sar, s, sar(s, value));
     }
+}
+
+namespace
+{
+    // Checks that rbx, which holds the context pointer, is written only by
+    // the prologue and the epilogue.
+    void expect_rbx_written_only_on_entry_and_exit(std::string const &path)
+    {
+        static std::regex const rbx_dst{
+            R"(^\s*([a-z0-9]+)\s+(rbx|ebx|bx|bl)\b([^;]*))"};
+        std::ifstream in{path};
+        ASSERT_TRUE(in.is_open()) << path;
+        std::vector<std::string> writes;
+        size_t pushes = 0;
+        for (std::string line; std::getline(in, line);) {
+            std::smatch m;
+            if (!std::regex_search(line, m, rbx_dst)) {
+                continue;
+            }
+            if (m[1] == "push") {
+                ++pushes;
+                continue;
+            }
+            auto rest = m[3].str();
+            rest.erase(rest.find_last_not_of(" \t") + 1);
+            writes.push_back(
+                std::format("{} {}{}", m[1].str(), m[2].str(), rest));
+        }
+        EXPECT_EQ(pushes, 1) << path;
+        EXPECT_EQ(writes, (std::vector<std::string>{"mov rbx, rdi", "pop rbx"}))
+            << path;
+    }
+
+    // Runs `body` with every general register holding a live value. `body`
+    // leaves the stack as `live..., result` and returns the number of live
+    // values, which are added to the result to check that they survived.
+    struct WithoutFreeGeneralRegResult
+    {
+        uint256_t value;
+        int64_t gas_used;
+    };
+
+    WithoutFreeGeneralRegResult run_without_free_general_reg(
+        asmjit::JitRuntime &rt,
+        std::function<int32_t(TestEmitter &)> const &body)
+    {
+        auto ir = basic_blocks::BasicBlocksIR::unsafe_from(
+            {PUSH0, PUSH0, PUSH0, PUSH0, PUSH0, PUSH0, PUSH0, PUSH0, RETURN});
+        auto const log_path =
+            std::filesystem::temp_directory_path() /
+            std::format(
+                "monad_vm_rbx_test_{}_{}.s", ::getpid(), test_emitter_ix++);
+        auto const log_path_str = log_path.string();
+        CompilerConfig config{};
+        config.asm_log_path = log_path_str.c_str();
+
+        uint256_t value{};
+        int64_t gas_used{};
+        {
+            TestEmitter emit{rt, ir.codesize, config};
+            (void)emit.begin_new_block(ir.blocks()[0]);
+            auto const live_count = body(emit);
+            for (int32_t i = 0; i < live_count; ++i) {
+                emit.add();
+            }
+            emit.push(0);
+            emit.return_();
+            entrypoint_t entry = emit.finish_contract(rt);
+
+            TxContext tx_context{};
+            int64_t const gas_remaining = (uint64_t{1} << 63) - 1;
+            auto ctx = test_context(&tx_context, gas_remaining);
+            auto stack_memory = test_stack_memory();
+            entry(&*ctx, stack_memory.get());
+
+            EXPECT_EQ(ctx->result.status, runtime::StatusCode::Success);
+            value = load_le<uint256_t>(ctx->result.size);
+            gas_used = gas_remaining - ctx->gas_remaining;
+        }
+        expect_rbx_written_only_on_entry_and_exit(log_path_str);
+        std::filesystem::remove(log_path);
+        return {value, gas_used};
+    }
+
+    uint256_t const live_values[3] = {
+        {0x0102030405060708,
+         0x1112131415161718,
+         0x2122232425262728,
+         0x3132333435363738},
+        {0x4142434445464748,
+         0x5152535455565758,
+         0x6162636465666768,
+         0x7172737475767778},
+        {0x8182838485868788,
+         0x9192939495969798,
+         0xa1a2a3a4a5a6a7a8,
+         0xb1b2b3b4b5b6b7b8}};
+
+    // Pushes `n` live values, each in a general register.
+    void push_live_general_regs(TestEmitter &emit, int32_t const n)
+    {
+        for (int32_t i = 0; i < n; ++i) {
+            emit.push(live_values[i]);
+            mov_literal_to_location_type(
+                emit,
+                emit.get_stack().top_index(),
+                Emitter::LocationType::GeneralReg);
+        }
+    }
+
+    uint256_t live_sum(int32_t const n)
+    {
+        uint256_t sum{};
+        for (int32_t i = 0; i < n; ++i) {
+            sum += live_values[i];
+        }
+        return sum;
+    }
+
+    void push_at(
+        TestEmitter &emit, uint256_t const &x, Emitter::LocationType const loc)
+    {
+        emit.push(x);
+        if (loc != Emitter::LocationType::Literal) {
+            mov_literal_to_location_type(
+                emit, emit.get_stack().top_index(), loc);
+        }
+    }
+}
+
+TEST(Emitter, signextend_general_reg_without_free_general_reg)
+{
+    asmjit::JitRuntime rt;
+    uint256_t const src{
+        0x8786858483828180,
+        0x8f8e8d8c8b8a8988,
+        0x9796959493929190,
+        0x9f9e9d9c9b9a9998};
+    for (uint64_t const ix : {0u, 9u, 17u, 30u, 31u, 40u}) {
+        auto const r = run_without_free_general_reg(rt, [&](auto &emit) {
+            push_live_general_regs(emit, 2);
+            push_at(emit, src, Emitter::LocationType::GeneralReg);
+            EXPECT_FALSE(emit.get_stack().has_free_general_reg());
+            push_at(emit, ix, Emitter::LocationType::AvxReg);
+            emit.signextend();
+            return 2;
+        });
+        EXPECT_EQ(r.value, signextend(ix, src) + live_sum(2)) << ix;
+    }
+}
+
+TEST(Emitter, signextend_literal_without_free_general_reg)
+{
+    asmjit::JitRuntime rt;
+    uint256_t const src{
+        0x0706050403020100,
+        0x8f8e8d8c8b8a8988,
+        0x1716151413121110,
+        0x9f9e9d9c9b9a9998};
+    for (uint64_t const ix : {0u, 9u, 17u, 30u, 31u, 40u}) {
+        auto const r = run_without_free_general_reg(rt, [&](auto &emit) {
+            push_live_general_regs(emit, 3);
+            EXPECT_FALSE(emit.get_stack().has_free_general_reg());
+            push_at(emit, src, Emitter::LocationType::Literal);
+            push_at(emit, ix, Emitter::LocationType::AvxReg);
+            emit.signextend();
+            return 3;
+        });
+        EXPECT_EQ(r.value, signextend(ix, src) + live_sum(3)) << ix;
+    }
+}
+
+TEST(Emitter, shift_without_free_general_reg)
+{
+    asmjit::JitRuntime rt;
+    uint256_t const value{
+        0x0807060504030201,
+        0x100f0e0d0c0b0a09,
+        0x8887868584838281,
+        0x908f8e8d8c8b8a89};
+    using ShiftInstr = void (Emitter::*)();
+    auto const test = [&](ShiftInstr const instr,
+                          Emitter::LocationType const value_loc,
+                          uint64_t const s,
+                          uint256_t const &expected) {
+        // A literal value leaves all three general registers to live
+        // values. A value in a general register takes one of them.
+        int32_t const live_count =
+            value_loc == Emitter::LocationType::Literal ? 3 : 2;
+        auto const r = run_without_free_general_reg(rt, [&](auto &emit) {
+            push_live_general_regs(emit, live_count);
+            push_at(emit, value, value_loc);
+            EXPECT_FALSE(emit.get_stack().has_free_general_reg());
+            push_at(emit, s, Emitter::LocationType::AvxReg);
+            (emit.*instr)();
+            return live_count;
+        });
+        EXPECT_EQ(r.value, expected + live_sum(live_count))
+            << Emitter::location_type_to_string(value_loc) << " " << s;
+    };
+    for (auto const loc :
+         {Emitter::LocationType::Literal, Emitter::LocationType::GeneralReg}) {
+        for (uint64_t const s : {0u, 1u, 63u, 64u, 129u, 200u, 255u, 256u}) {
+            test(&Emitter::shl, loc, s, value << s);
+            test(&Emitter::shr, loc, s, value >> s);
+            test(&Emitter::sar, loc, s, sar(s, value));
+        }
+    }
+}
+
+TEST(Emitter, exp_byte_width_without_free_general_reg)
+{
+    asmjit::JitRuntime rt;
+    using traits = EvmTraits<EvmRevision::LatestStable>;
+    for (uint256_t const exponent :
+         {uint256_t{1},
+          uint256_t{0x100},
+          uint256_t{0, 1},
+          uint256_t{0, 0, 0x8000},
+          uint256_t{0, 0, 0, 1},
+          std::numeric_limits<uint256_t>::max()}) {
+        auto const r = run_without_free_general_reg(rt, [&](auto &emit) {
+            push_live_general_regs(emit, 2);
+            push_at(emit, exponent, Emitter::LocationType::GeneralReg);
+            EXPECT_FALSE(emit.get_stack().has_free_general_reg());
+            push_at(emit, 1, Emitter::LocationType::Literal);
+            emit.template exp<traits>(std::numeric_limits<int32_t>::max());
+            return 2;
+        });
+        EXPECT_EQ(r.value, 1 + live_sum(2)) << std::format("{}", exponent);
+        EXPECT_EQ(
+            r.gas_used,
+            50 * static_cast<int64_t>(count_significant_bytes(exponent)))
+            << std::format("{}", exponent);
+    }
+}
+
+TEST(Emitter, mulmod_by_general_reg_without_free_general_reg)
+{
+    asmjit::JitRuntime rt;
+    uint256_t const a{
+        0x123456789abcdef1,
+        0x23456789abcdef12,
+        0x3456789abcdef123,
+        0x456789abcdef1234};
+    uint256_t const b{
+        0xfedcba9876543210,
+        0xedcba9876543210f,
+        0xdcba9876543210fe,
+        0xcba9876543210fed};
+    uint256_t const modulus = uint256_t{1} << 128;
+    uint256_t const expected = ((a * b) & (modulus - 1)) + a + b + live_sum(1);
+
+    // `live_values[0]`, `a` and `b` take all three general registers. Moving
+    // them to general registers in each order puts the rdx register in each
+    // of the roles: the destination (which takes the register of the live
+    // value), `a` and `b`.
+    std::array<int32_t, 3> order{0, 1, 2};
+    do {
+        auto const r = run_without_free_general_reg(rt, [&](auto &emit) {
+            emit.push(live_values[0]);
+            emit.push(a);
+            emit.push(b);
+            for (auto const i : order) {
+                mov_literal_to_location_type(
+                    emit, i, Emitter::LocationType::GeneralReg);
+            }
+            EXPECT_FALSE(emit.get_stack().has_free_general_reg());
+            emit.push(modulus);
+            emit.dup(2);
+            emit.dup(4);
+            emit.mulmod(std::numeric_limits<int32_t>::max());
+            return 3;
+        });
+        EXPECT_EQ(r.value, expected) << order[0] << order[1] << order[2];
+    }
+    while (std::ranges::next_permutation(order).found);
 }
 
 TEST(Emitter, clz)

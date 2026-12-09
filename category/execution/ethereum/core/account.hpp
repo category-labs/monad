@@ -42,10 +42,19 @@ static_assert(sizeof(std::optional<Account>) == 88);
 static_assert(alignof(std::optional<Account>) == 8);
 
 // YP (14)
+template <class BalanceLessEqual>
+constexpr bool is_empty(
+    bytes32_t const &code_hash, uint64_t const nonce,
+    BalanceLessEqual const balance_less_equal)
+{
+    return code_hash == NULL_HASH && nonce == 0 && balance_less_equal(0);
+}
+
 constexpr bool is_empty(Account const &account)
 {
-    return account.code_hash == NULL_HASH && account.nonce == 0 &&
-           account.balance == 0;
+    return is_empty(account.code_hash, account.nonce, [&](uint256_t const &v) {
+        return account.balance <= v;
+    });
 }
 
 // YP (15)

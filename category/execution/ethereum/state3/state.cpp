@@ -112,6 +112,11 @@ State::Map<Address, VersionStack<AccountState>> const &State::current() const
     return current_;
 }
 
+ReserveBalance &State::reserve_balance()
+{
+    return rb_;
+}
+
 State::Map<bytes32_t, vm::SharedVarcode> const &State::code() const
 {
     return code_;
@@ -200,11 +205,6 @@ void State::set_original_nonce(Address const &address, uint64_t const nonce)
         account = Account{};
     }
     account->nonce = nonce;
-}
-
-void State::set_validate_exact_balance(Address const &address)
-{
-    original_account_state(address).set_validate_exact_balance();
 }
 
 uint256_t State::get_balance(Address const &address)
@@ -322,8 +322,8 @@ void State::add_to_balance(Address const &address, uint256_t const &delta)
     }
 
     MONAD_ASSERT_THROW(
-        std::numeric_limits<uint256_t>::max() - delta >=
-            account.value().balance,
+        check_max_balance(
+            address, std::numeric_limits<uint256_t>::max() - delta),
         "balance overflow");
 
     account.value().balance += delta;
@@ -340,7 +340,7 @@ void State::subtract_from_balance(
         account = Account{.incarnation = incarnation_};
     }
 
-    MONAD_ASSERT_THROW(delta <= account.value().balance, "balance underflow");
+    MONAD_ASSERT_THROW(check_min_balance(address, delta), "balance underflow");
 
     account.value().balance -= delta;
     account_state.touch();
@@ -490,6 +490,7 @@ void State::destruct_suicides_impl()
         auto &account = account_state.account_;
 
         if constexpr (rule == SelfdestructRule::DeleteAll) {
+            original_account_state(it.first).set_validate_exact_balance();
             account.reset();
             continue;
         }
@@ -500,6 +501,7 @@ void State::destruct_suicides_impl()
         }
 
         if constexpr (rule == SelfdestructRule::DeleteCreatedInTransaction) {
+            original_account_state(it.first).set_validate_exact_balance();
             account.reset();
             continue;
         }
@@ -508,7 +510,8 @@ void State::destruct_suicides_impl()
         // Leaving the incarnation as is will clear the old storage.
         account->nonce = 0;
         account->code_hash = NULL_HASH;
-        if (is_empty(*account)) { // EIP-161
+        if (account_is_dead(it.first)) { // EIP-161
+            original_account_state(it.first).set_validate_exact_balance();
             account.reset();
             continue;
         }
@@ -536,7 +539,8 @@ void State::destruct_touched_dead()
             continue;
         }
         auto &account = account_state.account_;
-        if (is_dead(account)) {
+        if (account_is_dead(it.first)) {
+            original_account_state(it.first).set_validate_exact_balance();
             account.reset();
         }
     }
@@ -666,101 +670,99 @@ void State::set_to_state_incarnation(Address const &address)
     account.value().incarnation = incarnation_;
 }
 
-// RELAXED MERGE
-// if original and current can be adjusted to satisfy min balance, adjust
-// both values for merge
 bool State::try_fix_account_mismatch(
     Address const &address, std::optional<Account> const &actual)
 {
+    if (version_ != 0) {
+        return false;
+    }
     auto const original_it = original_.find(address);
     MONAD_ASSERT(original_it != original_.end());
     OriginalAccountState &original_state = original_it->second;
     auto &original = original_state.account_;
-    // verify original used and original found are otherwise the same
-    if (is_dead(original)) {
+    if (!original.has_value() || is_dead(original)) {
         return false;
     }
-    if (is_dead(actual)) {
+    if (!actual.has_value() || is_dead(actual)) {
         return false;
     }
-    if (original->code_hash != actual->code_hash) {
-        return false;
-    }
-    if (original->incarnation != actual->incarnation) {
-        return false;
-    }
-    if (original->nonce != actual->nonce) {
-        return false;
-    }
-    MONAD_ASSERT(original->balance != actual->balance);
-    // is relaxed merge disabled
     if (!relaxed_validation_) {
         return false;
     }
-    if (original_state.validate_exact_balance()) {
-        return false;
-    }
-    // original balance does not meet min required
     if (actual->balance < original_state.min_balance()) {
         return false;
     }
-    // adjust balances
+    if (actual->balance > original_state.max_balance()) {
+        return false;
+    }
+    // Fix balances.
     auto const current_it = current_.find(address);
     if (current_it != current_.end()) {
-        MONAD_ASSERT(current_it->second.size() == 1);
         auto &recent_state = current_it->second.recent();
         auto &recent = recent_state.account_;
         if (!recent) {
             return false;
         }
         if (actual->balance > original->balance) {
-            recent->balance += actual->balance - original->balance;
+            uint256_t const delta = actual->balance - original->balance;
+            MONAD_ASSERT(
+                std::numeric_limits<uint256_t>::max() - recent->balance >=
+                delta);
+            recent->balance += delta;
         }
         else {
-            MONAD_ASSERT(
-                recent->balance >= (original->balance - actual->balance));
-            recent->balance -= original->balance - actual->balance;
+            uint256_t const delta = original->balance - actual->balance;
+            MONAD_ASSERT(recent->balance >= delta);
+            recent->balance -= delta;
         }
     }
     original->balance = actual->balance;
-
-    // not necessary as can_merge() wont be called
-    // anymore, but just being defensive, and this makes
-    // it easier to write the class invariant
-    original_state.set_validate_exact_balance();
-    return true;
+    return original == actual;
 }
 
-bool State::record_balance_constraint_for_debit(
-    Address const &address, uint256_t const &debit)
+bool State::check_min_original_balance(
+    Address const &address, uint256_t const &amount)
 {
-    auto const &account = recent_account(address);
-    uint256_t const balance = account.has_value() ? account->balance : 0;
+    OriginalAccountState &orig_state = original_account_state(address);
+    std::optional<Account> const &account = orig_state.account_;
+    return check_account_min_balance(orig_state, account, amount);
+}
 
-    auto &original_state = original_account_state(address);
-    // RELAXED MERGE
-    // if current balance  >= `debit`, then:
-    // 1. compute the amount that current balance exceeds `debit`
-    // 2. require that the original balance at merge time is at least the
-    // original balance used during this execution less said excess
-    if (balance >= debit) {
-        uint256_t const diff = balance - debit;
-        auto const &original = original_state.account_;
-        uint256_t const original_balance =
-            original.has_value() ? original->balance : 0;
-        if (original_balance > diff) { // avoid underflow when <= diff
-            uint256_t const min_balance =
-                original_balance -
-                diff; // original balance - current balance + debit
-            original_state.set_min_balance(min_balance);
-        }
+bool State::check_min_balance(Address const &address, uint256_t const &amount)
+{
+    std::optional<Account> const &account = recent_account(address);
+    OriginalAccountState &orig_state = original_account_state(address);
+    return check_account_min_balance(orig_state, account, amount);
+}
+
+bool State::check_account_min_balance(
+    OriginalAccountState &original_state, std::optional<Account> const &account,
+    uint256_t const &amount)
+{
+    uint256_t const balance = account ? account->balance : 0;
+    if (balance >= amount) {
+        original_state.set_min_balance(balance, amount);
         return true;
     }
+    else {
+        original_state.set_max_balance(balance, amount - 1);
+        return false;
+    }
+}
 
-    // otherwise require that original balance at merge time matches
-    // original balance used during this execution exactly
-    original_state.set_validate_exact_balance();
-    return false;
+bool State::check_max_balance(Address const &address, uint256_t const &amount)
+{
+    std::optional<Account> const &account = recent_account(address);
+    OriginalAccountState &orig_state = original_account_state(address);
+    uint256_t const balance = account ? account->balance : 0;
+    if (balance <= amount) {
+        orig_state.set_max_balance(balance, amount);
+        return true;
+    }
+    else {
+        orig_state.set_min_balance(balance, amount + 1);
+        return false;
+    }
 }
 
 MONAD_NAMESPACE_END

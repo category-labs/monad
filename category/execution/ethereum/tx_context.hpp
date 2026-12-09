@@ -17,6 +17,7 @@
 
 #include <category/core/address.hpp>
 #include <category/core/config.hpp>
+#include <category/core/int.hpp>
 #include <category/vm/evm/traits.hpp>
 #include <category/vm/evm/tx_context.hpp>
 
@@ -45,5 +46,12 @@ template <Traits traits>
 vm::TxContext get_tx_context(
     Transaction const &, Address const &sender, BlockHeader const &,
     uint256_t const &chain_id, BlobSchedule const &blob_schedule);
+
+// For a transaction whose gas price is not given by its own fields and the
+// base fee alone.
+vm::TxContext make_tx_context(
+    Transaction const &, Address const &sender, uint256_t const &tx_gas_price,
+    BlockHeader const &, uint256_t const &chain_id,
+    BlobSchedule const &blob_schedule);
 
 MONAD_NAMESPACE_END

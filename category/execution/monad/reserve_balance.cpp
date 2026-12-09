@@ -23,11 +23,13 @@
 #include <category/execution/ethereum/chain/chain.hpp>
 #include <category/execution/ethereum/core/transaction.hpp>
 #include <category/execution/ethereum/core/units.hpp>
+#include <category/execution/ethereum/frame_transaction.hpp>
 #include <category/execution/ethereum/reserve_balance.hpp>
 #include <category/execution/ethereum/state3/state.hpp>
 #include <category/execution/ethereum/trace/state_tracer.hpp>
 #include <category/execution/ethereum/transaction_gas.hpp>
 #include <category/execution/monad/chain/monad_chain.hpp>
+#include <category/execution/monad/frame_transaction.hpp>
 #include <category/execution/monad/reserve_balance.h>
 #include <category/execution/monad/reserve_balance.hpp>
 #include <category/execution/monad/staking/util/constants.hpp>
@@ -52,6 +54,24 @@ unsigned monad_default_max_reserve_balance_mon(enum monad_revision)
 
 MONAD_ANONYMOUS_NAMESPACE_BEGIN
 
+// The most the sender of a transaction is charged for gas.
+template <Traits traits>
+uint256_t max_gas_fees(Transaction const &tx, uint256_t const &base_fee_per_gas)
+{
+    if constexpr (traits::eip_8141_active()) {
+        if (tx.type == TransactionType::eip8141) {
+            // A frame transaction is validated before any of it executes.
+            auto const gas = frame_transaction_gas<traits>(tx);
+            MONAD_ASSERT(gas.has_value());
+            auto const fee =
+                frame_gas_fee(tx, gas.assume_value(), base_fee_per_gas);
+            MONAD_ASSERT(fee.has_value());
+            return fee.assume_value();
+        }
+    }
+    return uint256_t{tx.gas_limit} * gas_price<traits>(tx, base_fee_per_gas);
+}
+
 template <Traits traits>
 bool dipped_into_reserve(
     Address const &sender, Transaction const &tx,
@@ -66,8 +86,7 @@ bool dipped_into_reserve(
     static constexpr bool allow_init_selfdestruct_exemption =
         traits::reserve_balance_skips_init_selfdestruct();
 
-    uint256_t const gas_fees =
-        uint256_t{tx.gas_limit} * gas_price<traits>(tx, base_fee_per_gas);
+    uint256_t const gas_fees = max_gas_fees<traits>(tx, base_fee_per_gas);
     auto const &orig = state.original();
     for (auto const &[addr, cur_account] : state.current()) {
         MONAD_ASSERT(orig.contains(addr));
@@ -363,8 +382,7 @@ void ReserveBalance::init_from_tx(
         sender, i, is_delegated(*state_, sender_code_hash, state_tracer), ctx);
     tracking_enabled_ = true;
     sender_ = sender;
-    sender_gas_fees_ = uint256_t{tx.gas_limit} *
-                       gas_price<traits>(tx, base_fee_per_gas.value_or(0));
+    sender_gas_fees_ = max_gas_fees<traits>(tx, base_fee_per_gas.value_or(0));
     sender_can_dip_ = sender_can_dip;
     get_max_reserve_ = [](Address const &addr) {
         return get_max_reserve<traits>(addr);
@@ -395,8 +413,18 @@ bool revert_transaction(
     trace::StateTracer &state_tracer, ChainContext<traits> const &ctx)
 {
     if constexpr (traits::reserve_balance_active()) {
+        // Only the SENDER frames of a frame transaction are called by its
+        // sender.
+        bool const is_frame_transaction =
+            traits::eip_8141_active() && tx.type == TransactionType::eip8141;
         return dipped_into_reserve<traits>(
-            sender, tx, base_fee_per_gas, i, state_tracer, ctx, state);
+            is_frame_transaction ? tx.frame.sender : sender,
+            tx,
+            base_fee_per_gas,
+            i,
+            state_tracer,
+            ctx,
+            state);
     }
     else {
         return false;

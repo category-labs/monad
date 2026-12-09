@@ -1849,6 +1849,32 @@ TEST_F(InMemoryStateTest, set_storage_modified_restored)
     EXPECT_EQ(s.get_storage(b, key2), value2);
 }
 
+TEST_F(InMemoryStateTest, clear_transient_storage)
+{
+    BlockState bs{this->tdb, this->vm};
+    State s{bs, Incarnation{1, 1}};
+
+    s.set_transient_storage(a, key1, value1);
+    s.set_transient_storage(b, key2, value2);
+    s.clear_transient_storage();
+    EXPECT_EQ(s.get_transient_storage(a, key1), bytes32_t{});
+    EXPECT_EQ(s.get_transient_storage(b, key2), bytes32_t{});
+
+    s.set_transient_storage(a, key1, value1);
+    s.push();
+    s.set_transient_storage(b, key2, value2);
+    s.clear_transient_storage();
+    EXPECT_EQ(s.get_transient_storage(a, key1), bytes32_t{});
+    s.pop_reject();
+    EXPECT_EQ(s.get_transient_storage(a, key1), value1);
+    EXPECT_EQ(s.get_transient_storage(b, key2), bytes32_t{});
+
+    s.push();
+    s.clear_transient_storage();
+    s.pop_accept();
+    EXPECT_EQ(s.get_transient_storage(a, key1), bytes32_t{});
+}
+
 // Code
 TEST_F(InMemoryStateTest, get_code_size)
 {

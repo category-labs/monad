@@ -679,3 +679,38 @@ TEST(FrameTransaction, gas)
             TransactionError::InvalidFrame));
     }
 }
+
+TEST(FrameTransaction, gas_price)
+{
+    constexpr FrameTransactionGas GAS{.intrinsic = 20'000, .frame_gas = 80'000};
+    constexpr uint256_t BASE_FEE = 50;
+
+    auto const price = [&](uint256_t const &max_fee,
+                           uint256_t const &max_priority_fee_per_gas) {
+        auto tx = make_tx({make_frame(FrameMode::Default)});
+        tx.frame.max_fee = max_fee;
+        tx.max_priority_fee_per_gas = max_priority_fee_per_gas;
+        return frame_gas_price(tx, GAS, BASE_FEE);
+    };
+    auto const fails = [&](uint256_t const &max_fee) {
+        auto const result = price(max_fee, 0);
+        return result.has_error() &&
+               result.error() == TransactionError::MaxFeeLessThanBase;
+    };
+
+    EXPECT_TRUE(fails(0));
+    EXPECT_TRUE(fails(100'000 * 50 - 1));
+    EXPECT_EQ(price(100'000 * 50, 0).value(), 50);
+    EXPECT_EQ(price(100'000 * 50, 7).value(), 50);
+
+    // The priority fee takes what the base fee leaves of the budget.
+    EXPECT_EQ(price(100'000 * 60, 7).value(), 57);
+    EXPECT_EQ(price(100'000 * 60, 10).value(), 60);
+    EXPECT_EQ(price(100'000 * 60, 11).value(), 60);
+    EXPECT_EQ(price(100'000 * 60 + 99'999, 11).value(), 60);
+    EXPECT_EQ(price(100'000 * 61, 11).value(), 61);
+
+    constexpr auto MAX_U256 = std::numeric_limits<uint256_t>::max();
+    EXPECT_EQ(price(MAX_U256, 7).value(), 57);
+    EXPECT_EQ(price(MAX_U256, MAX_U256).value(), MAX_U256 / 100'000);
+}

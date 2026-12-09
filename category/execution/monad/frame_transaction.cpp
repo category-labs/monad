@@ -16,6 +16,7 @@
 #include <category/core/assert.h>
 #include <category/core/bytes.hpp>
 #include <category/core/config.hpp>
+#include <category/core/int.hpp>
 #include <category/core/likely.h>
 #include <category/core/result.hpp>
 #include <category/execution/ethereum/core/frame.hpp>
@@ -28,6 +29,7 @@
 #include <category/vm/evm/traits.hpp>
 
 #include <boost/outcome/success_failure.hpp>
+#include <boost/outcome/try.hpp>
 
 #include <cstdint>
 #include <ranges>
@@ -104,5 +106,15 @@ Result<void> validate_frame_transaction_admission(
 }
 
 EXPLICIT_MONAD_TRAITS(validate_frame_transaction_admission);
+
+Result<uint256_t> frame_gas_fee(
+    Transaction const &tx, FrameTransactionGas const &gas,
+    uint256_t const &base_fee_per_gas)
+{
+    BOOST_OUTCOME_TRY(
+        auto const price, frame_gas_price(tx, gas, base_fee_per_gas));
+    // No more than `max_fee`, which is what bounds the price.
+    return uint256_t{gas.gas_limit()} * price;
+}
 
 MONAD_NAMESPACE_END

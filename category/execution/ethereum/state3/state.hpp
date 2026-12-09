@@ -178,6 +178,9 @@ public:
     void set_transient_storage(
         Address const &, bytes32_t const &key, bytes32_t const &value);
 
+    // Of every account. A reverted call restores what it cleared.
+    void clear_transient_storage();
+
     void touch(Address const &);
 
     AccessStatus access_account(Address const &);

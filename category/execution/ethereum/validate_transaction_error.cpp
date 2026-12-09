@@ -66,7 +66,10 @@ quick_status_code_from_enum<monad::TransactionError>::value_mappings()
         {TransactionError::NonceKeysNotSupported,
          "nonce keys not supported",
          {}},
-        {TransactionError::BlobsNotSupported, "blobs not supported", {}}};
+        {TransactionError::BlobsNotSupported, "blobs not supported", {}},
+        {TransactionError::FrameValidationFailed,
+         "frames do not validate the transaction",
+         {}}};
 
     return v;
 }

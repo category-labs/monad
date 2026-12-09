@@ -260,7 +260,11 @@ void CallTracer::on_enter(vm::Message const &msg)
         .from = from,
         .to = to,
         .value = load_be<uint256_t>(msg.value),
-        .gas = depth == 0 ? tx_.gas_limit : static_cast<uint64_t>(msg.gas),
+        // EIP-8141: each frame of a frame transaction is a call at depth 0
+        // with gas of its own.
+        .gas = depth == 0 && tx_.type != TransactionType::eip8141
+                   ? tx_.gas_limit
+                   : static_cast<uint64_t>(msg.gas),
         .gas_used = 0,
         .input = msg.input_data == nullptr
                      ? byte_string{}

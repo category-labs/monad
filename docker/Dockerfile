@@ -78,8 +78,11 @@ RUN cd src && CC=${CC:?} CXX=${CXX:?} CMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE:?} CMA
 
 RUN cd src && ./scripts/build.sh
 
+# Seconds ctest allows each test; empty for the default in scripts/test.sh
+ARG CTEST_TIMEOUT
+
 # security=insecure for tests which use io_uring
-RUN --security=insecure cd src && CC=${CC:?} CXX=${CXX:?} CMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE:?} ./scripts/test.sh
+RUN --security=insecure cd src && CC=${CC:?} CXX=${CXX:?} CMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE:?} CTEST_TIMEOUT=${CTEST_TIMEOUT} ./scripts/test.sh
 
 FROM base_vm_test AS build_and_test_vm
 

@@ -130,9 +130,15 @@ impl Drop for MonadExecutor {
     }
 }
 
+// Wrapper for acquiring ownership of a result from the C++ executor. It helps to ensure
+// that the result is properly released when no longer needed.
 pub(crate) struct MonadExecutorResult {
     inner: NonNull<ffi::monad_executor_result>,
 }
+
+// SAFETY: the executor hands over the result in the completion callback and
+// does not access it afterwards, so this handle has exclusive access.
+unsafe impl Send for MonadExecutorResult {}
 
 impl MonadExecutorResult {
     pub fn from_c_handle(c_handle: *mut ffi::monad_executor_result) -> Option<Self> {

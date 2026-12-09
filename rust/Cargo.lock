@@ -1446,6 +1446,7 @@ dependencies = [
  "alloy-sol-types",
  "futures",
  "hex",
+ "libc",
  "monad-build",
  "monad-cxx",
  "serde",

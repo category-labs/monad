@@ -33,7 +33,7 @@ pub enum EthTraceError {
 }
 
 pub struct EthTraceBlockSenderContext {
-    sender: futures::channel::oneshot::Sender<*mut ffi::monad_executor_result>,
+    sender: futures::channel::oneshot::Sender<Option<MonadExecutorResult>>,
 }
 
 /// # Safety
@@ -47,11 +47,10 @@ pub unsafe extern "C" fn eth_trace_block_or_transaction_submit_callback(
 ) {
     let user = unsafe { Box::from_raw(user as *mut EthTraceBlockSenderContext) };
 
-    // If the receiver has been dropped, we need to release the result here to avoid a memory leak.
-    // Otherwise, the receiver will take ownership of the result and release it when done.
-    if user.sender.send(result).is_err() && !result.is_null() {
-        unsafe { ffi::monad_executor_result_release(result) };
-    }
+    // Take ownership before sending. If the request has been cancelled, the result is released
+    // here when the failed send drops it, or later with the channel. Otherwise the receiver
+    // releases it when done.
+    let _ = user.sender.send(MonadExecutorResult::from_c_handle(result));
 }
 
 impl MonadExecutor {
@@ -97,7 +96,7 @@ impl MonadExecutor {
             )
         };
 
-        let result_raw = recv.await.map_err(|e| {
+        let maybe_result = recv.await.map_err(|e| {
             warn!(
                 "callback from `eth_trace_block_or_transaction` failed: {:?}",
                 e
@@ -106,7 +105,7 @@ impl MonadExecutor {
             EthTraceError::InternalError
         })?;
 
-        let result = MonadExecutorResult::from_c_handle(result_raw).ok_or_else(|| {
+        let result = maybe_result.ok_or_else(|| {
             warn!("execution error `eth_trace_block_or_transaction` returned null result");
 
             EthTraceError::InternalError

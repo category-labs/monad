@@ -43,7 +43,7 @@ class ReserveBalance
     using ViolationThresholdMap = ankerl::unordered_dense::segmented_map<
         Address, std::optional<uint256_t>>;
 
-    State *state_;
+    State *const state_;
     // Tracer for code reads triggered by reserve-balance checks. Always
     // non-null after `init_from_tx` returns (callers thread a noop monostate
     // when not recording).

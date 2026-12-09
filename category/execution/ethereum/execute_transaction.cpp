@@ -328,21 +328,14 @@ ExecuteTransaction<traits>::ExecuteTransaction(
 template <Traits traits>
 Result<vm::Result> ExecuteTransaction<traits>::execute_impl2(State &state)
 {
-    auto validation = validate_transaction<traits>(
+    BOOST_OUTCOME_TRY(validate_transaction<traits>(
         tx_,
         sender_,
         state,
         header_.base_fee_per_gas.value_or(0),
         authorities_,
         state_tracer_,
-        chain_ctx_.mode);
-    if (!validation) {
-        // RELAXED MERGE
-        // if transaction validation fails using current values, require
-        // exact match during merge as a precaution
-        state.set_validate_exact_balance(sender_);
-        return std::move(validation).as_failure();
-    }
+        chain_ctx_.mode));
 
     auto const tx_context = get_tx_context<traits>(
         tx_,

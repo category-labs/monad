@@ -22,8 +22,8 @@
 
 MONAD_GRAPH_EVAL_NAMESPACE_BEGIN
 
-Result<uint8_t const *> run_scalar(
-    Graphcode const &graphcode, uint8_t *arena, node_id_t out_id,
-    uint8_t const *code);
+GraphEvalError eval_scalar(
+    Graphcode const &graphcode, uint8_t const *&code, uint8_t *arena,
+    node_id_t out_id);
 
 MONAD_GRAPH_EVAL_NAMESPACE_END

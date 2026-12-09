@@ -815,7 +815,10 @@ Result<void> Interpreter::load_inputs()
                 input.type.dtype(), ByteOrder::BigEndian, *data, tensor.data());
         }
         else if (auto const *const ref = std::get_if<CodeRef>(&input.source)) {
-            BOOST_OUTCOME_TRY(load_code_tensor(state_, *ref, tensor));
+            auto result = (load_code_tensor(state_, *ref, tensor));
+            if (result != GraphEvalError::Success) {
+                return result;
+            }
         }
     }
     return outcome::success();
@@ -1285,7 +1288,6 @@ void arg_extreme(
     });
 }
 
-
 MONAD_GRAPH_EVAL_ANONYMOUS_NAMESPACE_END
 
 MONAD_GRAPH_EVAL_NAMESPACE_BEGIN
@@ -1317,7 +1319,14 @@ Result<void> Interpreter::run_op(
         skip<TensorType>(code);
         auto const address = take<Address>(code);
         auto const offset = take<uint32_t>(code);
-        return load_code_tensor(state_, CodeRef{address, offset}, out);
+        // Only an error converts to a Result's error: Success would be one
+        // too, which Outcome terminates on. Not const: Result converts only
+        // from a non-const GraphEvalError
+        auto result = load_code_tensor(state_, CodeRef{address, offset}, out);
+        if (result != GraphEvalError::Success) {
+            return result;
+        }
+        return outcome::success();
     }
     case Opcode::Transpose: {
         auto const axis0 = take<uint8_t>(code);

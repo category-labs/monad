@@ -79,6 +79,19 @@ constexpr bool dtype_signed(Dtype const dtype)
     MONAD_ABORT();
 }
 
+[[gnu::always_inline]]
+constexpr Dtype as_unsigned(Dtype const dtype)
+{
+    switch (dtype) {
+    case Dtype::int8: return Dtype::uint8;
+    case Dtype::int16: return Dtype::uint16;
+    case Dtype::int32: return Dtype::uint32;
+    case Dtype::int64: return Dtype::uint64;
+    default: return dtype;
+    }
+    MONAD_ABORT();
+}
+
 // Calls `f` with the C++ element type for `dtype` as its template argument
 template <typename F>
 [[gnu::always_inline]]

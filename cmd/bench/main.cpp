@@ -35,7 +35,7 @@
 // .dat file, which it needs, with the accounts in --accounts' file, an address
 // and its code in hex a line, for the code its TensorRefs and the calldata's
 // code references read. The graph runs in the interpreter (--interpreted)
-// or the fast interpreter (--fast). Each call is timed from the inputs,
+// or the lite interpreter (--lite). Each call is timed from the inputs,
 // decoded, in memory, to the outputs written, in the same way for each engine:
 // it copies the inputs into its arena, as the precompile does.
 //
@@ -63,9 +63,9 @@
 #include <category/execution/ethereum/state3/state.hpp>
 #include <category/execution/monad/chain/monad_devnet.hpp>
 #include <category/execution/monad/graph_eval/constants.hpp>
-#include <category/execution/monad/graph_eval/fast_interpreter.hpp>
 #include <category/execution/monad/graph_eval/graphcode.hpp>
 #include <category/execution/monad/graph_eval/interpreter.hpp>
+#include <category/execution/monad/graph_eval/lite.hpp>
 #include <category/execution/monad/graph_eval/tensor.hpp>
 #include <category/mpt/db.hpp>
 #include <category/vm/code.hpp>
@@ -423,8 +423,8 @@ namespace
     {
         // The interpreter
         bool interpreted = false;
-        // The fast interpreter
-        bool fast = false;
+        // The lite interpreter
+        bool lite = false;
     };
 
     void bench_graph(
@@ -467,7 +467,7 @@ namespace
         MONAD_ASSERT(arena);
 
         // One call in an interpreter, Interpreter or
-        // FastInterpreter, which copies the inputs into its arena
+        // Lite, which copies the inputs into its arena
         auto const run = [&]<typename Engine>(std::string const &name) {
             Engine engine{fc, state, tensor_inputs, arena};
             auto result = engine.run();
@@ -523,8 +523,8 @@ namespace
         if (modes.interpreted) {
             bench.template operator()<Interpreter>("interpreted");
         }
-        if (modes.fast) {
-            bench.template operator()<FastInterpreter>("fast");
+        if (modes.lite) {
+            bench.template operator()<Lite>("lite");
         }
         std::free(arena);
     }
@@ -930,10 +930,9 @@ int main(int argc, char **argv)
     app.add_flag(
         "--compiled", compiled, "Bytecode: run compiled to native code");
     app.add_flag(
-        "--fast",
-        graph_modes.fast,
-        "Graph: run in the fast interpreter, whose Scalar fns are "
-        "chained by tail calls");
+        "--lite",
+        graph_modes.lite,
+        "Graph: run in the lite interpreter");
 
     app.add_option("--cpu", cpu, "Pin to this CPU");
     app.add_option("--time", timing.seconds, "Seconds to time each mode for")
@@ -984,8 +983,8 @@ int main(int argc, char **argv)
         die("calldata must be a .dat file");
     }
     if (extension == ".bc") {
-        if (graph_modes.fast) {
-            die("--fast is for .gc files");
+        if (graph_modes.lite) {
+            die("--lite is for .gc files");
         }
         if (!interpreted && !compiled) {
             die("give --interpreted, --compiled, or both");
@@ -1025,11 +1024,11 @@ int main(int argc, char **argv)
             die("a .gc file needs a .dat file of calldata for its inputs");
         }
         if (compiled) {
-            die("--compiled is for .bc files; give --interpreted, --fast or "
+            die("--compiled is for .bc files; give --interpreted, --lite or "
                 "both");
         }
-        if (!interpreted && !graph_modes.fast) {
-            die("give --interpreted, --fast, or both");
+        if (!interpreted && !graph_modes.lite) {
+            die("give --interpreted, --lite, or both");
         }
         print_environment(cpu);
         bench_graph(input, *calldata, accounts, graph_modes, timing);

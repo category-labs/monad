@@ -1044,12 +1044,16 @@ struct ScalarInput
 };
 
 void fill_register(
-    uint8_t *p_out, uint8_t const *p_x, size_t elt_size, size_t n_elts)
+    uint8_t *const p_out, uint8_t const *const p_x, size_t const elt_size,
+    size_t const n_elts)
 {
-    auto const fill = [&]<typename T>() {
-        auto *dst = reinterpret_cast<unaligned_t<T> *>(p_out);
-        auto const *src = reinterpret_cast<unaligned_t<T> const *>(p_x);
-        std::fill_n(dst, n_elts, *src);
+    auto const fill = [&]<dtype_t T>() {
+        T value;
+        std::memcpy(&value, p_x, sizeof(T));
+        __m512i const v_value = set1<T>(value);
+        for (size_t i = 0; i < n_elts * sizeof(T); i += VECTOR_WIDTH) {
+            _mm512_storeu_si512(p_out + i, v_value);
+        }
     };
 
     switch (elt_size) {
@@ -1585,7 +1589,7 @@ MONAD_GRAPH_EVAL_NAMESPACE_BEGIN
 
 GraphEvalError eval_scalar(
     Graphcode const &graphcode, uint8_t const *&code, uint8_t *arena,
-    node_id_t out_id)
+    ScalarRegisterFile &file, node_id_t out_id)
 {
     auto const &output_type = graphcode.node_type(out_id);
     auto const &output_shape = output_type.shape();
@@ -1598,12 +1602,10 @@ GraphEvalError eval_scalar(
     // Initialize the register file. Note additional register for the output
     registers_t registers;
     register_dtypes_t register_dtypes;
-    alignas(TENSOR_DATA_ALIGNMENT)
-        uint8_t blob[MAX_SCALAR_REGISTERS][SCALAR_BLOCK_BYTE_SIZE];
     for (size_t i = 0; i < MAX_SCALAR_REGISTERS; i++) {
         // Registers corresponding to exact inputs will have their pointer
         // overwritten later
-        registers[i] = blob[i];
+        registers[i] = file.registers[i];
     }
 
     // Skip the Scalar node's output shape (fetched from graphcode)

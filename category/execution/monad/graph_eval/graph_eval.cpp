@@ -208,7 +208,17 @@ Result<GraphOutputs> run_graph(
 // tensor's place is known
 byte_string abi_encode_tensors(std::span<Tensor const> const tensors)
 {
+    // Header: [ array offset | array size |
+    //          tensor0 offset | tensor1 offset |
+    size_t total = 32 * (2 + tensors.size());
+    // Per tensor: [ type offset | data offset | dtype | dims offset | rank |
+    //               dim0 | dim1 | ... | data size | data, padded to words ]
+    for (Tensor const &tensor : tensors) {
+        total += 32 * (2 + 2 + 1 + size_t{tensor.type().shape().rank()} + 1) +
+                 32 * ((tensor.type().size_bytes() + 31) / 32);
+    }
     byte_string output;
+    output.reserve(total);
     output += abi_encode_uint(u64_be{32});
     output += abi_encode_uint(u64_be{tensors.size()});
     size_t const elements_start = output.size();
@@ -222,6 +232,7 @@ byte_string abi_encode_tensors(std::span<Tensor const> const tensors)
             sizeof(offset.bytes));
         abi_append_tensor(tensors[i], output);
     }
+    MONAD_DEBUG_ASSERT(output.size() == total);
     return output;
 }
 

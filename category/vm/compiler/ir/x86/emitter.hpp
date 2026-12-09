@@ -671,6 +671,7 @@ namespace monad::vm::compiler::native
         void mov_stack_elem_to_gpq256(StackElemRef, Gpq256 const &);
 
         void mov_stack_elem_low64_to_gpq(StackElemRef, asmjit::x86::Gp);
+        void mov_stack_elem_low32_to_gp(StackElemRef, asmjit::x86::Gp);
 
         void mov_literal_to_ymm(Literal const &, asmjit::x86::Vec const &);
         template <typename Word>

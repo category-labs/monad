@@ -28,7 +28,7 @@
 
 MONAD_GRAPH_EVAL_NAMESPACE_BEGIN
 
-Result<void> load_code_tensor(State &state, CodeRef const &ref, Tensor &out)
+GraphEvalError load_code_tensor(State &state, CodeRef const &ref, Tensor const &out)
 {
     vm::SharedVarcode const varcode = state.get_code(ref.address);
     std::span<uint8_t const> const code = varcode->intercode()->code_span();
@@ -42,7 +42,7 @@ Result<void> load_code_tensor(State &state, CodeRef const &ref, Tensor &out)
         ByteOrder::LittleEndian,
         code.subspan(ref.offset, size),
         out.data());
-    return outcome::success();
+    return GraphEvalError::Success;
 }
 
 MONAD_GRAPH_EVAL_NAMESPACE_END

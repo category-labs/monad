@@ -78,8 +78,13 @@ struct Shape
 
     constexpr bool operator!=(Shape const &other) const noexcept = default;
 
-    static constexpr Result<Shape> checked(
-        uint8_t rank, std::array<uint16_t, MAX_RANK> const &dimensions) noexcept
+    // Writes the shape with `rank` dimensions to `out` and returns Success,
+    // or returns the error that makes it invalid. Unlike checked, it returns
+    // no Result, whose destructor GCC doesn't inline, for the validator's
+    // sake (FINDINGS.md)
+    static constexpr GraphEvalError make(
+        uint8_t const rank, std::array<uint16_t, MAX_RANK> const &dimensions,
+        Shape &out) noexcept
     {
         if (rank > MAX_RANK) {
             return GraphEvalError::RankError;
@@ -96,7 +101,39 @@ struct Shape
                 return GraphEvalError::ShapeError;
             }
         }
-        return Shape(rank, dimensions, size);
+        out = Shape(rank, dimensions, size);
+        return GraphEvalError::Success;
+    }
+
+    static constexpr Result<Shape> checked(
+        uint8_t rank, std::array<uint16_t, MAX_RANK> const &dimensions) noexcept
+    {
+        Shape shape;
+        // Not const: Result converts only from a non-const GraphEvalError
+        if (auto error = make(rank, dimensions, shape);
+            error != GraphEvalError::Success) {
+            return error;
+        }
+        return shape;
+    }
+
+    // Whether this shape broadcasts to `out_shape`: broadcast_to's checks,
+    // without building the loop
+    constexpr bool broadcasts_to(Shape const &out_shape) const noexcept
+    {
+        uint8_t const in_rank = rank();
+        uint8_t const out_rank = out_shape.rank();
+        if (in_rank > out_rank) {
+            return false;
+        }
+        for (size_t i = 0; i < in_rank; i++) {
+            uint16_t const size = dimensions()[i];
+            if (size != 1 &&
+                size != out_shape.dimensions()[out_rank - in_rank + i]) {
+                return false;
+            }
+        }
+        return true;
     }
 
     [[gnu::always_inline]]

@@ -42,19 +42,17 @@ enum class GraphcodeVersion : uint8_t
 using node_id_t = uint16_t;
 using register_id_t = uint8_t;
 
-template <>
-[[gnu::always_inline]]
-inline Result<GraphcodeVersion>
-read_next<GraphcodeVersion>(std::span<uint8_t const> &input)
+[[gnu::always_inline]] inline GraphEvalError
+read_next(std::span<uint8_t const> &input, GraphcodeVersion &out)
 {
-    BOOST_OUTCOME_TRY(
-        auto const id,
-        read_next<std::underlying_type_t<GraphcodeVersion>>(input));
+    std::underlying_type_t<GraphcodeVersion> id;
+    MONAD_GRAPH_EVAL_TRY(read_next(input, id));
     if (id >= static_cast<std::underlying_type_t<GraphcodeVersion>>(
                   GraphcodeVersion::Invalid)) {
         return GraphEvalError::GraphValidationError;
     }
-    return static_cast<GraphcodeVersion>(id);
+    out = static_cast<GraphcodeVersion>(id);
+    return GraphEvalError::Success;
 }
 
 template <typename P, size_t N>
@@ -181,12 +179,11 @@ struct OpInfo<Opcode::Gather> : OpInfoImpl<uint8_t, 2>
 {
 };
 
-template <>
-[[gnu::always_inline]]
-inline Result<Opcode> read_next<Opcode>(std::span<uint8_t const> &input)
+[[gnu::always_inline]] inline GraphEvalError
+read_next(std::span<uint8_t const> &input, Opcode &out)
 {
-    BOOST_OUTCOME_TRY(
-        auto const id, read_next<std::underlying_type_t<Opcode>>(input));
+    std::underlying_type_t<Opcode> id;
+    MONAD_GRAPH_EVAL_TRY(read_next(input, id));
     // A valid id is one of the enumerators below Invalid, each listed here
     auto const op = static_cast<Opcode>(id);
     switch (op) {
@@ -203,7 +200,8 @@ inline Result<Opcode> read_next<Opcode>(std::span<uint8_t const> &input)
     case Opcode::ReduceSum:
     case Opcode::ReduceMax:
     case Opcode::Gather:
-        return op;
+        out = op;
+        return GraphEvalError::Success;
     case Opcode::Invalid:
         break;
     }
@@ -375,17 +373,17 @@ struct ScalarFnInfo<ScalarFn::ISqrt> : ScalarFnInfoImpl<std::monostate, 1>
 {
 };
 
-template <>
-[[gnu::always_inline]]
-inline Result<ScalarFn> read_next<ScalarFn>(std::span<uint8_t const> &input)
+[[gnu::always_inline]] inline GraphEvalError
+read_next(std::span<uint8_t const> &input, ScalarFn &out)
 {
-    BOOST_OUTCOME_TRY(
-        auto const id, read_next<std::underlying_type_t<ScalarFn>>(input));
+    std::underlying_type_t<ScalarFn> id;
+    MONAD_GRAPH_EVAL_TRY(read_next(input, id));
     if (id >=
         static_cast<std::underlying_type_t<ScalarFn>>(ScalarFn::Invalid)) {
         return GraphEvalError::InvalidOp;
     }
-    return static_cast<ScalarFn>(id);
+    out = static_cast<ScalarFn>(id);
+    return GraphEvalError::Success;
 }
 
 template <>

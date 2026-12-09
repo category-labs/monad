@@ -272,8 +272,10 @@ add_library(
   "monad/graph_eval/graphcode.hpp"
   "monad/graph_eval/interpreter.cpp"
   "monad/graph_eval/interpreter.hpp"
-  "monad/graph_eval/fast_interpreter.cpp"
-  "monad/graph_eval/fast_interpreter.hpp"
+  "monad/graph_eval/scalar.cpp"
+  "monad/graph_eval/scalar.hpp"
+  "monad/graph_eval/lite.cpp"
+  "monad/graph_eval/lite.hpp"
   "monad/graph_eval/references.cpp"
   "monad/graph_eval/references.hpp"
   "monad/graph_eval/types.hpp"
@@ -456,6 +458,8 @@ set_property(
          "monad/graph_eval/matmul.cpp"
          "monad/graph_eval/references.cpp"
          "monad/graph_eval/tensor.cpp"
+         "monad/graph_eval/scalar.cpp"
+         "monad/graph_eval/lite.cpp"
   APPEND PROPERTY COMPILE_OPTIONS "${MONAD_GRAPH_EVAL_MARCH}")
 
 target_link_libraries(

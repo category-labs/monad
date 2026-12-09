@@ -31,6 +31,6 @@ MONAD_GRAPH_EVAL_NAMESPACE_BEGIN
 // of any account's code can be read as a tensor of any type. InvalidTensorRef
 // if they run past the end of the code. An empty tensor can be at the end of
 // the code, which is offset 0 for an account with no code
-Result<void> load_code_tensor(State &, CodeRef const &ref, Tensor &out);
+GraphEvalError load_code_tensor(State &, CodeRef const &ref, Tensor const &out);
 
 MONAD_GRAPH_EVAL_NAMESPACE_END

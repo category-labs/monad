@@ -39,12 +39,31 @@
 MONAD_GRAPH_EVAL_NAMESPACE_BEGIN
 
 //
-// Reading graphcode. Each read_next<T> consumes a T from the front of its
-// input, which is in host byte order.
+// Reading graphcode, for validation. Each read_next(input, out) consumes a
+// value from the front of `input`, in host byte order, writes it to `out` and
+// returns Success, or returns the error that makes the graph invalid, leaving
+// `input` and `out` unspecified. They return a GraphEvalError, not a
+// Result<T>: a Result's destructor isn't trivial, and GCC calls it out of line
+// after every read (FINDINGS.md).
 //
+
+// Returns the error `expr`, a GraphEvalError, holds, unless it's Success
+#define MONAD_GRAPH_EVAL_TRY(expr)                                             \
+    do {                                                                       \
+        if (::monad::graph_eval::GraphEvalError const graph_eval_try_error_ =  \
+                (expr);                                                        \
+            MONAD_UNLIKELY(                                                    \
+                graph_eval_try_error_ !=                                       \
+                ::monad::graph_eval::GraphEvalError::Success)) {               \
+            return graph_eval_try_error_;                                      \
+        }                                                                      \
+    }                                                                          \
+    while (0)
+
 template <typename T>
-    requires(std::is_trivially_copyable_v<T> || std::is_void_v<T>)
-T read_next_unchecked(std::span<uint8_t const> &input)
+    requires(std::is_trivially_copyable_v<T>)
+[[gnu::always_inline]] inline T
+read_next_unchecked(std::span<uint8_t const> &input)
 {
     std::remove_cv_t<T> result{};
     std::memcpy(&result, input.data(), sizeof(result));
@@ -53,81 +72,81 @@ T read_next_unchecked(std::span<uint8_t const> &input)
 }
 
 // Deleted, so that read_next reads only what it's defined for: the dtypes,
-// tuples, ops, and the types it's specialized for, below and wherever those
-// types are defined
+// tuples and the types it's overloaded for, below and wherever those types
+// are defined
 template <typename T>
-Result<T> read_next(std::span<uint8_t const> &) = delete;
+GraphEvalError read_next(std::span<uint8_t const> &, T &) = delete;
 
 template <dtype_t T>
-[[gnu::always_inline]]
-inline Result<T> read_next(std::span<uint8_t const> &input)
+[[gnu::always_inline]] inline GraphEvalError
+read_next(std::span<uint8_t const> &input, T &out)
 {
-    if (input.size() < sizeof(T)) {
+    if (MONAD_UNLIKELY(input.size() < sizeof(T))) {
         return GraphEvalError::GraphValidationError;
     }
-    return read_next_unchecked<T>(input);
+    out = read_next_unchecked<T>(input);
+    return GraphEvalError::Success;
 }
 
-template <>
-[[gnu::always_inline]]
-inline Result<Dtype> read_next<Dtype>(std::span<uint8_t const> &input)
+[[gnu::always_inline]] inline GraphEvalError
+read_next(std::span<uint8_t const> &input, Dtype &out)
 {
-    BOOST_OUTCOME_TRY(
-        auto const ty_id, read_next<std::underlying_type_t<Dtype>>(input));
-    if (ty_id >
+    std::underlying_type_t<Dtype> id;
+    MONAD_GRAPH_EVAL_TRY(read_next(input, id));
+    if (id >
         static_cast<std::underlying_type_t<Dtype>>(Dtype::Last_valid_dtype)) {
         return GraphEvalError::TypeError;
     }
-    return static_cast<Dtype>(ty_id);
+    out = static_cast<Dtype>(id);
+    return GraphEvalError::Success;
 }
 
-template <>
-[[gnu::always_inline]]
-inline Result<std::monostate>
-read_next<std::monostate>(std::span<uint8_t const> &)
+[[gnu::always_inline]] inline GraphEvalError
+read_next(std::span<uint8_t const> &, std::monostate &)
 {
-    return std::monostate{};
+    return GraphEvalError::Success;
 }
 
-// Rank (uint8), then `rank` dimensions (uint16 each). Rejects shapes whose
-// element count overflows uint64, so Shape::size() is exact
-template <>
-[[gnu::always_inline]]
-inline Result<Shape> read_next<Shape>(std::span<uint8_t const> &input)
+// Rank (uint8), then `rank` dimensions (uint16 each), as Shape::make checks
+// them
+[[gnu::always_inline]] inline GraphEvalError
+read_next(std::span<uint8_t const> &input, Shape &out)
 {
-    BOOST_OUTCOME_TRY(auto const rank, read_next<uint8_t>(input));
+    uint8_t rank;
+    MONAD_GRAPH_EVAL_TRY(read_next(input, rank));
     if (rank > MAX_RANK) {
         return GraphEvalError::RankError;
     }
-
-    std::array<uint16_t, MAX_RANK> dimensions;
-    for (size_t i = 0; i < rank; i++) {
-        BOOST_OUTCOME_TRY(dimensions[i], read_next<uint16_t>(input));
-    }
-
-    return Shape::checked(rank, dimensions);
-}
-
-template <>
-[[gnu::always_inline]]
-inline Result<TensorType> read_next<TensorType>(std::span<uint8_t const> &input)
-{
-    BOOST_OUTCOME_TRY(auto const dtype, read_next<Dtype>(input));
-    BOOST_OUTCOME_TRY(auto const shape, read_next<Shape>(input));
-    return TensorType(dtype, shape);
-}
-
-template <>
-[[gnu::always_inline]]
-inline Result<Address> read_next<Address>(std::span<uint8_t const> &input)
-{
-    Address address;
-    if (input.size() < sizeof(address.bytes)) {
+    if (MONAD_UNLIKELY(input.size() < size_t{rank} * sizeof(uint16_t))) {
         return GraphEvalError::GraphValidationError;
     }
-    std::memcpy(address.bytes, input.data(), sizeof(address.bytes));
-    input = input.subspan(sizeof(address.bytes));
-    return address;
+    std::array<uint16_t, MAX_RANK> dimensions{};
+    for (size_t i = 0; i < rank; i++) {
+        dimensions[i] = read_next_unchecked<uint16_t>(input);
+    }
+    return Shape::make(rank, dimensions, out);
+}
+
+[[gnu::always_inline]] inline GraphEvalError
+read_next(std::span<uint8_t const> &input, TensorType &out)
+{
+    Dtype dtype;
+    MONAD_GRAPH_EVAL_TRY(read_next(input, dtype));
+    Shape shape;
+    MONAD_GRAPH_EVAL_TRY(read_next(input, shape));
+    out = TensorType(dtype, shape);
+    return GraphEvalError::Success;
+}
+
+[[gnu::always_inline]] inline GraphEvalError
+read_next(std::span<uint8_t const> &input, Address &out)
+{
+    if (MONAD_UNLIKELY(input.size() < sizeof(out.bytes))) {
+        return GraphEvalError::GraphValidationError;
+    }
+    std::memcpy(out.bytes, input.data(), sizeof(out.bytes));
+    input = input.subspan(sizeof(out.bytes));
+    return GraphEvalError::Success;
 }
 
 template <typename T>
@@ -136,67 +155,45 @@ inline constexpr bool is_tuple_v = false;
 template <typename... Ts>
 inline constexpr bool is_tuple_v<std::tuple<Ts...>> = true;
 
-// Reads the elements in order. Function templates can't be partially
-// specialized, so tuples get an overload constrained to them instead
+// Reads the elements in order, stopping at the first error
 template <typename T>
     requires(is_tuple_v<T>)
-[[gnu::always_inline]]
-inline Result<T> read_next(std::span<uint8_t const> &input)
+[[gnu::always_inline]] inline GraphEvalError
+read_next(std::span<uint8_t const> &input, T &out)
 {
-    if constexpr (std::tuple_size_v<T> == 0) {
-        return T{};
-    }
-    else {
-        return [&]<typename Head, typename... Tail>(
-                   std::type_identity<std::tuple<Head, Tail...>>) -> Result<T> {
-            BOOST_OUTCOME_TRY(auto head, read_next<Head>(input));
-            BOOST_OUTCOME_TRY(auto tail, read_next<std::tuple<Tail...>>(input));
-            return std::tuple_cat(
-                std::tuple<Head>{std::move(head)}, std::move(tail));
-        }(std::type_identity<T>{});
-    }
+    return std::apply(
+        [&input](auto &...elements) {
+            GraphEvalError error = GraphEvalError::Success;
+            (void)((error = read_next(input, elements),
+                    error == GraphEvalError::Success) &&
+                   ...);
+            return error;
+        },
+        out);
 }
 
-[[gnu::always_inline]]
-inline std::span<uint8_t const>
-read_bytes_unchecked(std::span<uint8_t const> &input, uint64_t const size)
+// Skips `size` bytes
+[[gnu::always_inline]] inline GraphEvalError
+skip_next(std::span<uint8_t const> &input, uint64_t const size)
 {
-    auto const bytes = input.first(static_cast<size_t>(size));
-    input = input.subspan(static_cast<size_t>(size));
-    return bytes;
-}
-
-[[gnu::always_inline]]
-inline Result<std::span<uint8_t const>>
-read_bytes(std::span<uint8_t const> &input, uint64_t const size)
-{
-    if (input.size() < size) {
+    if (MONAD_UNLIKELY(input.size() < size)) {
         return GraphEvalError::GraphValidationError;
     }
-    return read_bytes_unchecked(input, size);
+    input = input.subspan(static_cast<size_t>(size));
+    return GraphEvalError::Success;
 }
 
-template <>
-[[gnu::always_inline]]
-inline Result<std::tuple<TensorType, std::span<uint8_t const>>>
-read_next<std::tuple<TensorType, std::span<uint8_t const>>>(
-    std::span<uint8_t const> &input)
-{
-    BOOST_OUTCOME_TRY(auto const type, read_next<TensorType>(input));
-    BOOST_OUTCOME_TRY(auto const data, read_bytes(input, type.size_bytes()));
-    return std::tuple{type, data};
-}
-
+// Reads a value of `expected`'s type, and fails unless it's `expected`
 template <auto expected>
-[[gnu::always_inline]]
-inline Result<void> expect_next(std::span<uint8_t const> &input)
+[[gnu::always_inline]] inline GraphEvalError
+expect_next(std::span<uint8_t const> &input)
 {
-    BOOST_OUTCOME_TRY(
-        decltype(expected) const item, read_next<decltype(expected)>(input));
+    decltype(expected) item;
+    MONAD_GRAPH_EVAL_TRY(read_next(input, item));
     if (item != expected) {
         return GraphEvalError::GraphValidationError;
     }
-    return outcome::success();
+    return GraphEvalError::Success;
 }
 
 template <typename T>
@@ -249,6 +246,19 @@ template <>
     std::memcpy(address.bytes, code, sizeof(address.bytes));
     code += sizeof(address.bytes);
     return address;
+}
+
+// Takes the elements in order. Declared after take<dtype_t T>, which a call in
+// a template finds only if it's declared before the template: `code` has no
+// associated namespace for argument-dependent lookup to search
+template <typename T>
+    requires(is_tuple_v<T>)
+[[gnu::always_inline]] inline T take(uint8_t const *&code)
+{
+    // Braces, unlike a function call's arguments, are evaluated in order
+    return [&code]<size_t... Is>(std::index_sequence<Is...>) {
+        return T{take<std::tuple_element_t<Is, T>>(code)...};
+    }(std::make_index_sequence<std::tuple_size_v<T>>{});
 }
 
 template <typename T>

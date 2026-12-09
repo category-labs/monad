@@ -16,14 +16,20 @@
 #pragma once
 
 #include <category/core/result.hpp>
+#include <category/execution/monad/graph_eval/constants.hpp>
 #include <category/execution/monad/graph_eval/graphcode.hpp>
 
 #include <cstdint>
 
 MONAD_GRAPH_EVAL_NAMESPACE_BEGIN
 
+struct alignas(TENSOR_DATA_ALIGNMENT) ScalarRegisterFile
+{
+    uint8_t registers[MAX_SCALAR_REGISTERS][SCALAR_BLOCK_BYTE_SIZE];
+};
+
 GraphEvalError eval_scalar(
     Graphcode const &graphcode, uint8_t const *&code, uint8_t *arena,
-    node_id_t out_id);
+    ScalarRegisterFile &file, node_id_t out_id);
 
 MONAD_GRAPH_EVAL_NAMESPACE_END

@@ -66,6 +66,7 @@
 #include <category/execution/monad/graph_eval/graphcode.hpp>
 #include <category/execution/monad/graph_eval/interpreter.hpp>
 #include <category/execution/monad/graph_eval/lite.hpp>
+#include <category/execution/monad/graph_eval/scalar.hpp>
 #include <category/execution/monad/graph_eval/tensor.hpp>
 #include <category/mpt/db.hpp>
 #include <category/vm/code.hpp>
@@ -104,6 +105,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -465,11 +467,20 @@ namespace
         auto *const arena = static_cast<uint8_t *>(
             std::aligned_alloc(TENSOR_DATA_ALIGNMENT, ARENA_SIZE));
         MONAD_ASSERT(arena);
+        // Lite's register file for Scalar nodes, allocated with the arena
+        auto const registers = std::make_unique<ScalarRegisterFile>();
 
         // One call in an interpreter, Interpreter or
         // Lite, which copies the inputs into its arena
         auto const run = [&]<typename Engine>(std::string const &name) {
-            Engine engine{fc, state, tensor_inputs, arena};
+            auto engine = [&] {
+                if constexpr (std::is_same_v<Engine, Lite>) {
+                    return Engine{fc, state, tensor_inputs, arena, *registers};
+                }
+                else {
+                    return Engine{fc, state, tensor_inputs, arena};
+                }
+            }();
             auto result = engine.run();
             if (result.has_error()) {
                 die(name + " failed: " +

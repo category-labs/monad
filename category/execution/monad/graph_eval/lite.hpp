@@ -27,21 +27,25 @@
 
 MONAD_GRAPH_EVAL_NAMESPACE_BEGIN
 
+struct ScalarRegisterFile;
+
 class Lite
 {
     Graphcode const &graphcode_;
     State &state_;
     std::span<TensorInput const> const inputs_;
     uint8_t *const arena_;
+    ScalarRegisterFile &registers_;
 
     Tensor node(node_id_t) const;
 
     Result<void> load_inputs();
 
 public:
+    // `registers`, for Scalar nodes, is allocated with the arena
     Lite(
         Graphcode const &, State &, std::span<TensorInput const> inputs,
-        uint8_t *arena);
+        uint8_t *arena, ScalarRegisterFile &registers);
 
     Result<GraphOutputs> run();
 };

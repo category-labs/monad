@@ -334,14 +334,6 @@ GraphEvalError eval_op(
     node_id_t output_id);
 
 template <>
-GraphEvalError eval_op<Opcode::Scalar>(
-    State &, Graphcode const &graphcode, uint8_t const *&code, uint8_t *arena,
-    node_id_t output_id)
-{
-    return eval_scalar(graphcode, code, arena, output_id);
-}
-
-template <>
 GraphEvalError eval_op<Opcode::Literal>(
     State &, Graphcode const &graphcode, uint8_t const *&code, uint8_t *,
     node_id_t output_id)
@@ -580,11 +572,13 @@ Result<void> Lite::load_inputs()
 
 Lite::Lite(
     Graphcode const &graphcode, State &state,
-    std::span<TensorInput const> inputs, uint8_t *arena)
+    std::span<TensorInput const> inputs, uint8_t *arena,
+    ScalarRegisterFile &registers)
     : graphcode_(graphcode)
     , state_(state)
     , inputs_(inputs)
     , arena_(arena)
+    , registers_(registers)
 {
 }
 
@@ -602,7 +596,15 @@ Result<GraphOutputs> Lite::run()
             static_cast<node_id_t>(graphcode_.n_inputs() + i);
         auto const opcode = take<Opcode>(code);
         auto result = visit_op(opcode, [&]<Opcode Op>() -> GraphEvalError {
-            return eval_op<Op>(state_, graphcode_, code, arena_, output_tensor);
+            // Only Scalar nodes use the register file
+            if constexpr (Op == Opcode::Scalar) {
+                return eval_scalar(
+                    graphcode_, code, arena_, registers_, output_tensor);
+            }
+            else {
+                return eval_op<Op>(
+                    state_, graphcode_, code, arena_, output_tensor);
+            }
         });
         if (MONAD_UNLIKELY(result != GraphEvalError::Success)) {
             return result;

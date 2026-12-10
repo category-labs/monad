@@ -19,19 +19,19 @@
 #define gas_remaining_offset 8
 
 // offsetof(Context, memory) + offsetof(Memory, size):
-#define memory_size_offset (256 + 0)
+#define memory_size_offset (272 + 0)
 
 // offsetof(Context, memory) + offsetof(Memory, capacity):
-#define memory_capacity_offset (256 + 4)
+#define memory_capacity_offset (272 + 8)
 
 // offsetof(Context, memory) + offsetof(Memory, data):
-#define memory_data_offset (256 + 8)
+#define memory_data_offset (272 + 16)
 
 // offsetof(Context, memory) + offsetof(Memory, cost):
-#define memory_cost_offset (256 + 16)
+#define memory_cost_offset (272 + 24)
 
 // offsetof(Context, memory) + offsetof(Memory, data_handle):
-#define memory_data_handle_offset (256 + 24)
+#define memory_data_handle_offset (272 + 32)
 
 // Like `runtime::expand_memory`, but no `memory.size < *min_size` check:
 .text
@@ -41,7 +41,7 @@
 monad_vm_runtime_increase_memory_raw_v1:
 // Arguments:
 //  rbx: Context *ctx
-//  edi: Bin<29> min_size
+//  rdi: Bin<29> min_size
 // Scratch registers:
 //  rdi, rsi, rcx, rdx,
 //  ymm5, ymm6, ..., ymm15
@@ -75,15 +75,15 @@ monad_vm_runtime_increase_memory_raw_v1:
     // ctx->memory.cost = rsi;
     mov [rbx + memory_cost_offset], rsi
 
-    // esi = ctx->memory.size; // uint32_t old_size
-    mov esi, [rbx + memory_size_offset]
+    // rsi = ctx->memory.size; // uint64_t old_size
+    mov rsi, [rbx + memory_size_offset]
 
-    // ctx->memory.size = edx;
-    mov [rbx + memory_size_offset], edx
+    // ctx->memory.size = rdx;
+    mov [rbx + memory_size_offset], rdx
 
-    // if (ctx->memory.capacity < edx)
+    // if (ctx->memory.capacity < rdx)
     //     goto .increase_capacity;
-    cmp [rbx + memory_capacity_offset], edx
+    cmp [rbx + memory_capacity_offset], rdx
     jb .increase_capacity
 
     ret
@@ -96,7 +96,7 @@ monad_vm_runtime_increase_memory_raw_v1:
 monad_vm_runtime_increase_memory_raw_mip3:
 // Arguments:
 //  rbx: Context *ctx
-//  edi: Bin<29> min_size
+//  rdi: Bin<29> min_size
 // Scratch registers:
 //  rdi, rsi, rcx, rdx,
 //  ymm5, ymm6, ..., ymm15
@@ -140,15 +140,15 @@ monad_vm_runtime_increase_memory_raw_mip3:
     // ctx->memory.cost = rdi;
     mov [rbx + memory_cost_offset], rdi
 
-    // esi = ctx->memory.size; // uint32_t old_size
-    mov esi, [rbx + memory_size_offset]
+    // rsi = ctx->memory.size; // uint64_t old_size
+    mov rsi, [rbx + memory_size_offset]
 
-    // ctx->memory.size = edx;
-    mov [rbx + memory_size_offset], edx
+    // ctx->memory.size = rdx;
+    mov [rbx + memory_size_offset], rdx
 
-    // if (ctx->memory.capacity < edx)
+    // if (ctx->memory.capacity < rdx)
     //     goto .increase_capacity;
-    cmp [rbx + memory_capacity_offset], edx
+    cmp [rbx + memory_capacity_offset], rdx
     jb .increase_capacity
 
     ret
@@ -157,8 +157,8 @@ monad_vm_runtime_increase_memory_raw_mip3:
     mov rdi, rbx
 
     // rdi: Context *ctx
-    // esi: uint32_t old_size
-    // edx: Bin<31> new_size
+    // rsi: uint64_t old_size
+    // rdx: Bin<30> new_size
 
     // Save the non-standard callee save registers
     sub rsp, 5*32 + 5*8 // 16 byte aligned
@@ -205,7 +205,7 @@ monad_vm_runtime_increase_memory_raw_mip3:
 .align 16
 monad_vm_runtime_increase_memory_v1:
 // Arguments:
-//  edi: Bin<29> min_size
+//  rdi: Bin<29> min_size
 //  rsi: Context *ctx
 // Scratch registers:
 //  rdi, rsi, rcx, rdx,
@@ -226,7 +226,7 @@ ret
 .align 16
 monad_vm_runtime_increase_memory_mip3:
 // Arguments:
-//  edi: Bin<29> min_size
+//  rdi: Bin<29> min_size
 //  rsi: Context *ctx
 // Scratch registers:
 //  rdi, rsi, rcx, rdx,

@@ -61,8 +61,11 @@ namespace monad::vm::runtime
 
     struct Environment
     {
-        uint32_t flags;
-        int32_t depth;
+        // The flags, the depth and the two sizes below hold 32-bit values in
+        // full machine words, so that reading one is never a sub-word memory
+        // access followed by an extension.
+        uint64_t flags;
+        int64_t depth;
         Address recipient;
         Address sender;
         bytes32_t value;
@@ -72,8 +75,8 @@ namespace monad::vm::runtime
         uint8_t const *code;
         uint8_t const *return_data;
 
-        uint32_t input_data_size;
-        uint32_t code_size;
+        uint64_t input_data_size;
+        uint64_t code_size;
         size_t return_data_size;
 
         TxContext const *tx_context;
@@ -103,10 +106,14 @@ namespace monad::vm::runtime
 
     struct Memory
     {
+        // Sizes and capacities are at most `Bin<32>::upper`. They are held in
+        // full machine words, like `Bin`, to compare with and add to offsets
+        // and pointers without sub-word memory accesses or extensions.
+
         // Size of the memory region for current call frame:
-        uint32_t size;
+        uint64_t size;
         // Capacity of the memory region for current call frame:
-        uint32_t capacity;
+        uint64_t capacity;
         // Start of memory region for current call frame:
         uint8_t *data;
         // Current accumulated memory cost for current call frame:
@@ -115,7 +122,7 @@ namespace monad::vm::runtime
         uint8_t *data_handle;
         // The `parent_capacity` is the original capacity (the capacity at
         // the beginning of the current call frame).
-        uint32_t const parent_capacity;
+        uint64_t const parent_capacity;
         // The `parent_handle` is a pointer to the original transaction wide
         // memory (the transaction wide memory at the beginning of the
         // current call frame).
@@ -138,7 +145,7 @@ namespace monad::vm::runtime
         Memory() = delete;
 
         explicit Memory(
-            uint8_t *const han, uint8_t *const dat, uint32_t const cap)
+            uint8_t *const han, uint8_t *const dat, uint64_t const cap)
             : size{}
             , capacity{cap}
             , data{dat}
@@ -203,7 +210,7 @@ namespace monad::vm::runtime
             // to fail:
             MONAD_ASSERT(x <= Bin<30>::upper);
 
-            return Bin<30>::unsafe_from(static_cast<uint32_t>(x));
+            return Bin<30>::unsafe_from(x);
         }
 
         [[gnu::always_inline]]
@@ -304,7 +311,7 @@ namespace monad::vm::runtime
         [[gnu::always_inline]]
         constexpr void deduct_gas(Bin<32> const gas) noexcept
         {
-            return deduct_gas(*gas);
+            return deduct_gas(static_cast<int64_t>(*gas));
         }
 
         template <Traits traits>
@@ -353,7 +360,7 @@ namespace monad::vm::runtime
             return true;
         }
 
-        void increase_capacity(uint32_t old_size, Bin<30> new_size);
+        void increase_capacity(uint64_t old_size, Bin<30> new_size);
 
         template <Traits traits>
         void expand_memory(Bin<29> const min_size)
@@ -377,7 +384,7 @@ namespace monad::vm::runtime
 
                 // Gas check before increasing size or capacity:
                 deduct_gas(expansion_cost);
-                uint32_t const old_size = memory.size;
+                uint64_t const old_size = memory.size;
                 memory.size = *new_size;
                 memory.cost = new_cost;
 
@@ -394,7 +401,7 @@ namespace monad::vm::runtime
                     !is_bounded_by_bits<Memory::offset_bits>(offset))) {
                 exit(StatusCode::OutOfGas);
             }
-            return Memory::Offset::unsafe_from(static_cast<uint32_t>(offset));
+            return Memory::Offset::unsafe_from(static_cast<uint64_t>(offset));
         }
 
         template <Traits traits>
@@ -443,12 +450,12 @@ namespace monad::vm::runtime
 
     // Update context.S accordingly if these offsets change:
     static_assert(offsetof(Context, gas_remaining) == 8);
-    static_assert(offsetof(Context, memory) == 256);
+    static_assert(offsetof(Context, memory) == 272);
     static_assert(offsetof(Memory, size) == 0);
-    static_assert(offsetof(Memory, capacity) == 4);
-    static_assert(offsetof(Memory, data) == 8);
-    static_assert(offsetof(Memory, cost) == 16);
-    static_assert(offsetof(Memory, data_handle) == 24);
+    static_assert(offsetof(Memory, capacity) == 8);
+    static_assert(offsetof(Memory, data) == 16);
+    static_assert(offsetof(Memory, cost) == 24);
+    static_assert(offsetof(Memory, data_handle) == 32);
 
     constexpr auto context_offset_gas_remaining =
         offsetof(Context, gas_remaining);
@@ -484,7 +491,7 @@ namespace monad::vm::runtime
 }
 
 extern "C" void monad_vm_runtime_increase_capacity(
-    monad::vm::runtime::Context *, uint32_t old_size,
+    monad::vm::runtime::Context *, uint64_t old_size,
     monad::vm::runtime::Bin<30> new_size);
 
 extern "C" void monad_vm_runtime_increase_memory_v1(

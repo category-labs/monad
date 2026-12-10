@@ -210,7 +210,7 @@ namespace monad::vm::test
             .code_address = to_evmc(m.code_address),
             .memory_handle = m.memory_handle,
             .memory = m.memory,
-            .memory_capacity = m.memory_capacity,
+            .memory_capacity = static_cast<uint32_t>(m.memory_capacity),
         };
     }
 

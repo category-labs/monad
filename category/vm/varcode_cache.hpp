@@ -74,7 +74,7 @@ namespace monad::vm
         }
 
         // Cache weight of the given code size.
-        static uint32_t code_size_to_cache_weight(uint32_t code_size);
+        static uint32_t code_size_to_cache_weight(uint64_t code_size);
 
         /// Get approximate total weight of the cached elements.
         uint64_t approx_weight() const

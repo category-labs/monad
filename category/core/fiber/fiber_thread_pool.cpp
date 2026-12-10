@@ -96,6 +96,10 @@ FiberThreadPool::FiberThreadPool(
                 while (bootstrap_channel_.pop(task) ==
                        boost::fibers::channel_op_status::success) {
                     task();
+                    // As in FiberGroup: destroy the task here rather than in
+                    // the next pop(), where it would run under the channel's
+                    // lock.
+                    task = nullptr;
                 }
             }};
 

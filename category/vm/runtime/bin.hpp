@@ -23,14 +23,14 @@
 
 namespace monad::vm::runtime
 {
-    /// Binary `N`-bit integer type with underlying type `uint32_t`
+    /// Binary `N`-bit integer type with underlying type `uint64_t`
     template <size_t N>
         requires(N <= 32)
     class Bin
     {
     public:
         [[gnu::always_inline]]
-        static constexpr Bin unsafe_from(uint32_t const x) noexcept
+        static constexpr Bin unsafe_from(uint64_t const x) noexcept
         {
             return Bin(x);
         }
@@ -67,20 +67,20 @@ namespace monad::vm::runtime
         }
 
         [[gnu::always_inline]]
-        constexpr uint32_t operator*() const noexcept
+        constexpr uint64_t operator*() const noexcept
         {
             return value_;
         }
 
     private:
         [[gnu::always_inline]]
-        constexpr explicit Bin(uint32_t const x) noexcept
+        constexpr explicit Bin(uint64_t const x) noexcept
             : value_{x}
         {
             MONAD_DEBUG_ASSERT(x < (1ULL << N));
         }
 
-        uint32_t value_;
+        uint64_t value_;
     };
 
     template <uint32_t x>

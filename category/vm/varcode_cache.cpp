@@ -26,10 +26,10 @@
 
 namespace monad::vm
 {
-    uint32_t VarcodeCache::code_size_to_cache_weight(uint32_t const code_size)
+    uint32_t VarcodeCache::code_size_to_cache_weight(uint64_t const code_size)
     {
         // Byte size in kB, plus 3 kB overhead:
-        return (code_size >> 10) + 3;
+        return static_cast<uint32_t>((code_size >> 10) + 3);
     }
 
     VarcodeCache::VarcodeCache(uint32_t const max_kb, uint32_t const warm_kb)

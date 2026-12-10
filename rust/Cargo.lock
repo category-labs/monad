@@ -2826,6 +2826,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "monad-flex-auth"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "monad-build",
+ "monad-cxx",
+ "serde_json",
+]
+
+[[package]]
 name = "monad-statesync"
 version = "0.1.0"
 dependencies = [

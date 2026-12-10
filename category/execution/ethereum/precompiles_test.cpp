@@ -17,6 +17,7 @@
 #include <category/core/assert.h>
 #include <category/core/byte_string.hpp>
 #include <category/core/hex.hpp>
+#include <category/crypto/slh_dsa.hpp>
 #include <category/execution/ethereum/db/trie_db.hpp>
 #include <category/execution/ethereum/db/util.hpp>
 #include <category/execution/ethereum/precompiles.hpp>
@@ -673,6 +674,60 @@ TYPED_TEST(TraitsTest, p256_verify)
     else {
         do_geth_tests<typename TestFixture::Trait>(
             "p256_verify", "p256Verify.json", 0x0100_address);
+    }
+}
+
+TYPED_TEST(TraitsTest, slhdsa_sha2_128s_verify)
+{
+    using traits = typename TestFixture::Trait;
+    constexpr auto address = 0x1003_address;
+
+    if constexpr (!traits::mip_24_active()) {
+        EXPECT_FALSE(is_precompile<traits>(address));
+    }
+    else {
+        EXPECT_TRUE(is_precompile<traits>(address));
+
+        auto const tests = load_test_cases(
+            test_resource::slh_dsa_vectors_dir / "mip24_vectors.json");
+        ASSERT_EQ(tests.size(), 9);
+        do_geth_tests<traits>("slhdsa_sha2_128s_verify", tests, address);
+
+        // The full charge applies to every input, whether or not it holds a
+        // signature, so one unit of gas less runs out of gas
+        auto const short_of_gas = transform_test_cases(tests, [](auto &test) {
+            test.gas_offset = -1;
+            test.expected = CallStatus::OutOfGas;
+        });
+        do_geth_tests<traits>(
+            "slhdsa_sha2_128s_verify_out_of_gas", short_of_gas, address);
+
+        // With the public key and signature kept, one changed bit of the
+        // message makes a valid input invalid at the same charge
+        constexpr size_t message_offset = slh_dsa::SHA2_128S_PUBLIC_KEY_SIZE +
+                                          slh_dsa::SHA2_128S_SIGNATURE_SIZE;
+        std::vector<test_case> changed_message;
+        for (auto const &test : tests) {
+            auto const *const output = std::get_if<byte_string>(&test.expected);
+            bool const valid =
+                output != nullptr && !output->empty() && output->back() == 1;
+            if (!valid || test.input.size() <= message_offset) {
+                continue;
+            }
+            for (size_t const i : {message_offset, test.input.size() - 1}) {
+                test_case changed{test};
+                changed.name += "_changed_message_byte_" +
+                                std::to_string(i - message_offset);
+                changed.input[i] ^= 0x01;
+                changed.expected = byte_string(32, 0);
+                changed_message.push_back(std::move(changed));
+            }
+        }
+        ASSERT_EQ(changed_message.size(), 4);
+        do_geth_tests<traits>(
+            "slhdsa_sha2_128s_verify_changed_message",
+            changed_message,
+            address);
     }
 }
 

@@ -3508,8 +3508,20 @@ TEST(OnDiskDb, thread_idle_is_published_without_any_upserts)
 
     // Blocks stop arriving exactly when the node is idlest; a value frozen
     // until the next upsert would read as fully busy.
-    std::this_thread::sleep_for(std::chrono::milliseconds(2200));
-    auto const second = triedb_idle();
+    //
+    // Poll for the advance instead of sleeping a fixed time. A sleeping
+    // worker publishes late, so publishes can be almost two intervals apart,
+    // and the first two differ by slightly less than one interval because the
+    // first value is sampled after the instant the interval is timed from.
+    auto const advance_deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    std::optional<uint64_t> second = triedb_idle();
+    while (second.has_value() && *second - *first < 1'000'000'000u &&
+           std::chrono::steady_clock::now() < advance_deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        second = triedb_idle();
+    }
     ASSERT_TRUE(second.has_value());
-    EXPECT_GE(*second - *first, 1'000'000'000u);
+    EXPECT_GE(*second - *first, 1'000'000'000u)
+        << "published idle time did not advance by 1 s within 30 s";
 }

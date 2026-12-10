@@ -20,10 +20,13 @@
 #include <category/core/int.hpp>
 #include <category/core/runtime/uint256.hpp>
 #include <category/vm/runtime/transmute.hpp>
+#include <category/vm/runtime/transmute/intrinsics.hpp>
 
 #include <gtest/gtest.h>
 
+#include <cstddef>
 #include <cstdint>
+#include <cstring>
 
 using namespace monad;
 using namespace monad::vm::runtime;
@@ -105,5 +108,48 @@ TEST_F(RuntimeTest, LoadBounded)
 
         uint256_t be = uint256_load_bounded_be(src_buffer, n);
         ASSERT_EQ(be, bswap(expected_le));
+    }
+}
+
+TEST_F(RuntimeTest, LoadBoundedRawPreservesRegisters)
+{
+    using enum TestRegisters::Gpr;
+
+    uint8_t src_buffer[32];
+    for (uint8_t i = 0; i < 32; ++i) {
+        src_buffer[i] = i + 1;
+    }
+
+    TestRegisters in{};
+    for (size_t i = 0; i < in.gpr.size(); ++i) {
+        in.gpr[i] = 0x0101010101010101 * (0x10 + i);
+    }
+    for (size_t i = 0; i < in.ymm.size(); ++i) {
+        for (size_t k = 0; k < 4; ++k) {
+            in.ymm[i][k] = 0x0101010101010101 * (0x80 + 4 * i + k);
+        }
+    }
+    in.gpr[rdi] = reinterpret_cast<uint64_t>(&src_buffer[0]);
+
+    for (int64_t n = -5; n <= 32; ++n) {
+        in.gpr[rsi] = static_cast<uint64_t>(n);
+        TestRegisters out{};
+        tests_call_with_registers(
+            reinterpret_cast<void (*)()>(monad_vm_runtime_load_bounded_le_raw),
+            &in,
+            &out);
+
+        uint256_t expected{};
+        if (n > 0) {
+            std::memcpy(as_bytes(expected), src_buffer, static_cast<size_t>(n));
+        }
+        EXPECT_EQ(out.ymm[15], expected) << n;
+        for (auto const r :
+             {rax, rbx, rbp, r8, r9, r10, r11, r12, r13, r14, r15}) {
+            EXPECT_EQ(out.gpr[r], in.gpr[r]) << n << " " << r;
+        }
+        for (size_t i = 0; i < 14; ++i) {
+            EXPECT_EQ(out.ymm[i], in.ymm[i]) << n << " " << i;
+        }
     }
 }

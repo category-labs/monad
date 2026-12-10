@@ -77,3 +77,24 @@ set_source_files_properties(
 if(NOT CMAKE_CROSSCOMPILING)
   monad_add_test_folder("${CMAKE_CURRENT_SOURCE_DIR}")
 endif()
+
+# The flexible authentication signature verifier: ML-DSA-65 through aws-lc and
+# SLH-DSA-SHA2-128s through slh_dsa. An object library, so that monad_execution
+# always carries its C API, which Rust calls through monad-flex-auth.
+add_library(monad_flex_auth OBJECT)
+
+monad_compile_options(monad_flex_auth)
+
+target_sources(monad_flex_auth PRIVATE
+  "flex_auth.cpp"
+  "flex_auth.h"
+  "ml_dsa.cpp"
+  "ml_dsa.hpp")
+
+# ML-DSA verification calls aws-lc's ML-DSA entry points, which its FIPS module
+# declares outside the public include directory
+target_include_directories(
+  monad_flex_auth SYSTEM PRIVATE "${THIRD_PARTY_DIR}/aws-lc/crypto/fipsmodule/ml_dsa")
+target_link_libraries(monad_flex_auth PUBLIC monad_crypto PRIVATE aws_lc::crypto)
+
+add_subdirectory("bench")

@@ -1,0 +1,14 @@
+[package]
+name = "monad-flex-auth"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+monad-cxx = { workspace = true }
+
+[dev-dependencies]
+hex = { workspace = true }
+serde_json = { workspace = true, features = ["std"] }
+
+[build-dependencies]
+monad-build = { workspace = true, features = ["bindgen"] }

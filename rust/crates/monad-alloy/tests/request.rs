@@ -38,8 +38,10 @@ fn complete() -> MonadTransactionRequest {
 
 #[tokio::test]
 async fn wallet_signing_matches_independent_viem_vectors() {
-    let fixture: Value =
-        serde_json::from_str(include_str!("fixtures/monad_type40_vectors.json")).unwrap();
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../test/data/monad_type40_vectors.json"
+    ))
+    .unwrap();
     let wallet = EthereumWallet::from(signer());
     for vector in fixture["vectors"].as_array().unwrap() {
         if matches!(vector["name"].as_str(), Some("wide-fees" | "wide-chain-id")) {

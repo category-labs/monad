@@ -59,7 +59,6 @@ const cases = [
       submission: Submission.serialize(signed) });
   }
   const snapshot = JSON.stringify({ sdkRevision, vectors }, null, 2) + '\n';
-  for (const dir of ['test/data', 'rust/crates/monad-transaction/tests/fixtures', 'rust/crates/monad-alloy/tests/fixtures']) {
-    fs.writeFileSync(path.resolve(__dirname, '../..', dir, 'monad_type40_vectors.json'), snapshot);
-  }
+  // The C++ and Rust tests all read this one file.
+  fs.writeFileSync(path.resolve(__dirname, '../../test/data/monad_type40_vectors.json'), snapshot);
 })().catch(error => { console.error(error); process.exitCode = 1; });

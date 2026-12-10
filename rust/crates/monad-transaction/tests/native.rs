@@ -41,9 +41,11 @@ fn vectors() -> Vec<Vector> {
     struct Fixture {
         vectors: Vec<Vector>,
     }
-    serde_json::from_str::<Fixture>(include_str!("fixtures/monad_type40_vectors.json"))
-        .unwrap()
-        .vectors
+    serde_json::from_str::<Fixture>(include_str!(
+        "../../../../test/data/monad_type40_vectors.json"
+    ))
+    .unwrap()
+    .vectors
 }
 fn bytes(hex: &str) -> Vec<u8> {
     hex::decode(hex.strip_prefix("0x").unwrap()).unwrap()
@@ -652,8 +654,10 @@ fn public_empty_access_lists_recover_the_signed_presence_from_the_hash() {
 
 #[test]
 fn signed_creation_accepts_omitted_to_and_gas_limit_alias() {
-    let v: Value =
-        serde_json::from_str(include_str!("fixtures/monad_type40_vectors.json")).unwrap();
+    let v: Value = serde_json::from_str(include_str!(
+        "../../../../test/data/monad_type40_vectors.json"
+    ))
+    .unwrap();
     let raw = v["vectors"]
         .as_array()
         .unwrap()

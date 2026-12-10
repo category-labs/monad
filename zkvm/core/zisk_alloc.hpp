@@ -25,6 +25,12 @@
 // Rust's global allocator and sys_alloc_aligned advance the same position, so
 // allocating here needs no region of its own.
 //
+// Guest code relies on an allocation never having been written before:
+// ANKERL_UNORDERED_DENSE_ZERO_INITIALIZED_BUCKETS (zkvm/guest/CMakeLists.txt)
+// skips clearing fresh bucket arrays, and non_temporal_bzero_fresh skips
+// zeroing fresh memory-pool buffers. Reusing freed memory, here or in free
+// and operator delete, would break both without any visible failure.
+//
 // This requires ziskos's default bump allocator: its embedded allocators leave
 // both words zero, which halts every nonzero request.
 extern "C"

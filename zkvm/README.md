@@ -20,6 +20,7 @@ zkvm/
 │   ├── keccak_accel.hpp    # Keccak-256 over a backend's Keccak-f
 │   ├── x86/                # x86 backend: test runner, Keccak entry points, tests
 │   ├── zisk/               # ZisK backend: Keccak entry points
+│   ├── test/               # tests of the shadow headers, run on the host and in ZisK
 │   └── CMakeLists.txt
 ├── build-support/        # Cargo/CMake build helpers
 └── zisk/                 # ZisK guest crate
@@ -137,3 +138,32 @@ xxd -p /tmp/zkvm-output.bin
 
 The host runner accepts raw witness bytes and writes the block hash as binary
 to `--output`, or to stdout if omitted.
+
+## Testing the uint256 operations
+
+The guest's version of
+[`uint256/operations_optimized.hpp`](category/core/runtime/uint256/operations_optimized.hpp)
+supplies whole 256-bit operations to `uint256.hpp`, some through ZisK's
+arithmetic precompiles and division hint. The host build checks the software
+paths against intx:
+
+```sh
+cmake --build build --target monad-zkvm-uint256-test
+ctest --test-dir build -R monad-zkvm-uint256-test
+```
+
+The precompile and hint paths only run inside ZisK. Setting
+`MONAD_ZKVM_UINT256_SELFTEST=ON` builds a guest ELF whose entry point is the
+test rather than the witness executor; keep it in its own target directory:
+
+```sh
+cd zkvm/zisk
+MONAD_ZKVM_UINT256_SELFTEST=ON cargo build --release --locked \
+    --target riscv64ima-zisk-zkvm-elf --target-dir target/selftest \
+    --bin monad-zkvm-zisk
+python3 ../guest/test/run_uint256_zisk_test.py \
+    target/selftest/riscv64ima-zisk-zkvm-elf/release/monad-zkvm-zisk
+```
+
+The last three cases feed the guest a wrong division hint and pass only if it
+halts.

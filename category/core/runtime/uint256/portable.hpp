@@ -89,7 +89,7 @@ namespace monad::uint256::portable
     template <size_t R, size_t M, size_t N>
     [[gnu::always_inline]]
     constexpr words_t<R>
-    truncating_mul(words_t<M> const &x, words_t<N> const &y) noexcept
+    mul_truncating(words_t<M> const &x, words_t<N> const &y) noexcept
         requires(0 < R && R <= M + N)
     {
         words_t<R> result{0};

@@ -49,6 +49,7 @@
 #include <category/vm/utils/evm-as.hpp> // IWYU pragma: keep
 #include <category/vm/utils/evm-as/builder.hpp>
 #include <category/vm/vm.hpp>
+#include <monad/test/recording_call_tracer.hpp>
 #include <monad/test/traits_test.hpp>
 
 #include <nlohmann/json.hpp>
@@ -1050,7 +1051,7 @@ TYPED_TEST(TraitsTest, simulate_v1_trace)
     vm::TxContext const tx_context{};
     BlockHashBufferFinalized const buffer{};
     std::vector<CallFrame> call_frames;
-    CallTracer call_tracer{tx, call_frames};
+    RecordingCallTracer call_tracer{tx, call_frames};
 
     uint256_t base_fee{0};
 
@@ -1069,7 +1070,6 @@ TYPED_TEST(TraitsTest, simulate_v1_trace)
         base_fee,
         0,
         chain_ctx,
-        true, // log_native_transfers
     };
 
     auto const result =
@@ -1083,6 +1083,27 @@ TYPED_TEST(TraitsTest, simulate_v1_trace)
     EXPECT_TRUE(result.status_code == CallStatus::Success);
     EXPECT_EQ(call_frames.size(), 1);
 
+    Receipt::Log const transfer_log{
+        .data = byte_string{store_be_as<bytes32_t, uint256_t>(1'000'000)},
+        .topics =
+            std::vector{
+                0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef_bytes32,
+                0x0000000000000000000000000000000000000000000000000000000000000100_bytes32,
+                0x0000000000000000000000000000000000000000000000000000000000000101_bytes32,
+            },
+        .address = ETH_SYSTEM_ADDRESS,
+    };
+    NativeTransfer const transfer{
+        .from = sender, .to = ADDR_B, .value = 1'000'000};
+    std::vector<CallFrame::Log> const expected_logs =
+        TestFixture::Trait::eip_7708_active()
+            ? std::vector<CallFrame::Log>{{transfer_log, 0}}
+            : std::vector<CallFrame::Log>{};
+    std::vector<TracedEvent> const expected_events =
+        TestFixture::Trait::eip_7708_active()
+            ? std::vector<TracedEvent>{transfer, transfer_log}
+            : std::vector<TracedEvent>{transfer};
+
     CallFrame const expected{
         .type = CallType::CALL,
         .flags = 0,
@@ -1093,26 +1114,12 @@ TYPED_TEST(TraitsTest, simulate_v1_trace)
         .gas_used = 21'000,
         .status = CallStatus::Success,
         .depth = 0,
-        .logs = std::vector<CallFrame::Log>{{
-            {
-                .data =
-                    byte_string{store_be_as<bytes32_t, uint256_t>(1'000'000)},
-                .topics =
-                    std::vector{
-                        0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef_bytes32,
-                        0x0000000000000000000000000000000000000000000000000000000000000100_bytes32,
-                        0x0000000000000000000000000000000000000000000000000000000000000101_bytes32,
-                    },
-                .address = TestFixture::Trait::eip_7708_active()
-                               ? ETH_SYSTEM_ADDRESS
-                               : SIMULATE_NATIVE_TOKEN_LOG_ADDRESS,
-            },
-            0,
-        }},
+        .logs = expected_logs,
     };
 
     EXPECT_EQ(call_frames[0], expected);
     expect_receipt_logs_match(s, *expected.logs);
+    EXPECT_EQ(call_tracer.events, expected_events);
 }
 
 TYPED_TEST(TraitsTest, simulate_v1_trace_selfdestruct)
@@ -1163,7 +1170,7 @@ TYPED_TEST(TraitsTest, simulate_v1_trace_selfdestruct)
     vm::TxContext const tx_context{};
     BlockHashBufferFinalized const buffer{};
     std::vector<CallFrame> call_frames;
-    CallTracer call_tracer{tx, call_frames};
+    RecordingCallTracer call_tracer{tx, call_frames};
 
     uint256_t base_fee{0};
 
@@ -1182,7 +1189,6 @@ TYPED_TEST(TraitsTest, simulate_v1_trace_selfdestruct)
         base_fee,
         0,
         chain_ctx,
-        true, // log_native_transfers
     };
 
     auto const result =
@@ -1199,27 +1205,35 @@ TYPED_TEST(TraitsTest, simulate_v1_trace_selfdestruct)
     EXPECT_EQ(call_frames[1].type, CallType::SELFDESTRUCT);
     EXPECT_EQ(call_frames[1].value, 1000u);
 
-    // The Transfer log appears in the parent CALL frame
+    NativeTransfer const transfer{.from = ADDR_B, .to = ADDR_C, .value = 1000};
     ASSERT_TRUE(call_frames[0].logs.has_value());
-    ASSERT_EQ(call_frames[0].logs->size(), 1);
+    if constexpr (TestFixture::Trait::eip_7708_active()) {
+        // The Transfer log appears in the parent CALL frame
+        ASSERT_EQ(call_frames[0].logs->size(), 1);
 
-    CallFrame::Log const expected_log{
-        {
-            .data = byte_string{store_be_as<bytes32_t, uint256_t>(1000)},
-            .topics =
-                std::vector{
-                    0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef_bytes32,
-                    0x0000000000000000000000000000000000000000000000000000000000000101_bytes32,
-                    0x0000000000000000000000000000000000000000000000000000000000000102_bytes32,
-                },
-            .address = TestFixture::Trait::eip_7708_active()
-                           ? ETH_SYSTEM_ADDRESS
-                           : SIMULATE_NATIVE_TOKEN_LOG_ADDRESS,
-        },
-        1, // position: after the selfdestruct sub-frame
-    };
+        CallFrame::Log const expected_log{
+            {
+                .data = byte_string{store_be_as<bytes32_t, uint256_t>(1000)},
+                .topics =
+                    std::vector{
+                        0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef_bytes32,
+                        0x0000000000000000000000000000000000000000000000000000000000000101_bytes32,
+                        0x0000000000000000000000000000000000000000000000000000000000000102_bytes32,
+                    },
+                .address = ETH_SYSTEM_ADDRESS,
+            },
+            1, // position: after the selfdestruct sub-frame
+        };
 
-    EXPECT_EQ(call_frames[0].logs->at(0), expected_log);
+        EXPECT_EQ(call_frames[0].logs->at(0), expected_log);
+        EXPECT_EQ(
+            call_tracer.events,
+            (std::vector<TracedEvent>{transfer, expected_log.log}));
+    }
+    else {
+        EXPECT_TRUE(call_frames[0].logs->empty());
+        EXPECT_EQ(call_tracer.events, std::vector<TracedEvent>{transfer});
+    }
 }
 
 TYPED_TEST(TraitsTest, simulate_v1_trace_selfdestruct_zero_balance)
@@ -1270,7 +1284,7 @@ TYPED_TEST(TraitsTest, simulate_v1_trace_selfdestruct_zero_balance)
     vm::TxContext const tx_context{};
     BlockHashBufferFinalized const buffer{};
     std::vector<CallFrame> call_frames;
-    CallTracer call_tracer{tx, call_frames};
+    RecordingCallTracer call_tracer{tx, call_frames};
 
     uint256_t base_fee{0};
 
@@ -1289,7 +1303,6 @@ TYPED_TEST(TraitsTest, simulate_v1_trace_selfdestruct_zero_balance)
         base_fee,
         0,
         chain_ctx,
-        true, // log_native_transfers
     };
 
     auto const result =
@@ -1309,6 +1322,7 @@ TYPED_TEST(TraitsTest, simulate_v1_trace_selfdestruct_zero_balance)
     // No Transfer event emitted when balance is zero
     ASSERT_TRUE(call_frames[0].logs.has_value());
     EXPECT_TRUE(call_frames[0].logs->empty());
+    EXPECT_TRUE(call_tracer.events.empty());
 }
 
 TYPED_TEST(TraitsTest, simulate_v1_trace_multiple_selfdestructs)
@@ -1325,8 +1339,8 @@ TYPED_TEST(TraitsTest, simulate_v1_trace_multiple_selfdestructs)
         0xcccccccccccccccccccccccccccccccccccccccc_address;
 
     // The idea here is to check that when multiple selfdestruct happen during
-    // the same transaction, then multiple corresponding Transfer events are
-    // emitted. The setup is as follows:
+    // the same transaction, each transfer is reported, and logged from
+    // EIP-7708 on. The setup is as follows:
     // 1. We have a SELFDESTRUCT CONTRACT, which has code that simply
     // selfdestructs itself, sending all its balance to the caller.
     // 2. We have an INTERMEDIARY CONTRACT, which calls the SELFDESTRUCT
@@ -1414,7 +1428,7 @@ TYPED_TEST(TraitsTest, simulate_v1_trace_multiple_selfdestructs)
     vm::TxContext const tx_context{};
     BlockHashBufferFinalized const buffer{};
     std::vector<CallFrame> call_frames;
-    CallTracer call_tracer{tx, call_frames};
+    RecordingCallTracer call_tracer{tx, call_frames};
 
     uint256_t base_fee{0};
 
@@ -1433,7 +1447,6 @@ TYPED_TEST(TraitsTest, simulate_v1_trace_multiple_selfdestructs)
         base_fee,
         0,
         chain_ctx,
-        true, // log_native_transfers
     };
 
     auto const result =
@@ -1452,7 +1465,7 @@ TYPED_TEST(TraitsTest, simulate_v1_trace_multiple_selfdestructs)
     EXPECT_EQ(call_frames[0].type, CallType::CALL);
 
     ASSERT_TRUE(call_frames[1].logs.has_value());
-    ASSERT_EQ(call_frames[1].logs->size(), 1);
+    ASSERT_EQ(call_frames[1].logs->size(), traits::eip_7708_active() ? 1 : 0);
     EXPECT_EQ(call_frames[1].type, CallType::CALL);
 
     ASSERT_TRUE(call_frames[2].logs.has_value());
@@ -1460,12 +1473,27 @@ TYPED_TEST(TraitsTest, simulate_v1_trace_multiple_selfdestructs)
     EXPECT_EQ(call_frames[2].type, CallType::SELFDESTRUCT);
 
     ASSERT_TRUE(call_frames[3].logs.has_value());
-    ASSERT_EQ(call_frames[3].logs->size(), 2);
+    ASSERT_EQ(call_frames[3].logs->size(), traits::eip_7708_active() ? 2 : 0);
     EXPECT_EQ(call_frames[3].type, CallType::CALL);
 
     ASSERT_TRUE(call_frames[4].logs.has_value());
     ASSERT_EQ(call_frames[4].logs->size(), 0);
     EXPECT_EQ(call_frames[4].type, CallType::SELFDESTRUCT);
+
+    NativeTransfer const destruct{
+        .from = SELFDESTRUCT_CONTRACT_ADDR,
+        .to = INTERMEDIARY_CONTRACT_ADDR,
+        .value = 1'000'000};
+    NativeTransfer const revive{
+        .from = INTERMEDIARY_CONTRACT_ADDR,
+        .to = SELFDESTRUCT_CONTRACT_ADDR,
+        .value = 1'000'000};
+    if constexpr (!traits::eip_7708_active()) {
+        EXPECT_EQ(
+            call_tracer.events,
+            (std::vector<TracedEvent>{destruct, revive, destruct}));
+        return;
+    }
 
     static constexpr auto transfer_signature =
         abi_encode_event_signature("Transfer(address,address,uint256)");
@@ -1485,10 +1513,7 @@ TYPED_TEST(TraitsTest, simulate_v1_trace_multiple_selfdestructs)
                      "000000F4240")
                 .value(); // 1'000'000 in hex (left padded)
 
-        EXPECT_EQ(
-            call_frames[1].logs->at(0).log.address,
-            traits::eip_7708_active() ? ETH_SYSTEM_ADDRESS
-                                      : SIMULATE_NATIVE_TOKEN_LOG_ADDRESS);
+        EXPECT_EQ(call_frames[1].logs->at(0).log.address, ETH_SYSTEM_ADDRESS);
         EXPECT_EQ(call_frames[1].logs->at(0).log.topics, expected_topics);
         EXPECT_EQ(call_frames[1].logs->at(0).log.data, expected_data);
     }
@@ -1509,10 +1534,7 @@ TYPED_TEST(TraitsTest, simulate_v1_trace_multiple_selfdestructs)
                      "000000F4240")
                 .value(); // 1'000'000 in hex (left padded)
 
-        EXPECT_EQ(
-            logs[0].log.address,
-            traits::eip_7708_active() ? ETH_SYSTEM_ADDRESS
-                                      : SIMULATE_NATIVE_TOKEN_LOG_ADDRESS);
+        EXPECT_EQ(logs[0].log.address, ETH_SYSTEM_ADDRESS);
         EXPECT_EQ(logs[0].log.topics, expected_topics);
         EXPECT_EQ(logs[0].log.data, expected_data);
     }
@@ -1531,13 +1553,19 @@ TYPED_TEST(TraitsTest, simulate_v1_trace_multiple_selfdestructs)
                      "000000F4240")
                 .value(); // 1'000'000 in hex (left padded)
 
-        EXPECT_EQ(
-            logs[1].log.address,
-            traits::eip_7708_active() ? ETH_SYSTEM_ADDRESS
-                                      : SIMULATE_NATIVE_TOKEN_LOG_ADDRESS);
+        EXPECT_EQ(logs[1].log.address, ETH_SYSTEM_ADDRESS);
         EXPECT_EQ(logs[1].log.topics, expected_topics);
         EXPECT_EQ(logs[1].log.data, expected_data);
     }
+    EXPECT_EQ(
+        call_tracer.events,
+        (std::vector<TracedEvent>{
+            destruct,
+            call_frames[1].logs->at(0).log,
+            revive,
+            logs[0].log,
+            destruct,
+            logs[1].log}));
 }
 
 // Like `simulate_v1_trace_multiple_selfdestructs`, but with no intermediary
@@ -1554,7 +1582,7 @@ TYPED_TEST(TraitsTest, simulate_v1_trace_multiple_selfdestructs_recursive)
         0xcccccccccccccccccccccccccccccccccccccccc_address;
 
     // The idea here is to check that when multiple recursive selfdestructs
-    // happen during the same transaction, *no* Transfer events are
+    // happen during the same transaction, *no* Transfer logs are
     // emitted. The setup is as follows:
     // 1. We have a SELFDESTRUCT CONTRACT, when invoked with calldata != 0x00
     // self-destructs, transferring its balance to its caller (itself).
@@ -1642,7 +1670,7 @@ TYPED_TEST(TraitsTest, simulate_v1_trace_multiple_selfdestructs_recursive)
     vm::TxContext const tx_context{};
     BlockHashBufferFinalized buffer{};
     std::vector<CallFrame> call_frames;
-    CallTracer call_tracer{tx, call_frames};
+    RecordingCallTracer call_tracer{tx, call_frames};
 
     uint256_t base_fee{0};
 
@@ -1661,7 +1689,6 @@ TYPED_TEST(TraitsTest, simulate_v1_trace_multiple_selfdestructs_recursive)
         base_fee,
         0,
         chain_ctx,
-        true, // log_native_transfers
     };
 
     auto const result =
@@ -1708,19 +1735,27 @@ TYPED_TEST(TraitsTest, simulate_v1_trace_multiple_selfdestructs_recursive)
     else {
         EXPECT_EQ(call_frames[4].value, 0);
     }
+    NativeTransfer const to_self{
+        .from = SELFDESTRUCT_CONTRACT_ADDR,
+        .to = SELFDESTRUCT_CONTRACT_ADDR,
+        .value = 1'000'000};
+    if constexpr (TestFixture::Trait::eip_8246_active()) {
+        EXPECT_EQ(
+            call_tracer.events, (std::vector<TracedEvent>{to_self, to_self}));
+    }
+    else {
+        EXPECT_EQ(call_tracer.events, std::vector<TracedEvent>{to_self});
+    }
 }
 
 TYPED_TEST(TraitsTest, simulate_v1_trace_transfers)
 {
     static_assert(TestFixture::Trait::evm_rev() >= EvmRevision::Byzantium);
 
-    // This test checks that no events are emitted for self-transfers.
-    // Furthermore, it checks that:
-    // * CALL: emits an event with value to non-self
-    // * CALLCODE: no event emission, when calling with value (because it would
-    // be a self-transfer)
-    // * DELEGATECALL: no event emission
-    // * STATICCALL: no event emission
+    // Checks the native transfer each call type reports:
+    // * CALL with value: to ADDR_B, logged from EIP-7708 on
+    // * CALLCODE with value: to itself, never logged
+    // * DELEGATECALL and STATICCALL: none
     mpt::Db db{std::make_unique<InMemoryMachine>()};
     TrieDb tdb{db};
     vm::VM vm;
@@ -1815,7 +1850,7 @@ TYPED_TEST(TraitsTest, simulate_v1_trace_transfers)
         vm::TxContext const tx_context{};
         BlockHashBufferFinalized const buffer{};
         std::vector<CallFrame> call_frames;
-        CallTracer call_tracer{tx, call_frames};
+        RecordingCallTracer call_tracer{tx, call_frames};
 
         uint256_t base_fee{0};
 
@@ -1834,7 +1869,6 @@ TYPED_TEST(TraitsTest, simulate_v1_trace_transfers)
             base_fee,
             0,
             chain_ctx,
-            true, // log_native_transfers
         };
 
         auto const result =
@@ -1846,6 +1880,8 @@ TYPED_TEST(TraitsTest, simulate_v1_trace_transfers)
                 BlockHeader{})(s, host);
 
         EXPECT_EQ(result.status_code, CallStatus::Success);
+        // The transaction sends value from ADDR_A to itself.
+        NativeTransfer const to_self{.from = ADDR_A, .to = ADDR_A, .value = 1};
 
         if (i == 0) { // CALL
             ASSERT_EQ(call_frames.size(), 2);
@@ -1856,7 +1892,16 @@ TYPED_TEST(TraitsTest, simulate_v1_trace_transfers)
             ASSERT_TRUE(call_frames[1].logs.has_value());
             EXPECT_EQ(call_frames[1].type, CallType::CALL);
             ASSERT_TRUE(call_frames[1].logs.has_value());
-            ASSERT_EQ(call_frames[1].logs->size(), 1);
+            ASSERT_EQ(
+                call_frames[1].logs->size(), traits::eip_7708_active() ? 1 : 0);
+
+            NativeTransfer const to_b{.from = ADDR_A, .to = ADDR_B, .value = 1};
+            if constexpr (!traits::eip_7708_active()) {
+                EXPECT_EQ(
+                    call_tracer.events,
+                    (std::vector<TracedEvent>{to_self, to_b}));
+                continue;
+            }
 
             std::vector<bytes32_t> const expected_topics{
                 abi_encode_event_signature("Transfer(address,address,uint256)"),
@@ -1864,9 +1909,7 @@ TYPED_TEST(TraitsTest, simulate_v1_trace_transfers)
                 abi_encode_address(ADDR_B)};
 
             EXPECT_EQ(
-                call_frames[1].logs->at(0).log.address,
-                traits::eip_7708_active() ? ETH_SYSTEM_ADDRESS
-                                          : SIMULATE_NATIVE_TOKEN_LOG_ADDRESS);
+                call_frames[1].logs->at(0).log.address, ETH_SYSTEM_ADDRESS);
             EXPECT_EQ(call_frames[1].logs->at(0).log.topics, expected_topics);
 
             byte_string const expected_data =
@@ -1875,6 +1918,10 @@ TYPED_TEST(TraitsTest, simulate_v1_trace_transfers)
                     .value();
 
             EXPECT_EQ(call_frames[1].logs->at(0).log.data, expected_data);
+            EXPECT_EQ(
+                call_tracer.events,
+                (std::vector<TracedEvent>{
+                    to_self, to_b, call_frames[1].logs->at(0).log}));
         }
         else { // CALLCODE, DELEGATECALL, or STATICCALL
             ASSERT_EQ(call_frames.size(), 2);
@@ -1899,6 +1946,11 @@ TYPED_TEST(TraitsTest, simulate_v1_trace_transfers)
             }
             ASSERT_TRUE(call_frames[1].logs.has_value());
             EXPECT_EQ(call_frames[1].logs->size(), 0);
+            // CALLCODE moves value from the caller to itself.
+            EXPECT_EQ(
+                call_tracer.events,
+                i == 1 ? (std::vector<TracedEvent>{to_self, to_self})
+                       : std::vector<TracedEvent>{to_self});
         }
     }
 }

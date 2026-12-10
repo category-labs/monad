@@ -41,7 +41,7 @@ Result<Receipt> dispatch_transaction(
     BlockState &block_state, BlockMetrics &block_metrics,
     boost::fibers::future<void> &prev, CallTracerBase &call_tracer,
     trace::StateTracer &state_tracer, ChainContext<traits> const &chain_ctx,
-    ExecutionEventRecorder *const exec_recorder, bool const trace_transfers)
+    ExecutionEventRecorder *const exec_recorder)
 {
     if (traits::staking_active() && sender == SYSTEM_SENDER) {
         // System transactions is a concept used in Monad for consensus to
@@ -75,8 +75,7 @@ Result<Receipt> dispatch_transaction(
             call_tracer,
             state_tracer,
             chain_ctx,
-            exec_recorder,
-            trace_transfers}();
+            exec_recorder}();
     }
 }
 

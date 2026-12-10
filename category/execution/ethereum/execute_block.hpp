@@ -54,8 +54,7 @@ Result<std::vector<Receipt>> execute_block_transactions(
     BlockState &, BlockHashBuffer const &, fiber::FiberGroup &, BlockMetrics &,
     std::span<std::unique_ptr<CallTracerBase>>,
     std::span<std::unique_ptr<trace::StateTracer>> state_tracers,
-    ChainContext<traits> const &chain_ctx, ExecutionEventRecorder *,
-    bool trace_transfers = false);
+    ChainContext<traits> const &chain_ctx, ExecutionEventRecorder *);
 
 template <Traits traits>
 Result<std::vector<Receipt>> execute_block(
@@ -66,7 +65,6 @@ Result<std::vector<Receipt>> execute_block(
     std::span<std::unique_ptr<trace::StateTracer>> state_tracers,
     trace::StateTracer &system_call_state_tracer,
     ChainContext<traits> const &chain_ctx, ExecutionEventRecorder *,
-    bool trace_transfers = false,
     // If non-null, receives the block's computed EIP-7685 requests hash once
     // requests are processed.
     std::optional<bytes32_t> *requests_hash_out = nullptr);

@@ -43,6 +43,11 @@ struct CallTracerBase
     {
     }
 
+    void on_native_transfer(
+        Address const &, Address const &, uint256_t const &) noexcept
+    {
+    }
+
     void on_finish(uint64_t) noexcept {}
 
     void reset() noexcept {}

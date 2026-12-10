@@ -84,6 +84,7 @@
 #include <category/rpc/eth_simulate_block_hash_buffer.hpp>
 #include <category/rpc/lazy_block_hash.hpp>
 #include <category/rpc/null_db.hpp>
+#include <category/rpc/simulate_call_tracer.hpp>
 #include <category/rpc/simulate_chain.hpp>
 #include <category/rpc/simulation_error.hpp>
 #include <category/rpc/utils/response_size.hpp>
@@ -610,6 +611,7 @@ namespace
 
     Result<size_t> save_eth_simulate_log_entry(
         Block const &block, std::vector<Receipt> const &receipts,
+        std::vector<TransferLogs> const &transfer_logs,
         std::vector<std::vector<CallFrame>> const &call_frames,
         bytes32_t const &block_hash, std::vector<bytes32_t> const &txn_hashes,
         size_t carried_size, size_t const soft_max_size, nlohmann::json &result)
@@ -617,15 +619,28 @@ namespace
         if (MONAD_UNLIKELY(
                 call_frames.size() != block.transactions.size() ||
                 receipts.size() != block.transactions.size() ||
+                transfer_logs.size() != block.transactions.size() ||
                 txn_hashes.size() != block.transactions.size())) {
             return SimulationError::InvalidData;
+        }
+        for (size_t tx_idx = 0; tx_idx < block.transactions.size(); ++tx_idx) {
+            if (MONAD_UNLIKELY(
+                    transfer_logs[tx_idx].real_log_count !=
+                    receipts[tx_idx].logs.size())) {
+                return SimulationError::InvalidData;
+            }
         }
 
         // NOTE(dhil): We may slightly over-estimate the size of the output
         // JSON/CBOR here, because we are basing our estimate on the size of the
         // in-memory representation.
         carried_size += rpc::eth_simulateV1::log_entry_size(
-            block, receipts, call_frames, block_hash, txn_hashes);
+            block,
+            receipts,
+            transfer_logs,
+            call_frames,
+            block_hash,
+            txn_hashes);
 
         MONAD_ASSERT_THROW(
             carried_size <= soft_max_size,
@@ -640,6 +655,7 @@ namespace
         entry[eth_simulate_json::calls] = nlohmann::json::array();
         auto &txns = entry[eth_simulate_json::calls];
 
+        size_t log_index_value = 0;
         for (size_t tx_idx = 0; tx_idx < block.transactions.size(); ++tx_idx) {
             if (MONAD_UNLIKELY(call_frames[tx_idx].empty())) {
                 return SimulationError::InvalidData;
@@ -654,43 +670,45 @@ namespace
             call_result[eth_simulate_json::gas_used] =
                 std::format("0x{:x}", call_frames[tx_idx][0].gas_used);
 
-            size_t log_index_value = 0;
             if (call_frames[tx_idx][0].status == CallStatus::Success) {
                 call_result[eth_simulate_json::logs] = nlohmann::json::array();
-                for (auto const &log : receipts[tx_idx].logs) {
-                    call_result[eth_simulate_json::logs].emplace_back(
-                        nlohmann::json{
-                            {eth_simulate_json::address,
-                             format_hex(log.address)},
-                            {eth_simulate_json::topics,
-                             nlohmann::json::array()},
-                            {eth_simulate_json::data, format_hex(log.data)},
-                            {eth_simulate_json::block_number,
-                             std::format("0x{:x}", block.header.number)},
-                            {
-                                eth_simulate_json::transaction_hash,
-                                format_hex(txn_hashes[tx_idx]),
-                            },
-                            {
-                                eth_simulate_json::transaction_index,
-                                std::format("0x{:x}", tx_idx),
-                            },
-                            {eth_simulate_json::block_hash,
-                             format_hex(block_hash)},
-                            {
-                                eth_simulate_json::log_index,
-                                std::format("0x{:x}", log_index_value++),
-                            },
-                            // NOTE(dhil): Geth always emits logs with "removed"
-                            // fixed to `false`.
-                            {eth_simulate_json::removed, false},
-                        });
-                    for (auto const &topic : log.topics) {
-                        call_result[eth_simulate_json::logs]
-                            .back()[eth_simulate_json::topics]
-                            .emplace_back(format_hex(topic));
-                    }
-                }
+                for_each_simulate_log(
+                    receipts[tx_idx].logs,
+                    transfer_logs[tx_idx].logs,
+                    [&](Receipt::Log const &log) {
+                        call_result[eth_simulate_json::logs].emplace_back(
+                            nlohmann::json{
+                                {eth_simulate_json::address,
+                                 format_hex(log.address)},
+                                {eth_simulate_json::topics,
+                                 nlohmann::json::array()},
+                                {eth_simulate_json::data, format_hex(log.data)},
+                                {eth_simulate_json::block_number,
+                                 std::format("0x{:x}", block.header.number)},
+                                {
+                                    eth_simulate_json::transaction_hash,
+                                    format_hex(txn_hashes[tx_idx]),
+                                },
+                                {
+                                    eth_simulate_json::transaction_index,
+                                    std::format("0x{:x}", tx_idx),
+                                },
+                                {eth_simulate_json::block_hash,
+                                 format_hex(block_hash)},
+                                {
+                                    eth_simulate_json::log_index,
+                                    std::format("0x{:x}", log_index_value++),
+                                },
+                                // NOTE(dhil): Geth always emits logs with
+                                // "removed" fixed to `false`.
+                                {eth_simulate_json::removed, false},
+                            });
+                        for (auto const &topic : log.topics) {
+                            call_result[eth_simulate_json::logs]
+                                .back()[eth_simulate_json::topics]
+                                .emplace_back(format_hex(topic));
+                        }
+                    });
             }
             else {
                 call_result[eth_simulate_json::error] = {
@@ -977,6 +995,13 @@ namespace
             context_buffer.advance<traits>(senders, authorities);
         chain_context.mode = execution_mode;
 
+        // EIP-7708 blocks already log native transfers.
+        for (auto const &call_tracer : call_tracers) {
+            static_cast<SimulateCallTracer &>(*call_tracer)
+                .set_trace_transfers(
+                    emit_native_transfer_logs && !traits::eip_7708_active());
+        }
+
         record_block_start(
             exec_recorder,
             bytes32_t{block.header.number},
@@ -1008,7 +1033,6 @@ namespace
                 system_call_state_tracer,
                 chain_context,
                 exec_recorder,
-                emit_native_transfer_logs,
                 &requests_hash));
         record_block_marker_event(
             exec_recorder, MONAD_EXEC_BLOCK_PERF_EVM_EXIT);
@@ -1200,6 +1224,7 @@ namespace
         auto result = nlohmann::json::array();
         BlockHeader header = base_header;
         std::vector<std::vector<CallFrame>> const empty_call_frames{};
+        std::vector<TransferLogs> const empty_transfer_logs{};
         uint64_t gas_consumed_so_far = 0;
         size_t carried_size = sizeof(nlohmann::json::array_t);
 
@@ -1287,6 +1312,7 @@ namespace
                     save_eth_simulate_log_entry(
                         synthetic_block,
                         receipts,
+                        empty_transfer_logs,
                         empty_call_frames,
                         synthetic_block_hash,
                         {},
@@ -1379,7 +1405,7 @@ namespace
 
             for (Transaction const &tx : calls[block_idx]) {
                 call_frames.emplace_back();
-                call_tracers.emplace_back(std::make_unique<CallTracer>(
+                call_tracers.emplace_back(std::make_unique<SimulateCallTracer>(
                     tx, call_frames.back(), call_tracer_max_size));
                 state_tracers.emplace_back(
                     std::make_unique<trace::StateTracer>());
@@ -1410,9 +1436,14 @@ namespace
                     exec_recorder,
                     execution_mode));
 
+            std::vector<TransferLogs> transfer_logs{};
+            transfer_logs.reserve(call_tracers.size());
             for (auto const &call_tracer : call_tracers) {
-                static_cast<CallTracer const &>(*call_tracer)
-                    .check_size_limit();
+                auto &simulate_call_tracer =
+                    static_cast<SimulateCallTracer &>(*call_tracer);
+                simulate_call_tracer.check_size_limit();
+                transfer_logs.emplace_back(
+                    simulate_call_tracer.take_transfer_logs());
             }
 
             // The next block derives its defaults from the executed header.
@@ -1475,6 +1506,7 @@ namespace
                 save_eth_simulate_log_entry(
                     block,
                     receipts,
+                    transfer_logs,
                     call_frames,
                     block_hash,
                     txn_hashes,

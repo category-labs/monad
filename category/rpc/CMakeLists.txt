@@ -32,6 +32,8 @@ add_library(
   "overrides.cpp" 
   "overrides.h" 
   "overrides.hpp"
+  "simulate_call_tracer.cpp"
+  "simulate_call_tracer.hpp"
   "simulate_chain.cpp"
   "simulate_chain.hpp"
   "simulation_error.cpp"

@@ -51,8 +51,8 @@ template <Traits traits>
 std::optional<vm::Result> check_call_eth_precompile(vm::Message const &);
 
 template <Traits traits>
-std::optional<vm::Result> check_call_precompile(
-    State &, CallTracerBase &, vm::Message const &, bool log_native_transfers);
+std::optional<vm::Result>
+check_call_precompile(State &, CallTracerBase &, vm::Message const &);
 
 using precompiled_gas_cost_fn = std::optional<uint64_t>(byte_string_view);
 

@@ -3429,12 +3429,19 @@ TEST(Emitter, origin)
     auto ctx = test_context(&tx_context);
     auto const &ret = ctx->result;
 
-    tx_context.tx_origin.bytes[18] = 2;
+    for (uint8_t i = 0; i < 20; ++i) {
+        tx_context.tx_origin.bytes[19 - i] = i + 1;
+    }
+    uint256_t result;
+    uint8_t *result_bytes = as_bytes(result);
+    for (uint8_t i = 0; i < 20; ++i) {
+        result_bytes[i] = i + 1;
+    }
 
     entry(&*ctx, nullptr);
 
-    ASSERT_EQ(load_le<uint256_t>(ret.offset), 0x200);
-    ASSERT_EQ(load_le<uint256_t>(ret.size), 0x200);
+    ASSERT_EQ(load_le<uint256_t>(ret.offset), result);
+    ASSERT_EQ(load_le<uint256_t>(ret.size), result);
 }
 
 TEST(Emitter, gasprice)
@@ -3501,12 +3508,19 @@ TEST(Emitter, coinbase)
     auto ctx = test_context(&tx_context);
     auto const &ret = ctx->result;
 
-    tx_context.block_coinbase.bytes[18] = 5;
+    for (uint8_t i = 0; i < 20; ++i) {
+        tx_context.block_coinbase.bytes[19 - i] = i + 1;
+    }
+    uint256_t result;
+    uint8_t *result_bytes = as_bytes(result);
+    for (uint8_t i = 0; i < 20; ++i) {
+        result_bytes[i] = i + 1;
+    }
 
     entry(&*ctx, nullptr);
 
-    ASSERT_EQ(load_le<uint256_t>(ret.offset), 0x500);
-    ASSERT_EQ(load_le<uint256_t>(ret.size), 0x500);
+    ASSERT_EQ(load_le<uint256_t>(ret.offset), result);
+    ASSERT_EQ(load_le<uint256_t>(ret.size), result);
 }
 
 TEST(Emitter, timestamp)
@@ -4239,7 +4253,8 @@ TEST(Emitter, calldataload)
 
     for (auto loc : all_locations) {
         for (uint8_t used_regs = 0; used_regs <= 3; ++used_regs) {
-            for (uint8_t offset = 0; offset <= sizeof(calldata); ++offset) {
+            for (uint8_t offset = 0; offset <= uint8_t{2 * sizeof(calldata)};
+                 ++offset) {
                 std::vector<uint8_t> bytecode;
                 for (uint8_t i = 0; i < used_regs; ++i) {
                     bytecode.push_back(PUSH0);
@@ -4285,6 +4300,12 @@ TEST(Emitter, calldataload)
                 auto stack_memory = test_stack_memory();
                 entry(&*ctx, stack_memory.get());
 
+                if (offset > sizeof(calldata)) {
+                    ASSERT_EQ(load_be<uint256_t>(ret.offset), 0);
+                    ASSERT_EQ(load_be<uint256_t>(ret.size), 0);
+                    continue;
+                }
+
                 uint256_t expected;
                 std::memcpy(
                     as_bytes(expected),
@@ -4307,6 +4328,41 @@ TEST(Emitter, calldataload_not_bounded_by_bits)
     static constexpr uint32_t input_data_size = (uint64_t{1} << 32) - 1;
     std::unique_ptr<uint8_t[]> input_data{new uint8_t[input_data_size]};
     input_data[input_data_size - 1] = 0xff;
+
+    static constexpr uint32_t fast_path_offset = uint32_t{1} << 31;
+    std::memset(&input_data[fast_path_offset], 0, 32);
+    input_data[fast_path_offset] = 0xaa;
+    input_data[fast_path_offset + 31] = 0xbb;
+
+    for (auto loc : all_locations) {
+        asmjit::JitRuntime rt;
+        TestEmitter emit{rt, ir.codesize};
+        (void)emit.begin_new_block(ir.blocks().at(0));
+
+        emit.push(fast_path_offset);
+        mov_literal_to_location_type(emit, 0, loc);
+
+        emit.calldataload();
+        emit.dup(1);
+        emit.return_();
+
+        entrypoint_t entry = emit.finish_contract(rt);
+        TxContext const tx_context{};
+        auto ctx = test_context(&tx_context);
+        ctx->env.input_data = input_data.get();
+        ctx->env.input_data_size = input_data_size;
+        auto const &ret = ctx->result;
+        auto stack_memory = test_stack_memory();
+        entry(&*ctx, stack_memory.get());
+
+        ASSERT_EQ(ret.status, runtime::StatusCode::Success);
+        ASSERT_EQ(
+            load_le<uint256_t>(ret.offset),
+            (uint256_t{0xaa} << 248) | uint256_t{0xbb});
+        ASSERT_EQ(
+            load_le<uint256_t>(ret.size),
+            (uint256_t{0xaa} << 248) | uint256_t{0xbb});
+    }
 
     for (auto loc : all_locations) {
         asmjit::JitRuntime rt;
@@ -4384,6 +4440,104 @@ TEST(Emitter, calldataload_not_bounded_by_bits)
         ASSERT_EQ(ret.status, runtime::StatusCode::Success);
         ASSERT_EQ(load_le<uint256_t>(ret.offset), 0);
         ASSERT_EQ(load_le<uint256_t>(ret.size), 0);
+    }
+}
+
+TEST(Emitter, host_pointers_in_rax)
+{
+    auto const path =
+        std::filesystem::temp_directory_path() / "monad_vm_host_pointers.s";
+    // The emitter calls below follow this bytecode.
+    auto const ir = basic_blocks::BasicBlocksIR::unsafe_from(
+        {PUSH1,    5,     DUP1,         CALLDATALOAD, POP,       CALLDATALOAD,
+         POP,      PUSH0, CALLDATALOAD, POP,          ORIGIN,    POP,
+         COINBASE, POP,   GASLIMIT,     POP,          TIMESTAMP, POP,
+         NUMBER,   POP,   SLOTNUM,      POP,          STOP},
+        basic_blocks::ChainMarker<EvmTraits<EvmRevision::Amsterdam>>{});
+    auto const input_data_load =
+        "qword ptr [rbx+" +
+        std::to_string(runtime::context_offset_env_input_data) + "]";
+    auto const tx_context_load =
+        "qword ptr [rbx+" +
+        std::to_string(runtime::context_offset_env_tx_context) + "]";
+
+    for (auto const loc : all_locations) {
+        asmjit::JitRuntime rt;
+        {
+            CompilerConfig config{};
+            config.asm_log_path = path.c_str();
+            TestEmitter emit{rt, ir.codesize, config};
+            (void)emit.begin_new_block(ir.blocks().at(0));
+
+            emit.push(5);
+            mov_literal_to_location_type(emit, 0, loc);
+            emit.dup(1);
+            emit.calldataload();
+            emit.pop();
+            emit.calldataload();
+            emit.pop();
+            emit.push(0);
+            emit.calldataload();
+            emit.pop();
+            emit.origin();
+            emit.pop();
+            emit.coinbase();
+            emit.pop();
+            emit.gaslimit();
+            emit.pop();
+            emit.timestamp();
+            emit.pop();
+            emit.number();
+            emit.pop();
+            emit.slotnum();
+            emit.pop();
+            emit.stop();
+
+            entrypoint_t entry = emit.finish_contract(rt);
+            TxContext const tx_context{};
+            auto ctx = test_context(&tx_context);
+            uint8_t calldata[64]{};
+            ctx->env.input_data = calldata;
+            ctx->env.input_data_size = sizeof(calldata);
+            auto stack_memory = test_stack_memory();
+            entry(&*ctx, stack_memory.get());
+            ASSERT_EQ(ctx->result.status, runtime::StatusCode::Success);
+        }
+
+        std::ifstream log{path};
+        int input_data_loads = 0;
+        int tx_context_loads = 0;
+        for (std::string line; std::getline(log, line);) {
+            if (line.starts_with("//")) {
+                continue;
+            }
+            if (line.contains(input_data_load)) {
+                ++input_data_loads;
+                EXPECT_TRUE(
+                    line.starts_with("mov rax, ") ||
+                    line.starts_with("add rax, "))
+                    << Emitter::location_type_to_string(loc) << ": " << line;
+            }
+            if (line.contains(tx_context_load)) {
+                ++tx_context_loads;
+                EXPECT_TRUE(line.starts_with("mov rax, "))
+                    << Emitter::location_type_to_string(loc) << ": " << line;
+            }
+            auto const open = line.find('[');
+            if (open == std::string::npos) {
+                continue;
+            }
+            auto const base = line.substr(
+                open + 1, line.find_first_of("+-*]", open) - open - 1);
+            // Every other general register can hold an EVM word.
+            EXPECT_TRUE(
+                base == "rax" || base == "rbx" || base == "rbp" ||
+                base == "rsp" || base == "ROD")
+                << Emitter::location_type_to_string(loc) << ": " << line;
+        }
+        std::filesystem::remove(path);
+        EXPECT_EQ(input_data_loads, 3) << Emitter::location_type_to_string(loc);
+        EXPECT_EQ(tx_context_loads, 6) << Emitter::location_type_to_string(loc);
     }
 }
 

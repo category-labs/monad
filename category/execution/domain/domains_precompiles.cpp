@@ -51,7 +51,9 @@ std::optional<vm::Result> check_call_domain_contract(
             tx_context == nullptr || transaction == nullptr)) {
         return vm::Result{CallStatus::Rejected};
     }
-    if (MONAD_UNLIKELY(msg.kind != vm::CallKind::Call) || (msg.flags != 0)) {
+
+    if (MONAD_UNLIKELY(msg.kind != vm::CallKind::Call) || (msg.depth == 0) ||
+        (msg.flags != 0)) {
         return vm::Result{CallStatus::Rejected};
     }
 

@@ -363,6 +363,21 @@ TEST(ApplicationEncryptionPrecompile, gas_cost_rounds_input_words)
     }
 }
 
+TEST_F(ApplicationEncryptionContractTest, dispatch_rejects_top_level_call)
+{
+    state.set_nonce(SPOKE_CA, 1);
+    state.set_storage(SPOKE_CA, DESTINATION_KEY_SLOT, DESTINATION_KEY);
+    auto const input = seal_calldata();
+    auto message = precompile_call(input);
+    message.depth = 0;
+    auto const result = check_call_domain_precompile<traits>(
+        state, call_tracer, message, false, 0, &chain_ctx, &tx_context, &tx);
+    ASSERT_TRUE(result.has_value());
+    EXPECT_EQ(result->status_code, CallStatus::Rejected);
+
+    EXPECT_EQ(execute_seal().status_code, CallStatus::Success);
+}
+
 TEST_F(ApplicationEncryptionContractTest, dispatch_enforces_gas_cost)
 {
     state.set_nonce(SPOKE_CA, 1);

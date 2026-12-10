@@ -63,8 +63,6 @@ namespace
             auto const expected = uint64_t{*left} + uint64_t{*right};
             auto const actual = left + right;
 
-            static_assert(sizeof(uint64_t) > sizeof(left));
-            static_assert(sizeof(uint64_t) > sizeof(right));
             static_assert(std::is_same_v<decltype(actual), Bin<R> const>);
             ASSERT_EQ(*actual, expected);
             ASSERT_LE(expected, Bin<R>::upper);
@@ -94,8 +92,6 @@ namespace
             auto const expected = uint64_t{*left} * uint64_t{*right};
             auto const actual = left * right;
 
-            static_assert(sizeof(uint64_t) > sizeof(left));
-            static_assert(sizeof(uint64_t) > sizeof(right));
             static_assert(std::is_same_v<decltype(actual), Bin<R> const>);
             ASSERT_EQ(*actual, expected);
             ASSERT_LE(expected, Bin<R>::upper);
@@ -130,7 +126,6 @@ namespace
             auto const expected = uint64_t{*value} / (uint64_t{1} << x);
             auto const actual = shr<x>(value);
 
-            static_assert(sizeof(uint64_t) > sizeof(value));
             static_assert(std::is_same_v<decltype(actual), Bin<R> const>);
             ASSERT_EQ(*actual, expected);
             ASSERT_LE(expected, Bin<R>::upper);
@@ -165,7 +160,6 @@ namespace
             auto const expected = uint64_t{*value} * (uint64_t{1} << x);
             auto const actual = shl<x>(value);
 
-            static_assert(sizeof(uint64_t) > sizeof(value));
             static_assert(std::is_same_v<decltype(actual), Bin<R> const>);
             ASSERT_EQ(*actual, expected);
             ASSERT_LE(expected, Bin<R>::upper);
@@ -189,7 +183,6 @@ namespace
 
             auto const actual = shr_ceil<x>(value);
 
-            static_assert(sizeof(uint64_t) > sizeof(value));
             static_assert(std::is_same_v<decltype(actual), Bin<R> const>);
             ASSERT_EQ(*actual, expected);
             ASSERT_LE(expected, Bin<R>::upper);

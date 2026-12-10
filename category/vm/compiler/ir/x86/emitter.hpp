@@ -893,7 +893,7 @@ namespace monad::vm::compiler::native
         void read_tx_context_address(int32_t offset);
         void read_context_word(int32_t offset);
         void read_tx_context_word(int32_t offset);
-        void read_context_uint32_to_word(int32_t offset);
+        void read_context_uint64_to_word(int32_t offset);
         void read_tx_context_uint64_to_word(int32_t offset);
 
         void lt(StackElemRef dst, StackElemRef src);

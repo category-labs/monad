@@ -113,7 +113,7 @@ namespace
     {
         uint8_t const *const data_handle = ctx.memory.data_handle;
         uint8_t const *const data = ctx.memory.data;
-        uint32_t const size = ctx.memory.size;
+        uint64_t const size = ctx.memory.size;
         uint8_t d = data_handle[0];
         for (uint8_t const *p = data_handle; p < data; ++p) {
             ASSERT_GE(d, *p);

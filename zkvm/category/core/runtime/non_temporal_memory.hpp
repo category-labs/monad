@@ -26,6 +26,11 @@ namespace monad::vm::runtime
         std::memset(dest, 0, n);
     }
 
+    // The guest's allocator never reuses memory,
+    // and ZisK constrains reads before any write to return zero
+    // (state-machines/mem/pil/mem.pil), so a fresh buffer needs no fill.
+    inline void non_temporal_bzero_fresh(void *, size_t) {}
+
     inline void non_temporal_memcpy(void *dest, void const *src, size_t n)
     {
         std::memcpy(dest, src, n);

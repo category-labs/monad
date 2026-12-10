@@ -58,12 +58,13 @@ namespace monad::vm
         if (old_head == &empty_head_) {
             void *const p = std::aligned_alloc(32, alloc_capacity_);
             MONAD_ASSERT(p);
-            runtime::non_temporal_bzero(p, alloc_capacity_);
+            // Recycled buffers are cleared by Memory::clear on release.
+            runtime::non_temporal_bzero_fresh(p, alloc_capacity_);
             return reinterpret_cast<uint8_t *>(p);
         }
 
         MONAD_ASAN_UNPOISON(old_head, alloc_capacity_);
-        // This clears the memory buffer:
+        // Clear the free-list link written by dealloc.
         std::memset(static_cast<void *>(&old_head->next), 0, sizeof(Node *));
         return reinterpret_cast<uint8_t *>(old_head);
     }

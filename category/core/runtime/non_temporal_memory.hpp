@@ -37,6 +37,14 @@ namespace monad::vm::runtime
         }
     }
 
+    /// Zero a buffer that the allocator has just returned and that nothing
+    /// has written yet. The zkVM guest shadows this header and skips the
+    /// fill, so do not use it for memory that may hold earlier contents.
+    inline void non_temporal_bzero_fresh(void *const dest, size_t const n)
+    {
+        non_temporal_bzero(dest, n);
+    }
+
     inline void non_temporal_memcpy(void *dest, void *src, size_t n)
     {
         MONAD_ASSERT((reinterpret_cast<uintptr_t>(dest) & 31) == 0);

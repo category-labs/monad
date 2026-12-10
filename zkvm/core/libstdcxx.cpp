@@ -15,7 +15,7 @@
 
 // Minimal C++ runtime stubs for bare-metal zkVM.
 
-#include <zkvm/core/libc.hpp>
+#include <zkvm/core/zisk_alloc.hpp>
 #include <zkvm/core/zkvm_halt.h>
 
 #include <cstddef>
@@ -24,26 +24,17 @@
 #include <typeinfo>
 
 // operator new / delete
-[[gnu::always_inline]] static inline void *alloc_or_exit(std::size_t size)
-{
-    if (size == 0) {
-        size = 1;
-    }
-    void *ptr = sys_alloc_aligned(size, 16);
-    if (!ptr) {
-        zkvm_halt(1);
-    }
-    return ptr;
-}
-
+//
+// delete never frees memory in the guest. new/new[] advance ziskos's heap
+// position inline (zkvm/core/zisk_alloc.hpp), as malloc does.
 void *operator new(std::size_t size)
 {
-    return alloc_or_exit(size);
+    return zisk_alloc(size);
 }
 
 void *operator new[](std::size_t size)
 {
-    return alloc_or_exit(size);
+    return zisk_alloc(size);
 }
 
 void operator delete(void *) noexcept {}

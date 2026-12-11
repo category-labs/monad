@@ -8,7 +8,7 @@ The user may pass arguments like:
 - `clean` — remove the build directory and reconfigure from scratch
 - `<target>` — build a specific cmake target (e.g., `monad`, `monad-cli`, a test name)
 - Compiler selection: `--clang` to use Clang 19+ instead of GCC 15+ (default)
-- CMake options as flags: `--debug`, `--release`, `--asan`, `--tsan`, `--ubsan`, `--coverage`, `--avx512`
+- CMake options as flags: `--debug`, `--release`, `--asan`, `--tsan`, `--ubsan`, `--coverage`, `--avx2`
 
 If no arguments are given, run the full cycle: configure (if needed) + build.
 
@@ -22,15 +22,15 @@ You are helping the user configure and build the monad C++ project located at $C
 - Build directory: `build/` (relative to project root)
 - Default build type: `RelWithDebInfo`
 - Compiler requirements: GCC 15+ or Clang 19+
-- CPU architecture: `-march=haswell` minimum (x86-64-v3)
+- CPU architecture: Zen4-class AVX-512 is required (see `gcc-avx512.cmake`; plain x86-64-v4/Skylake-X is not enough). `-march=haswell` (x86-64-v3) remains only for CI, docker and sanitizer builds
 - Toolchain files: `category/core/toolchains/` — these set architecture and sanitizer flags
 
 ### Available toolchain files
 
 | Toolchain | Use case |
 |-----------|----------|
-| `category/core/toolchains/gcc-avx2.cmake` | **Default** — `-march=haswell` (AVX2). Works with both GCC and Clang. |
-| `category/core/toolchains/gcc-avx512.cmake` | `-march=skylake-avx512`. Works with both GCC and Clang. |
+| `category/core/toolchains/gcc-avx512.cmake` | **Default** — Zen4 AVX-512: `-march=x86-64-v4 -mtune=znver4` + ADX/AES/PCLMUL/SHA/VAES/VPCLMULQDQ/GFNI + AVX512 IFMA/VBMI/VBMI2/VNNI/BITALG/VPOPCNTDQ. Works with both GCC and Clang. |
+| `category/core/toolchains/gcc-avx2.cmake` | `-march=haswell` (x86-64-v3). Matches CI; use to reproduce CI or on a machine without Zen4-class AVX-512. Works with both GCC and Clang. |
 | `category/core/toolchains/gcc-asan.cmake` | ASAN + UBSAN (includes `-march=haswell`). **GCC only — do not use with Clang** (use `clang-fuzz.cmake` instead). |
 | `category/core/toolchains/gcc-tsan.cmake` | TSAN (includes `-march=haswell`). **GCC only.** |
 | `category/core/toolchains/clang-tsan.cmake` | TSAN (includes `-march=haswell`). **Clang only.** |
@@ -113,24 +113,24 @@ You are helping the user configure and build the monad C++ project located at $C
    - **Compiler selection**: The system default compiler may be too old. Explicitly set the compiler:
      - GCC (default): `CC=gcc-15 CXX=g++-15`
      - Clang (`--clang` flag): `CC=clang-19 CXX=clang++-19`
-   - Ensure the required architecture flags are set (`-march=haswell` minimum) so that C/C++ and assembly sources (e.g., `keccak_impl.S`) compile correctly. The recommended way is to pass `-DCMAKE_TOOLCHAIN_FILE=category/core/toolchains/<toolchain>.cmake`. Alternatively, `CFLAGS`, `CXXFLAGS`, and `ASMFLAGS` environment variables can provide the same flags.
+   - Ensure the required architecture flags are set (the Zen4 AVX-512 set from `gcc-avx512.cmake`, or `-march=haswell` for CI-equivalent builds) so that C/C++ and assembly sources (e.g., `keccak_impl.S`) compile correctly. The recommended way is to pass `-DCMAKE_TOOLCHAIN_FILE=category/core/toolchains/<toolchain>.cmake`. Alternatively, `CFLAGS`, `CXXFLAGS`, and `ASMFLAGS` environment variables can provide the same flags.
    - Always pass `-G Ninja`
    - Always pass `-DCMAKE_EXPORT_COMPILE_COMMANDS:BOOL=TRUE`
    - Set `CMAKE_BUILD_TYPE` based on flags: `--debug` -> Debug, `--release` -> Release, default -> RelWithDebInfo
    - Select toolchain based on compiler and sanitizer flags:
      - **GCC (default)**:
-       - Default (no sanitizer flags): `gcc-avx2.cmake`
-       - `--avx512`: `gcc-avx512.cmake`
+       - Default (no sanitizer flags): `gcc-avx512.cmake`
+       - `--avx2`: `gcc-avx2.cmake`
        - `--asan`: `gcc-asan.cmake` (includes ASAN + UBSAN + `-march=haswell`). **Warning:** GCC ASAN breaks the must-tail calling convention used by the VM interpreter. CI excludes the GCC+ASAN combination for VM tests. If the user is working on VM code, recommend `--asan --clang` instead.
        - `--tsan`: `gcc-tsan.cmake` (includes TSAN + `-march=haswell`)
        - `--ubsan`: `gcc-asan.cmake` (UBSAN is bundled with ASAN in this toolchain)
      - **Clang (`--clang`)**:
-       - Default (no sanitizer flags): `gcc-avx2.cmake` (arch-only flags are compiler-agnostic)
-       - `--avx512`: `gcc-avx512.cmake` (arch-only flags are compiler-agnostic)
+       - Default (no sanitizer flags): `gcc-avx512.cmake` (arch-only flags are compiler-agnostic)
+       - `--avx2`: `gcc-avx2.cmake` (arch-only flags are compiler-agnostic)
        - `--tsan`: `clang-tsan.cmake`
        - `--asan` / `--ubsan`: `clang-fuzz.cmake`. **Warn the user** that this toolchain also includes fuzzing instrumentation flags (sanitize-coverage, `-DFUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION`). There is no plain Clang ASAN toolchain. If they only want ASAN without fuzzing flags, they would need to create a custom toolchain file.
    - Map `--coverage` to `-DMONAD_COMPILER_COVERAGE=ON`
-   - Skip if `build/` already exists and user didn't request `configure` or `clean` explicitly, **unless** the user passed configuration-affecting flags (`--clang`, `--asan`, `--tsan`, `--ubsan`, `--avx512`, `--debug`, `--release`, `--coverage`). These flags change the toolchain, compiler, or build type — silently reusing a stale `build/` will produce a broken or mismatched build. In that case, reconfigure (wipe `build/CMakeCache.txt` first if the compiler changed, since CMake does not allow switching compilers in-place).
+   - Skip if `build/` already exists and user didn't request `configure` or `clean` explicitly, **unless** the user passed configuration-affecting flags (`--clang`, `--asan`, `--tsan`, `--ubsan`, `--avx2`, `--debug`, `--release`, `--coverage`). These flags change the toolchain, compiler, or build type — silently reusing a stale `build/` will produce a broken or mismatched build. In that case, reconfigure (wipe `build/CMakeCache.txt` first if the compiler changed, since CMake does not allow switching compilers in-place).
 
 5. **Build step** (`cmake --build build --parallel`):
    - Default target: `all`
@@ -146,7 +146,7 @@ You are helping the user configure and build the monad C++ project located at $C
 Default GCC build:
 ```bash
 CC=gcc-15 CXX=g++-15 cmake -G Ninja -B build \
-  -DCMAKE_TOOLCHAIN_FILE=category/core/toolchains/gcc-avx2.cmake \
+  -DCMAKE_TOOLCHAIN_FILE=category/core/toolchains/gcc-avx512.cmake \
   -DCMAKE_EXPORT_COMPILE_COMMANDS:BOOL=TRUE \
   -DCMAKE_BUILD_TYPE=RelWithDebInfo
 ```
@@ -154,7 +154,7 @@ CC=gcc-15 CXX=g++-15 cmake -G Ninja -B build \
 Clang build:
 ```bash
 CC=clang-19 CXX=clang++-19 cmake -G Ninja -B build \
-  -DCMAKE_TOOLCHAIN_FILE=category/core/toolchains/gcc-avx2.cmake \
+  -DCMAKE_TOOLCHAIN_FILE=category/core/toolchains/gcc-avx512.cmake \
   -DCMAKE_EXPORT_COMPILE_COMMANDS:BOOL=TRUE \
   -DCMAKE_BUILD_TYPE=RelWithDebInfo
 ```

@@ -13,7 +13,9 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-# This toolchain is good for an AVX2 CPU with arbitrary precision arithmetic extensions
+# x86-64-v3 (Haswell) toolchain, kept for CI and the docker build, whose
+# GitHub-hosted runners do not guarantee AVX-512. It is not a supported target
+# for running a node: production builds use gcc-avx512.cmake (Zen4 AVX-512).
 set(CMAKE_ASM_FLAGS_INIT "-march=haswell")
 set(CMAKE_C_FLAGS_INIT "-march=haswell")
 set(CMAKE_CXX_FLAGS_INIT "-march=haswell")

@@ -55,16 +55,40 @@ a Monad node requires a relatively recent CPU. Execution explicitly
 requires this to compile: it needs to emit machine code that is only
 supported on recent CPU models, for fast cryptographic operations.
 
-The minimum ISA support corresponds to the [x86-64-v3](https://en.wikipedia.org/wiki/X86-64#Microarchitecture_levels)
-feature level. Consequently, the minimum flag you must pass to the compiler
-is `-march=x86-64-v3`, or alternatively `-march=haswell` ("Haswell" was
-the codename of the first Intel CPU to support all of these features).
+The required ISA is the AVX-512 feature set of AMD Zen 4 and later
+(and of Intel Ice Lake-SP and later server parts). Plain
+[x86-64-v4](https://en.wikipedia.org/wiki/X86-64#Microarchitecture_levels),
+i.e., Skylake-X AVX-512, is not enough: it lacks the extensions that make
+AVX-512 useful for cryptography. The flags you must pass to the compiler are:
 
-You may also pass any higher architecture level if you wish, although
-the compiled binary may not work on older CPUs. The execution docker
-files use `-march=haswell` because it tries to maximize the number of
-systems the resulting binary can run on. If you are only running locally
-(i.e., the binary does not need to run anywhere else) use `-march=native`.
+```
+-march=x86-64-v4 -mtune=znver4 -madx -maes -mpclmul -msha -mvaes \
+-mvpclmulqdq -mgfni -mavx512ifma -mavx512vbmi -mavx512vbmi2 -mavx512vnni \
+-mavx512bitalg -mavx512vpopcntdq
+```
+
+These enable ADX and BMI2 (multi-precision carry chains), SHA-NI (SHA-256),
+AES-NI, VAES, PCLMULQDQ and VPCLMULQDQ (carry-less multiplication), GFNI,
+and the AVX-512 IFMA (52-bit integer multiply-add for field arithmetic),
+VBMI, VBMI2, VNNI, BITALG and VPOPCNTDQ extensions. The toolchain file
+`category/core/toolchains/gcc-avx512.cmake` sets exactly these flags.
+You can check a machine with (no output means it qualifies):
+
+```shell
+for f in bmi2 adx aes pclmulqdq sha_ni vaes vpclmulqdq gfni \
+         avx512f avx512bw avx512cd avx512dq avx512vl avx512ifma avx512vbmi \
+         avx512_vbmi2 avx512_vnni avx512_bitalg avx512_vpopcntdq; do
+  grep -qw "$f" /proc/cpuinfo || echo "missing: $f"
+done
+```
+
+If you are only running locally (i.e., the binary does not need to run
+anywhere else) you may use `-march=native` on a qualifying CPU instead.
+
+The older `-march=haswell` ([x86-64-v3](https://en.wikipedia.org/wiki/X86-64#Microarchitecture_levels))
+toolchains (`gcc-avx2.cmake`, and the sanitizer and fuzzing toolchains) remain
+for CI and the docker build, whose GitHub-hosted runners do not guarantee
+these extensions. They are not a supported target for running a node.
 
 ### Compiling the execution code
 
@@ -72,7 +96,7 @@ First, change your working directory to the root directory of the execution
 git repository root and then run:
 
 ```shell
-CC=gcc-15 CXX=g++-15 CMAKE_TOOLCHAIN_FILE=category/core/toolchains/gcc-avx2.cmake \
+CC=gcc-15 CXX=g++-15 CMAKE_TOOLCHAIN_FILE=category/core/toolchains/gcc-avx512.cmake \
 ./scripts/configure.sh && ./scripts/build.sh
 ```
 
@@ -80,9 +104,9 @@ The above command will do several things:
 
 - Use gcc-15 instead of the system's default compiler
 
-- Emit machine code using Haswell-era CPU extensions, via the toolchain
-  file `category/core/toolchains/gcc-avx2.cmake`; the toolchain file sets
-  `-march=haswell` for C, C++, and assembly sources.
+- Emit machine code for the required Zen 4-class AVX-512 ISA, via the
+  toolchain file `category/core/toolchains/gcc-avx512.cmake`; the toolchain
+  file sets the flags listed above for C, C++, and assembly sources.
 
 - Run CMake, and generate a [ninja](https://ninja-build.org/) build
   system in the `<path-to-execution-repo>/build` directory with

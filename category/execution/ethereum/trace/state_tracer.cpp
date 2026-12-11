@@ -194,8 +194,7 @@ namespace trace
 
     AccessListTracer::AccessListTracer(
         nlohmann::json &storage, Address const &sender,
-        Address const &beneficiary, std::optional<Address> const &to,
-        std::span<std::optional<Address> const> const authorities)
+        Address const &beneficiary, std::optional<Address> const &to)
         : storage_(storage)
     {
         excluded_addresses_.insert(sender);
@@ -204,7 +203,11 @@ namespace trace
         if (to.has_value()) {
             excluded_addresses_.insert(*to);
         }
+    }
 
+    void AccessListTracer::exclude_authorities(
+        std::span<std::optional<Address> const> const authorities)
+    {
         for (auto const &authority : authorities) {
             if (authority.has_value()) {
                 excluded_addresses_.insert(*authority);
@@ -325,6 +328,15 @@ namespace trace
     {
         if (auto *access_list = std::get_if<AccessListTracer>(&tracer)) {
             access_list->reset();
+        }
+    }
+
+    void exclude_authorities(
+        StateTracer &tracer,
+        std::span<std::optional<Address> const> const authorities)
+    {
+        if (auto *access_list = std::get_if<AccessListTracer>(&tracer)) {
+            access_list->exclude_authorities(authorities);
         }
     }
 

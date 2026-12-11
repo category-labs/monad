@@ -151,6 +151,7 @@ TEST(PrestateTracer, pre_state_to_json)
         "0x0000000000000000000000000000000000000100":{
             "balance":"0x3e8",
             "code":"0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff0160005500",
+            "codeHash":"0x15b81cad95d9a1bc40708726211eb3d63023f8e6e14fd7459d4c383fc75d2eef",
             "nonce":1,
             "storage":{
                 "0x00000000000000000000000000000000000000000000000000000000cafebabe":"0x0000000000000000000000000000000000000000000000000000000000000003",
@@ -229,6 +230,7 @@ TEST(PrestateTracer, state_deltas_to_json)
             "0x0000000000000000000000000000000000000100":{
                 "balance":"0x1f4",
                 "code":"0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff0160005500",
+                "codeHash":"0x15b81cad95d9a1bc40708726211eb3d63023f8e6e14fd7459d4c383fc75d2eef",
                 "nonce":1,
                 "storage":{
                     "0x00000000000000000000000000000000000000000000000000000000cafebabe":"0x0000000000000000000000000000000000000000000000000000000000000003",
@@ -269,14 +271,22 @@ TEST(PrestateTracer, statediff_account_creation)
             "0x0000000000000000000000000000000000000100":{
                 "balance":"0x1f4",
                 "code":"0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff0160005500",
+                "codeHash":"0x15b81cad95d9a1bc40708726211eb3d63023f8e6e14fd7459d4c383fc75d2eef",
                 "nonce":1
             }
         },
         "pre":{}
     })";
 
+    auto expected = nlohmann::json::parse(json_str);
+    EXPECT_EQ(state_deltas_to_json(state_deltas, s), expected);
+
+    expected.at("post")
+        .at("0x0000000000000000000000000000000000000100")
+        .erase("code");
     EXPECT_EQ(
-        state_deltas_to_json(state_deltas, s), nlohmann::json::parse(json_str));
+        state_deltas_to_json(state_deltas, s, {.disable_code = true}),
+        expected);
 }
 
 TEST(PrestateTracer, statediff_balance_nonce_update)
@@ -314,6 +324,7 @@ TEST(PrestateTracer, statediff_balance_nonce_update)
             "0x0000000000000000000000000000000000000100":{
                 "balance":"0x1f4",
                 "code":"0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff0160005500",
+                "codeHash":"0x15b81cad95d9a1bc40708726211eb3d63023f8e6e14fd7459d4c383fc75d2eef",
                 "nonce":1
             }
         }
@@ -368,6 +379,7 @@ TEST(PrestateTracer, statediff_delete_storage)
             "0x0000000000000000000000000000000000000100":{
                 "balance":"0x1f4",
                 "code":"0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff0160005500",
+                "codeHash":"0x15b81cad95d9a1bc40708726211eb3d63023f8e6e14fd7459d4c383fc75d2eef",
                 "nonce":1,
                 "storage":{
                     "0x00000000000000000000000000000000000000000000000000000000cafebabe": "0x0000000000000000000000000000000000000000000000000000000000000003"
@@ -416,6 +428,7 @@ TEST(PrestateTracer, statediff_multiple_fields_update)
             "0x0000000000000000000000000000000000000100":{
                 "balance":"0x2a",
                 "code":"0x60047fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff0160005500",
+                "codeHash":"0x88c36f24e344d409bcc42a59689a718676dcba10b9af2e2fa5e837aeb33b8cd0",
                 "nonce":2,
                 "storage":{
                     "0x00000000000000000000000000000000000000000000000000000000cafebabe":"0x0000000000000000000000000000000000000000000000000000000000000007",
@@ -427,6 +440,7 @@ TEST(PrestateTracer, statediff_multiple_fields_update)
             "0x0000000000000000000000000000000000000100":{
                 "balance":"0x1f4",
                 "code":"0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff0160005500",
+                "codeHash":"0x15b81cad95d9a1bc40708726211eb3d63023f8e6e14fd7459d4c383fc75d2eef",
                 "nonce":1,
                 "storage":{
                     "0x00000000000000000000000000000000000000000000000000000000cafebabe":"0x0000000000000000000000000000000000000000000000000000000000000003",
@@ -436,13 +450,138 @@ TEST(PrestateTracer, statediff_multiple_fields_update)
         }
     })";
 
+    auto expected = nlohmann::json::parse(json_str);
+    EXPECT_EQ(state_deltas_to_json(state_deltas, s), expected);
+
+    expected.at("pre")
+        .at("0x0000000000000000000000000000000000000100")
+        .erase("code");
+    expected.at("post")
+        .at("0x0000000000000000000000000000000000000100")
+        .erase("code");
     EXPECT_EQ(
-        state_deltas_to_json(state_deltas, s), nlohmann::json::parse(json_str));
+        state_deltas_to_json(state_deltas, s, {.disable_code = true}),
+        expected);
+}
+
+TEST(PrestateTracer, statediff_code_cleared)
+{
+    Account const a{.balance = 500, .code_hash = A_CODE_HASH, .nonce = 1};
+    Account const b{.balance = 500, .code_hash = NULL_HASH, .nonce = 1};
+
+    mpt::Db db{std::make_unique<InMemoryMachine>()};
+    TrieDb tdb{db};
+    vm::VM vm;
+
+    StateDeltas const state_deltas{
+        {ADDR_A, StateDelta{.account = {a, b}, .storage = {}}},
+    };
+
+    commit_sequential(
+        tdb,
+        StateDeltas(state_deltas),
+        Code{{A_CODE_HASH, A_ICODE}},
+        BlockHeader{.number = 0});
+
+    BlockState bs(tdb, vm);
+    State s(bs, Incarnation{0, 0});
+
+    // As geth does, post reports the hash of the empty code.
+    auto const *const json_str = R"(
+    {
+        "post":{
+            "0x0000000000000000000000000000000000000100":{
+                "code":"0x",
+                "codeHash":"0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470"
+            }
+        },
+        "pre":{
+            "0x0000000000000000000000000000000000000100":{
+                "balance":"0x1f4",
+                "code":"0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff0160005500",
+                "codeHash":"0x15b81cad95d9a1bc40708726211eb3d63023f8e6e14fd7459d4c383fc75d2eef",
+                "nonce":1
+            }
+        }
+    })";
+
+    auto expected = nlohmann::json::parse(json_str);
+    EXPECT_EQ(state_deltas_to_json(state_deltas, s), expected);
+
+    expected.at("pre")
+        .at("0x0000000000000000000000000000000000000100")
+        .erase("code");
+    expected.at("post")
+        .at("0x0000000000000000000000000000000000000100")
+        .erase("code");
+    EXPECT_EQ(
+        state_deltas_to_json(state_deltas, s, {.disable_code = true}),
+        expected);
+}
+
+TEST(PrestateTracerDeathTest, disable_code_reads_no_code)
+{
+    // The database holds neither code, so reading either fails an assert.
+    Account const a{.balance = 500, .code_hash = A_CODE_HASH, .nonce = 1};
+    Account const b{.balance = 42, .code_hash = B_CODE_HASH, .nonce = 2};
+
+    mpt::Db db{std::make_unique<InMemoryMachine>()};
+    TrieDb tdb{db};
+    vm::VM vm;
+
+    commit_sequential(tdb, StateDeltas({}), Code{}, BlockHeader{.number = 0});
+
+    BlockState bs(tdb, vm);
+    State s(bs, Incarnation{0, 0});
+
+    trace::Map<Address, OriginalAccountState> prestate{};
+    prestate.emplace(ADDR_A, OriginalAccountState{a});
+
+    auto const expected_prestate = nlohmann::json::parse(R"(
+    {
+        "0x0000000000000000000000000000000000000100":{
+            "balance":"0x1f4",
+            "codeHash":"0x15b81cad95d9a1bc40708726211eb3d63023f8e6e14fd7459d4c383fc75d2eef",
+            "nonce":1
+        }
+    })");
+    EXPECT_EQ(
+        state_to_json(prestate, s, std::nullopt, {.disable_code = true}),
+        expected_prestate);
+
+    StateDeltas const state_deltas{
+        {ADDR_A, StateDelta{.account = {a, b}, .storage = {}}},
+    };
+
+    auto const expected_diff = nlohmann::json::parse(R"(
+    {
+        "post":{
+            "0x0000000000000000000000000000000000000100":{
+                "balance":"0x2a",
+                "codeHash":"0x88c36f24e344d409bcc42a59689a718676dcba10b9af2e2fa5e837aeb33b8cd0",
+                "nonce":2
+            }
+        },
+        "pre":{
+            "0x0000000000000000000000000000000000000100":{
+                "balance":"0x1f4",
+                "codeHash":"0x15b81cad95d9a1bc40708726211eb3d63023f8e6e14fd7459d4c383fc75d2eef",
+                "nonce":1
+            }
+        }
+    })");
+    EXPECT_EQ(
+        state_deltas_to_json(state_deltas, s, {.disable_code = true}),
+        expected_diff);
+
+    // Without the option, the tracer reads the code and fails that assert.
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_DEATH(state_to_json(prestate, s, std::nullopt), "code size 0");
 }
 
 TEST(PrestateTracer, statediff_account_deletion)
 {
-    Account a{.balance = 32, .code_hash = NULL_HASH, .nonce = 1};
+    Account a{.balance = 32, .code_hash = A_CODE_HASH, .nonce = 1};
 
     mpt::Db db{std::make_unique<InMemoryMachine>()};
     TrieDb tdb{db};
@@ -453,7 +592,10 @@ TEST(PrestateTracer, statediff_account_deletion)
     };
 
     commit_sequential(
-        tdb, StateDeltas(state_deltas1), Code{}, BlockHeader{.number = 0});
+        tdb,
+        StateDeltas(state_deltas1),
+        Code{{A_CODE_HASH, A_ICODE}},
+        BlockHeader{.number = 0});
 
     StateDeltas const state_deltas2{
         {ADDR_A, StateDelta{.account = {a, std::nullopt}, .storage = {}}},
@@ -472,14 +614,22 @@ TEST(PrestateTracer, statediff_account_deletion)
         "pre":{
             "0x0000000000000000000000000000000000000100":{
                 "balance":"0x20",
+                "code":"0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff0160005500",
+                "codeHash":"0x15b81cad95d9a1bc40708726211eb3d63023f8e6e14fd7459d4c383fc75d2eef",
                 "nonce":1
             }
         }
     })";
 
+    auto expected = nlohmann::json::parse(json_str);
+    EXPECT_EQ(state_deltas_to_json(state_deltas2, s), expected);
+
+    expected.at("pre")
+        .at("0x0000000000000000000000000000000000000100")
+        .erase("code");
     EXPECT_EQ(
-        state_deltas_to_json(state_deltas2, s),
-        nlohmann::json::parse(json_str));
+        state_deltas_to_json(state_deltas2, s, {.disable_code = true}),
+        expected);
 }
 
 TEST(PrestateTracer, geth_example_prestate)
@@ -540,6 +690,7 @@ TEST(PrestateTracer, geth_example_prestate)
         "0xc8ba32cab1757528daf49033e3673fae77dcf05d":{
             "balance":"0x0",
             "code":"0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff0160005500",
+            "codeHash":"0x15b81cad95d9a1bc40708726211eb3d63023f8e6e14fd7459d4c383fc75d2eef",
             "nonce":1,
             "storage": {
                 "0x0000000000000000000000000000000000000000000000000000000000000000":"0x000000000000000000000000000000000000000000000000000000000024aea6",
@@ -550,9 +701,13 @@ TEST(PrestateTracer, geth_example_prestate)
         }
     })";
 
+    auto expected = nlohmann::json::parse(json_str);
+    EXPECT_EQ(state_to_json(prestate, s, std::nullopt), expected);
+
+    expected.at("0xc8ba32cab1757528daf49033e3673fae77dcf05d").erase("code");
     EXPECT_EQ(
-        state_to_json(prestate, s, std::nullopt),
-        nlohmann::json::parse(json_str));
+        state_to_json(prestate, s, std::nullopt, {.disable_code = true}),
+        expected);
 }
 
 TEST(PrestateTracer, geth_example_statediff)
@@ -1228,7 +1383,7 @@ TYPED_TEST(TraitsTest, statediff_selfdestruct_same_tx_preserved)
 
     NoopCallTracer noop_call_tracer;
     nlohmann::json diff;
-    StateTracer state_tracer = StateDiffTracer{diff};
+    StateTracer state_tracer = StateDiffTracer{diff, {}};
 
     boost::fibers::promise<void> prev_promise{};
     auto prev = prev_promise.get_future();
@@ -1307,7 +1462,7 @@ TEST(PrestateTracer, prestate_access_storage)
     {
         // Run prestate tracer
         nlohmann::json trace;
-        trace::PrestateTracer tracer{trace, ADDR_A};
+        trace::PrestateTracer tracer{trace, ADDR_A, {}};
         tracer.encode(s.original(), s);
 
         auto const *const json_str = R"(
@@ -1327,7 +1482,7 @@ TEST(PrestateTracer, prestate_access_storage)
     {
         // Run statediff tracer
         nlohmann::json trace;
-        trace::StateDiffTracer tracer{trace};
+        trace::StateDiffTracer tracer{trace, {}};
         tracer.encode(tracer.trace(s), s);
 
         // We only read the storage, so no changes are recorded in the
@@ -1371,7 +1526,7 @@ TEST(PrestateTracer, prestate_access_zero_storage)
     {
         // Run prestate tracer
         nlohmann::json trace;
-        trace::PrestateTracer tracer{trace, ADDR_A};
+        trace::PrestateTracer tracer{trace, ADDR_A, {}};
         tracer.encode(s.original(), s);
 
         auto const *const json_str = R"(
@@ -1391,7 +1546,7 @@ TEST(PrestateTracer, prestate_access_zero_storage)
     {
         // Run statediff tracer
         nlohmann::json trace;
-        trace::StateDiffTracer tracer{trace};
+        trace::StateDiffTracer tracer{trace, {}};
         tracer.encode(tracer.trace(s), s);
 
         // We only read the storage, so no changes are recorded in the
@@ -1434,7 +1589,7 @@ TEST(PrestateTracer, prestate_retain_beneficiary_set_storage)
     {
         // Run pretracer
         nlohmann::json trace;
-        trace::PrestateTracer tracer{trace, ADDR_A};
+        trace::PrestateTracer tracer{trace, ADDR_A, {}};
         tracer.encode(s.original(), s);
 
         auto const *const json_str = R"(
@@ -1455,7 +1610,7 @@ TEST(PrestateTracer, prestate_retain_beneficiary_set_storage)
     {
         // Run statediff tracer
         nlohmann::json trace;
-        trace::StateDiffTracer tracer{trace};
+        trace::StateDiffTracer tracer{trace, {}};
         tracer.encode(tracer.trace(s), s);
 
         auto const *const json_str = R"(
@@ -1509,7 +1664,7 @@ TEST(PrestateTracer, prestate_retain_beneficiary_modified_storage)
     {
         // Run prestate tracer
         nlohmann::json trace;
-        trace::PrestateTracer tracer{trace, ADDR_A};
+        trace::PrestateTracer tracer{trace, ADDR_A, {}};
         tracer.encode(s.original(), s);
 
         auto const *const json_str = R"(
@@ -1529,7 +1684,7 @@ TEST(PrestateTracer, prestate_retain_beneficiary_modified_storage)
     {
         // Run statediff tracer
         nlohmann::json trace;
-        trace::StateDiffTracer tracer{trace};
+        trace::StateDiffTracer tracer{trace, {}};
         tracer.encode(tracer.trace(s), s);
 
         auto const *const json_str = R"(
@@ -1584,7 +1739,7 @@ TEST(PrestateTracer, prestate_retain_beneficiary_modified_balance)
     {
         // Run prestate tracer
         nlohmann::json trace;
-        trace::PrestateTracer tracer{trace, ADDR_A};
+        trace::PrestateTracer tracer{trace, ADDR_A, {}};
 
         // Run tracer
         tracer.encode(s.original(), s);
@@ -1604,7 +1759,7 @@ TEST(PrestateTracer, prestate_retain_beneficiary_modified_balance)
     {
         // Run statediff tracer
         nlohmann::json trace;
-        trace::StateDiffTracer tracer{trace};
+        trace::StateDiffTracer tracer{trace, {}};
 
         // Run tracer
         tracer.encode(tracer.trace(s), s);
@@ -1656,7 +1811,7 @@ TEST(PrestateTracer, prestate_retain_beneficiary_modified_nonce)
     {
         // Run prestate tracer
         nlohmann::json trace;
-        trace::PrestateTracer tracer{trace, ADDR_A};
+        trace::PrestateTracer tracer{trace, ADDR_A, {}};
         tracer.encode(s.original(), s);
 
         auto const *const json_str = R"(
@@ -1674,7 +1829,7 @@ TEST(PrestateTracer, prestate_retain_beneficiary_modified_nonce)
     {
         // Run statediff tracer
         nlohmann::json trace;
-        trace::StateDiffTracer tracer{trace};
+        trace::StateDiffTracer tracer{trace, {}};
         tracer.encode(tracer.trace(s), s);
 
         auto const *const json_str = R"(
@@ -1725,7 +1880,7 @@ TEST(PrestateTracer, prestate_retain_beneficiary_modified_code_hash)
     {
         // Run prestate tracer
         nlohmann::json trace;
-        trace::PrestateTracer tracer{trace, ADDR_A};
+        trace::PrestateTracer tracer{trace, ADDR_A, {}};
         tracer.encode(s.original(), s);
 
         auto const *const json_str = R"(
@@ -1743,14 +1898,15 @@ TEST(PrestateTracer, prestate_retain_beneficiary_modified_code_hash)
     {
         // Run statediff tracer
         nlohmann::json trace;
-        trace::StateDiffTracer tracer{trace};
+        trace::StateDiffTracer tracer{trace, {}};
         tracer.encode(tracer.trace(s), s);
 
         auto const *const json_str = R"(
         {
             "post": {
                 "0x0000000000000000000000000000000000000100": {
-                    "code": "0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff0160005500"
+                    "code": "0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff0160005500",
+                    "codeHash": "0x15b81cad95d9a1bc40708726211eb3d63023f8e6e14fd7459d4c383fc75d2eef"
                 }
             },
             "pre": {
@@ -1803,7 +1959,7 @@ TEST(PrestateTracer, prestate_retain_beneficiary_access_storage)
     {
         // Run prestate tracer
         nlohmann::json trace;
-        trace::PrestateTracer tracer{trace, ADDR_A};
+        trace::PrestateTracer tracer{trace, ADDR_A, {}};
         tracer.encode(s.original(), s);
 
         auto const *const json_str = R"(
@@ -1823,7 +1979,7 @@ TEST(PrestateTracer, prestate_retain_beneficiary_access_storage)
     {
         // Run statediff tracer
         nlohmann::json trace;
-        trace::StateDiffTracer tracer{trace};
+        trace::StateDiffTracer tracer{trace, {}};
         tracer.encode(tracer.trace(s), s);
 
         // We only read the storage, so no changes are recorded in the
@@ -1869,7 +2025,7 @@ TEST(PrestateTracer, prestate_omit_beneficiary)
     {
         // Run prestate tracer
         nlohmann::json trace;
-        trace::PrestateTracer tracer{trace, ADDR_A};
+        trace::PrestateTracer tracer{trace, ADDR_A, {}};
         tracer.encode(s.original(), s);
 
         auto const *const json_str = "null";
@@ -1880,7 +2036,7 @@ TEST(PrestateTracer, prestate_omit_beneficiary)
     {
         // Run statediff tracer
         nlohmann::json trace;
-        trace::StateDiffTracer tracer{trace};
+        trace::StateDiffTracer tracer{trace, {}};
         tracer.encode(tracer.trace(s), s);
 
         auto const *const json_str = R"(
@@ -1917,7 +2073,7 @@ TEST(PrestateTracer, prestate_empty_block_no_reward)
     {
         // Run prestate tracer
         nlohmann::json trace;
-        trace::PrestateTracer tracer{trace, ADDR_A};
+        trace::PrestateTracer tracer{trace, ADDR_A, {}};
         tracer.encode(s.original(), s);
 
         auto const *const json_str = "null";
@@ -1928,7 +2084,7 @@ TEST(PrestateTracer, prestate_empty_block_no_reward)
     {
         // Run statediff tracer
         nlohmann::json trace;
-        trace::StateDiffTracer tracer{trace};
+        trace::StateDiffTracer tracer{trace, {}};
         tracer.encode(tracer.trace(s), s);
 
         auto const *const json_str = R"(

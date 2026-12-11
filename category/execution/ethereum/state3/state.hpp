@@ -48,6 +48,7 @@ class BlockState;
 
 class State : public StateBase<State>
 {
+    friend class BlockState;
     friend class StateBase<State>;
 
     template <typename K, typename V>
@@ -75,19 +76,8 @@ class State : public StateBase<State>
     bool const relaxed_validation_{false};
     ReserveBalance rb_;
 
-    template <Traits traits>
-    friend bool revert_transaction_cached(State &);
-    template <Traits traits>
-        requires is_monad_trait_v<traits>
-    friend void init_reserve_balance_context(
-        State &, Address const &, Transaction const &,
-        std::optional<uint256_t> const &, uint64_t, trace::StateTracer &,
-        ChainContext<traits> const &);
-
-public:
     OriginalAccountState &original_account_state(Address const &);
 
-private:
     AccountState const &recent_account_state(Address const &);
 
     AccountState &current_account_state(Address const &);
@@ -123,6 +113,8 @@ public:
 
     Map<Address, VersionStack<AccountState>> const &current() const;
 
+    ReserveBalance &reserve_balance();
+
     Map<bytes32_t, vm::SharedVarcode> const &code() const;
 
     void push();
@@ -143,8 +135,6 @@ public:
 
 public:
     void set_original_nonce(Address const &, uint64_t nonce);
-
-    void set_validate_exact_balance(Address const &);
 
     ////////////////////////////////////////
 
@@ -228,23 +218,18 @@ public:
 
     void set_to_state_incarnation(Address const &);
 
-    // RELAXED MERGE
-    // if original and current can be adjusted to satisfy min balance, adjust
-    // both values for merge
+    [[nodiscard]] bool
+    check_min_original_balance(Address const &, uint256_t const &);
+    [[nodiscard]] bool check_min_balance(Address const &, uint256_t const &);
+
+private:
     bool try_fix_account_mismatch(
         Address const &, std::optional<Account> const &actual);
 
-    /**
-     * Checks whether the account currently has enough balance to cover `debit`
-     * and records the relaxed-merge constraints needed for that debit.
-     *
-     * NOTE: This method mutates the account's OriginalAccountState by either
-     * tightening the recorded `min_balance` or demanding exact balance
-     * validation when the balance is insufficient. Callers should treat it as
-     * a stateful helper rather than a pure predicate.
-     */
-    bool record_balance_constraint_for_debit(
-        Address const &, uint256_t const &debit);
+    [[nodiscard]] bool check_account_min_balance(
+        OriginalAccountState &, std::optional<Account> const &,
+        uint256_t const &);
+    [[nodiscard]] bool check_max_balance(Address const &, uint256_t const &);
 };
 
 static_assert(StateInterface<State>);

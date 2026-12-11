@@ -56,6 +56,8 @@ class BlockState final
     /// the slots they wipe are not pre-state reads and must not be added.
     SelfDestructStorageReads self_destruct_storage_reads_;
 
+    friend class State;
+
 public:
     BlockState(Db &, vm::VM &);
 
@@ -64,11 +66,13 @@ public:
         return vm_;
     }
 
-    std::optional<Account> read_account(Address const &);
-
     bytes32_t read_storage(Address const &, Incarnation, bytes32_t const &key);
 
     vm::SharedVarcode read_code(bytes32_t const &);
+
+    void prefetch_account(Address const &);
+
+    void prefetch_storage(Address const &, bytes32_t const &key);
 
     bool can_merge(State &) const;
 
@@ -84,6 +88,9 @@ public:
     ReleasedState release() &&;
 
     void log_debug();
+
+private:
+    std::optional<Account> read_account(Address const &);
 };
 
 MONAD_NAMESPACE_END

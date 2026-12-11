@@ -20,6 +20,7 @@
 #include <category/execution/ethereum/core/receipt.hpp>
 #include <category/execution/ethereum/execute_transaction.hpp>
 #include <category/execution/ethereum/trace/state_tracer.hpp>
+#include <category/execution/monad/chain/monad_chain.hpp>
 #include <category/execution/monad/dispatch_transaction.hpp>
 #include <category/execution/monad/execute_system_transaction.hpp>
 #include <category/execution/monad/system_sender.hpp>
@@ -58,6 +59,7 @@ Result<Receipt> dispatch_transaction(
             prev,
             call_tracer,
             state_tracer,
+            chain_ctx.mode,
             exec_recorder}();
     }
     else {

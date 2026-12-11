@@ -28,6 +28,7 @@
 #include <category/core/runtime/uint256.hpp>
 #include <category/execution/ethereum/block_hash_history.hpp>
 #include <category/execution/ethereum/chain/blob_schedule.hpp>
+#include <category/execution/ethereum/chain/chain.hpp>
 #include <category/execution/ethereum/chain/chain_config.h>
 #include <category/execution/ethereum/chain/ethereum_mainnet.hpp>
 #include <category/execution/ethereum/core/account.hpp>
@@ -62,6 +63,7 @@
 #include <category/execution/ethereum/trace/rlp/call_frame_rlp.hpp>
 #include <category/execution/ethereum/trace/state_tracer.hpp>
 #include <category/execution/ethereum/trace/tracer_config.h>
+#include <category/execution/monad/chain/chain_factory.hpp>
 #include <category/execution/monad/chain/monad_chain.hpp>
 #include <category/execution/monad/chain/monad_devnet.hpp>
 #include <category/mpt/db.hpp>
@@ -136,6 +138,11 @@ namespace
     constexpr size_t call_tracer_max_size = 1024 * 1024; // 1 MB
     constexpr bytes32_t transfer_sig =
         abi_encode_event_signature("Transfer(address,address,uint256)");
+
+    uint256_t const devnet_chain_id =
+        make_chain(CHAIN_CONFIG_MONAD_DEVNET)->get_chain_id();
+    uint256_t const mainnet_chain_id =
+        make_chain(CHAIN_CONFIG_ETHEREUM_MAINNET)->get_chain_id();
 
     using DevnetTraits = MonadTraits<MONAD_NEXT>;
 
@@ -492,7 +499,10 @@ TEST_F(EthCallFixture, simple_success_call)
         0x5353535353535353535353535353535353535353_address};
 
     Transaction const tx{
-        .gas_limit = 100000u, .to = to, .type = TransactionType::eip1559};
+        .sc = {.chain_id = devnet_chain_id},
+        .gas_limit = 100000u,
+        .to = to,
+        .type = TransactionType::eip1559};
     BlockHeader const header{.number = 256};
 
     commit_sequential(tdb, StateDeltas({}), {}, header);
@@ -549,6 +559,7 @@ TEST_F(EthCallFixture, destroy_with_queued_calls)
     byte_string const code{0x5f, 0x5f, 0xfd};
     auto const code_hash = to_bytes(keccak256(code));
     Transaction const tx{
+        .sc = {.chain_id = devnet_chain_id},
         .gas_limit = 2 * MONAD_ETH_CALL_LOW_GAS_LIMIT,
         .to = to,
         .type = TransactionType::eip1559};
@@ -613,6 +624,7 @@ TEST_F(EthCallFixture, insufficient_balance)
         0x5353535353535353535353535353535353535353_address};
 
     Transaction const tx{
+        .sc = {.chain_id = devnet_chain_id},
         .gas_limit = 100000u,
         .value = 1000000000000,
         .to = to,
@@ -671,7 +683,10 @@ TEST_F(EthCallFixture, on_proposed_block)
         0x5353535353535353535353535353535353535353_address};
 
     Transaction const tx{
-        .gas_limit = 100000u, .to = to, .type = TransactionType::eip1559};
+        .sc = {.chain_id = devnet_chain_id},
+        .gas_limit = 100000u,
+        .to = to,
+        .type = TransactionType::eip1559};
     BlockHeader const header{.number = 256};
 
     commit_simple(tdb, StateDeltas({}), {}, bytes32_t{256}, header);
@@ -836,6 +851,7 @@ TEST_F(EthCallFixture, blockhash_before_fork)
     evm_as::compile(eb, bytecode);
 
     Transaction const tx{
+        .sc = {.chain_id = devnet_chain_id},
         .gas_limit = 100000u,
         .to = std::nullopt,
         .type = TransactionType::eip1559,
@@ -911,6 +927,7 @@ TEST_F(EthCallFixture, failed_to_read)
     ASSERT_TRUE(evm_as::validate(eb));
     evm_as::compile(eb, bytecode);
     Transaction const tx{
+        .sc = {.chain_id = devnet_chain_id},
         .gas_limit = 100000u,
         .to = std::nullopt,
         .type = TransactionType::eip1559,
@@ -1140,6 +1157,7 @@ TEST_F(EthCallFixture, assertion_exception_depth2)
         BlockHeader{.number = 0});
 
     Transaction const tx{
+        .sc = {.chain_id = devnet_chain_id},
         .gas_limit = 1'000'000u,
         .value = 1,
         .to = addr2,
@@ -6133,6 +6151,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_single_call_block_255)
 
     // One simple EIP-1559 transfer: send 1 ETH to 0xdeadbeef...
     Transaction const tx{
+        .sc = {.chain_id = devnet_chain_id},
         .gas_limit = 200'000'000,
         .value = 1_ether,
         .to = 0xdeadbeef00000000000000000000000000000000_address,
@@ -6247,6 +6266,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_block_override_synthetic_gap)
 
     // One simple EIP-1559 transfer: send 1 ETH to 0xdeadbeef...
     Transaction const tx{
+        .sc = {.chain_id = devnet_chain_id},
         .gas_limit = 200'000'000,
         .value = 1_ether,
         .to = 0xdeadbeef00000000000000000000000000000000_address,
@@ -6342,6 +6362,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_block_override_no_synthetic_gaps)
     for (size_t i = 0; i < 256; i++) {
         bool const is_even = (i % 2 == 0);
         auto const encoded_tx = rlp::encode_transaction(Transaction{
+            .sc = {.chain_id = devnet_chain_id},
             .gas_limit = 200'000'000,
             .value = uint256_t{1},
             .to = is_even ? ping : pong,
@@ -6560,6 +6581,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_timestamp_max)
         rlp::encode_list2(enc_sender), rlp::encode_list2(enc_sender)));
 
     Transaction const tx{
+        .sc = {.chain_id = devnet_chain_id},
         .gas_limit = 200'000'000,
         .value = 1_ether,
         .to = 0xdeadbeef00000000000000000000000000000000_address,
@@ -6631,6 +6653,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_timestamp_max_synthetic_gap)
         rlp::encode_list2(enc_sender), rlp::encode_list2(enc_sender)));
 
     Transaction const tx{
+        .sc = {.chain_id = devnet_chain_id},
         .gas_limit = 200'000'000,
         .value = 1_ether,
         .to = 0xdeadbeef00000000000000000000000000000000_address,
@@ -6785,6 +6808,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_stress_queue_rejection)
         rlp::encode_list2(rlp::encode_address(std::make_optional(sender)))));
 
     Transaction const tx{
+        .sc = {.chain_id = devnet_chain_id},
         .gas_limit = 200'000'000,
         .value = 1_ether,
         .to = 0xdeadbeef00000000000000000000000000000000_address,
@@ -7220,6 +7244,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_reserve_balance_chain_context_buffer)
         // Block 3: (number 7, gap from 4 -> 7) sender_x dips -> succeeds
         //          (2 empty synthetic blocks pushed authority out of window).
         Transaction const tx_with_auth{
+            .sc = {.chain_id = devnet_chain_id},
             .gas_limit = 200'000'000,
             .value = uint256_t{1},
             .to = recipient,
@@ -8724,6 +8749,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_typed_transactions_2930_and_1559)
         rlp::encode_list2(rlp::encode_list2(encoded_sender, encoded_sender)));
 
     Transaction const tx0{
+        .sc = {.chain_id = devnet_chain_id},
         .max_fee_per_gas = 1,
         .gas_limit = 200'000'000,
         .value = uint256_t{1'000},
@@ -8731,6 +8757,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_typed_transactions_2930_and_1559)
         .type = TransactionType::eip2930,
     };
     Transaction const tx1{
+        .sc = {.chain_id = devnet_chain_id},
         .max_fee_per_gas = 1,
         .gas_limit = 200'000'000,
         .value = uint256_t{2'000},
@@ -8850,6 +8877,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_typed_transaction_7702)
     };
 
     Transaction const tx{
+        .sc = {.chain_id = devnet_chain_id},
         .max_fee_per_gas = 1,
         .gas_limit = 200'000'000,
         .value = uint256_t{1'000},
@@ -8976,6 +9004,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_all_transaction_formats_single_block)
         .max_priority_fee_per_gas = 0,
     };
     Transaction const tx_2930{
+        .sc = {.chain_id = devnet_chain_id},
         .max_fee_per_gas = 1,
         .gas_limit = 200'000'000,
         .value = uint256_t{2'000},
@@ -8983,6 +9012,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_all_transaction_formats_single_block)
         .type = TransactionType::eip2930,
     };
     Transaction const tx_1559{
+        .sc = {.chain_id = devnet_chain_id},
         .max_fee_per_gas = 1,
         .gas_limit = 200'000'000,
         .value = uint256_t{3'000},
@@ -8991,6 +9021,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_all_transaction_formats_single_block)
         .max_priority_fee_per_gas = 0,
     };
     Transaction const tx_7702{
+        .sc = {.chain_id = devnet_chain_id},
         .max_fee_per_gas = 1,
         .gas_limit = 200'000'000,
         .value = uint256_t{4'000},
@@ -9100,6 +9131,7 @@ TEST_F(
         rlp::encode_list2(encoded_sender), rlp::encode_list2(encoded_sender)));
 
     Transaction const tx0{
+        .sc = {.chain_id = devnet_chain_id},
         .max_fee_per_gas = 1,
         .gas_limit = 200'000'000,
         .value = uint256_t{1'000},
@@ -9107,6 +9139,7 @@ TEST_F(
         .type = TransactionType::eip2930,
     };
     Transaction const tx1{
+        .sc = {.chain_id = devnet_chain_id},
         .max_fee_per_gas = 1,
         .gas_limit = 200'000'000,
         .value = uint256_t{2'000},
@@ -9594,6 +9627,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_beacon_roots)
         rlp::encode_list2(rlp::encode_address(std::make_optional(sender)))));
 
     Transaction const tx{
+        .sc = {.chain_id = devnet_chain_id},
         .max_fee_per_gas = 1,
         .gas_limit = 21'000,
         .value = 0,
@@ -9833,6 +9867,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_deploy_over_storage_override)
         rlp::encode_list2(rlp::encode_address(std::make_optional(sender)))));
 
     Transaction const tx{
+        .sc = {.chain_id = devnet_chain_id},
         .max_fee_per_gas = 1,
         .gas_limit = 200'000'000,
         .to = std::nullopt,
@@ -10677,6 +10712,7 @@ TEST(EthCallFixtureNoDb, transfer_to_absent_account)
     run_eth_call(
         executor,
         Transaction{
+            .sc = {.chain_id = devnet_chain_id},
             .gas_limit = 100'000,
             .value = uint256_t{1'000},
             .to = recipient,
@@ -10688,6 +10724,49 @@ TEST(EthCallFixtureNoDb, transfer_to_absent_account)
 
     EXPECT_EQ(ctx.result->status_code, std::to_underlying(CallStatus::Success));
     EXPECT_EQ(ctx.result->gas_used, 21000);
+
+    monad_state_override_destroy(state_override);
+    monad_executor_destroy(executor);
+}
+
+TEST(EthCallFixtureNoDb, unsigned_call_checks_chain_id)
+{
+    // The call is unsigned (zero signature), which simulation accepts, but its
+    // chain id must still match the executor's chain (EIP-155).
+    static constexpr Address sender =
+        0x00000000000000000000000000000000deadbeef_address;
+
+    auto *const executor = create_executor_without_db();
+    auto *const state_override = monad_state_override_create();
+
+    auto const call_with_chain_id = [&](uint256_t const &chain_id,
+                                        callback_context &ctx) {
+        Transaction const tx{
+            .sc = {.chain_id = chain_id},
+            .gas_limit = 100'000,
+            .to = sender,
+            .type = TransactionType::eip1559};
+        ASSERT_FALSE(tx.sc.signature.is_valid());
+        run_eth_call(
+            executor,
+            tx,
+            BlockHeader{.number = 1000},
+            sender,
+            state_override,
+            ctx);
+    };
+
+    callback_context matching;
+    call_with_chain_id(devnet_chain_id, matching);
+    EXPECT_EQ(
+        matching.result->status_code, std::to_underlying(CallStatus::Success));
+
+    callback_context mismatched;
+    call_with_chain_id(devnet_chain_id + 1, mismatched);
+    EXPECT_EQ(
+        mismatched.result->status_code,
+        std::to_underlying(CallStatus::Rejected));
+    EXPECT_STREQ(mismatched.result->message, "wrong chain id");
 
     monad_state_override_destroy(state_override);
     monad_executor_destroy(executor);
@@ -11441,6 +11520,7 @@ TEST_F(
     for (auto const &test_case : test_cases) {
         SCOPED_TRACE(test_case.name);
         Transaction const tx{
+            .sc = {.chain_id = devnet_chain_id},
             .max_fee_per_gas = test_case.max_fee_per_gas,
             .gas_limit = 100'000,
             .value = test_case.value,
@@ -11774,7 +11854,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_validation_false_matches_eth_call)
     for (auto const &test_case : test_cases) {
         SCOPED_TRACE(test_case.name);
         Transaction const tx{
-            .sc = {.signature = {.r = 0, .s = 0}, .chain_id = 42},
+            .sc = {.signature = {.r = 0, .s = 0}, .chain_id = devnet_chain_id},
             .nonce = test_case.nonce,
             .max_fee_per_gas = test_case.max_fee_per_gas,
             .gas_limit = test_case.gas_limit,
@@ -12300,6 +12380,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_nonce_moved_by_earlier_authorization)
         rlp::encode_address(std::make_optional(sender)),
         rlp::encode_address(authority))));
     Transaction const with_auth{
+        .sc = {.chain_id = devnet_chain_id},
         .max_fee_per_gas = 1,
         .gas_limit = 200'000,
         .value = uint256_t{1'000},
@@ -12412,6 +12493,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_authorization_raises_sender_nonce_to_max)
         rlp::encode_address(std::make_optional(sender)),
         rlp::encode_address(authority))));
     Transaction const with_auth{
+        .sc = {.chain_id = devnet_chain_id},
         .max_fee_per_gas = 1,
         .gas_limit = 200'000,
         .value = uint256_t{1'000},
@@ -12815,18 +12897,14 @@ TEST(EthCallFixtureNoDb, eth_simulate_v1_chain_id)
     EXPECT_TRUE(call["logs"].empty());
 
     // The header is a complete Cancun header; only the state root is
-    // not computed in simulation. The simulated transaction carries the
-    // chain id and the placeholder signature that the simulator
-    // assigns.
+    // not computed in simulation. The simulator only assigns the nonce, which
+    // is already the sender's next nonce here, so the simulated transaction is
+    // hashed exactly as given: zero signature, no chain id.
     EthereumMainnet const mainnet;
     auto const hex = [](bytes32_t const &bytes) {
         return std::format("0x{}", to_hex(bytes));
     };
-    Transaction simulated_tx = chain_id_tx;
-    simulated_tx.sc.chain_id = mainnet.get_chain_id();
-    simulated_tx.sc.signature.r = 1;
-    simulated_tx.sc.signature.s = 1;
-    byte_string const encoded_tx = rlp::encode_transaction(simulated_tx);
+    byte_string const encoded_tx = rlp::encode_transaction(chain_id_tx);
     ASSERT_EQ(block["transactions"].size(), 1);
     EXPECT_EQ(block["transactions"][0], hex(to_bytes(keccak256(encoded_tx))));
     BlockHeader const expected_header{
@@ -13279,6 +13357,7 @@ TEST(EthCallFixtureNoDb, eth_simulate_v1_ethereum_blob_gas_above_limit)
         byte_string encoded_calls;
         for (uint64_t const num_blobs : test_case.blobs_per_tx) {
             Transaction const tx{
+                .sc = {.chain_id = mainnet_chain_id},
                 .gas_limit = 100'000,
                 .to = recipient,
                 .type = TransactionType::eip4844,

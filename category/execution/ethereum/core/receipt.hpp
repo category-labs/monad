@@ -23,6 +23,23 @@
 
 MONAD_NAMESPACE_BEGIN
 
+// EIP-8141
+struct FrameReceipt
+{
+    FrameStatus status{};
+    uint64_t execution_gas_used{};
+    uint64_t state_gas_used{};
+    // The frame's logs are the next `log_count` logs of the receipt, after
+    // those of the frames before it.
+    uint64_t log_count{};
+
+    friend bool
+    operator==(FrameReceipt const &, FrameReceipt const &) = default;
+};
+
+static_assert(sizeof(FrameReceipt) == 32);
+static_assert(alignof(FrameReceipt) == 8);
+
 struct Receipt
 {
     using Bloom = byte_string_fixed<256>;
@@ -42,6 +59,11 @@ struct Receipt
     TransactionType type{}; // R_x
     std::vector<Log> logs{}; // R_l
 
+    // EIP-8141. A type-6 receipt encodes these in place of `status` and
+    // `bloom`.
+    Address payer{};
+    std::vector<FrameReceipt> frames{};
+
     void add_log(Receipt::Log const &);
 
     friend bool operator==(Receipt const &, Receipt const &) = default;
@@ -52,7 +74,7 @@ void populate_bloom(Receipt::Bloom &, Receipt::Log const &);
 static_assert(sizeof(Receipt::Log) == 80);
 static_assert(alignof(Receipt::Log) == 8);
 
-static_assert(sizeof(Receipt) == 304);
+static_assert(sizeof(Receipt) == 352);
 static_assert(alignof(Receipt) == 8);
 
 MONAD_NAMESPACE_END

@@ -16,14 +16,20 @@
 #include <category/core/address.hpp>
 #include <category/core/byte_string.hpp>
 #include <category/core/bytes.hpp>
+#include <category/core/rlp/decode_error.hpp>
+#include <category/execution/ethereum/core/frame.hpp>
 #include <category/execution/ethereum/core/receipt.hpp>
+#include <category/execution/ethereum/core/rlp/address_rlp.hpp>
+#include <category/execution/ethereum/core/rlp/int_rlp.hpp>
 #include <category/execution/ethereum/core/rlp/receipt_rlp.hpp>
 #include <category/execution/ethereum/core/transaction.hpp>
+#include <category/execution/ethereum/rlp/encode2.hpp>
 
 #include <gtest/gtest.h>
 
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
 
 using namespace monad;
 using namespace monad::rlp;
@@ -442,5 +448,196 @@ TEST(Rlp_Receipt, EncodeEip2930Receipt)
             decoded_receipt.logs[i].topics.size(), r.logs[i].topics.size());
         EXPECT_EQ(decoded_receipt.logs[i].topics, r.logs[i].topics);
         EXPECT_EQ(decoded_receipt.logs[i].address, r.logs[i].address);
+    }
+}
+
+TEST(Rlp_Receipt, DecodeEncodeEip8141Receipt)
+{
+    using namespace monad::literals;
+
+    static constexpr auto addr{
+        0x3535353535353535353535353535353535353535_address};
+    static constexpr auto topic1{
+        0xbea34dd04b09ad3b6014251ee24578074087ee60fda8c391cf466dfe5d687d7b_bytes32};
+    static constexpr auto topic2{
+        0x6b8cebdc2590b486457bbb286e96011bdd50ccc1d8580c1ffb3c89e828462283_bytes32};
+    static byte_string const data{0x00, 0x01, 0x02, 0x03};
+
+    Receipt r{
+        .gas_used = 2'850'010,
+        .type = TransactionType::eip8141,
+        .payer = addr,
+        .frames = {
+            FrameReceipt{
+                .status = FrameStatus::Success,
+                .execution_gas_used = 21'000,
+                .log_count = 1},
+            FrameReceipt{
+                .status = FrameStatus::Failure,
+                .execution_gas_used = 50'000,
+                .state_gas_used = 1'024},
+            FrameReceipt{.status = FrameStatus::Skipped}}};
+    r.add_log(Receipt::Log{
+        .data = data, .topics = {topic1, topic2}, .address = addr});
+
+    byte_string const rlp_receipt{
+        0x06, // type envelope
+
+        0xf8, 0x95, 0x83, 0x2b, 0x7c, 0xda, // cumulative gas used
+
+        0x94, 0x35, 0x35, 0x35, 0x35, 0x35, 0x35, 0x35, 0x35, 0x35, 0x35, 0x35,
+        0x35, 0x35, 0x35, 0x35, 0x35, 0x35, 0x35, 0x35, 0x35, // payer
+
+        0xf8, 0x7a, // frames
+
+        0xf8, 0x68, 0x01, 0xc4, 0x82, 0x52, 0x08, 0x80, 0xf8, 0x60, 0xf8, 0x5e,
+        0x94, 0x35, 0x35, 0x35, 0x35, 0x35, 0x35, 0x35, 0x35, 0x35, 0x35, 0x35,
+        0x35, 0x35, 0x35, 0x35, 0x35, 0x35, 0x35, 0x35, 0x35, 0xf8, 0x42, 0xa0,
+        0xbe, 0xa3, 0x4d, 0xd0, 0x4b, 0x09, 0xad, 0x3b, 0x60, 0x14, 0x25, 0x1e,
+        0xe2, 0x45, 0x78, 0x07, 0x40, 0x87, 0xee, 0x60, 0xfd, 0xa8, 0xc3, 0x91,
+        0xcf, 0x46, 0x6d, 0xfe, 0x5d, 0x68, 0x7d, 0x7b, 0xa0, 0x6b, 0x8c, 0xeb,
+        0xdc, 0x25, 0x90, 0xb4, 0x86, 0x45, 0x7b, 0xbb, 0x28, 0x6e, 0x96, 0x01,
+        0x1b, 0xdd, 0x50, 0xcc, 0xc1, 0xd8, 0x58, 0x0c, 0x1f, 0xfb, 0x3c, 0x89,
+        0xe8, 0x28, 0x46, 0x22, 0x83, 0x84, 0x00, 0x01, 0x02, 0x03, // success
+
+        0xc9, 0x80, 0xc6, 0x82, 0xc3, 0x50, 0x82, 0x04, 0x00, 0xc0, // failure
+
+        0xc5, 0x02, 0xc2, 0x80, 0x80, 0xc0}; // skipped
+    auto const encoded = encode_receipt(r);
+    EXPECT_EQ(encoded, rlp_receipt);
+
+    byte_string_view encoded_receipt_view{encoded};
+    auto const decoded_receipt_outcome = decode_receipt(encoded_receipt_view);
+    ASSERT_FALSE(decoded_receipt_outcome.has_error());
+    EXPECT_EQ(encoded_receipt_view.size(), 0);
+
+    // The bloom is not encoded; decoding rebuilds it from the logs.
+    EXPECT_EQ(decoded_receipt_outcome.value(), r);
+}
+
+TEST(Rlp_Receipt, DecodeEncodeEip8141ReceiptLogsByFrame)
+{
+    using namespace monad::literals;
+
+    auto const log = [](unsigned char const tag) {
+        return Receipt::Log{
+            .data = byte_string{tag},
+            .address = 0x3535353535353535353535353535353535353535_address};
+    };
+
+    Receipt r{
+        .type = TransactionType::eip8141,
+        .frames = {
+            FrameReceipt{.status = FrameStatus::Success, .log_count = 2},
+            FrameReceipt{.status = FrameStatus::Success},
+            FrameReceipt{.status = FrameStatus::Success, .log_count = 1}}};
+    r.add_log(log(1));
+    r.add_log(log(2));
+    r.add_log(log(3));
+
+    auto const frame = [](std::initializer_list<Receipt::Log> const logs) {
+        byte_string encoded_logs;
+        for (auto const &l : logs) {
+            encoded_logs += encode_log(l);
+        }
+        return encode_list2(
+            encode_unsigned(1u),
+            encode_list2(encode_unsigned(0u), encode_unsigned(0u)),
+            encode_list2(encoded_logs));
+    };
+    auto const expected =
+        byte_string{0x06} +
+        encode_list2(
+            encode_unsigned(0u),
+            encode_address(Address{}),
+            encode_list2(frame({log(1), log(2)}), frame({}), frame({log(3)})));
+
+    auto const encoded = encode_receipt(r);
+    EXPECT_EQ(encoded, expected);
+
+    byte_string_view enc{encoded};
+    auto const decoded = decode_receipt(enc);
+    ASSERT_FALSE(decoded.has_error());
+    EXPECT_EQ(decoded.value(), r);
+}
+
+TEST(Rlp_Receipt, DecodeEip8141ReceiptInvalid)
+{
+    auto const encode_frame_receipt = [](byte_string const &status,
+                                         byte_string const &gas_used,
+                                         byte_string const &trailing) {
+        return encode_list2(
+            status, gas_used, encode_list2(byte_string{}), trailing);
+    };
+    auto const encode_eip8141_receipt = [](byte_string const &frames,
+                                           byte_string const &trailing) {
+        return byte_string{0x06} +
+               encode_list2(
+                   encode_unsigned(21'000u), // cumulative gas used
+                   encode_address(Address{}), // payer
+                   encode_list2(frames),
+                   trailing);
+    };
+    auto const gas_used =
+        encode_list2(encode_unsigned(21'000u), encode_unsigned(0u));
+
+    {
+        auto const good = encode_eip8141_receipt(
+            encode_frame_receipt(encode_unsigned(2u), gas_used, {}), {});
+        byte_string_view enc{good};
+        auto const result = decode_receipt(enc);
+        ASSERT_FALSE(result.has_error());
+        ASSERT_EQ(result.value().frames.size(), 1u);
+        EXPECT_EQ(result.value().frames[0].status, FrameStatus::Skipped);
+    }
+
+    // Undefined frame status.
+    {
+        auto const bad = encode_eip8141_receipt(
+            encode_frame_receipt(encode_unsigned(3u), gas_used, {}), {});
+        byte_string_view enc{bad};
+        auto const result = decode_receipt(enc);
+        ASSERT_TRUE(result.has_error());
+        EXPECT_EQ(result.error(), DecodeError::Overflow);
+    }
+
+    // A third gas dimension.
+    {
+        auto const bad = encode_eip8141_receipt(
+            encode_frame_receipt(
+                encode_unsigned(1u),
+                encode_list2(
+                    encode_unsigned(1u),
+                    encode_unsigned(1u),
+                    encode_unsigned(1u)),
+                {}),
+            {});
+        byte_string_view enc{bad};
+        auto const result = decode_receipt(enc);
+        ASSERT_TRUE(result.has_error());
+        EXPECT_EQ(result.error(), DecodeError::InputTooLong);
+    }
+
+    // An item after a frame's logs.
+    {
+        auto const bad = encode_eip8141_receipt(
+            encode_frame_receipt(
+                encode_unsigned(1u), gas_used, encode_unsigned(1u)),
+            {});
+        byte_string_view enc{bad};
+        auto const result = decode_receipt(enc);
+        ASSERT_TRUE(result.has_error());
+        EXPECT_EQ(result.error(), DecodeError::InputTooLong);
+    }
+
+    // An item after the frame list.
+    {
+        auto const bad = encode_eip8141_receipt(
+            encode_frame_receipt(encode_unsigned(1u), gas_used, {}),
+            encode_unsigned(1u));
+        byte_string_view enc{bad};
+        auto const result = decode_receipt(enc);
+        ASSERT_TRUE(result.has_error());
+        EXPECT_EQ(result.error(), DecodeError::InputTooLong);
     }
 }

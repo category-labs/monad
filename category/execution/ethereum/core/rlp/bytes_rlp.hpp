@@ -24,6 +24,10 @@
 #include <category/execution/ethereum/rlp/decode.hpp>
 #include <category/execution/ethereum/rlp/encode2.hpp>
 
+#include <boost/outcome/try.hpp>
+
+#include <optional>
+
 MONAD_RLP_NAMESPACE_BEGIN
 
 inline byte_string encode_bytes32(bytes32_t const &byte)
@@ -40,6 +44,32 @@ inline Result<bytes32_t> decode_bytes32(byte_string_view &enc)
 {
     BOOST_OUTCOME_TRY(auto const byte_array, decode_byte_string_fixed<32>(enc));
     return to_bytes(to_byte_string_view(byte_array));
+}
+
+inline byte_string encode_optional_bytes32(std::optional<bytes32_t> const &byte)
+{
+    if (!byte.has_value()) {
+        return byte_string({0x80});
+    }
+    return encode_bytes32(*byte);
+}
+
+inline Result<std::optional<bytes32_t>>
+decode_optional_bytes32(byte_string_view &enc)
+{
+    std::optional<bytes32_t> byte;
+    BOOST_OUTCOME_TRY(auto const payload, parse_string_metadata(enc));
+    if (MONAD_LIKELY(payload.size() == sizeof(bytes32_t))) {
+        byte = to_bytes(payload);
+    }
+    else if (payload.size() > sizeof(bytes32_t)) {
+        return DecodeError::InputTooLong;
+    }
+    else if (MONAD_UNLIKELY(!payload.empty())) {
+        return DecodeError::InputTooShort;
+    }
+
+    return byte;
 }
 
 inline Result<bytes32_t> decode_bytes32_compact(byte_string_view &enc)

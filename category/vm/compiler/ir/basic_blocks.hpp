@@ -85,6 +85,11 @@ namespace monad::vm::compiler::basic_blocks
         return OpCode(op);
     }
 
+    constexpr OpCode extension_op_to_opcode(uint8_t const selector)
+    {
+        return OpCode(extension_opcode_value(selector));
+    }
+
     /**
      * Return true if this terminator can implicitly fall through to the next
      * block in sequence.
@@ -393,6 +398,34 @@ namespace monad::vm::compiler::basic_blocks
     }
 
     template <Traits traits>
+    std::variant<Instruction, Terminator, JumpDest> decode_extension(
+        uint32_t const opcode_offset, std::span<uint8_t const> const bytes,
+        uint32_t &current_offset)
+    {
+        if (current_offset >= bytes.size()) {
+            return Terminator::InvalidInstruction;
+        }
+
+        auto const selector = bytes[current_offset];
+        auto const &info = extension_opcode_table<traits>[selector];
+
+        if (is_unknown_opcode_info<traits>(info)) {
+            return Terminator::InvalidInstruction;
+        }
+
+        current_offset++;
+
+        return Instruction(
+            opcode_offset,
+            extension_op_to_opcode(selector),
+            info.min_gas,
+            info.min_stack,
+            info.index,
+            info.stack_increase,
+            info.dynamic_gas);
+    }
+
+    template <Traits traits>
     std::variant<Instruction, Terminator, JumpDest> BasicBlocksIR::scan_from(
         std::span<uint8_t const> bytes, uint32_t &current_offset)
     {
@@ -423,6 +456,9 @@ namespace monad::vm::compiler::basic_blocks
             return Terminator::SelfDestruct;
         case JUMPDEST:
             return JumpDest{opcode_offset};
+        case EXTENSION:
+            return decode_extension<traits>(
+                opcode_offset, bytes, current_offset);
         default:
             break;
         }

@@ -576,8 +576,7 @@ void run_check_call_precompile_test(
     std::string_view expected_message = "")
 {
     NoopCallTracer call_tracer;
-    auto const result =
-        check_call_precompile<traits>(state, call_tracer, msg, false);
+    auto const result = check_call_precompile<traits>(state, call_tracer, msg);
 
     ASSERT_TRUE(result.has_value());
     EXPECT_EQ(result->status_code, expected_status);
@@ -660,7 +659,7 @@ TYPED_TEST(
     if constexpr (!TestFixture::Trait::mip_4_active()) {
         NoopCallTracer call_tracer;
         auto const result = check_call_precompile<typename TestFixture::Trait>(
-            this->state, call_tracer, make_msg(), false);
+            this->state, call_tracer, make_msg());
         EXPECT_FALSE(result.has_value());
         return;
     }

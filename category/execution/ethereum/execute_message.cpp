@@ -62,13 +62,8 @@ namespace
         uint256_t const value = load_be<uint256_t>(msg.value);
         state.subtract_from_balance(msg.sender, value);
         state.add_to_balance(to, value);
-        emit_native_transfer_logs<traits>(
-            state,
-            host.get_call_tracer(),
-            msg.sender,
-            to,
-            value,
-            host.log_native_transfers_);
+        report_native_transfer<traits>(
+            state, host.get_call_tracer(), msg.sender, to, value);
     }
 
 } // anonymous namespace
@@ -330,8 +325,8 @@ vm::Result execute_call_message(
     }
 
     vm::Result result;
-    if (auto maybe_result = check_call_precompile<traits>(
-            state, call_tracer, msg, host->log_native_transfers_);
+    if (auto maybe_result =
+            check_call_precompile<traits>(state, call_tracer, msg);
         maybe_result.has_value()) {
         result = std::move(maybe_result.value());
     }

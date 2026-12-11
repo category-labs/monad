@@ -307,7 +307,7 @@ ExecuteTransaction<traits>::ExecuteTransaction(
     BlockState &block_state, BlockMetrics &block_metrics,
     boost::fibers::future<void> &prev, CallTracerBase &call_tracer,
     trace::StateTracer &state_tracer, ChainContext<traits> const &chain_ctx,
-    ExecutionEventRecorder *const exec_recorder, bool const trace_transfers)
+    ExecutionEventRecorder *const exec_recorder)
     : ExecuteTransactionNoValidation<
           traits>{chain, tx, sender, authorities, header}
     , i_{i}
@@ -319,7 +319,6 @@ ExecuteTransaction<traits>::ExecuteTransaction(
     , call_tracer_{call_tracer}
     , state_tracer_{state_tracer}
     , exec_recorder_{exec_recorder}
-    , trace_transfers_{trace_transfers}
 {
     record_txn_header_events(
         exec_recorder_, static_cast<uint32_t>(i), tx, sender, authorities);
@@ -359,8 +358,7 @@ Result<vm::Result> ExecuteTransaction<traits>::execute_impl2(State &state)
         tx_,
         header_.base_fee_per_gas,
         i_,
-        chain_ctx_,
-        trace_transfers_};
+        chain_ctx_};
 
     return ExecuteTransactionNoValidation<traits>::operator()(state, host);
 }

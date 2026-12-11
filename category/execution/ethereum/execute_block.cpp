@@ -313,7 +313,7 @@ Result<std::vector<Receipt>> execute_block_transactions(
     std::span<std::unique_ptr<CallTracerBase>> const call_tracers,
     std::span<std::unique_ptr<trace::StateTracer>> const state_tracers,
     ChainContext<traits> const &chain_ctx,
-    ExecutionEventRecorder *const exec_recorder, bool const trace_transfers)
+    ExecutionEventRecorder *const exec_recorder)
 {
     MONAD_ASSERT(senders.size() == transactions.size());
     MONAD_ASSERT(senders.size() == call_tracers.size());
@@ -351,8 +351,7 @@ Result<std::vector<Receipt>> execute_block_transactions(
              &call_tracer = *call_tracers[i],
              &state_tracer = *state_tracers[i],
              &chain_ctx = chain_ctx,
-             exec_recorder = exec_recorder,
-             trace_transfers = trace_transfers] {
+             exec_recorder = exec_recorder] {
                 record_txn_marker_event(
                     exec_recorder, MONAD_EXEC_TXN_PERF_EVM_ENTER, i);
                 std::exception_ptr current_exception = nullptr;
@@ -371,8 +370,7 @@ Result<std::vector<Receipt>> execute_block_transactions(
                         call_tracer,
                         state_tracer,
                         chain_ctx,
-                        exec_recorder,
-                        trace_transfers);
+                        exec_recorder);
                     if (results[i]->has_error()) {
                         record_txn_error_event(
                             exec_recorder, i, results[i]->error());
@@ -449,7 +447,7 @@ Result<std::vector<Receipt>> execute_block(
     std::span<std::unique_ptr<trace::StateTracer>> const state_tracers,
     trace::StateTracer &system_call_state_tracer,
     ChainContext<traits> const &chain_ctx,
-    ExecutionEventRecorder *const exec_recorder, bool const trace_transfers,
+    ExecutionEventRecorder *const exec_recorder,
     std::optional<bytes32_t> *const requests_hash_out)
 {
     static_assert(traits::evm_rev() >= EvmRevision::SpuriousDragon);
@@ -482,8 +480,7 @@ Result<std::vector<Receipt>> execute_block(
             call_tracers,
             state_tracers,
             chain_ctx,
-            exec_recorder,
-            trace_transfers));
+            exec_recorder));
 
     State state{
         block_state, Incarnation{block.header.number, Incarnation::LAST_TX}};

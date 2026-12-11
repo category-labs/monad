@@ -86,7 +86,6 @@ class ExecuteTransaction : public ExecuteTransactionNoValidation<traits>
     CallTracerBase &call_tracer_;
     trace::StateTracer &state_tracer_;
     ExecutionEventRecorder *exec_recorder_;
-    bool trace_transfers_;
 
     Result<vm::Result> execute_impl2(State &);
     Receipt execute_final(State &, vm::Result const &);
@@ -98,14 +97,13 @@ public:
         BlockHashBuffer const &, BlockState &, BlockMetrics &,
         boost::fibers::future<void> &prev, CallTracerBase &,
         trace::StateTracer &, ChainContext<traits> const &chain_ctx,
-        ExecutionEventRecorder *exec_recorder, bool trace_transfers = false);
+        ExecutionEventRecorder *exec_recorder);
     ExecuteTransaction(
         Chain const &, uint64_t, Transaction const &, Address const &,
         std::span<std::optional<Address> const>, BlockHeader const &,
         BlockHashBuffer const &, BlockState &, BlockMetrics &,
         boost::fibers::future<void> &, CallTracerBase &, trace::StateTracer &,
-        ChainContext<traits> const &&, ExecutionEventRecorder *,
-        bool = false) = delete;
+        ChainContext<traits> const &&, ExecutionEventRecorder *) = delete;
     ~ExecuteTransaction() = default;
 
     Result<Receipt> operator()();

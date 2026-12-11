@@ -13,13 +13,19 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use alloy_consensus::{transaction::RlpEcdsaEncodableTx, SignableTransaction, Signed, Transaction};
+use alloy_consensus::{
+    transaction::{RlpEcdsaEncodableTx, TxHashable},
+    SignableTransaction, Signed, Transaction,
+};
 use alloy_eips::{eip2930::AccessList, eip7702::SignedAuthorization, Typed2718};
-use alloy_primitives::{Bytes, Signature, TxKind, B256, U256};
+use alloy_primitives::{keccak256, Address, Bytes, Signature, TxHash, TxKind, B256, U256, U64};
 use alloy_rlp::{BufMut, Decodable, Encodable, Error, Header};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::{SubmissionDecodeError, MONAD_TX_TYPE};
+use crate::{
+    flex::{self, FlexAuth, FlexVerifier},
+    AuthError, SubmissionDecodeError, MONAD_TX_TYPE,
+};
 
 const FEATURE_NONCE: u8 = 0x01;
 const FEATURE_GAS_LIMIT: u8 = 0x02;
@@ -30,14 +36,18 @@ const FEATURE_FEES: u8 = 0x07;
 const CALL_DESTINATION: u8 = 0x08;
 const CALL_VALUE: u8 = 0x09;
 const CALL_DATA: u8 = 0x0a;
-const REQUIRED_FEATURES: u8 = (1 << FEATURE_NONCE)
-    | (1 << FEATURE_GAS_LIMIT)
-    | (1 << FEATURE_CALL)
-    | (1 << FEATURE_SIGNATURE)
-    | (1 << FEATURE_FEES);
+const FEATURE_FLEX_AUTH: u8 = 0x0b;
+const FEATURE_SENDER: u8 = 0x0c;
+// The authentication, the ECDSA signature or FLEX_AUTH, is required too.
+const REQUIRED_FEATURES: u32 =
+    (1 << FEATURE_NONCE) | (1 << FEATURE_GAS_LIMIT) | (1 << FEATURE_CALL) | (1 << FEATURE_FEES);
 
 /// The baseline cleartext, single-call, sender-paid universal transaction profile.
 /// An absent access-list feature and an explicitly empty feature have different hashes.
+///
+/// alloy's recovery for `Signed<TxMonad>` (`Signed::recover_signer` and `SignerRecoverable`)
+/// ignores the SENDER feature. Authenticate through [`crate::TxEnvelope::authenticate`], or check
+/// a signer recovered that way with [`TxMonad::check_sender`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TxMonad {
@@ -56,6 +66,185 @@ pub struct TxMonad {
     pub input: Bytes,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub access_list: Option<AccessList>,
+    /// The SENDER feature (0x0c): the account the transaction declares as its sender. Required with
+    /// FLEX_AUTH.
+    /// Authentication must produce exactly this address. RPC objects carry it only as `from`, so
+    /// the JSON of a bare envelope omits it and does not decode back to the same transaction: use
+    /// the EIP-2718 encoding, or `rpc::Transaction`, to round-trip a SENDER transaction.
+    #[serde(skip)]
+    pub sender: Option<Address>,
+}
+
+/// How a type 0x40 transaction authenticates its sender: the ECDSA signature feature (`0x06`) or
+/// FLEX_AUTH (`0x0b`), never both.
+///
+/// `Projected` is a flexibly authenticated transaction read from the eth namespace, which shows
+/// `v`, `r`, `s` and `yParity` as zero and omits the scheme, the key and the signature. It keeps
+/// the claimed hash and takes SENDER from `from`; it cannot be authenticated, and it encodes
+/// FLEX_AUTH as an empty list, which no decoder accepts. `debug_getRawTransaction` returns the
+/// canonical bytes. Without a hash to check, an `accessList: []` decodes as an empty list,
+/// although the transaction may have had none.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum MonadAuth {
+    Ecdsa(Signature),
+    Flex(FlexAuth),
+    Projected,
+}
+
+impl MonadAuth {
+    /// The ECDSA signature, if this is one.
+    pub const fn as_ecdsa(&self) -> Option<&Signature> {
+        match self {
+            Self::Ecdsa(signature) => Some(signature),
+            _ => None,
+        }
+    }
+
+    /// The FLEX_AUTH value, if this is one.
+    pub const fn as_flex(&self) -> Option<&FlexAuth> {
+        match self {
+            Self::Flex(flex) => Some(flex),
+            _ => None,
+        }
+    }
+}
+
+impl From<Signature> for MonadAuth {
+    fn from(signature: Signature) -> Self {
+        Self::Ecdsa(signature)
+    }
+}
+
+impl From<FlexAuth> for MonadAuth {
+    fn from(flex: FlexAuth) -> Self {
+        Self::Flex(flex)
+    }
+}
+
+// RPC objects show the ECDSA signature fields; flexible authentication shows them as zero.
+impl Serialize for MonadAuth {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Ecdsa(signature) => signature.serialize(serializer),
+            Self::Flex(_) | Self::Projected => {
+                Signature::new(U256::ZERO, U256::ZERO, false).serialize(serializer)
+            }
+        }
+    }
+}
+
+impl MonadAuth {
+    /// A zero `r`, `s` and parity is never a valid ECDSA signature, so it marks a projected
+    /// transaction. Any other signature is ECDSA, whose encoding the caller can check against the
+    /// claimed hash.
+    fn from_signature_parts(r: U256, s: U256, y_parity: bool) -> Self {
+        if r.is_zero() && s.is_zero() && !y_parity {
+            Self::Projected
+        } else {
+            Self::Ecdsa(Signature::new(r, s, y_parity))
+        }
+    }
+}
+
+// The eth namespace shows a FLEX_AUTH transaction with v, r, s and yParity all zero. A type 0x40
+// signature's parity is 0 or 1, given as `yParity`, `v` or both, which must then agree. alloy's
+// parser ignores `v` beside `yParity` and reads legacy and EIP-155 values of `v`, either of which
+// could pass a nonzero signature off as a projection, so JSON is parsed here.
+impl<'de> Deserialize<'de> for MonadAuth {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::Error as _;
+
+        if !deserializer.is_human_readable() {
+            let signature = Signature::deserialize(deserializer)?;
+            return Ok(Self::from_signature_parts(
+                signature.r(),
+                signature.s(),
+                signature.v(),
+            ));
+        }
+
+        #[derive(Deserialize)]
+        struct Fields {
+            r: U256,
+            s: U256,
+            #[serde(default, rename = "yParity")]
+            y_parity: Option<U64>,
+            #[serde(default)]
+            v: Option<U64>,
+        }
+        let Fields { r, s, y_parity, v } = Fields::deserialize(deserializer)?;
+        let parity = match (y_parity, v) {
+            (Some(y_parity), Some(v)) if y_parity != v => {
+                return Err(D::Error::custom("v and yParity disagree"));
+            }
+            (Some(parity), _) | (None, Some(parity)) => parity,
+            (None, None) => return Err(D::Error::custom("missing `yParity` or `v`")),
+        };
+        let y_parity = match parity.to::<u64>() {
+            0 => false,
+            1 => true,
+            _ => return Err(D::Error::custom("a type 0x40 signature's parity is 0 or 1")),
+        };
+        Ok(Self::from_signature_parts(r, s, y_parity))
+    }
+}
+
+/// What fills the authentication slot of an encoding.
+#[derive(Clone, Copy)]
+enum AuthField<'a> {
+    /// The ECDSA signing form: `0x06` with an empty list.
+    EcdsaSigning,
+    Ecdsa(&'a Signature),
+    /// The FLEX_AUTH signing form: `0x0b` with the signature emptied.
+    FlexSigning {
+        scheme_id: u8,
+        pp: &'a [u8],
+    },
+    Flex(&'a FlexAuth),
+    /// A projected transaction: `0x0b` with an empty list.
+    Projected,
+}
+
+impl<'a> AuthField<'a> {
+    fn of(auth: &'a MonadAuth) -> Self {
+        match auth {
+            MonadAuth::Ecdsa(signature) => Self::Ecdsa(signature),
+            MonadAuth::Flex(flex) => Self::Flex(flex),
+            MonadAuth::Projected => Self::Projected,
+        }
+    }
+
+    fn is_ecdsa(self) -> bool {
+        matches!(self, Self::EcdsaSigning | Self::Ecdsa(_))
+    }
+
+    fn payload_length(self) -> usize {
+        match self {
+            Self::EcdsaSigning | Self::Projected => 0,
+            Self::Ecdsa(signature) => 1 + signature.rlp_rs_len(),
+            Self::FlexSigning { scheme_id, pp } => scheme_id.length() + pp.length() + 1,
+            Self::Flex(flex) => {
+                flex.scheme_id.length() + flex.pp.length() + flex.auth_data.length()
+            }
+        }
+    }
+
+    fn encode_payload(self, out: &mut dyn BufMut) {
+        match self {
+            Self::EcdsaSigning | Self::Projected => {}
+            Self::Ecdsa(signature) => signature.write_rlp_vrs(out, signature.v()),
+            Self::FlexSigning { scheme_id, pp } => {
+                scheme_id.encode(out);
+                pp.encode(out);
+                out.put_u8(alloy_rlp::EMPTY_STRING_CODE);
+            }
+            Self::Flex(flex) => {
+                flex.scheme_id.encode(out);
+                flex.pp.encode(out);
+                flex.auth_data.encode(out);
+            }
+        }
+    }
 }
 
 fn list_header(payload_length: usize) -> Header {
@@ -87,7 +276,7 @@ fn begin_list_entry(key: u8, value: &Header, out: &mut dyn BufMut) {
 struct NativeHeaders {
     access_list_len: Option<usize>,
     call: Header,
-    signature: Header,
+    auth: Header,
     fees: Header,
     features: Header,
     body: Header,
@@ -142,14 +331,101 @@ fn skip_feature_value(value: &mut &[u8]) -> alloy_rlp::Result<()> {
 }
 
 impl TxMonad {
-    fn headers(&self, signature: Option<&Signature>, submission: bool) -> NativeHeaders {
+    /// Check an ECDSA signer recovered from this transaction against its SENDER feature, which
+    /// must name that signer when present, and return the sender.
+    pub fn check_sender(&self, recovered: Address) -> Result<Address, AuthError> {
+        match self.sender {
+            Some(declared) if declared != recovered => Err(AuthError::SenderMismatch {
+                declared,
+                recovered,
+            }),
+            _ => Ok(recovered),
+        }
+    }
+
+    /// Check what FLEX_AUTH authentication needs no verifier for, and return SENDER: the scheme
+    /// is known, the key and signature have its lengths, and SENDER is the key's address. A pool
+    /// runs these cheap checks before the account checks, and verifies only afterwards.
+    pub fn check_flex_sender(&self, auth: &FlexAuth) -> Result<Address, AuthError> {
+        let declared = self.sender.ok_or(AuthError::MissingSender)?;
+        let (pp_len, auth_data_len) =
+            flex::scheme_lengths(auth.scheme_id).ok_or(AuthError::UnknownScheme(auth.scheme_id))?;
+        if auth.pp.len() != pp_len || auth.auth_data.len() != auth_data_len {
+            return Err(AuthError::InvalidAuthLength {
+                scheme_id: auth.scheme_id,
+            });
+        }
+        let derived = flex::address(auth.scheme_id, &auth.pp);
+        if derived != declared {
+            return Err(AuthError::AddressMismatch { declared, derived });
+        }
+        Ok(declared)
+    }
+
+    /// Authenticate with FLEX_AUTH and return the sender. The checks run cheapest first: those of
+    /// [`Self::check_flex_sender`], then the signature. Execution applies the same rules; whether
+    /// the scheme is active in a revision is the caller's rule.
+    pub fn authenticate_flex<V: FlexVerifier + ?Sized>(
+        &self,
+        auth: &FlexAuth,
+        verifier: &V,
+    ) -> Result<Address, AuthError> {
+        let declared = self.check_flex_sender(auth)?;
+        let digest = self.flex_signature_hash(auth.scheme_id, &auth.pp);
+        if verifier.verify(auth.scheme_id, &auth.pp, &digest.0, &auth.auth_data) {
+            Ok(declared)
+        } else {
+            Err(AuthError::InvalidSignature)
+        }
+    }
+
+    /// The FLEX_AUTH signing payload: the canonical encoding with the signature emptied.
+    /// `scheme_id` and `pp` stay signed.
+    pub fn flex_signing_payload(&self, scheme_id: u8, pp: &[u8]) -> Vec<u8> {
+        let auth = AuthField::FlexSigning { scheme_id, pp };
+        let headers = self.headers(auth, false);
+        let mut out = Vec::with_capacity(1 + headers.body.length_with_payload());
+        out.put_u8(MONAD_TX_TYPE);
+        headers.body.encode(&mut out);
+        self.encode_fields(&headers, auth, &mut out);
+        out
+    }
+
+    /// The digest a FLEX_AUTH signature signs: `keccak256` of [`Self::flex_signing_payload`].
+    pub fn flex_signature_hash(&self, scheme_id: u8, pp: &[u8]) -> B256 {
+        keccak256(self.flex_signing_payload(scheme_id, pp))
+    }
+
+    /// Attach FLEX_AUTH: a scheme, a key and its signature over [`Self::flex_signature_hash`].
+    pub fn into_flex_signed(self, auth: FlexAuth) -> Signed<Self, MonadAuth> {
+        Signed::new_unhashed(self, MonadAuth::Flex(auth))
+    }
+
+    /// The canonical EIP-2718 encoding with `auth`.
+    pub fn encode_2718_with(&self, auth: &MonadAuth, out: &mut dyn BufMut) {
+        let auth = AuthField::of(auth);
+        let headers = self.headers(auth, false);
+        out.put_u8(MONAD_TX_TYPE);
+        headers.body.encode(out);
+        self.encode_fields(&headers, auth, out);
+    }
+
+    /// The length of [`Self::encode_2718_with`].
+    pub fn encode_2718_len_with(&self, auth: &MonadAuth) -> usize {
+        1 + self
+            .headers(AuthField::of(auth), false)
+            .body
+            .length_with_payload()
+    }
+
+    fn headers(&self, auth: AuthField<'_>, submission: bool) -> NativeHeaders {
         let entry_len = |n| entry_header(n).length_with_payload();
         let call = list_header(
             entry_len(self.to.length())
                 + entry_len(self.value.length())
                 + entry_len(self.input.length()),
         );
-        let signature = list_header(signature.map_or(0, |sig| 1 + sig.rlp_rs_len()));
+        let auth = list_header(auth.payload_length());
         let fees =
             list_header(self.max_priority_fee_per_gas.length() + self.max_fee_per_gas.length());
         let access_list_len = self.access_list.as_ref().map(Encodable::length);
@@ -158,8 +434,9 @@ impl TxMonad {
                 + entry_len(self.gas_limit.length())
                 + entry_len(call.length_with_payload())
                 + access_list_len.map_or(0, entry_len)
-                + entry_len(signature.length_with_payload())
-                + entry_len(fees.length_with_payload()),
+                + entry_len(auth.length_with_payload())
+                + entry_len(fees.length_with_payload())
+                + self.sender.map_or(0, |sender| entry_len(sender.length())),
         );
         let body = list_header(
             self.chain_id.length() + features.length_with_payload() + usize::from(submission),
@@ -167,19 +444,14 @@ impl TxMonad {
         NativeHeaders {
             access_list_len,
             call,
-            signature,
+            auth,
             fees,
             features,
             body,
         }
     }
 
-    fn encode_fields(
-        &self,
-        headers: &NativeHeaders,
-        signature: Option<&Signature>,
-        out: &mut dyn BufMut,
-    ) {
+    fn encode_fields(&self, headers: &NativeHeaders, auth: AuthField<'_>, out: &mut dyn BufMut) {
         self.chain_id.encode(out);
         headers.features.encode(out);
         encode_entry(FEATURE_NONCE, &self.nonce, out);
@@ -193,22 +465,32 @@ impl TxMonad {
             out.put_u8(FEATURE_ACCESS_LIST);
             list.encode(out);
         }
-        begin_list_entry(FEATURE_SIGNATURE, &headers.signature, out);
-        if let Some(sig) = signature {
-            sig.write_rlp_vrs(out, sig.v());
+        if auth.is_ecdsa() {
+            begin_list_entry(FEATURE_SIGNATURE, &headers.auth, out);
+            auth.encode_payload(out);
         }
         begin_list_entry(FEATURE_FEES, &headers.fees, out);
         self.max_priority_fee_per_gas.encode(out);
         self.max_fee_per_gas.encode(out);
+        // FLEX_AUTH replaces the ECDSA signature and follows the fees.
+        if !auth.is_ecdsa() {
+            begin_list_entry(FEATURE_FLEX_AUTH, &headers.auth, out);
+            auth.encode_payload(out);
+        }
+        // SENDER stays in the ECDSA signing form; only the signature is blanked.
+        if let Some(sender) = &self.sender {
+            encode_entry(FEATURE_SENDER, sender, out);
+        }
     }
 
     /// Encode the RPC-only wrapper. The auxiliary data is always an empty list.
-    pub fn encode_submission(&self, signature: &Signature) -> Vec<u8> {
-        let headers = self.headers(Some(signature), true);
+    pub fn encode_submission(&self, auth: &MonadAuth) -> Vec<u8> {
+        let auth = AuthField::of(auth);
+        let headers = self.headers(auth, true);
         let mut out = Vec::with_capacity(1 + headers.body.length_with_payload());
         out.put_u8(MONAD_TX_TYPE);
         headers.body.encode(&mut out);
-        self.encode_fields(&headers, Some(signature), &mut out);
+        self.encode_fields(&headers, auth, &mut out);
         out.put_u8(alloy_rlp::EMPTY_LIST_CODE);
         out
     }
@@ -218,7 +500,7 @@ impl TxMonad {
     pub(crate) fn decode_body(
         buf: &mut &[u8],
         submission: bool,
-    ) -> Result<Signed<Self>, SubmissionDecodeError> {
+    ) -> Result<Signed<Self, MonadAuth>, SubmissionDecodeError> {
         let encoded = *buf;
         let mut body = Header::decode_bytes(buf, true)?;
         let chain_id = u64::decode(&mut body)?;
@@ -243,8 +525,9 @@ impl TxMonad {
             ..Self::default()
         };
         let mut signature = None;
+        let mut flex_auth = None;
         let mut previous = 0;
-        let mut present = 0u8;
+        let mut present = 0u32;
         let mut call_fields = 0;
         let mut unsupported = None;
         while !features.is_empty() {
@@ -285,6 +568,19 @@ impl TxMonad {
                     tx.max_fee_per_gas = u128::decode(&mut fees)?;
                     finish(fees)?;
                 }
+                FEATURE_FLEX_AUTH => {
+                    let mut auth = Header::decode_bytes(&mut value, true)?;
+                    let scheme_id = u8::decode(&mut auth)?;
+                    let pp = Bytes::decode(&mut auth)?;
+                    let auth_data = Bytes::decode(&mut auth)?;
+                    finish(auth)?;
+                    flex_auth = Some(FlexAuth {
+                        scheme_id,
+                        pp,
+                        auth_data,
+                    });
+                }
+                FEATURE_SENDER => tx.sender = Some(Address::decode(&mut value)?),
                 _ => {
                     skip_feature_value(&mut value)?;
                     finish(value)?;
@@ -292,7 +588,9 @@ impl TxMonad {
                     continue;
                 }
             }
-            present |= 1 << key;
+            // Every key handled above is below 32, as is every required one. A key added later
+            // need not be.
+            present |= 1u32.checked_shl(key.into()).unwrap_or(0);
             finish(value)?;
         }
         if let Some(key) = unsupported {
@@ -307,15 +605,27 @@ impl TxMonad {
         if call_fields != 3 {
             return Err(Error::Custom("missing call field").into());
         }
-        let signature = signature.ok_or(Error::Custom("missing sender signature"))?;
+        // Exactly one authentication; FLEX_AUTH also needs SENDER, since a key alone names no
+        // account.
+        let auth = match (signature, flex_auth) {
+            (Some(_), Some(_)) => {
+                return Err(Error::Custom("ECDSA signature and FLEX_AUTH are exclusive").into())
+            }
+            (None, None) => return Err(Error::Custom("missing sender authentication").into()),
+            (Some(signature), None) => MonadAuth::Ecdsa(signature),
+            (None, Some(_)) if tx.sender.is_none() => {
+                return Err(Error::Custom("FLEX_AUTH requires SENDER").into())
+            }
+            (None, Some(flex_auth)) => MonadAuth::Flex(flex_auth),
+        };
         if submission {
-            Ok(tx.into_signed(signature))
+            Ok(Signed::new_unhashed(tx, auth))
         } else {
             // Hash only this canonical body. The caller may have more items in its buffer.
             let mut hasher = alloy_primitives::Keccak256::new();
             hasher.update([MONAD_TX_TYPE]);
             hasher.update(&encoded[..encoded.len() - buf.len()]);
-            Ok(Signed::new_unchecked(tx, signature, hasher.finalize()))
+            Ok(Signed::new_unchecked(tx, auth, hasher.finalize()))
         }
     }
 }
@@ -390,28 +700,42 @@ impl SignableTransaction<Signature> for TxMonad {
     }
     fn encode_for_signing(&self, out: &mut dyn BufMut) {
         out.put_u8(MONAD_TX_TYPE);
-        let headers = self.headers(None, false);
+        let headers = self.headers(AuthField::EcdsaSigning, false);
         headers.body.encode(out);
-        self.encode_fields(&headers, None, out);
+        self.encode_fields(&headers, AuthField::EcdsaSigning, out);
     }
     fn payload_len_for_signature(&self) -> usize {
-        1 + self.headers(None, false).body.length_with_payload()
+        1 + self
+            .headers(AuthField::EcdsaSigning, false)
+            .body
+            .length_with_payload()
     }
 }
 
 impl RlpEcdsaEncodableTx for TxMonad {
     fn rlp_encoded_fields_length(&self) -> usize {
-        self.headers(None, false).body.payload_length
+        self.headers(AuthField::EcdsaSigning, false)
+            .body
+            .payload_length
     }
     fn rlp_encode_fields(&self, out: &mut dyn BufMut) {
-        self.encode_fields(&self.headers(None, false), None, out);
+        let headers = self.headers(AuthField::EcdsaSigning, false);
+        self.encode_fields(&headers, AuthField::EcdsaSigning, out);
     }
     fn rlp_header_signed(&self, signature: &Signature) -> Header {
-        self.headers(Some(signature), false).body
+        self.headers(AuthField::Ecdsa(signature), false).body
     }
     fn rlp_encode_signed(&self, signature: &Signature, out: &mut dyn BufMut) {
-        let headers = self.headers(Some(signature), false);
+        let headers = self.headers(AuthField::Ecdsa(signature), false);
         headers.body.encode(out);
-        self.encode_fields(&headers, Some(signature), out);
+        self.encode_fields(&headers, AuthField::Ecdsa(signature), out);
+    }
+}
+
+impl TxHashable<MonadAuth> for TxMonad {
+    fn tx_hash_with_type(&self, auth: &MonadAuth, _ty: u8) -> TxHash {
+        let mut out = Vec::with_capacity(self.encode_2718_len_with(auth));
+        self.encode_2718_with(auth, &mut out);
+        keccak256(out)
     }
 }

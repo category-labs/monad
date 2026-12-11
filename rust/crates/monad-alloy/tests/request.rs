@@ -47,6 +47,13 @@ async fn wallet_signing_matches_independent_viem_vectors() {
         if matches!(vector["name"].as_str(), Some("wide-fees" | "wide-chain-id")) {
             continue;
         }
+        // Requests do not set the SENDER feature.
+        if vector["name"]
+            .as_str()
+            .is_some_and(|name| name.starts_with("sender-"))
+        {
+            continue;
+        }
         let canonical: Bytes = serde_json::from_value(vector["canonical"].clone()).unwrap();
         let expected = TxEnvelope::decode_2718_exact(&canonical).unwrap();
         let request: MonadTransactionRequest = expected.clone().into();

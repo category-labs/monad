@@ -2832,6 +2832,7 @@ dependencies = [
  "hex",
  "monad-build",
  "monad-cxx",
+ "monad-transaction",
  "serde_json",
 ]
 

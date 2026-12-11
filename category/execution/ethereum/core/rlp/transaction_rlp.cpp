@@ -154,9 +154,12 @@ constexpr uint8_t feature_fees = 0x07;
 constexpr uint8_t call_destination = 0x08;
 constexpr uint8_t call_value = 0x09;
 constexpr uint8_t call_data = 0x0a;
-constexpr uint8_t required_features =
+constexpr uint8_t feature_flex_auth = 0x0b;
+constexpr uint8_t feature_sender = 0x0c;
+// The authentication, the ECDSA signature or FLEX_AUTH, is required too
+constexpr uint32_t required_features =
     (1u << feature_nonce) | (1u << feature_gas_limit) | (1u << feature_call) |
-    (1u << feature_signature) | (1u << feature_fees);
+    (1u << feature_fees);
 
 byte_string encode_monad_transaction(Transaction const &txn, bool const signing)
 {
@@ -175,18 +178,35 @@ byte_string encode_monad_transaction(Transaction const &txn, bool const signing)
         features +=
             field(feature_access_list, encode_access_list(txn.access_list));
     }
-    features += field(
-        feature_signature,
-        signing ? encode_list2(byte_string{})
-                : encode_list2(
-                      encode_unsigned(txn.sc.signature.y_parity),
-                      encode_unsigned(txn.sc.signature.r),
-                      encode_unsigned(txn.sc.signature.s)));
+    if (!txn.has_flex_auth()) {
+        features += field(
+            feature_signature,
+            signing ? encode_list2(byte_string{})
+                    : encode_list2(
+                          encode_unsigned(txn.sc.signature.y_parity),
+                          encode_unsigned(txn.sc.signature.r),
+                          encode_unsigned(txn.sc.signature.s)));
+    }
     features += field(
         feature_fees,
         encode_list2(
             encode_unsigned(txn.max_priority_fee_per_gas),
             encode_unsigned(txn.max_fee_per_gas)));
+    // FLEX_AUTH replaces the ECDSA signature. Its signing form keeps the
+    // scheme and the public key and blanks only the signature.
+    if (txn.has_flex_auth()) {
+        FlexAuth const &flex = *txn.flex_auth;
+        features += field(
+            feature_flex_auth,
+            encode_list2(
+                encode_unsigned(flex.scheme_id),
+                encode_string2(flex.pp),
+                encode_string2(signing ? byte_string{} : flex.auth_data)));
+    }
+    // SENDER stays in the ECDSA signing form; only the signature is blanked.
+    if (txn.declared_sender.has_value()) {
+        features += field(feature_sender, encode_address(txn.declared_sender));
+    }
     return byte_string(1, static_cast<uint8_t>(TransactionType::monad)) +
            encode_list2(
                encode_unsigned(txn.sc.chain_id.value_or(0)),
@@ -428,6 +448,20 @@ Result<void> decode_monad_signature(Transaction &txn, byte_string_view &value)
     return BOOST_OUTCOME_V2_NAMESPACE::success();
 }
 
+Result<void> decode_monad_flex_auth(Transaction &txn, byte_string_view &value)
+{
+    BOOST_OUTCOME_TRY(auto auth, parse_list_metadata(value));
+    FlexAuth flex;
+    BOOST_OUTCOME_TRY(flex.scheme_id, decode_unsigned<uint8_t>(auth));
+    BOOST_OUTCOME_TRY(flex.pp, decode_string(auth));
+    BOOST_OUTCOME_TRY(flex.auth_data, decode_string(auth));
+    if (MONAD_UNLIKELY(!auth.empty())) {
+        return DecodeError::InputTooLong;
+    }
+    txn.flex_auth = FlexAuthBox{std::move(flex)};
+    return BOOST_OUTCOME_V2_NAMESPACE::success();
+}
+
 Result<void> decode_monad_fees(Transaction &txn, byte_string_view &value)
 {
     BOOST_OUTCOME_TRY(auto fees, parse_list_metadata(value));
@@ -453,7 +487,7 @@ Result<Transaction> decode_monad_transaction(byte_string_view &enc)
         return DecodeError::InputTooLong;
     }
     uint8_t previous = 0;
-    uint8_t present = 0;
+    uint32_t present = 0;
     while (!features.empty()) {
         BOOST_OUTCOME_TRY(auto pair, decode_feature(features, previous));
         auto &[key, value] = pair;
@@ -483,15 +517,39 @@ Result<Transaction> decode_monad_transaction(byte_string_view &enc)
             BOOST_OUTCOME_TRY(decode_monad_fees(txn, value));
             break;
         }
+        case feature_flex_auth: {
+            BOOST_OUTCOME_TRY(decode_monad_flex_auth(txn, value));
+            break;
+        }
+        case feature_sender: {
+            BOOST_OUTCOME_TRY(auto const sender, decode_address(value));
+            txn.declared_sender = sender;
+            break;
+        }
         default:
             return DecodeError::UnsupportedFeature;
         }
-        present |= 1u << key;
+        // Every key handled above is below 32, as is every required one. A
+        // key added later need not be.
+        if (key < 32) {
+            present |= uint32_t{1} << key;
+        }
         if (MONAD_UNLIKELY(!value.empty())) {
             return DecodeError::InputTooLong;
         }
     }
     if (MONAD_UNLIKELY((present & required_features) != required_features)) {
+        return DecodeError::InputTooShort;
+    }
+    // Exactly one authentication. Two cannot both be canonical; FLEX_AUTH
+    // also needs SENDER, since the key alone names no account.
+    bool const ecdsa = (present & (uint32_t{1} << feature_signature)) != 0;
+    bool const flex = (present & (uint32_t{1} << feature_flex_auth)) != 0;
+    if (MONAD_UNLIKELY(ecdsa && flex)) {
+        return DecodeError::NonCanonical;
+    }
+    if (MONAD_UNLIKELY(
+            (!ecdsa && !flex) || (flex && !txn.declared_sender.has_value()))) {
         return DecodeError::InputTooShort;
     }
     return txn;

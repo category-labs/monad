@@ -5,6 +5,7 @@ edition = "2021"
 
 [dependencies]
 monad-cxx = { workspace = true }
+monad-transaction = { workspace = true }
 
 [dev-dependencies]
 hex = { workspace = true }

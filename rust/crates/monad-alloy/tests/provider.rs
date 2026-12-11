@@ -28,6 +28,7 @@ use futures::FutureExt;
 use monad_alloy::{
     provider_builder, rpc, MonadProviderExt, MonadTransactionRequest, ReceiptEnvelope, TxEnvelope,
 };
+use monad_transaction::MonadAuth;
 use serde_json::{json, Value};
 use tower::service_fn;
 
@@ -319,15 +320,15 @@ async fn invalid_native_envelopes_never_reach_rpc() {
     let tx = signed().as_monad().unwrap().tx().clone();
     let invalid_signature = TxEnvelope::Monad(Signed::new_unhashed(
         tx.clone(),
-        Signature::new(U256::ZERO, U256::ZERO, false),
+        MonadAuth::Ecdsa(Signature::new(U256::ZERO, U256::ZERO, false)),
     ));
-    let low = *signed().signature();
+    let low = *signed().signature().unwrap();
     let order = U256::from_str_radix(
         "fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141",
         16,
     )
     .unwrap();
-    let high = TxEnvelope::Monad(tx.clone().into_signed(Signature::new(
+    let high = TxEnvelope::from(tx.clone().into_signed(Signature::new(
         low.r(),
         order - low.s(),
         !low.v(),
@@ -337,7 +338,7 @@ async fn invalid_native_envelopes_never_reach_rpc() {
     let signature = signer()
         .sign_hash_sync(&invalid_fee.signature_hash())
         .unwrap();
-    let invalid_fee = TxEnvelope::Monad(invalid_fee.into_signed(signature));
+    let invalid_fee = TxEnvelope::from(invalid_fee.into_signed(signature));
     for tx in [invalid_signature, high, invalid_fee] {
         assert!(provider.send_tx_envelope(tx.clone()).await.is_err());
         assert!(provider.send_tx_envelope_sync(tx).await.is_err());
@@ -523,4 +524,84 @@ async fn pending_native_submission_resolves_the_canonical_receipt() {
         pending.get_receipt().await.unwrap().transaction_hash,
         *signed().hash()
     );
+}
+
+#[tokio::test]
+async fn native_submission_checks_the_sender_feature() {
+    let server = Server::new(default_response);
+    let provider = provider_builder().connect_client(server.client.clone());
+    let base = signed().as_monad().unwrap().tx().clone();
+    let with_sender = |sender: Address| {
+        let mut tx = base.clone();
+        tx.sender = Some(sender);
+        let signature = signer().sign_hash_sync(&tx.signature_hash()).unwrap();
+        TxEnvelope::from(tx.into_signed(signature))
+    };
+    // Validly signed, but SENDER names another account.
+    let wrong = with_sender(Address::with_last_byte(2));
+    assert!(provider.send_tx_envelope(wrong.clone()).await.is_err());
+    assert!(provider.send_tx_envelope_sync(wrong).await.is_err());
+    assert!(server.calls("eth_sendRawTransaction").is_empty());
+    assert!(server.calls("eth_sendRawTransactionSync").is_empty());
+    // SENDER naming the signer is submitted.
+    let right = with_sender(signer().address());
+    assert_eq!(
+        provider
+            .send_tx_envelope(right.clone())
+            .await
+            .unwrap()
+            .tx_hash(),
+        right.tx_hash()
+    );
+}
+
+#[tokio::test]
+async fn flex_auth_submissions_check_what_needs_no_verifier() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../test/data/monad_type40_flex_vectors.json"
+    ))
+    .unwrap();
+    let decode = |vector: &Value| {
+        let bytes = alloy_primitives::hex::decode(vector["submission"].as_str().unwrap()).unwrap();
+        TxEnvelope::decode_submission(&bytes).unwrap()
+    };
+    let server = Server::new(default_response);
+    let provider = provider_builder().connect_client(server.client.clone());
+    for vector in fixture["vectors"].as_array().unwrap() {
+        let tx = decode(vector);
+        assert_eq!(
+            provider
+                .send_tx_envelope(tx.clone())
+                .await
+                .unwrap()
+                .tx_hash(),
+            tx.tx_hash()
+        );
+        assert_eq!(
+            submitted(server.calls("eth_sendRawTransaction").last().unwrap()),
+            tx
+        );
+    }
+    let sent = server.calls("eth_sendRawTransaction").len();
+    // SENDER must be the key's address; the node verifies the signature.
+    let wrong = fixture["invalid"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|vector| vector["name"] == "wrong-sender")
+        .unwrap();
+    assert!(provider.send_tx_envelope(decode(wrong)).await.is_err());
+    // A projection from the eth namespace has no key or signature to send.
+    let flex = decode(&fixture["vectors"][0]);
+    let object = serde_json::to_value(rpc::Transaction {
+        inner: alloy_consensus::transaction::Recovered::new_unchecked(
+            flex.clone(),
+            flex.committed_sender().unwrap(),
+        ),
+        ..Default::default()
+    })
+    .unwrap();
+    let projected: TxEnvelope = serde_json::from_value(object).unwrap();
+    assert!(provider.send_tx_envelope(projected).await.is_err());
+    assert_eq!(server.calls("eth_sendRawTransaction").len(), sent);
 }

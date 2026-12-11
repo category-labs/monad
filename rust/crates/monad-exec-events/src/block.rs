@@ -13,8 +13,6 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-#[cfg(all(feature = "alloy", debug_assertions))]
-use alloy_consensus::transaction::RlpEcdsaEncodableTx;
 #[cfg(feature = "alloy")]
 use alloy_consensus::{transaction::Recovered, Transaction};
 #[cfg(feature = "alloy")]
@@ -306,9 +304,21 @@ pub struct ExecutedTxn {
     pub input: Box<[u8]>,
     pub access_list: Box<[ExecutedTxnAccessListEntry]>,
     pub authorization_list: Box<[ExecutedTxnSignedAuthorization]>,
+    /// The type 0x40 FLEX_AUTH feature, from the TXN_FLEX_AUTH event.
+    pub flex_auth: Option<ExecutedTxnFlexAuth>,
     pub receipt: monad_c_eth_txn_receipt,
     pub logs: Box<[ExecutedTxnLog]>,
     pub call_frames: Option<Box<[ExecutedTxnCallFrame]>>,
+}
+
+/// The FLEX_AUTH feature of a type 0x40 transaction: the scheme, its public key and the
+/// signature.
+#[allow(missing_docs)]
+#[derive(Clone, Debug)]
+pub struct ExecutedTxnFlexAuth {
+    pub scheme_id: u8,
+    pub pp: Box<[u8]>,
+    pub auth_data: Box<[u8]>,
 }
 
 #[cfg(feature = "alloy")]
@@ -394,6 +404,19 @@ impl ExecutedTxn {
                     "invalid native access list presence flag"
                 );
                 assert!(
+                    self.header.monad_sender_present <= 1,
+                    "invalid native SENDER presence flag"
+                );
+                assert!(
+                    self.header.monad_flex_auth_present <= 1,
+                    "invalid native FLEX_AUTH presence flag"
+                );
+                assert_eq!(
+                    self.header.monad_flex_auth_present != 0,
+                    self.flex_auth.is_some(),
+                    "native FLEX_AUTH flag disagrees with the TXN_FLEX_AUTH event"
+                );
+                assert!(
                     self.authorization_list.is_empty(),
                     "native event contains authorizations"
                 );
@@ -416,17 +439,26 @@ impl ExecutedTxn {
                     input,
                     access_list: (self.header.monad_access_list_present != 0)
                         .then_some(access_list),
+                    // Authentication made the recorded sender equal to SENDER.
+                    sender: (self.header.monad_sender_present != 0)
+                        .then(|| alloy_primitives::Address::from(self.sender.bytes)),
+                };
+                let auth = match &self.flex_auth {
+                    Some(flex) => monad_transaction::MonadAuth::Flex(monad_transaction::FlexAuth {
+                        scheme_id: flex.scheme_id,
+                        pp: flex.pp.to_vec().into(),
+                        auth_data: flex.auth_data.to_vec().into(),
+                    }),
+                    None => monad_transaction::MonadAuth::Ecdsa(txn_signature),
                 };
                 #[cfg(debug_assertions)]
                 assert_eq!(
-                    tx.tx_hash(&txn_signature),
+                    alloy_consensus::transaction::TxHashable::tx_hash(&tx, &auth),
                     txn_hash,
                     "native event transaction commitment mismatch"
                 );
                 monad_transaction::TxEnvelope::Monad(alloy_consensus::Signed::new_unchecked(
-                    tx,
-                    txn_signature,
-                    txn_hash,
+                    tx, auth, txn_hash,
                 ))
             }
 
@@ -593,7 +625,6 @@ pub struct ExecutedTxnSignedAuthorization {
 
 #[cfg(all(test, feature = "alloy"))]
 mod native_tests {
-    use alloy_consensus::SignableTransaction;
     use alloy_eips::{Decodable2718, Encodable2718};
     use alloy_primitives::U256;
     use monad_transaction::TxEnvelope;
@@ -609,9 +640,15 @@ mod native_tests {
     fn make_event(envelope: &TxEnvelope) -> ExecutedTxn {
         let signed = envelope.as_monad().unwrap();
         let tx = signed.tx();
+        // Flexibly authenticated transactions record a zero ECDSA signature.
+        let zero = alloy_primitives::Signature::new(U256::ZERO, U256::ZERO, false);
+        let signature = signed.signature().as_ecdsa().unwrap_or(&zero);
+        let flex = signed.signature().as_flex();
         let header = monad_c_eth_txn_header {
             txn_type: ffi::MONAD_TXN_MONAD,
             monad_access_list_present: u8::from(tx.access_list.is_some()),
+            monad_sender_present: u8::from(tx.sender.is_some()),
+            monad_flex_auth_present: u8::from(flex.is_some()),
             chain_id: quantity(U256::from(tx.chain_id)),
             nonce: tx.nonce,
             gas_limit: tx.gas_limit,
@@ -622,9 +659,9 @@ mod native_tests {
                 bytes: envelope.to().unwrap_or_default().into_array(),
             },
             is_contract_creation: tx.to.is_create(),
-            r: quantity(signed.signature().r()),
-            s: quantity(signed.signature().s()),
-            y_parity: signed.signature().v(),
+            r: quantity(signature.r()),
+            s: quantity(signature.s()),
+            y_parity: signature.v(),
             max_fee_per_blob_gas: quantity(U256::ZERO),
             data_length: tx.input.len() as u32,
             blob_versioned_hash_length: 0,
@@ -637,7 +674,7 @@ mod native_tests {
                 bytes: envelope.hash().0,
             },
             sender: monad_address {
-                bytes: envelope.recover_signer().unwrap().into_array(),
+                bytes: envelope.committed_sender().unwrap().into_array(),
             },
             input: tx.input.to_vec().into_boxed_slice(),
             access_list: tx
@@ -656,6 +693,11 @@ mod native_tests {
                 })
                 .collect(),
             authorization_list: Box::default(),
+            flex_auth: flex.map(|flex| ExecutedTxnFlexAuth {
+                scheme_id: flex.scheme_id,
+                pp: flex.pp.to_vec().into_boxed_slice(),
+                auth_data: flex.auth_data.to_vec().into_boxed_slice(),
+            }),
             receipt: monad_c_eth_txn_receipt {
                 status: true,
                 log_count: 0,
@@ -711,7 +753,8 @@ mod native_tests {
             boundary_tx.max_fee_per_gas = u128::MAX;
             boundary_tx.max_priority_fee_per_gas = u128::MAX;
             boundary_tx.value = U256::MAX;
-            let boundary_tx = boundary_tx.into_signed(*signed.signature());
+            let boundary_tx =
+                alloy_consensus::Signed::new_unhashed(boundary_tx, signed.signature().clone());
             let mut boundary = event.clone();
             boundary.header.chain_id = quantity(U256::from(u64::MAX));
             boundary.header.max_fee_per_gas = quantity(U256::from(u128::MAX));
@@ -800,6 +843,42 @@ mod native_tests {
             assert_eq!(receipt.transaction_hash, *signed.hash());
             assert_eq!(receipt.transaction_index, Some(index as u64));
             assert_eq!(receipt.effective_gas_price, tx.effective_gas_price.unwrap());
+        }
+    }
+
+    #[test]
+    fn flex_auth_events_rebuild_the_canonical_transaction() {
+        let vectors: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../test/data/monad_type40_flex_vectors.json"
+        ))
+        .unwrap();
+        for vector in vectors["vectors"].as_array().unwrap() {
+            let bytes = hex::decode(
+                vector["canonical"]
+                    .as_str()
+                    .unwrap()
+                    .trim_start_matches("0x"),
+            )
+            .unwrap();
+            let envelope = TxEnvelope::decode_2718_exact(&bytes).unwrap();
+            let event = make_event(&envelope);
+            assert_eq!(event.header.monad_flex_auth_present, 1);
+            assert_eq!(event.header.monad_sender_present, 1);
+            // The TXN_FLEX_AUTH event supplies the key and the signature
+            let rebuilt = event.to_alloy();
+            assert_eq!(rebuilt.encoded_2718(), bytes, "{}", vector["name"]);
+            assert_eq!(rebuilt, envelope);
+            assert_eq!(
+                event.to_alloy_recovered().signer().as_slice(),
+                &event.sender.bytes
+            );
+            // The header flag and the event must agree
+            let mut missing = event.clone();
+            missing.flex_auth = None;
+            assert!(std::panic::catch_unwind(|| missing.to_alloy()).is_err());
+            let mut unflagged = event.clone();
+            unflagged.header.monad_flex_auth_present = 0;
+            assert!(std::panic::catch_unwind(|| unflagged.to_alloy()).is_err());
         }
     }
 }

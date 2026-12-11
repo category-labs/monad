@@ -24,7 +24,7 @@ use alloy_eips::{
     Encodable2718,
 };
 use alloy_primitives::{Address, Signature, B256, U256};
-use monad_transaction::{TxEnvelope, TxMonad};
+use monad_transaction::{MonadAuth, TxEnvelope, TxMonad};
 
 struct CountingAllocator;
 thread_local! { static ALLOCATIONS: Cell<usize> = const { Cell::new(0) }; }
@@ -78,7 +78,7 @@ fn lengths_and_preallocated_encoding_do_not_allocate() {
         envelope.network_encode(&mut network);
         assert_eq!(network.len(), envelope.network_len());
         assert_eq!(ALLOCATIONS.with(Cell::get), before);
-        let submission = tx.encode_submission(&signature);
+        let submission = tx.encode_submission(&MonadAuth::Ecdsa(signature));
         assert_eq!(ALLOCATIONS.with(Cell::get) - before, 1);
         assert_eq!(submission.capacity(), submission.len());
     }

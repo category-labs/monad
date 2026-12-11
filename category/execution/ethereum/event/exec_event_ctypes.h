@@ -70,6 +70,7 @@ enum monad_exec_event_type : uint16_t
     MONAD_EXEC_ACCOUNT_ACCESS,
     MONAD_EXEC_STORAGE_ACCESS,
     MONAD_EXEC_EVM_ERROR,
+    MONAD_EXEC_TXN_FLEX_AUTH,
 };
 
 /// Reserved event type used for recording errors
@@ -293,9 +294,21 @@ struct monad_exec_evm_error
     int64_t status_code; ///< Boost.Outcome status code of error
 };
 
+/// Type 0x40 FLEX_AUTH feature (0x0b) of a transaction.
+///
+/// Recorded among the transaction header events, before TXN_HEADER_END, when
+/// the header's `monad_flex_auth_present` is set. The public key and then the
+/// signature follow the payload.
+struct monad_exec_txn_flex_auth
+{
+    uint8_t scheme_id;         ///< Authentication scheme
+    uint32_t pp_length;        ///< Length of the trailing public key
+    uint32_t auth_data_length; ///< Length of the trailing signature
+};
+
 // clang-format on
 
-constexpr size_t MONAD_EXEC_EVENT_COUNT = 25;
+constexpr size_t MONAD_EXEC_EVENT_COUNT = 26;
 extern struct monad_event_metadata const
     g_monad_exec_event_metadata[MONAD_EXEC_EVENT_COUNT];
 extern uint8_t const g_monad_exec_event_schema_hash[32];

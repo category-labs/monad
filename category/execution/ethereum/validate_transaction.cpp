@@ -19,6 +19,7 @@
 #include <category/core/int.hpp>
 #include <category/core/likely.h>
 #include <category/core/result.hpp>
+#include <category/crypto/flex_auth.h>
 #include <category/execution/ethereum/chain/blob_schedule.hpp>
 #include <category/execution/ethereum/core/transaction.hpp>
 #include <category/execution/ethereum/execution_modalities.hpp>
@@ -35,10 +36,37 @@
 #include <boost/outcome/success_failure.hpp>
 #include <boost/outcome/try.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <optional>
 #include <span>
+
+MONAD_ANONYMOUS_NAMESPACE_BEGIN
+
+// A FLEX_AUTH scheme active in this revision, with a key and a signature of
+// its exact lengths
+template <Traits traits>
+Result<void> static_validate_flex_auth(FlexAuth const &flex)
+{
+    size_t pp_length = 0;
+    size_t auth_data_length = 0;
+    if (MONAD_UNLIKELY(
+            flex.scheme_id >= 32 ||
+            ((traits::flex_auth_schemes() >> flex.scheme_id) & 1u) == 0 ||
+            !monad_flex_auth_lengths(
+                flex.scheme_id, &pp_length, &auth_data_length))) {
+        return TransactionError::UnknownAuthScheme;
+    }
+    if (MONAD_UNLIKELY(
+            flex.pp.size() != pp_length ||
+            flex.auth_data.size() != auth_data_length)) {
+        return TransactionError::InvalidAuthLength;
+    }
+    return BOOST_OUTCOME_V2_NAMESPACE::success();
+}
+
+MONAD_ANONYMOUS_NAMESPACE_END
 
 MONAD_NAMESPACE_BEGIN
 
@@ -68,6 +96,16 @@ Result<void> static_validate_transaction(
                     tx.max_fee_per_gas > max_native_fee ||
                     tx.max_priority_fee_per_gas > max_native_fee)) {
                 return TransactionError::NativeQuantityOverflow;
+            }
+            if constexpr (!traits::flex_auth_active()) {
+                if (MONAD_UNLIKELY(
+                        tx.has_declared_sender() || tx.has_flex_auth())) {
+                    return TransactionError::FeatureNotActive;
+                }
+            }
+            if (tx.has_flex_auth()) {
+                BOOST_OUTCOME_TRY(
+                    static_validate_flex_auth<traits>(*tx.flex_auth));
             }
         }
     }
@@ -149,8 +187,8 @@ Result<void> static_validate_transaction(
         return TransactionError::GasLimitOverflow;
     }
 
-    // EIP-2
-    if (MONAD_UNLIKELY(!tx.sc.signature.is_valid())) {
+    // EIP-2. FLEX_AUTH replaces the ECDSA signature.
+    if (MONAD_UNLIKELY(!tx.has_flex_auth() && !tx.sc.signature.is_valid())) {
         return TransactionError::InvalidSignature;
     }
 

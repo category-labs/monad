@@ -50,6 +50,8 @@ MONAD_ANONYMOUS_NAMESPACE_BEGIN
 
 static_assert(sizeof(monad_c_eth_txn_header) == 296);
 static_assert(offsetof(monad_c_eth_txn_header, monad_access_list_present) == 1);
+static_assert(offsetof(monad_c_eth_txn_header, monad_sender_present) == 2);
+static_assert(offsetof(monad_c_eth_txn_header, monad_flex_auth_present) == 3);
 static_assert(offsetof(monad_c_eth_txn_header, chain_id) == 8);
 
 // Initializes the TXN_HEADER_START event payload
@@ -57,12 +59,19 @@ void init_txn_header_start(
     Transaction const &txn, Address const &sender,
     monad_exec_txn_header_start *const event)
 {
+    MONAD_DEBUG_ASSERT(
+        !txn.has_declared_sender() || *txn.declared_sender == sender);
     *event = monad_exec_txn_header_start{
         .txn_hash = to_bytes(keccak256(rlp::encode_transaction(txn))),
         .sender = sender,
         .txn_header = {
             .txn_type = std::bit_cast<monad_c_transaction_type>(txn.type),
             .monad_access_list_present = txn.has_monad_access_list(),
+            // The SENDER value equals `sender`, which authentication produced.
+            .monad_sender_present = txn.has_declared_sender(),
+            // The fields follow in a TXN_FLEX_AUTH event; `r`, `s` and
+            // `y_parity` stay zero.
+            .monad_flex_auth_present = txn.has_flex_auth(),
             .chain_id = txn.sc.chain_id.value_or(0),
             .nonce = txn.nonce,
             .gas_limit = txn.gas_limit,
@@ -356,6 +365,22 @@ void record_txn_header_events(
             .is_valid_authority = authorities[index].has_value()};
         exec_recorder->commit(auth_list_entry);
         ++index;
+    }
+
+    // TXN_FLEX_AUTH
+    if (transaction.has_flex_auth()) {
+        FlexAuth const &flex = *transaction.flex_auth;
+        ReservedEvent const flex_auth =
+            exec_recorder->reserve_txn_event<monad_exec_txn_flex_auth>(
+                MONAD_EXEC_TXN_FLEX_AUTH,
+                txn_num,
+                as_bytes(std::span{flex.pp}),
+                as_bytes(std::span{flex.auth_data}));
+        *flex_auth.payload = monad_exec_txn_flex_auth{
+            .scheme_id = flex.scheme_id,
+            .pp_length = static_cast<uint32_t>(flex.pp.size()),
+            .auth_data_length = static_cast<uint32_t>(flex.auth_data.size())};
+        exec_recorder->commit(flex_auth);
     }
 
     // TXN_HEADER_END

@@ -25,8 +25,8 @@ use crate::ffi::{
     monad_exec_block_qc, monad_exec_block_reject, monad_exec_block_start,
     monad_exec_block_verified, monad_exec_event_type, monad_exec_evm_error,
     monad_exec_storage_access, monad_exec_txn_access_list_entry, monad_exec_txn_auth_list_entry,
-    monad_exec_txn_call_frame, monad_exec_txn_evm_output, monad_exec_txn_header_start,
-    monad_exec_txn_log, monad_exec_txn_reject,
+    monad_exec_txn_call_frame, monad_exec_txn_evm_output, monad_exec_txn_flex_auth,
+    monad_exec_txn_header_start, monad_exec_txn_log, monad_exec_txn_reject,
 };
 
 mod bytes;
@@ -68,6 +68,12 @@ pub enum ExecEvent {
     TxnAuthListEntry {
         txn_index: usize,
         txn_auth_list_entry: monad_exec_txn_auth_list_entry,
+    },
+    TxnFlexAuth {
+        txn_index: usize,
+        txn_flex_auth: monad_exec_txn_flex_auth,
+        pp_bytes: Box<[u8]>,
+        auth_data_bytes: Box<[u8]>,
     },
     TxnHeaderEnd,
     TxnReject {
@@ -132,6 +138,12 @@ pub enum ExecEventRef<'ring> {
         txn_index: usize,
         txn_auth_list_entry: &'ring monad_exec_txn_auth_list_entry,
     },
+    TxnFlexAuth {
+        txn_index: usize,
+        txn_flex_auth: &'ring monad_exec_txn_flex_auth,
+        pp_bytes: &'ring [u8],
+        auth_data_bytes: &'ring [u8],
+    },
     TxnHeaderEnd,
     TxnReject {
         txn_index: usize,
@@ -177,6 +189,7 @@ impl ExecEventType {
             ExecEventType::TxnHeaderStart => ffi::MONAD_EXEC_TXN_HEADER_START,
             ExecEventType::TxnAccessListEntry => ffi::MONAD_EXEC_TXN_ACCESS_LIST_ENTRY,
             ExecEventType::TxnAuthListEntry => ffi::MONAD_EXEC_TXN_AUTH_LIST_ENTRY,
+            ExecEventType::TxnFlexAuth => ffi::MONAD_EXEC_TXN_FLEX_AUTH,
             ExecEventType::TxnHeaderEnd => ffi::MONAD_EXEC_TXN_HEADER_END,
             ExecEventType::TxnReject => ffi::MONAD_EXEC_TXN_REJECT,
             ExecEventType::TxnPerfEvmEnter => ffi::MONAD_EXEC_TXN_PERF_EVM_ENTER,
@@ -232,6 +245,17 @@ impl<'ring> ExecEventRef<'ring> {
             } => ExecEvent::TxnAuthListEntry {
                 txn_index,
                 txn_auth_list_entry: *txn_auth_list_entry,
+            },
+            Self::TxnFlexAuth {
+                txn_index,
+                txn_flex_auth,
+                pp_bytes,
+                auth_data_bytes,
+            } => ExecEvent::TxnFlexAuth {
+                txn_index,
+                txn_flex_auth: *txn_flex_auth,
+                pp_bytes: pp_bytes.to_vec().into_boxed_slice(),
+                auth_data_bytes: auth_data_bytes.to_vec().into_boxed_slice(),
             },
             Self::TxnHeaderEnd => ExecEvent::TxnHeaderEnd,
             Self::TxnReject { txn_index, reject } => ExecEvent::TxnReject {
@@ -410,6 +434,29 @@ impl EventDecoder for ExecEventDecoder {
                     .expect("TxnAuthListEntry event has txn_idx in flow_info"),
                 txn_auth_list_entry: ref_from_bytes(bytes).expect("TxnAuthListEntry event valid"),
             },
+            ffi::MONAD_EXEC_TXN_FLEX_AUTH => {
+                let (txn_flex_auth, [pp_bytes, auth_data_bytes]) =
+                    ref_from_bytes_with_trailing::<monad_exec_txn_flex_auth, 2>(
+                        bytes,
+                        |txn_flex_auth| {
+                            [
+                                txn_flex_auth.pp_length.try_into().unwrap(),
+                                txn_flex_auth.auth_data_length.try_into().unwrap(),
+                            ]
+                        },
+                    )
+                    .expect("TxnFlexAuth event valid");
+
+                ExecEventRef::TxnFlexAuth {
+                    txn_index: info
+                        .flow_info
+                        .txn_idx
+                        .expect("TxnFlexAuth event has txn_idx in flow_info"),
+                    txn_flex_auth,
+                    pp_bytes,
+                    auth_data_bytes,
+                }
+            }
             ffi::MONAD_EXEC_TXN_HEADER_END => {
                 assert_eq!(bytes.len(), 0, "TxnHeaderEnd payload is empty");
                 ExecEventRef::TxnHeaderEnd

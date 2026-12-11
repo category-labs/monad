@@ -228,10 +228,13 @@ impl From<TransactionRequest> for MonadTransactionRequest {
         Self { inner }
     }
 }
+/// Requests cannot build the SENDER feature yet, so a SENDER transaction converts to a request
+/// that builds without it, changing its signing digest and hash. `from` keeps the declared sender.
 impl From<TxMonad> for MonadTransactionRequest {
     fn from(tx: TxMonad) -> Self {
         Self {
             inner: TransactionRequest {
+                from: tx.sender,
                 transaction_type: Some(MONAD_TX_TYPE),
                 chain_id: Some(tx.chain_id),
                 nonce: Some(tx.nonce),
@@ -442,6 +445,8 @@ impl NetworkTransactionBuilder<MonadNetwork> for MonadTransactionRequest {
                 value: tx.value.unwrap_or_default(),
                 input: tx.input.into_input().unwrap_or_default(),
                 access_list: tx.access_list,
+                // Requests do not build SENDER yet.
+                sender: None,
             }
             .into())
         } else {

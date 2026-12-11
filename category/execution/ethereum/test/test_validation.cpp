@@ -44,8 +44,12 @@
 
 #include <concepts>
 #include <cstdint>
+#include <initializer_list>
 #include <limits>
 #include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -725,6 +729,85 @@ TYPED_TEST(TraitsTest, native_transaction_activation)
             validate_native<T>(
                 test::monad_transaction_from_vector("wide-chain-id")),
             TransactionError::TypeNotSupported);
+    }
+}
+
+TYPED_TEST(TraitsTest, native_sender_activation)
+{
+    using T = typename TestFixture::Trait;
+    auto const result = validate_native<T>(
+        test::monad_transaction_from_vector("sender-transfer"));
+    if constexpr (!T::monad_tx_active()) {
+        expect_validation_error(result, TransactionError::TypeNotSupported);
+    }
+    else if constexpr (!T::flex_auth_active()) {
+        expect_validation_error(result, TransactionError::FeatureNotActive);
+    }
+    else {
+        EXPECT_TRUE(result.has_value());
+    }
+}
+
+TYPED_TEST(TraitsTest, native_flex_auth_activation)
+{
+    using T = typename TestFixture::Trait;
+    for (auto const &vector : test::monad_flex_vectors()) {
+        SCOPED_TRACE(vector["name"].get<std::string>());
+        auto const result = validate_native<T>(
+            test::monad_flex_transaction(vector["name"].get<std::string>()));
+        if constexpr (!T::monad_tx_active()) {
+            expect_validation_error(result, TransactionError::TypeNotSupported);
+        }
+        else if constexpr (!T::flex_auth_active()) {
+            expect_validation_error(result, TransactionError::FeatureNotActive);
+        }
+        else {
+            EXPECT_TRUE(result.has_value());
+        }
+    }
+}
+
+TEST(MonadValidation, FlexAuthSchemeAndLengths)
+{
+    expect_validation_error(
+        validate_native(test::monad_flex_transaction("inactive-scheme")),
+        TransactionError::UnknownAuthScheme);
+    expect_validation_error(
+        validate_native(test::monad_flex_transaction("scheme-key-mismatch")),
+        TransactionError::InvalidAuthLength);
+
+    auto const tx = test::monad_flex_transaction();
+    auto const changed = [&tx](auto const &change) {
+        Transaction copy = tx;
+        FlexAuth flex = *tx.flex_auth;
+        change(flex);
+        copy.flex_auth = FlexAuthBox{std::move(flex)};
+        return copy;
+    };
+    for (uint8_t const scheme_id :
+         std::initializer_list<uint8_t>{0x00, 0x03, 0x1f, 0x20, 0xff}) {
+        expect_validation_error(
+            validate_native(
+                changed([=](FlexAuth &f) { f.scheme_id = scheme_id; })),
+            TransactionError::UnknownAuthScheme);
+    }
+    for (Transaction const &bad : std::initializer_list<Transaction>{
+             changed([](FlexAuth &f) { f.pp.pop_back(); }),
+             changed([](FlexAuth &f) { f.pp.push_back(0); }),
+             changed([](FlexAuth &f) { f.pp.resize(63); }),
+             changed([](FlexAuth &f) { f.auth_data.pop_back(); }),
+             changed([](FlexAuth &f) { f.auth_data.push_back(0); })}) {
+        expect_validation_error(
+            validate_native(bad), TransactionError::InvalidAuthLength);
+    }
+
+    // Authentication, not validation, rejects these. The zero ECDSA signature
+    // of a flex transaction does not fail EIP-2.
+    for (std::string_view const name :
+         {"wrong-sender", "system-sender", "other-chain"}) {
+        EXPECT_TRUE(
+            validate_native(test::monad_flex_transaction(name)).has_value())
+            << name;
     }
 }
 

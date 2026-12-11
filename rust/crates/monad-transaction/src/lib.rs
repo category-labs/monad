@@ -18,13 +18,15 @@
 //! Native receipts carry the four standard fields and require an EIP-658 status.
 
 mod envelope;
+pub mod flex;
 mod framing;
 mod native;
 mod receipt;
 pub mod rpc;
 mod typed;
-pub use envelope::{SubmissionDecodeError, TxEnvelope, TxType};
-pub use native::TxMonad;
+pub use envelope::{AuthError, SubmissionDecodeError, TxEnvelope, TxType};
+pub use flex::{FlexAuth, FlexVerifier};
+pub use native::{MonadAuth, TxMonad};
 pub use receipt::{MonadReceipt, ReceiptEnvelope};
 pub use typed::TypedTransaction;
 

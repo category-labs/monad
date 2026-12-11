@@ -18,7 +18,7 @@ use crate::{
         monad_address, monad_bytes32, monad_c_eth_txn_header, monad_c_eth_txn_receipt,
         monad_exec_block_start,
     },
-    ExecutedTxnAccessListEntry, ExecutedTxnCallFrame, ExecutedTxnLog,
+    ExecutedTxnAccessListEntry, ExecutedTxnCallFrame, ExecutedTxnFlexAuth, ExecutedTxnLog,
     ExecutedTxnSignedAuthorization,
 };
 
@@ -36,6 +36,7 @@ pub(super) struct TxnReassemblyState {
     pub input: Box<[u8]>,
     pub access_list: Vec<ExecutedTxnAccessListEntry>,
     pub authorization_list: Vec<ExecutedTxnSignedAuthorization>,
+    pub flex_auth: Option<ExecutedTxnFlexAuth>,
     pub output: Option<TxnOutputReassemblyState>,
 }
 

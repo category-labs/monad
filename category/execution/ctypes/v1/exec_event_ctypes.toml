@@ -267,3 +267,20 @@ doc = "Error occurred in execution process (not a validation error)"
 [evm_error.fields]
 domain_id = {type = "u64", doc="Boost.Outcome domain id of error"}
 status_code = {type = "i64", doc="Boost.Outcome status code of error"}
+
+#
+# Transaction events, continued. Appended after the other events, so that
+# adding them left every earlier event number unchanged.
+#
+
+[txn_flex_auth]
+doc = """Type 0x40 FLEX_AUTH feature (0x0b) of a transaction.
+
+Recorded among the transaction header events, before TXN_HEADER_END, when the
+header's `monad_flex_auth_present` is set. The public key and then the
+signature follow the payload."""
+
+[txn_flex_auth.fields]
+scheme_id = {type = "u8", doc = "Authentication scheme"}
+pp_length = {type = "u32", doc = "Length of the trailing public key", trailing_array_element_type = "u8"}
+auth_data_length = {type = "u32", doc = "Length of the trailing signature", trailing_array_element_type = "u8"}

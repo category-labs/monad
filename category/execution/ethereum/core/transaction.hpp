@@ -89,6 +89,9 @@ struct Transaction
     // Decoding sets this bit for every signed access list, including an empty
     // one. For constructed transactions, nonempty entries also imply presence.
     bool monad_access_list_present{};
+    // Type 0x40 SENDER feature (0x0c): the account the transaction says sent
+    // it. Authentication must produce exactly this address.
+    std::optional<Address> sender{};
     byte_string data{};
     AccessList access_list{};
     uint256_t max_priority_fee_per_gas{};
@@ -105,7 +108,7 @@ struct Transaction
     friend bool operator==(Transaction const &, Transaction const &) = default;
 };
 
-static_assert(sizeof(Transaction) == 384);
+static_assert(sizeof(Transaction) == 408);
 static_assert(alignof(Transaction) == 8);
 
 std::optional<Address> recover_sender(Transaction const &);

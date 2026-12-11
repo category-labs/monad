@@ -442,6 +442,7 @@ impl NetworkTransactionBuilder<MonadNetwork> for MonadTransactionRequest {
                 value: tx.value.unwrap_or_default(),
                 input: tx.input.into_input().unwrap_or_default(),
                 access_list: tx.access_list,
+                sender: None,
             }
             .into())
         } else {

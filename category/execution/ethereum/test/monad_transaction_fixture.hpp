@@ -33,17 +33,28 @@
 
 MONAD_TEST_NAMESPACE_BEGIN
 
-inline nlohmann::json const &monad_transaction_vectors()
+inline nlohmann::json const &monad_transaction_fixture()
 {
-    static auto const vectors = [] {
+    static auto const fixture = [] {
         auto const path =
             test_resource::test_data_dir / "data" / "monad_type40_vectors.json";
         std::ifstream input(path);
         MONAD_ASSERT_PRINTF(
             input.is_open(), "Cannot open fixture %s", path.c_str());
-        return nlohmann::json::parse(input).at("vectors");
+        return nlohmann::json::parse(input);
     }();
-    return vectors;
+    return fixture;
+}
+
+inline nlohmann::json const &monad_transaction_vectors()
+{
+    return monad_transaction_fixture().at("vectors");
+}
+
+// Validly signed transactions that must still fail authentication.
+inline nlohmann::json const &monad_unauthenticated_vectors()
+{
+    return monad_transaction_fixture().at("unauthenticated");
 }
 
 inline nlohmann::json const &

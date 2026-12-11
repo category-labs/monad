@@ -154,7 +154,8 @@ constexpr uint8_t feature_fees = 0x07;
 constexpr uint8_t call_destination = 0x08;
 constexpr uint8_t call_value = 0x09;
 constexpr uint8_t call_data = 0x0a;
-constexpr uint8_t required_features =
+constexpr uint8_t feature_sender = 0x0c;
+constexpr uint32_t required_features =
     (1u << feature_nonce) | (1u << feature_gas_limit) | (1u << feature_call) |
     (1u << feature_signature) | (1u << feature_fees);
 
@@ -187,6 +188,10 @@ byte_string encode_monad_transaction(Transaction const &txn, bool const signing)
         encode_list2(
             encode_unsigned(txn.max_priority_fee_per_gas),
             encode_unsigned(txn.max_fee_per_gas)));
+    // SENDER stays in the ECDSA signing form; only the signature is blanked.
+    if (txn.sender.has_value()) {
+        features += field(feature_sender, encode_address(txn.sender));
+    }
     return byte_string(1, static_cast<uint8_t>(TransactionType::monad)) +
            encode_list2(
                encode_unsigned(txn.sc.chain_id.value_or(0)),
@@ -453,7 +458,7 @@ Result<Transaction> decode_monad_transaction(byte_string_view &enc)
         return DecodeError::InputTooLong;
     }
     uint8_t previous = 0;
-    uint8_t present = 0;
+    uint32_t present = 0;
     while (!features.empty()) {
         BOOST_OUTCOME_TRY(auto pair, decode_feature(features, previous));
         auto &[key, value] = pair;
@@ -481,6 +486,11 @@ Result<Transaction> decode_monad_transaction(byte_string_view &enc)
         }
         case feature_fees: {
             BOOST_OUTCOME_TRY(decode_monad_fees(txn, value));
+            break;
+        }
+        case feature_sender: {
+            BOOST_OUTCOME_TRY(auto const sender, decode_address(value));
+            txn.sender = sender;
             break;
         }
         default:

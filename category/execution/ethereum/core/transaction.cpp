@@ -36,7 +36,12 @@ std::optional<Address> recover_sender(Transaction const &tx)
 {
     TRACE_TXN_EVENT(StartSenderRecovery);
     byte_string const tx_encoding = rlp::encode_transaction_for_signing(tx);
-    return recover_address(tx.sc.signature, tx_encoding);
+    auto const sender = recover_address(tx.sc.signature, tx_encoding);
+    // A SENDER feature next to the ECDSA signature must name the signer.
+    if (tx.sender.has_value() && sender != tx.sender) {
+        return std::nullopt;
+    }
+    return sender;
 }
 
 MONAD_NAMESPACE_END

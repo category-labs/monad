@@ -64,6 +64,9 @@ quick_status_code_from_enum<monad::TransactionError>::value_mappings()
          {}},
         {TransactionError::NativeQuantityOverflow,
          "native chain id or fee exceeds supported width",
+         {}},
+        {TransactionError::FeatureNotActive,
+         "native transaction feature not active",
          {}}};
 
     return v;

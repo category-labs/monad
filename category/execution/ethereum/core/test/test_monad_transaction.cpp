@@ -19,6 +19,7 @@
 #include <category/core/rlp/decode_error.hpp>
 #include <category/core/runtime/uint256.hpp>
 #include <category/execution/ethereum/core/block.hpp>
+#include <category/execution/ethereum/core/ecrecover.hpp>
 #include <category/execution/ethereum/core/receipt.hpp>
 #include <category/execution/ethereum/core/rlp/block_rlp.hpp>
 #include <category/execution/ethereum/core/rlp/int_rlp.hpp>
@@ -63,6 +64,50 @@ namespace
         }
         out += payload;
         return out;
+    }
+
+    // A type 0x40 transaction split into its chain ID item and its features.
+    struct NativeParts
+    {
+        byte_string chain;
+        std::vector<byte_string> features;
+    };
+
+    NativeParts split_features(byte_string const &canonical)
+    {
+        byte_string_view view{canonical};
+        view.remove_prefix(1);
+        auto payload = rlp::parse_list_metadata(view).value();
+        auto const before_chain = payload;
+        rlp::parse_string_metadata(payload).value();
+        NativeParts parts{
+            .chain = byte_string{before_chain.substr(
+                0, before_chain.size() - payload.size())},
+            .features = {}};
+        auto feature_payload = rlp::parse_list_metadata(payload).value();
+        while (!feature_payload.empty()) {
+            parts.features.emplace_back(
+                rlp::parse_list_metadata_raw(feature_payload).value());
+        }
+        return parts;
+    }
+
+    void expect_rejected(
+        byte_string const &chain, std::vector<byte_string> const &features,
+        std::optional<rlp::DecodeError> const expected = std::nullopt)
+    {
+        byte_string body;
+        for (auto const &feature : features) {
+            body += feature;
+        }
+        auto const raw = byte_string(1, 0x40) +
+                         rlp::encode_list2(chain, rlp::encode_list2(body));
+        byte_string_view input{raw};
+        auto const result = rlp::decode_transaction(input);
+        ASSERT_TRUE(result.has_error());
+        if (expected) {
+            EXPECT_EQ(result.error(), *expected);
+        }
     }
 }
 
@@ -201,37 +246,13 @@ TEST(MonadTransaction, EmptyAccessListPresenceSurvivesProjection)
 
 TEST(MonadTransaction, RejectsMalformedFeaturesAndParentOverflow)
 {
-    auto const canonical =
-        field(test::monad_transaction_vector("devnet-transfer"), "canonical");
-    byte_string_view view{canonical};
-    view.remove_prefix(1);
-    auto payload = rlp::parse_list_metadata(view).value();
-    auto const before_chain = payload;
-    rlp::parse_string_metadata(payload).value();
-    auto const chain =
-        before_chain.substr(0, before_chain.size() - payload.size());
-    auto feature_payload = rlp::parse_list_metadata(payload).value();
-    std::vector<byte_string> features;
-    while (!feature_payload.empty()) {
-        auto const raw = rlp::parse_list_metadata_raw(feature_payload).value();
-        features.emplace_back(raw);
-    }
-    auto reject = [&](std::vector<byte_string> const &items,
-                      std::optional<rlp::DecodeError> const expected =
-                          std::nullopt) {
-        byte_string body;
-        for (auto const &item : items) {
-            body += item;
-        }
-        auto const raw =
-            byte_string(1, 0x40) +
-            rlp::encode_list2(byte_string{chain}, rlp::encode_list2(body));
-        byte_string_view input{raw};
-        auto const result = rlp::decode_transaction(input);
-        ASSERT_TRUE(result.has_error());
-        if (expected) {
-            EXPECT_EQ(result.error(), *expected);
-        }
+    auto const parts = split_features(
+        field(test::monad_transaction_vector("devnet-transfer"), "canonical"));
+    auto const &features = parts.features;
+    auto const reject = [&](std::vector<byte_string> const &items,
+                            std::optional<rlp::DecodeError> const expected =
+                                std::nullopt) {
+        expect_rejected(parts.chain, items, expected);
     };
     auto mutated = features;
     std::swap(mutated[0], mutated[1]);
@@ -267,6 +288,86 @@ TEST(MonadTransaction, RejectsMalformedFeaturesAndParentOverflow)
     reject(mutated, rlp::DecodeError::InputTooLong);
     mutated[3] = byte_string{0xc3, 0x06, 0xc1, 0x02};
     reject(mutated, rlp::DecodeError::NonCanonical);
+}
+
+TEST(MonadTransaction, SenderFeatureMustNameTheSigner)
+{
+    for (auto const &vector : test::monad_unauthenticated_vectors()) {
+        SCOPED_TRACE(vector["name"].get<std::string>());
+        auto const canonical = field(vector, "canonical");
+        byte_string_view view{canonical};
+        auto const decoded = rlp::decode_transaction(view);
+        ASSERT_TRUE(decoded.has_value());
+        auto const &tx = decoded.value();
+        ASSERT_TRUE(tx.sender.has_value());
+        EXPECT_EQ(
+            "0x" + to_hex(*tx.sender),
+            vector["declaredSender"].get<std::string>());
+        EXPECT_EQ(rlp::encode_transaction(tx), canonical);
+        EXPECT_EQ(
+            "0x" + to_hex(keccak256(canonical)),
+            vector["hash"].get<std::string>());
+        auto const payload = rlp::encode_transaction_for_signing(tx);
+        EXPECT_EQ(payload, field(vector, "signingPayload"));
+        // The signature is valid, but SENDER names a different account.
+        auto const signer = recover_address(tx.sc.signature, payload);
+        ASSERT_TRUE(signer.has_value());
+        EXPECT_EQ("0x" + to_hex(*signer), vector["signer"].get<std::string>());
+        EXPECT_FALSE(recover_sender(tx).has_value());
+    }
+
+    // SENDER is signed: without it the payload, and so the signer, change.
+    auto const tx = test::monad_transaction_from_vector("sender-transfer");
+    auto stripped = tx;
+    stripped.sender.reset();
+    EXPECT_NE(
+        rlp::encode_transaction_for_signing(stripped),
+        rlp::encode_transaction_for_signing(tx));
+    ASSERT_TRUE(recover_sender(tx).has_value());
+    EXPECT_NE(recover_sender(stripped), recover_sender(tx));
+}
+
+TEST(MonadTransaction, RejectsMalformedSenderFeature)
+{
+    auto const parts = split_features(
+        field(test::monad_transaction_vector("sender-transfer"), "canonical"));
+    auto const &features = parts.features;
+    auto const sender =
+        test::monad_transaction_from_vector("sender-transfer").sender.value();
+    ASSERT_EQ(
+        features.back(),
+        rlp::encode_list2(
+            byte_string{0x0c},
+            rlp::encode_string2(to_byte_string_view(sender.bytes))));
+    auto const with_value = [&](byte_string const &value) {
+        auto items = features;
+        items.back() = rlp::encode_list2(byte_string{0x0c}, value);
+        return items;
+    };
+    // SENDER is exactly one 20-byte string.
+    expect_rejected(parts.chain, with_value(byte_string{0x80}));
+    expect_rejected(
+        parts.chain, with_value(rlp::encode_string2(byte_string(19, 0x11))));
+    expect_rejected(
+        parts.chain, with_value(rlp::encode_string2(byte_string(21, 0x11))));
+    expect_rejected(
+        parts.chain,
+        with_value(rlp::encode_list2(rlp::encode_string2(byte_string(20, 1)))));
+    // Keys stay strictly ascending, so SENDER cannot precede the fees or
+    // repeat.
+    auto mutated = features;
+    std::swap(mutated[mutated.size() - 2], mutated.back());
+    expect_rejected(parts.chain, mutated, rlp::DecodeError::NonCanonical);
+    mutated = features;
+    mutated.push_back(features.back());
+    expect_rejected(parts.chain, mutated, rlp::DecodeError::NonCanonical);
+    // FLEX_AUTH (0x0b) and AUTH_LIST_FLEX (0x0d) are not decoded yet.
+    mutated = features;
+    mutated.insert(mutated.end() - 1, byte_string{0xc2, 0x0b, 0xc0});
+    expect_rejected(parts.chain, mutated, rlp::DecodeError::UnsupportedFeature);
+    mutated = features;
+    mutated.push_back(byte_string{0xc2, 0x0d, 0xc0});
+    expect_rejected(parts.chain, mutated, rlp::DecodeError::UnsupportedFeature);
 }
 
 TEST(MonadTransaction, NativeReceiptUsesFourStandardFields)

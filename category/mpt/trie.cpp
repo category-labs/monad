@@ -65,7 +65,7 @@ void dispatch_updates_impl_(
 
 void mismatch_handler_(
     UpdateAux &, StateMachine &, UpdateTNode &parent, ChildData &,
-    Node::SharedPtr old, Requests &, NibblesView path,
+    Node::SharedPtr old, bool old_held, Requests &, NibblesView path,
     unsigned old_prefix_index, unsigned prefix_index, timeline_id tid);
 
 void create_new_trie_(
@@ -78,10 +78,11 @@ void create_new_trie_from_requests_(
     std::optional<byte_string_view> opt_leaf_data, int64_t version,
     timeline_id tid);
 
+// `old_held`: `old` was in memory beside siblings before this upsert.
 void upsert_(
     UpdateAux &, StateMachine &, UpdateTNode &parent, ChildData &,
-    Node::SharedPtr old, chunk_offset_t offset, UpdateList &&, timeline_id tid,
-    unsigned prefix_index = 0, unsigned old_prefix_index = 0);
+    Node::SharedPtr old, bool old_held, chunk_offset_t offset, UpdateList &&,
+    timeline_id tid, unsigned prefix_index = 0, unsigned old_prefix_index = 0);
 
 void create_node_compute_data_possibly_async(
     UpdateAux &, StateMachine &, UpdateTNode &parent, ChildData &,
@@ -91,7 +92,7 @@ template <any_tnode Parent>
 void compact_(
     UpdateAux &, StateMachine &, Parent &, unsigned index, Node::SharedPtr,
     chunk_offset_t node_offset, bool copy_node_for_fast_or_slow,
-    timeline_id tid);
+    bool was_cached, timeline_id tid);
 
 void expire_(
     UpdateAux &, StateMachine &, UpdateExpireBase &parent, unsigned branch,
@@ -167,6 +168,7 @@ void maybe_expire_or_compact_child(
         return;
     }
     if (sm.compact() && min_offsets.any_below(aux.tl(tid).compact_offsets)) {
+        bool const was_cached = child_ptr != nullptr;
         compact_(
             aux,
             sm,
@@ -175,6 +177,7 @@ void maybe_expire_or_compact_child(
             std::move(child_ptr),
             child_offset,
             min_offsets.fast_below(aux.tl(tid).compact_offsets),
+            was_cached,
             tid);
     }
     else {
@@ -219,6 +222,7 @@ Node::SharedPtr upsert(
                 *sentinel,
                 entry,
                 std::move(old),
+                false,
                 INVALID_OFFSET,
                 std::move(updates),
                 tid);
@@ -656,7 +660,8 @@ void create_node_compute_data_possibly_async(
     MONAD_ASSERT(entry.branch < 16);
     if (node) {
         parent.version = std::max(parent.version, node->version);
-        entry.finalize(std::move(node), sm.get_compute(), sm.cache());
+        bool const keep = aux.keep_written_node(sm, *node, tid);
+        entry.finalize(std::move(node), sm.get_compute(), keep);
         if (sm.auto_expire()) {
             MONAD_ASSERT(
                 entry.subtrie_min_version >=
@@ -823,7 +828,8 @@ void create_new_trie_from_requests_(
         aux, sm, mask, mask, children, path, opt_leaf_data, version, tid);
     MONAD_ASSERT(node);
     parent_version = std::max(parent_version, node->version);
-    entry.finalize(std::move(node), sm.get_compute(), sm.cache());
+    bool const keep = aux.keep_written_node(sm, *node, tid);
+    entry.finalize(std::move(node), sm.get_compute(), keep);
     if (sm.auto_expire()) {
         MONAD_ASSERT(
             entry.subtrie_min_version >=
@@ -837,8 +843,9 @@ void create_new_trie_from_requests_(
 
 void upsert_(
     UpdateAux &aux, StateMachine &sm, UpdateTNode &parent, ChildData &entry,
-    Node::SharedPtr old, chunk_offset_t const old_offset, UpdateList &&updates,
-    timeline_id const tid, unsigned prefix_index, unsigned old_prefix_index)
+    Node::SharedPtr old, bool const old_held, chunk_offset_t const old_offset,
+    UpdateList &&updates, timeline_id const tid, unsigned prefix_index,
+    unsigned old_prefix_index)
 {
     MONAD_ASSERT(!updates.empty());
     // Variable-length tables support only a one-time insert; no deletions or
@@ -863,6 +870,7 @@ void upsert_(
                     *parent,
                     *entry,
                     std::move(read_node),
+                    false,
                     INVALID_OFFSET,
                     std::move(updates),
                     tid,
@@ -932,6 +940,7 @@ void upsert_(
             parent,
             entry,
             std::move(old),
+            old_held,
             requests,
             path,
             old_prefix_index,
@@ -986,13 +995,17 @@ void dispatch_updates_impl_(
             children[index].branch = branch;
             sm.down(branch);
             if ((1 << branch) & old->mask) {
+                unsigned const old_index = old->to_child_index(branch);
+                bool const held = old->next(old_index) != nullptr &&
+                                  old->number_of_children() > 1;
                 upsert_(
                     aux,
                     sm,
                     *tnode,
                     children[index],
-                    old->move_next(old->to_child_index(branch)),
-                    old->fnext(old->to_child_index(branch)),
+                    old->move_next(old_index),
+                    held,
+                    old->fnext(old_index),
                     std::move(requests[branch]),
                     tid,
                     prefix_index + 1);
@@ -1034,9 +1047,9 @@ void dispatch_updates_impl_(
 // prefix_index to `requests`, which can have 1 or more sublists.
 void mismatch_handler_(
     UpdateAux &aux, StateMachine &sm, UpdateTNode &parent, ChildData &entry,
-    Node::SharedPtr const old_ptr, Requests &requests, NibblesView const path,
-    unsigned const old_prefix_index, unsigned const prefix_index,
-    timeline_id const tid)
+    Node::SharedPtr const old_ptr, bool const old_held, Requests &requests,
+    NibblesView const path, unsigned const old_prefix_index,
+    unsigned const prefix_index, timeline_id const tid)
 {
     MONAD_ASSERT(old_ptr);
     Node &old = *old_ptr;
@@ -1065,6 +1078,7 @@ void mismatch_handler_(
                     *tnode,
                     children[index],
                     old_ptr,
+                    old_held,
                     INVALID_OFFSET,
                     std::move(requests[branch]),
                     tid,
@@ -1093,10 +1107,10 @@ void mismatch_handler_(
             auto &child = children[index];
             child.branch = branch;
             // Updated node inherits the version number directly from old node
-            child.finalize(
-                make_node(old, path_suffix, old.opt_value(), old.version),
-                sm.get_compute(),
-                sm.cache());
+            auto moved =
+                make_node(old, path_suffix, old.opt_value(), old.version);
+            bool const keep = aux.keep_moved_node(sm, *moved, old_held, tid);
+            child.finalize(std::move(moved), sm.get_compute(), keep);
             MONAD_ASSERT(child.offset == INVALID_OFFSET);
             // Note that it is possible that we recreate this node later after
             // done expiring all subtries under it
@@ -1254,7 +1268,8 @@ template <any_tnode Parent>
 void compact_(
     UpdateAux &aux, StateMachine &sm, Parent &parent, unsigned const index,
     Node::SharedPtr node, chunk_offset_t const node_offset,
-    bool const copy_node_for_fast_or_slow, timeline_id const tid)
+    bool const copy_node_for_fast_or_slow, bool const was_cached,
+    timeline_id const tid)
 {
     if (!node) {
         MONAD_ASSERT(node_offset != INVALID_OFFSET);
@@ -1274,6 +1289,7 @@ void compact_(
                     std::move(read_node),
                     node_offset,
                     copy_node_for_fast_or_slow,
+                    /*was_cached=*/false,
                     tid);
                 propagate_upward(*aux, *sm, parent, tid);
             },
@@ -1298,7 +1314,8 @@ void compact_(
     }
 
     // Only create CompactTNode when dispatching to children.
-    auto tnode = CompactTNode::make(&parent, index, std::move(node));
+    auto tnode =
+        CompactTNode::make(&parent, index, was_cached, std::move(node));
     Node &compact_node = *tnode->node;
     tnode->rewrite_to_fast = rewrite_to_fast;
     aux.collect_compacted_nodes_stats(
@@ -1314,18 +1331,19 @@ void compact_(
     auto const slow = compact_node.child_min_offset_slow_data();
     auto const ptrs = compact_node.child_next_data();
     for (unsigned j = 0; j < n; ++j) {
-        auto child_ptr = std::exchange(ptrs[j], Node::SharedPtr{});
         compact_offset_pair const child_min_offsets{fast[j], slow[j]};
         if (sm.compact() &&
             child_min_offsets.any_below(aux.tl(tid).compact_offsets)) {
+            bool const child_was_cached = ptrs[j] != nullptr;
             compact_(
                 aux,
                 sm,
                 *tnode,
                 j,
-                std::move(child_ptr),
+                std::exchange(ptrs[j], Node::SharedPtr{}),
                 fnext[j],
                 child_min_offsets.fast_below(aux.tl(tid).compact_offsets),
+                child_was_cached,
                 tid);
         }
         else {

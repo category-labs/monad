@@ -245,6 +245,8 @@ add_library(
   "monad/execute_system_transaction.hpp"
   "monad/dispatch_transaction.cpp"
   "monad/dispatch_transaction.hpp"
+  "monad/frame_transaction.cpp"
+  "monad/frame_transaction.hpp"
   "monad/min_base_fee.cpp"
   "monad/min_base_fee.h"
   "monad/monad_precompiles.cpp"

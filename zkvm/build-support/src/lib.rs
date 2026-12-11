@@ -197,6 +197,7 @@ fn emit_rerun_directives(repo_root: &Path) {
         // The guest build itself and the shadow tree searched ahead of the
         // host sources (zkvm/{boost,quill,immer} are shadow headers).
         "zkvm/guest",
+        "zkvm/state",
         "zkvm/core",
         "zkvm/category",
         "zkvm/boost",

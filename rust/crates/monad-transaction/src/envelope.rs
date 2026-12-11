@@ -73,6 +73,33 @@ impl std::error::Error for SubmissionDecodeError {
     }
 }
 
+/// Why a transaction failed authentication.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum AuthError {
+    /// The ECDSA signature does not recover to an address, or its `s` is high (EIP-2).
+    InvalidSignature,
+    /// The native SENDER feature names a different account than the signature.
+    SenderMismatch {
+        declared: Address,
+        recovered: Address,
+    },
+}
+
+impl std::fmt::Display for AuthError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidSignature => f.write_str("invalid transaction signature"),
+            Self::SenderMismatch {
+                declared,
+                recovered,
+            } => write!(f, "SENDER {declared} differs from signer {recovered}"),
+        }
+    }
+}
+
+impl std::error::Error for AuthError {}
+
 /// A canonical envelope shared by pool, block, execution bridge and RPC readers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TxEnvelope {
@@ -249,6 +276,27 @@ impl TxEnvelope {
         SignerRecoverable::try_into_recovered(self)
     }
 
+    /// Authenticate the transaction and return its sender.
+    ///
+    /// ECDSA signatures keep the EIP-2 low-`s` rule. A native SENDER feature must equal the
+    /// recovered address. Execution applies the same rule, so the pool, block validation and
+    /// RPC must authenticate through this method rather than recover the ECDSA signer alone.
+    pub fn authenticate(&self) -> Result<Address, AuthError> {
+        let recovered = secp256k1::recover_signer(self.signature(), self.signature_hash())
+            .map_err(|_| AuthError::InvalidSignature)?;
+        self.check_declared_sender(recovered)
+    }
+
+    fn check_declared_sender(&self, recovered: Address) -> Result<Address, AuthError> {
+        match self.as_monad().and_then(|tx| tx.tx().sender) {
+            Some(declared) if declared != recovered => Err(AuthError::SenderMismatch {
+                declared,
+                recovered,
+            }),
+            _ => Ok(recovered),
+        }
+    }
+
     /// Encode RPC submission bytes. Only native transactions gain an auxiliary list.
     /// The transaction hash always commits to `encoded_2718()` instead.
     pub fn encode_submission(&self) -> Vec<u8> {
@@ -355,12 +403,16 @@ impl TxHashRef for TxEnvelope {
         self.hash()
     }
 }
+// Both forms enforce SENDER, so no recovery path returns an address the transaction disowns.
 impl SignerRecoverable for TxEnvelope {
     fn recover_signer(&self) -> Result<Address, RecoveryError> {
-        secp256k1::recover_signer(self.signature(), self.signature_hash())
+        self.authenticate().map_err(RecoveryError::from_source)
     }
     fn recover_signer_unchecked(&self) -> Result<Address, RecoveryError> {
-        secp256k1::recover_signer_unchecked(self.signature(), self.signature_hash())
+        let recovered =
+            secp256k1::recover_signer_unchecked(self.signature(), self.signature_hash())?;
+        self.check_declared_sender(recovered)
+            .map_err(RecoveryError::from_source)
     }
 }
 impl Encodable2718 for TxEnvelope {
@@ -498,12 +550,22 @@ impl<'de> Deserialize<'de> for TxEnvelope {
                     "expected an empty native authorizationList",
                 ));
             }
+            // RPC objects show SENDER only as `from`, so a SENDER transaction is checked with it.
+            let from = value
+                .get("from")
+                .and_then(|from| Address::deserialize(from).ok());
             let signed: Signed<TxMonad> =
                 serde_json::from_value(value).map_err(serde::de::Error::custom)?;
             let (tx, signature, claimed_hash) = signed.into_parts();
-            let signed = tx.into_signed(signature);
-            if *signed.hash() == claimed_hash {
-                return Ok(Self::Monad(signed));
+            let with_sender = from.map(|sender| TxMonad {
+                sender: Some(sender),
+                ..tx.clone()
+            });
+            for tx in std::iter::once(tx).chain(with_sender) {
+                let signed = tx.into_signed(signature);
+                if *signed.hash() == claimed_hash {
+                    return Ok(Self::Monad(signed));
+                }
             }
             Err(serde::de::Error::custom(
                 "incorrect native transaction hash",

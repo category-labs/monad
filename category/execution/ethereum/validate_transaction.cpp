@@ -69,6 +69,11 @@ Result<void> static_validate_transaction(
                     tx.max_priority_fee_per_gas > max_native_fee)) {
                 return TransactionError::NativeQuantityOverflow;
             }
+            if constexpr (!traits::flex_auth_active()) {
+                if (MONAD_UNLIKELY(tx.sender.has_value())) {
+                    return TransactionError::FeatureNotActive;
+                }
+            }
         }
     }
 

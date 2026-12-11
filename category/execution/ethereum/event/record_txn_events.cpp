@@ -50,6 +50,7 @@ MONAD_ANONYMOUS_NAMESPACE_BEGIN
 
 static_assert(sizeof(monad_c_eth_txn_header) == 296);
 static_assert(offsetof(monad_c_eth_txn_header, monad_access_list_present) == 1);
+static_assert(offsetof(monad_c_eth_txn_header, monad_sender_present) == 2);
 static_assert(offsetof(monad_c_eth_txn_header, chain_id) == 8);
 
 // Initializes the TXN_HEADER_START event payload
@@ -63,6 +64,8 @@ void init_txn_header_start(
         .txn_header = {
             .txn_type = std::bit_cast<monad_c_transaction_type>(txn.type),
             .monad_access_list_present = txn.has_monad_access_list(),
+            // The SENDER value equals `sender`, which authentication produced.
+            .monad_sender_present = txn.sender.has_value(),
             .chain_id = txn.sc.chain_id.value_or(0),
             .nonce = txn.nonce,
             .gas_limit = txn.gas_limit,

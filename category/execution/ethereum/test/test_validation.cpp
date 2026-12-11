@@ -728,6 +728,22 @@ TYPED_TEST(TraitsTest, native_transaction_activation)
     }
 }
 
+TYPED_TEST(TraitsTest, native_sender_activation)
+{
+    using T = typename TestFixture::Trait;
+    auto const result = validate_native<T>(
+        test::monad_transaction_from_vector("sender-transfer"));
+    if constexpr (!T::monad_tx_active()) {
+        expect_validation_error(result, TransactionError::TypeNotSupported);
+    }
+    else if constexpr (!T::flex_auth_active()) {
+        expect_validation_error(result, TransactionError::FeatureNotActive);
+    }
+    else {
+        EXPECT_TRUE(result.has_value());
+    }
+}
+
 TEST(MonadValidation, NativeTypeAndChainId)
 {
     auto tx = test::monad_transaction_from_vector();

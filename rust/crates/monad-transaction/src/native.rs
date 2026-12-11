@@ -15,7 +15,7 @@
 
 use alloy_consensus::{transaction::RlpEcdsaEncodableTx, SignableTransaction, Signed, Transaction};
 use alloy_eips::{eip2930::AccessList, eip7702::SignedAuthorization, Typed2718};
-use alloy_primitives::{Bytes, Signature, TxKind, B256, U256};
+use alloy_primitives::{Address, Bytes, Signature, TxKind, B256, U256};
 use alloy_rlp::{BufMut, Decodable, Encodable, Error, Header};
 use serde::{Deserialize, Serialize};
 
@@ -30,7 +30,8 @@ const FEATURE_FEES: u8 = 0x07;
 const CALL_DESTINATION: u8 = 0x08;
 const CALL_VALUE: u8 = 0x09;
 const CALL_DATA: u8 = 0x0a;
-const REQUIRED_FEATURES: u8 = (1 << FEATURE_NONCE)
+const FEATURE_SENDER: u8 = 0x0c;
+const REQUIRED_FEATURES: u32 = (1 << FEATURE_NONCE)
     | (1 << FEATURE_GAS_LIMIT)
     | (1 << FEATURE_CALL)
     | (1 << FEATURE_SIGNATURE)
@@ -56,6 +57,10 @@ pub struct TxMonad {
     pub input: Bytes,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub access_list: Option<AccessList>,
+    /// The SENDER feature (0x0c): the account the transaction says sent it. Authentication must
+    /// produce exactly this address. RPC objects carry it only as `from`.
+    #[serde(skip)]
+    pub sender: Option<Address>,
 }
 
 fn list_header(payload_length: usize) -> Header {
@@ -159,7 +164,8 @@ impl TxMonad {
                 + entry_len(call.length_with_payload())
                 + access_list_len.map_or(0, entry_len)
                 + entry_len(signature.length_with_payload())
-                + entry_len(fees.length_with_payload()),
+                + entry_len(fees.length_with_payload())
+                + self.sender.map_or(0, |sender| entry_len(sender.length())),
         );
         let body = list_header(
             self.chain_id.length() + features.length_with_payload() + usize::from(submission),
@@ -200,6 +206,10 @@ impl TxMonad {
         begin_list_entry(FEATURE_FEES, &headers.fees, out);
         self.max_priority_fee_per_gas.encode(out);
         self.max_fee_per_gas.encode(out);
+        // SENDER stays in the ECDSA signing form; only the signature is blanked.
+        if let Some(sender) = &self.sender {
+            encode_entry(FEATURE_SENDER, sender, out);
+        }
     }
 
     /// Encode the RPC-only wrapper. The auxiliary data is always an empty list.
@@ -244,7 +254,7 @@ impl TxMonad {
         };
         let mut signature = None;
         let mut previous = 0;
-        let mut present = 0u8;
+        let mut present = 0u32;
         let mut call_fields = 0;
         let mut unsupported = None;
         while !features.is_empty() {
@@ -285,6 +295,7 @@ impl TxMonad {
                     tx.max_fee_per_gas = u128::decode(&mut fees)?;
                     finish(fees)?;
                 }
+                FEATURE_SENDER => tx.sender = Some(Address::decode(&mut value)?),
                 _ => {
                     skip_feature_value(&mut value)?;
                     finish(value)?;

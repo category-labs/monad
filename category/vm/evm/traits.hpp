@@ -114,6 +114,7 @@ namespace monad
         { T::mip_8_active() } -> std::same_as<bool>;
         { T::mip_11_active() } -> std::same_as<bool>;
         { T::monad_tx_active() } -> std::same_as<bool>;
+        { T::flex_auth_active() } -> std::same_as<bool>;
         { T::mip_24_active() } -> std::same_as<bool>;
         { T::can_create_inside_delegated() } -> std::same_as<bool>;
         { T::charges_gas_limit() } -> std::same_as<bool>;
@@ -345,6 +346,11 @@ namespace monad
         }
 
         static consteval bool monad_tx_active() noexcept
+        {
+            return false;
+        }
+
+        static consteval bool flex_auth_active() noexcept
         {
             return false;
         }
@@ -646,6 +652,14 @@ namespace monad
         }
 
         static consteval bool monad_tx_active() noexcept
+        {
+            return Rev == MONAD_NEXT;
+        }
+
+        // Type 0x40 flexible authentication: the SENDER and FLEX_AUTH
+        // features. Kept apart from monad_tx_active() so that the two can
+        // activate in different revisions.
+        static consteval bool flex_auth_active() noexcept
         {
             return Rev == MONAD_NEXT;
         }

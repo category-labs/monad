@@ -394,6 +394,10 @@ impl ExecutedTxn {
                     "invalid native access list presence flag"
                 );
                 assert!(
+                    self.header.monad_sender_present <= 1,
+                    "invalid native SENDER presence flag"
+                );
+                assert!(
                     self.authorization_list.is_empty(),
                     "native event contains authorizations"
                 );
@@ -416,6 +420,9 @@ impl ExecutedTxn {
                     input,
                     access_list: (self.header.monad_access_list_present != 0)
                         .then_some(access_list),
+                    // Authentication made the recorded sender equal to SENDER.
+                    sender: (self.header.monad_sender_present != 0)
+                        .then(|| alloy_primitives::Address::from(self.sender.bytes)),
                 };
                 #[cfg(debug_assertions)]
                 assert_eq!(
@@ -612,6 +619,7 @@ mod native_tests {
         let header = monad_c_eth_txn_header {
             txn_type: ffi::MONAD_TXN_MONAD,
             monad_access_list_present: u8::from(tx.access_list.is_some()),
+            monad_sender_present: u8::from(tx.sender.is_some()),
             chain_id: quantity(U256::from(tx.chain_id)),
             nonce: tx.nonce,
             gas_limit: tx.gas_limit,

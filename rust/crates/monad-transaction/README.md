@@ -12,6 +12,8 @@ The transaction hash is Keccak-256 of the canonical bytes. The ECDSA signing dig
 
 Use `encoded_2718()` for commitments, `encode_submission()` for raw RPC input, and the RLP network codec for transactions embedded in lists. The raw-submission decoder reports the first unsupported feature of a structurally valid submission. This lets RPC return `-32010` for future Flex Auth features while enforcing the complete CALL and empty auxiliary data on the supported profile.
 
+The optional SENDER feature `0x0c` names the sending account. It follows the fees, stays in the ECDSA signing digest, and must equal the recovered signer. Use `TxEnvelope::authenticate()` to get a transaction's sender: it applies that rule and the EIP-2 low-`s` rule, and `SignerRecoverable` uses it too. RPC objects show SENDER only as `from`, so the JSON decoder checks the claimed hash with and without it. The FLEX_AUTH feature `0x0b` still returns `-32010`.
+
 The public `monad-rpc` transaction and full-block responses project absent access and authorization lists to empty arrays. The serializer for `monad_transaction::rpc::Transaction` preserves the signed access-list presence and omits the native authorization list. Its decoder accepts both representations and uses the canonical hash to distinguish an absent access list from an explicitly signed empty list. Bare `TxEnvelope` JSON must match its signed fields exactly.
 
 Activation is governed by the execution revision. Build producers and readers against the same event schema.

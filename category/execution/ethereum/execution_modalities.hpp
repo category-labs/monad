@@ -98,6 +98,13 @@ constexpr bool sender_eoa_check(ExecutionMode const &execution_mode)
     return std::holds_alternative<LiveExecution>(execution_mode);
 }
 
+// Determines whether to check that the transaction's signature is well-formed
+// (EIP-2). Simulation skips this check, as simulated transactions are unsigned.
+constexpr bool sender_signature_check(ExecutionMode const &execution_mode)
+{
+    return std::holds_alternative<LiveExecution>(execution_mode);
+}
+
 // Determines whether a simulated block without a base fee override inherits
 // its parent's base fee. Like geth, eth_simulateV1 with `validation: true` uses
 // a real base fee, so calls must cover it; with `validation: false` the base
@@ -148,7 +155,8 @@ static_assert(
     strict_validation(ExecutionMode{}));
 // Live execution must perform every sender check.
 static_assert(
-    sender_nonce_check(ExecutionMode{}) && sender_eoa_check(ExecutionMode{}));
+    sender_nonce_check(ExecutionMode{}) && sender_eoa_check(ExecutionMode{}) &&
+    sender_signature_check(ExecutionMode{}));
 // Live execution must validate the requests hash in the block header (Ethereum
 // only).
 static_assert(!skip_requests_hash_validation(ExecutionMode{}));

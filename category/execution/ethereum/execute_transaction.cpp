@@ -441,7 +441,8 @@ Result<Receipt> ExecuteTransaction<traits>::operator()()
             header_.base_fee_per_gas,
             header_.excess_blob_gas,
             chain_.get_chain_id(),
-            chain_.get_blob_schedule(header_.timestamp));
+            chain_.get_blob_schedule(header_.timestamp),
+            chain_ctx_.mode);
         if (validation_result.has_error()) {
             prev_.wait();
             return std::move(validation_result).as_failure();

@@ -18,6 +18,7 @@
 #include <category/core/bytes.hpp>
 #include <category/core/hex.hpp>
 #include <category/core/int.hpp>
+#include <category/core/result.hpp>
 #include <category/core/runtime/uint256.hpp>
 #include <category/execution/ethereum/chain/blob_schedule.hpp>
 #include <category/execution/ethereum/chain/ethereum_mainnet.hpp>
@@ -26,18 +27,22 @@
 #include <category/execution/ethereum/core/withdrawal.hpp>
 #include <category/execution/ethereum/db/util.hpp>
 #include <category/execution/ethereum/execution_modalities.hpp>
+#include <category/execution/ethereum/test/monad_transaction_fixture.hpp>
 #include <category/execution/ethereum/test/test_traits_state.hpp>
 #include <category/execution/ethereum/trace/state_tracer.hpp>
 #include <category/execution/ethereum/transaction_gas.hpp>
 #include <category/execution/ethereum/validate_block.hpp>
 #include <category/execution/ethereum/validate_transaction.hpp>
 #include <category/execution/ethereum/validate_transaction_error.hpp>
+#include <category/vm/evm/monad/revision.h>
 #include <category/vm/evm/revision.hpp>
+#include <category/vm/evm/traits.hpp>
 #include <monad/test/config.hpp>
 #include <monad/test/traits_test.hpp>
 
 #include <gtest/gtest.h>
 
+#include <concepts>
 #include <cstdint>
 #include <limits>
 #include <optional>
@@ -61,6 +66,22 @@ MONAD_TEST_NAMESPACE_END
 namespace
 {
     using namespace ::monad::literals;
+    using NativeTraits = MonadTraits<MONAD_NEXT>;
+
+    template <Traits T = NativeTraits>
+    Result<void>
+    validate_native(Transaction const &tx, uint256_t const chain = 20143)
+    {
+        return static_validate_transaction<T>(
+            tx, 1, std::nullopt, chain, default_blob_schedule<T>());
+    }
+
+    void expect_validation_error(
+        Result<void> const &result, TransactionError const expected)
+    {
+        ASSERT_TRUE(result.has_error());
+        EXPECT_EQ(result.error(), expected);
+    }
 
     constexpr ExecutionMode live_execution{};
     // Simulation skips the sender checks in both validation modes.
@@ -684,4 +705,101 @@ TYPED_TEST(TraitsTest, invalid_nonce)
     else {
         EXPECT_TRUE(result.has_value());
     }
+}
+
+TYPED_TEST(TraitsTest, native_transaction_activation)
+{
+    using T = typename TestFixture::Trait;
+    auto const result =
+        validate_native<T>(test::monad_transaction_from_vector());
+    if constexpr (std::same_as<T, NativeTraits>) {
+        EXPECT_TRUE(result.has_value());
+    }
+    else {
+        expect_validation_error(result, TransactionError::TypeNotSupported);
+        expect_validation_error(
+            validate_native<T>(
+                test::monad_transaction_from_vector("wide-fees")),
+            TransactionError::TypeNotSupported);
+        expect_validation_error(
+            validate_native<T>(
+                test::monad_transaction_from_vector("wide-chain-id")),
+            TransactionError::TypeNotSupported);
+    }
+}
+
+TEST(MonadValidation, NativeTypeAndChainId)
+{
+    auto tx = test::monad_transaction_from_vector();
+    tx.type = static_cast<TransactionType>(0x41);
+    expect_validation_error(
+        validate_native(tx), TransactionError::TypeNotSupported);
+    tx.type = TransactionType::monad;
+    tx.sc.chain_id = 143;
+    EXPECT_TRUE(validate_native(tx, 143).has_value());
+    expect_validation_error(
+        validate_native(tx), TransactionError::WrongChainId);
+    tx.sc.chain_id.reset();
+    expect_validation_error(
+        validate_native(tx), TransactionError::WrongChainId);
+}
+
+TEST(MonadValidation, NativeFeeAndNonceBounds)
+{
+    auto tx = test::monad_transaction_from_vector();
+    tx.max_fee_per_gas = (uint256_t{1} << 128) - 1;
+    tx.max_priority_fee_per_gas = tx.max_fee_per_gas - 1;
+    EXPECT_TRUE(validate_native(tx).has_value());
+    tx.max_fee_per_gas = 100;
+    tx.max_priority_fee_per_gas = 101;
+    expect_validation_error(
+        validate_native(tx), TransactionError::PriorityFeeGreaterThanMax);
+    tx.max_priority_fee_per_gas = 1;
+    tx.max_fee_per_gas = uint256_t{1} << 128;
+    expect_validation_error(
+        validate_native(tx), TransactionError::NativeQuantityOverflow);
+    tx = test::monad_transaction_from_vector("max-nonce");
+    expect_validation_error(
+        validate_native(tx), TransactionError::NonceExceedsMax);
+}
+
+TEST(MonadValidation, NativeIntrinsicGasLimits)
+{
+    auto tx = test::monad_transaction_from_vector("access-list");
+    EXPECT_TRUE(validate_native(tx).has_value());
+    --tx.gas_limit;
+    expect_validation_error(
+        validate_native(tx), TransactionError::IntrinsicGasGreaterThanLimit);
+    tx = test::monad_transaction_from_vector("creation");
+    EXPECT_TRUE(validate_native(tx).has_value());
+    tx = test::monad_transaction_from_vector();
+    tx.data = byte_string(226, 0x01);
+    tx.gas_limit = 30000;
+    expect_validation_error(
+        validate_native(tx), TransactionError::IntrinsicGasGreaterThanLimit);
+}
+
+TEST(MonadValidation, NativeBoundsDoNotChangeDecoderOrEthereumValidation)
+{
+    // The codec preserves quantities wider than the execution profile.
+    auto tx = test::monad_transaction_from_vector("wide-fees");
+    expect_validation_error(
+        validate_native(tx), TransactionError::NativeQuantityOverflow);
+    tx.type = TransactionType::eip1559;
+    EXPECT_TRUE(validate_native(tx).has_value());
+
+    tx = test::monad_transaction_from_vector();
+    tx.max_priority_fee_per_gas = uint256_t{1} << 128;
+    expect_validation_error(
+        validate_native(tx), TransactionError::NativeQuantityOverflow);
+    tx.max_priority_fee_per_gas = 1;
+    tx.sc.chain_id = std::numeric_limits<uint64_t>::max();
+    expect_validation_error(
+        validate_native(tx), TransactionError::WrongChainId);
+    tx.sc.chain_id = uint256_t{1} << 64;
+    expect_validation_error(
+        validate_native(tx), TransactionError::NativeQuantityOverflow);
+    tx = test::monad_transaction_from_vector("wide-chain-id");
+    expect_validation_error(
+        validate_native(tx), TransactionError::NativeQuantityOverflow);
 }

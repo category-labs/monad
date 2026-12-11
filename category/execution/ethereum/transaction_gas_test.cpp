@@ -17,9 +17,13 @@
 #include <category/core/byte_string.hpp>
 #include <category/core/bytes.hpp>
 #include <category/core/int.hpp>
+#include <category/core/runtime/uint256.hpp>
 #include <category/execution/ethereum/core/transaction.hpp>
+#include <category/execution/ethereum/test/monad_transaction_fixture.hpp>
 #include <category/execution/ethereum/transaction_gas.hpp>
+#include <category/vm/evm/monad/revision.h>
 #include <category/vm/evm/revision.hpp>
+#include <category/vm/evm/traits.hpp>
 #include <monad/test/traits_test.hpp>
 
 #include <gtest/gtest.h>
@@ -231,4 +235,26 @@ TYPED_TEST(TraitsTest, blob_schedule)
         EXPECT_EQ(blob_schedule.max_blobs_per_block, 6);
         EXPECT_EQ(blob_schedule.blob_base_fee_update_fraction, 3'338'477);
     }
+}
+
+TEST(TransactionGas, NativeDynamicPrice)
+{
+    using T = MonadTraits<MONAD_NEXT>;
+    auto tx = test::monad_transaction_from_vector();
+    tx.max_fee_per_gas = (uint256_t{1} << 128) - 1;
+    tx.max_priority_fee_per_gas = tx.max_fee_per_gas - 1;
+    EXPECT_EQ(gas_price<T>(tx, 1), tx.max_priority_fee_per_gas + 1);
+}
+
+TEST(TransactionGas, NativeAccessListCreationAndCalldata)
+{
+    using T = MonadTraits<MONAD_NEXT>;
+    auto tx = test::monad_transaction_from_vector("access-list");
+    EXPECT_EQ(intrinsic_gas<T>(tx), 25300);
+    tx = test::monad_transaction_from_vector("creation");
+    EXPECT_EQ(intrinsic_gas<T>(tx), 53058);
+    tx = test::monad_transaction_from_vector();
+    tx.data = byte_string(226, 0x01);
+    tx.gas_limit = 30000;
+    EXPECT_EQ(floor_data_gas<T>(tx), 30040);
 }

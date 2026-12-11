@@ -141,8 +141,67 @@ byte_string encode_eip2718_base(Transaction const &txn)
     return encoding;
 }
 
+MONAD_RLP_NAMESPACE_END
+
+MONAD_RLP_ANONYMOUS_NAMESPACE_BEGIN
+
+constexpr uint8_t feature_nonce = 0x01;
+constexpr uint8_t feature_gas_limit = 0x02;
+constexpr uint8_t feature_call = 0x03;
+constexpr uint8_t feature_access_list = 0x04;
+constexpr uint8_t feature_signature = 0x06;
+constexpr uint8_t feature_fees = 0x07;
+constexpr uint8_t call_destination = 0x08;
+constexpr uint8_t call_value = 0x09;
+constexpr uint8_t call_data = 0x0a;
+constexpr uint8_t required_features =
+    (1u << feature_nonce) | (1u << feature_gas_limit) | (1u << feature_call) |
+    (1u << feature_signature) | (1u << feature_fees);
+
+byte_string encode_monad_transaction(Transaction const &txn, bool const signing)
+{
+    auto const field = [](uint8_t const key, byte_string const &value) {
+        return encode_list2(encode_unsigned(key), value);
+    };
+    auto features = field(feature_nonce, encode_unsigned(txn.nonce));
+    features += field(feature_gas_limit, encode_unsigned(txn.gas_limit));
+    features += field(
+        feature_call,
+        encode_list2(
+            field(call_destination, encode_address(txn.to)),
+            field(call_value, encode_unsigned(txn.value)),
+            field(call_data, encode_string2(txn.data))));
+    if (txn.has_monad_access_list()) {
+        features +=
+            field(feature_access_list, encode_access_list(txn.access_list));
+    }
+    features += field(
+        feature_signature,
+        signing ? encode_list2(byte_string{})
+                : encode_list2(
+                      encode_unsigned(txn.sc.signature.y_parity),
+                      encode_unsigned(txn.sc.signature.r),
+                      encode_unsigned(txn.sc.signature.s)));
+    features += field(
+        feature_fees,
+        encode_list2(
+            encode_unsigned(txn.max_priority_fee_per_gas),
+            encode_unsigned(txn.max_fee_per_gas)));
+    return byte_string(1, static_cast<uint8_t>(TransactionType::monad)) +
+           encode_list2(
+               encode_unsigned(txn.sc.chain_id.value_or(0)),
+               encode_list2(features));
+}
+
+MONAD_RLP_ANONYMOUS_NAMESPACE_END
+
+MONAD_RLP_NAMESPACE_BEGIN
+
 byte_string encode_transaction(Transaction const &txn)
 {
+    if (txn.type == TransactionType::monad) {
+        return encode_monad_transaction(txn, false);
+    }
     if (txn.type == TransactionType::legacy) {
         return encode_list2(
             encode_legacy_base(txn),
@@ -164,6 +223,9 @@ byte_string encode_transaction(Transaction const &txn)
 
 byte_string encode_transaction_for_signing(Transaction const &txn)
 {
+    if (txn.type == TransactionType::monad) {
+        return encode_monad_transaction(txn, true);
+    }
     if (txn.type == TransactionType::legacy) {
         if (txn.sc.chain_id.has_value()) {
             return encode_list2(
@@ -305,15 +367,154 @@ Result<Transaction> decode_transaction_legacy(byte_string_view &enc)
     return txn;
 }
 
+MONAD_RLP_NAMESPACE_END
+
+MONAD_RLP_ANONYMOUS_NAMESPACE_BEGIN
+
+Result<std::pair<uint8_t, byte_string_view>>
+decode_feature(byte_string_view &features, uint8_t &previous)
+{
+    BOOST_OUTCOME_TRY(auto pair, parse_list_metadata(features));
+    BOOST_OUTCOME_TRY(auto const key, parse_string_metadata(pair));
+    if (MONAD_UNLIKELY(key.size() != 1 || key[0] <= previous)) {
+        return DecodeError::NonCanonical;
+    }
+    previous = key[0];
+    return std::pair{previous, pair};
+}
+
+Result<void> decode_monad_call(Transaction &txn, byte_string_view &value)
+{
+    BOOST_OUTCOME_TRY(auto call, parse_list_metadata(value));
+    uint8_t call_previous = 0;
+    for (uint8_t expected = call_destination; expected <= call_data;
+         ++expected) {
+        BOOST_OUTCOME_TRY(auto call_pair, decode_feature(call, call_previous));
+        auto &[call_key, field] = call_pair;
+        if (MONAD_UNLIKELY(call_key != expected)) {
+            return DecodeError::NonCanonical;
+        }
+        if (call_key == call_destination) {
+            BOOST_OUTCOME_TRY(txn.to, decode_optional_address(field));
+        }
+        else if (call_key == call_value) {
+            BOOST_OUTCOME_TRY(txn.value, decode_unsigned<uint256_t>(field));
+        }
+        else {
+            BOOST_OUTCOME_TRY(txn.data, decode_string(field));
+        }
+        if (MONAD_UNLIKELY(!field.empty())) {
+            return DecodeError::InputTooLong;
+        }
+    }
+    if (MONAD_UNLIKELY(!call.empty())) {
+        return DecodeError::InputTooLong;
+    }
+    return BOOST_OUTCOME_V2_NAMESPACE::success();
+}
+
+Result<void> decode_monad_signature(Transaction &txn, byte_string_view &value)
+{
+    BOOST_OUTCOME_TRY(auto sig, parse_list_metadata(value));
+    BOOST_OUTCOME_TRY(txn.sc.signature.y_parity, decode_unsigned<uint8_t>(sig));
+    if (MONAD_UNLIKELY(txn.sc.signature.y_parity > 1)) {
+        return DecodeError::NonCanonical;
+    }
+    BOOST_OUTCOME_TRY(txn.sc.signature.r, decode_unsigned<uint256_t>(sig));
+    BOOST_OUTCOME_TRY(txn.sc.signature.s, decode_unsigned<uint256_t>(sig));
+    if (MONAD_UNLIKELY(!sig.empty())) {
+        return DecodeError::InputTooLong;
+    }
+    return BOOST_OUTCOME_V2_NAMESPACE::success();
+}
+
+Result<void> decode_monad_fees(Transaction &txn, byte_string_view &value)
+{
+    BOOST_OUTCOME_TRY(auto fees, parse_list_metadata(value));
+    BOOST_OUTCOME_TRY(
+        txn.max_priority_fee_per_gas, decode_unsigned<uint256_t>(fees));
+    BOOST_OUTCOME_TRY(txn.max_fee_per_gas, decode_unsigned<uint256_t>(fees));
+    if (MONAD_UNLIKELY(!fees.empty())) {
+        return DecodeError::InputTooLong;
+    }
+    return BOOST_OUTCOME_V2_NAMESPACE::success();
+}
+
+Result<Transaction> decode_monad_transaction(byte_string_view &enc)
+{
+    Transaction txn;
+    txn.type = TransactionType::monad;
+    BOOST_OUTCOME_TRY(auto payload, parse_list_metadata(enc));
+    BOOST_OUTCOME_TRY(auto const chain_id, decode_unsigned<uint256_t>(payload));
+    txn.sc.chain_id = chain_id;
+    BOOST_OUTCOME_TRY(auto features, parse_list_metadata(payload));
+    // Auxiliary data belongs only to the RPC submission wrapper.
+    if (MONAD_UNLIKELY(!payload.empty() || !enc.empty())) {
+        return DecodeError::InputTooLong;
+    }
+    uint8_t previous = 0;
+    uint8_t present = 0;
+    while (!features.empty()) {
+        BOOST_OUTCOME_TRY(auto pair, decode_feature(features, previous));
+        auto &[key, value] = pair;
+        switch (key) {
+        case feature_nonce: {
+            BOOST_OUTCOME_TRY(txn.nonce, decode_unsigned<uint64_t>(value));
+            break;
+        }
+        case feature_gas_limit: {
+            BOOST_OUTCOME_TRY(txn.gas_limit, decode_unsigned<uint64_t>(value));
+            break;
+        }
+        case feature_call: {
+            BOOST_OUTCOME_TRY(decode_monad_call(txn, value));
+            break;
+        }
+        case feature_access_list: {
+            txn.monad_access_list_present = true;
+            BOOST_OUTCOME_TRY(txn.access_list, decode_access_list(value));
+            break;
+        }
+        case feature_signature: {
+            BOOST_OUTCOME_TRY(decode_monad_signature(txn, value));
+            break;
+        }
+        case feature_fees: {
+            BOOST_OUTCOME_TRY(decode_monad_fees(txn, value));
+            break;
+        }
+        default:
+            return DecodeError::UnsupportedFeature;
+        }
+        present |= 1u << key;
+        if (MONAD_UNLIKELY(!value.empty())) {
+            return DecodeError::InputTooLong;
+        }
+    }
+    if (MONAD_UNLIKELY((present & required_features) != required_features)) {
+        return DecodeError::InputTooShort;
+    }
+    return txn;
+}
+
+MONAD_RLP_ANONYMOUS_NAMESPACE_END
+
+MONAD_RLP_NAMESPACE_BEGIN
+
 Result<Transaction> decode_transaction_eip2718(byte_string_view &enc)
 {
     Transaction txn;
     if (MONAD_UNLIKELY(enc.empty())) {
         return DecodeError::InputTooShort;
     }
+    if (enc[0] == static_cast<uint8_t>(TransactionType::monad)) {
+        enc = enc.substr(1);
+        return decode_monad_transaction(enc);
+    }
     if (MONAD_UNLIKELY(
             enc[0] == static_cast<unsigned char>(TransactionType::legacy) ||
-            enc[0] >= static_cast<unsigned char>(TransactionType::LAST))) {
+            enc[0] >=
+                static_cast<unsigned char>(TransactionType::LAST_ETHEREUM))) {
         return DecodeError::InvalidTxnType;
     }
     txn.type = static_cast<TransactionType>(enc[0]);

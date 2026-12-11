@@ -52,6 +52,26 @@ Result<void> static_validate_transaction(
 {
     static_assert(traits::evm_rev() >= EvmRevision::Berlin);
 
+    if (tx.type == TransactionType::monad) {
+        // Report an inactive type before validating fields specific to that
+        // type.
+        if constexpr (!traits::monad_tx_active()) {
+            return TransactionError::TypeNotSupported;
+        }
+        else {
+            if (MONAD_UNLIKELY(!tx.sc.chain_id.has_value())) {
+                return TransactionError::WrongChainId;
+            }
+            constexpr uint256_t max_native_fee = (uint256_t{1} << 128) - 1;
+            if (MONAD_UNLIKELY(
+                    *tx.sc.chain_id > std::numeric_limits<uint64_t>::max() ||
+                    tx.max_fee_per_gas > max_native_fee ||
+                    tx.max_priority_fee_per_gas > max_native_fee)) {
+                return TransactionError::NativeQuantityOverflow;
+            }
+        }
+    }
+
     // EIP-155
     if (MONAD_LIKELY(tx.sc.chain_id.has_value())) {
         if (MONAD_UNLIKELY(tx.sc.chain_id.value() != chain_id)) {
@@ -66,7 +86,8 @@ Result<void> static_validate_transaction(
         (tx.type == TransactionType::eip1559 &&
          traits::eip_1559_header_active()) ||
         (tx.type == TransactionType::eip4844 && traits::eip_4844_active()) ||
-        (tx.type == TransactionType::eip7702 && traits::eip_7702_active());
+        (tx.type == TransactionType::eip7702 && traits::eip_7702_active()) ||
+        (tx.type == TransactionType::monad && traits::monad_tx_active());
     if (MONAD_UNLIKELY(!type_supported)) {
         return TransactionError::TypeNotSupported;
     }

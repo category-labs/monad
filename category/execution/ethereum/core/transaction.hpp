@@ -37,7 +37,8 @@ enum class TransactionType : char
     eip1559,
     eip4844,
     eip7702,
-    LAST,
+    LAST_ETHEREUM,
+    monad = 0x40,
 };
 
 struct AccessEntry
@@ -85,12 +86,21 @@ struct Transaction
     uint256_t value{};
     std::optional<Address> to{};
     TransactionType type{};
+    // Decoding sets this bit for every signed access list, including an empty
+    // one. For constructed transactions, nonempty entries also imply presence.
+    bool monad_access_list_present{};
     byte_string data{};
     AccessList access_list{};
     uint256_t max_priority_fee_per_gas{};
     uint256_t max_fee_per_blob_gas{};
     std::vector<bytes32_t> blob_versioned_hashes{};
     AuthorizationList authorization_list{};
+
+    constexpr bool has_monad_access_list() const noexcept
+    {
+        return type == TransactionType::monad &&
+               (monad_access_list_present || !access_list.empty());
+    }
 
     friend bool operator==(Transaction const &, Transaction const &) = default;
 };

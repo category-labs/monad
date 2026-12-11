@@ -47,6 +47,9 @@ struct fmt::formatter<monad::TransactionType> : public monad::BasicFormatter
         else if (t == monad::TransactionType::eip1559) {
             fmt::format_to(ctx.out(), "eip1559");
         }
+        else if (t == monad::TransactionType::monad) {
+            fmt::format_to(ctx.out(), "monad");
+        }
         else {
             fmt::format_to(ctx.out(), "Unknown Transaction Type");
         }

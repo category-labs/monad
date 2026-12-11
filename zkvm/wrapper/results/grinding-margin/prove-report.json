@@ -1,0 +1,111 @@
+{
+  "fresh_witness_and_mask_roots": true,
+  "ledger": {
+    "achieved_honest_verifier_privacy_bits": 126.999999999328,
+    "achieved_soundness_bits": 100.43332796790054,
+    "agreement_id": "rs-full-rate-acfy-conj-5.6-c111",
+    "authentication_assumption": "aggregate BLAKE3 Merkle and selector-table binding error at most 2^-128",
+    "error_bound_bits": {
+      "authentication_binding": 128.0,
+      "base_case": 127.999999999328,
+      "code_switch_batching": 122.16710998516325,
+      "code_switch_zero_evader": 121.3275746573565,
+      "first_sumcheck": 120.4922053591293,
+      "gate_batching": 127.999999999328,
+      "group_batching": 126.999999999328,
+      "knowledge_without_hash_binding": 100.43332797515791,
+      "mask_code": 106.50727470476022,
+      "outer_knowledge": 117.8901693450492,
+      "outer_masked_sumcheck": 118.64244799470991,
+      "pcs_knowledge": 100.43333599457615,
+      "pcs_masked_sumcheck": 118.47643804327099,
+      "pcs_privacy": "zero probability",
+      "permutation_identity": 123.2995602811869,
+      "private_linear_batching_in_pcs": 125.999999999328,
+      "randomized_main_oracle": 101.49593303615322,
+      "retained_transparent": 101.41503890402849,
+      "second_sumcheck": 120.10518223602006,
+      "shared_oracle_mask_simulator_abort": 126.999999999328
+    },
+    "fiat_shamir": "uses the Fiat-Shamir transform; the ledger is for the interactive model",
+    "privacy_model": "statistical honest-verifier zero knowledge under ideal primitives",
+    "profile": "monad-zisk-conditional-full-rate-direct-selectors-grinding-margin-v1",
+    "requested_privacy_bits": 100,
+    "requested_soundness_bits": 100,
+    "schedule": {
+      "actual_claims": 5,
+      "destination_coset_shifts": [
+        2,
+        3,
+        4
+      ],
+      "final_log_dimension": 8,
+      "final_queries": 7,
+      "fixed_columns": 5,
+      "fold_arity": 16,
+      "fold_grinding_bits": 24,
+      "fresh_main_leaf_group_size": 4,
+      "gate_degree": 3,
+      "initial_coset_shift": 7,
+      "leaf_group_size": 16,
+      "log_blowup": 3,
+      "mask_log_blowup": 12,
+      "mask_queries": 7,
+      "mask_query_grinding_bits": 26,
+      "maximum_claims": 5,
+      "private_mask_elements": 659,
+      "query_grinding_bits": 26,
+      "round_queries": [
+        26,
+        13,
+        9
+      ],
+      "row_variables": 24,
+      "selector_mode": "direct-v1",
+      "source_commitment_groups": [
+        3
+      ],
+      "witness_columns": 3
+    }
+  },
+  "outer_workspace_field_bytes": 11542761128,
+  "package_sha256": "ce77a75b2e498c86ebb1712a26aa51b4a8ab75d3fbb5d77318949a11bc28cd75",
+  "parameter_id": "003637f0bcc06d5ec212cce408c91dfecff520042ef72db63db5a2b718e3634b",
+  "pcs_workspace_bytes": 3861127223,
+  "proofs": [
+    {
+      "elapsed_to_submission_seconds": 204.907089729,
+      "fresh_value_savings_bytes": 5824,
+      "full_proof_bytes": 132867,
+      "full_reference_serialization_and_write_seconds": 0.000325959,
+      "full_submission_bytes": 133136,
+      "number": 0,
+      "proof_bytes": 127043,
+      "proving_seconds": 162.875195866,
+      "serialization_and_write_seconds": 0.000338592,
+      "submission_bytes": 127312
+    },
+    {
+      "elapsed_to_submission_seconds": 370.04755514,
+      "fresh_value_savings_bytes": 5824,
+      "full_proof_bytes": 133379,
+      "full_reference_serialization_and_write_seconds": 0.000332641,
+      "full_submission_bytes": 133648,
+      "number": 1,
+      "proof_bytes": 127555,
+      "proving_seconds": 165.139558286,
+      "serialization_and_write_seconds": 0.000365673,
+      "submission_bytes": 127824
+    }
+  ],
+  "stages": {
+    "lowering_and_placement_seconds": 0.403386485,
+    "outer_workspace_seconds": 3.468029023,
+    "pcs_preparation_seconds": 2.133448914,
+    "preflight_validation_seconds": 0.600661208,
+    "preprocessing_seconds": 31.155295406,
+    "relation_and_index_seconds": 3.3761335089999998
+  },
+  "total_seconds": 370.047939828,
+  "verified_in_separate_process": false
+}

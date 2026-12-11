@@ -1,0 +1,25 @@
+{
+  "baseline_files": 793,
+  "changed": [
+    "hypercat/hypercat/src/lib.rs",
+    "hypercat/hypercat/src/ml_plonk.rs",
+    "hypercat/hypercat/src/ml_plonk/hyper.rs",
+    "hypercat/hypercat/src/ml_plonk/hyper/mulperm.rs",
+    "hypercat/hypercat/src/ml_plonk/hyper/profiling.rs",
+    "hypercat/hypercat/src/ml_plonk/hyper/zk_snark.rs",
+    "hypercat/hypercat/src/ml_plonk/hyper/zk_snark/goldilocks_codec.rs",
+    "hypercat/hypercat/src/pcs/whir/zk.rs",
+    "hypercat/hypercat/src/pcs/whir/zk/base_case.rs",
+    "hypercat/hypercat/src/pcs/whir/zk/codec.rs",
+    "hypercat/hypercat/src/pcs/whir/zk/pcs.rs",
+    "hypercat/hypercat/src/pcs/whir/zk/verifier.rs",
+    "monad/zkvm/wrapper/adapter/src/bin/wrapper.rs",
+    "monad/zkvm/wrapper/adapter/src/lib.rs",
+    "monad/zkvm/wrapper/adapter/src/prover_parameters.rs"
+  ],
+  "prove_run": "/home/prindal/.cache/zisk-wrapper-direct-selectors/runs/prove.xFGvO5n4",
+  "verify_run": "/home/prindal/.cache/zisk-wrapper-direct-selectors/runs/verifier.vMJIvONm",
+  "compact_verifier_accepted_proofs": 2,
+  "new_verifier_accepted_full_references": 2,
+  "source_overlay_matches": true
+}

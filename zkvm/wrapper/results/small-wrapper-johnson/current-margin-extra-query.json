@@ -1,0 +1,778 @@
+{
+  "target": 104.88763680595505,
+  "status": "one-query-neighbor-check-not-full-search",
+  "main": [
+    {
+      "queries": 58,
+      "height": 23,
+      "rows": 8388608,
+      "strict_degree": 1048636,
+      "agreement": 0.38891967082095963,
+      "list": 10.053290208203816,
+      "scalar_mca": 4.745785584082884e-26,
+      "dominant_raw": 3.8593454407992724e-24
+    },
+    {
+      "queries": 29,
+      "height": 22,
+      "rows": 4194304,
+      "strict_degree": 65567,
+      "agreement": 0.14586670811554975,
+      "list": 23.071941617397535,
+      "scalar_mca": 4.8783468960542275e-26,
+      "dominant_raw": 1.3002504758326173e-24
+    },
+    {
+      "queries": 20,
+      "height": 21,
+      "rows": 2097152,
+      "strict_degree": 4118,
+      "agreement": 0.059076426286651086,
+      "list": 37.41645990469269,
+      "scalar_mca": 2.4809671190743684e-26,
+      "dominant_raw": 6.4023735065031345e-25
+    },
+    {
+      "queries": 15,
+      "height": 20,
+      "rows": 1048576,
+      "strict_degree": 273,
+      "agreement": 0.021474508466780125,
+      "list": 105.6474341475685,
+      "scalar_mca": 2.582599406949367e-25,
+      "dominant_raw": 4.227405431387951e-24
+    }
+  ],
+  "mask": {
+    "agreement": 0.04048341602907181,
+    "joint_list": 132.17227314318123,
+    "scalar_mca": 2.0540375188301587e-25,
+    "gamma_mca": 9.003178830130929e-25,
+    "dominant_raw": 3.007546116440661e-24,
+    "strict_degrees": [
+      88,
+      81,
+      52,
+      43
+    ],
+    "queries": 17
+  },
+  "uniform_ticket_bits": 30,
+  "event_union_coefficient_bits": 105.02190467367103,
+  "normalized_coefficient": 2.4280436583134088e-32,
+  "main_queries": [
+    58,
+    29,
+    20,
+    15
+  ],
+  "mask_queries": 17,
+  "main_heights": [
+    23,
+    22,
+    21,
+    20
+  ],
+  "mask_height": 16,
+  "main_seeds": [
+    60,
+    31,
+    22,
+    17
+  ],
+  "dynamic_mask_messages": [
+    62,
+    33,
+    24
+  ],
+  "mask_seeds": 19,
+  "mask_degrees": [
+    88,
+    81,
+    52,
+    43
+  ],
+  "static_mask_coordinates": 276,
+  "pcs_payload": {
+    "sumcheck_roots": 160,
+    "sumcheck_auxiliaries": 80,
+    "sumcheck_wires": 768,
+    "prefix_nonces": 168,
+    "switch_roots": 192,
+    "ood_answers": 96,
+    "switch_query_nonces": 24,
+    "constraint_nonces": 24,
+    "fresh_main_root": 32,
+    "fresh_mask_roots": 0,
+    "base_claim": 16,
+    "main_reveal": 4096,
+    "main_seed_reveal": 272,
+    "mask_reveals": 8448,
+    "final_query_nonce": 8,
+    "gamma_nonce": 8
+  },
+  "pcs_payload_bytes": 14392,
+  "pcs_framing_bytes": 331,
+  "outer_bytes": 10200,
+  "envelope_bytes": 269,
+  "compression_overhead": 0,
+  "compressed_terminal": false,
+  "trees": [
+    {
+      "role": "initial_source",
+      "height": 23,
+      "queries": 58,
+      "value_bytes": 384,
+      "maximum_siblings": 992,
+      "expected_bytes": 52458.74571373558,
+      "maximum_bytes": 54016
+    },
+    {
+      "role": "destination_1",
+      "height": 22,
+      "queries": 29,
+      "value_bytes": 256,
+      "maximum_siblings": 496,
+      "expected_bytes": 22529.02711963089,
+      "maximum_bytes": 23296
+    },
+    {
+      "role": "destination_2",
+      "height": 21,
+      "queries": 20,
+      "value_bytes": 256,
+      "maximum_siblings": 332,
+      "expected_bytes": 15247.593383425843,
+      "maximum_bytes": 15744
+    },
+    {
+      "role": "terminal_source",
+      "height": 20,
+      "queries": 15,
+      "value_bytes": 256,
+      "maximum_siblings": 241,
+      "expected_bytes": 11160.792405667386,
+      "maximum_bytes": 11552
+    },
+    {
+      "role": "terminal_fresh_main",
+      "height": 20,
+      "queries": 15,
+      "value_bytes": 0,
+      "maximum_siblings": 241,
+      "expected_bytes": 7320.8180403270735,
+      "maximum_bytes": 7712
+    },
+    {
+      "role": "paired_mask_0",
+      "height": 16,
+      "queries": 17,
+      "value_bytes": 64,
+      "maximum_siblings": 202,
+      "expected_bytes": 7107.608035867539,
+      "maximum_bytes": 7552
+    },
+    {
+      "role": "paired_mask_1",
+      "height": 16,
+      "queries": 17,
+      "value_bytes": 16,
+      "maximum_siblings": 202,
+      "expected_bytes": 6291.707637643352,
+      "maximum_bytes": 6736
+    },
+    {
+      "role": "paired_mask_2",
+      "height": 16,
+      "queries": 17,
+      "value_bytes": 16,
+      "maximum_siblings": 202,
+      "expected_bytes": 6291.707637643352,
+      "maximum_bytes": 6736
+    },
+    {
+      "role": "paired_mask_3",
+      "height": 16,
+      "queries": 17,
+      "value_bytes": 16,
+      "maximum_siblings": 202,
+      "expected_bytes": 6291.707637643352,
+      "maximum_bytes": 6736
+    }
+  ],
+  "fixed_complete_bytes": 25192,
+  "maximum_complete_submission": 165272,
+  "expected_complete_submission": 159891.70761158437,
+  "ticket_slots": 57,
+  "events": [
+    {
+      "name": "outer_identity_block",
+      "raw_error": 7.976870450385927e-37,
+      "raw_bits": 119.91551666304021,
+      "ticket": true
+    },
+    {
+      "name": "outer_first_epsilon",
+      "raw_error": 3.904892962948814e-36,
+      "raw_bits": 117.62412841276073,
+      "ticket": true
+    },
+    {
+      "name": "outer_first_round_0",
+      "raw_error": 2.73342507406417e-35,
+      "raw_bits": 114.81677349070311,
+      "ticket": true
+    },
+    {
+      "name": "outer_first_round_1",
+      "raw_error": 2.73342507406417e-35,
+      "raw_bits": 114.81677349070311,
+      "ticket": true
+    },
+    {
+      "name": "outer_first_round_2",
+      "raw_error": 2.73342507406417e-35,
+      "raw_bits": 114.81677349070311,
+      "ticket": true
+    },
+    {
+      "name": "outer_first_round_3",
+      "raw_error": 2.73342507406417e-35,
+      "raw_bits": 114.81677349070311,
+      "ticket": true
+    },
+    {
+      "name": "outer_first_round_4",
+      "raw_error": 2.73342507406417e-35,
+      "raw_bits": 114.81677349070311,
+      "ticket": true
+    },
+    {
+      "name": "outer_first_round_5",
+      "raw_error": 2.73342507406417e-35,
+      "raw_bits": 114.81677349070311,
+      "ticket": true
+    },
+    {
+      "name": "outer_first_round_6",
+      "raw_error": 2.73342507406417e-35,
+      "raw_bits": 114.81677349070311,
+      "ticket": true
+    },
+    {
+      "name": "outer_first_round_7",
+      "raw_error": 2.73342507406417e-35,
+      "raw_bits": 114.81677349070311,
+      "ticket": true
+    },
+    {
+      "name": "outer_first_round_8",
+      "raw_error": 2.73342507406417e-35,
+      "raw_bits": 114.81677349070311,
+      "ticket": true
+    },
+    {
+      "name": "outer_first_round_9",
+      "raw_error": 2.73342507406417e-35,
+      "raw_bits": 114.81677349070311,
+      "ticket": true
+    },
+    {
+      "name": "outer_first_round_10",
+      "raw_error": 2.73342507406417e-35,
+      "raw_bits": 114.81677349070311,
+      "ticket": true
+    },
+    {
+      "name": "outer_first_round_11",
+      "raw_error": 2.73342507406417e-35,
+      "raw_bits": 114.81677349070311,
+      "ticket": true
+    },
+    {
+      "name": "outer_first_round_12",
+      "raw_error": 2.73342507406417e-35,
+      "raw_bits": 114.81677349070311,
+      "ticket": true
+    },
+    {
+      "name": "outer_first_round_13",
+      "raw_error": 2.73342507406417e-35,
+      "raw_bits": 114.81677349070311,
+      "ticket": true
+    },
+    {
+      "name": "outer_first_round_14",
+      "raw_error": 2.73342507406417e-35,
+      "raw_bits": 114.81677349070311,
+      "ticket": true
+    },
+    {
+      "name": "outer_first_round_15",
+      "raw_error": 2.73342507406417e-35,
+      "raw_bits": 114.81677349070311,
+      "ticket": true
+    },
+    {
+      "name": "outer_first_round_16",
+      "raw_error": 2.73342507406417e-35,
+      "raw_bits": 114.81677349070311,
+      "ticket": true
+    },
+    {
+      "name": "outer_first_round_17",
+      "raw_error": 2.73342507406417e-35,
+      "raw_bits": 114.81677349070311,
+      "ticket": true
+    },
+    {
+      "name": "outer_first_round_18",
+      "raw_error": 2.73342507406417e-35,
+      "raw_bits": 114.81677349070311,
+      "ticket": true
+    },
+    {
+      "name": "outer_first_round_19",
+      "raw_error": 2.73342507406417e-35,
+      "raw_bits": 114.81677349070311,
+      "ticket": true
+    },
+    {
+      "name": "outer_first_round_20",
+      "raw_error": 2.73342507406417e-35,
+      "raw_bits": 114.81677349070311,
+      "ticket": true
+    },
+    {
+      "name": "outer_first_round_21",
+      "raw_error": 2.73342507406417e-35,
+      "raw_bits": 114.81677349070311,
+      "ticket": true
+    },
+    {
+      "name": "outer_first_round_22",
+      "raw_error": 2.73342507406417e-35,
+      "raw_bits": 114.81677349070311,
+      "ticket": true
+    },
+    {
+      "name": "outer_first_round_23",
+      "raw_error": 2.73342507406417e-35,
+      "raw_bits": 114.81677349070311,
+      "ticket": true
+    },
+    {
+      "name": "outer_first_round_24",
+      "raw_error": 2.73342507406417e-35,
+      "raw_bits": 114.81677349070311,
+      "ticket": true
+    },
+    {
+      "name": "outer_first_round_25",
+      "raw_error": 2.73342507406417e-35,
+      "raw_bits": 114.81677349070311,
+      "ticket": true
+    },
+    {
+      "name": "outer_public_group_batch",
+      "raw_error": 5.877471756848349e-39,
+      "raw_bits": 126.9999999993282,
+      "ticket": false
+    },
+    {
+      "name": "outer_second_epsilon",
+      "raw_error": 2.938735878424174e-39,
+      "raw_bits": 127.9999999993282,
+      "ticket": false
+    },
+    {
+      "name": "outer_second_round_0",
+      "raw_error": 4.4081038176362615e-38,
+      "raw_bits": 124.09310940371968,
+      "ticket": false
+    },
+    {
+      "name": "outer_second_round_1",
+      "raw_error": 4.4081038176362615e-38,
+      "raw_bits": 124.09310940371968,
+      "ticket": false
+    },
+    {
+      "name": "outer_second_round_2",
+      "raw_error": 4.4081038176362615e-38,
+      "raw_bits": 124.09310940371968,
+      "ticket": false
+    },
+    {
+      "name": "outer_second_round_3",
+      "raw_error": 4.4081038176362615e-38,
+      "raw_bits": 124.09310940371968,
+      "ticket": false
+    },
+    {
+      "name": "outer_second_round_4",
+      "raw_error": 4.4081038176362615e-38,
+      "raw_bits": 124.09310940371968,
+      "ticket": false
+    },
+    {
+      "name": "outer_second_round_5",
+      "raw_error": 4.4081038176362615e-38,
+      "raw_bits": 124.09310940371968,
+      "ticket": false
+    },
+    {
+      "name": "outer_second_round_6",
+      "raw_error": 4.4081038176362615e-38,
+      "raw_bits": 124.09310940371968,
+      "ticket": false
+    },
+    {
+      "name": "outer_second_round_7",
+      "raw_error": 4.4081038176362615e-38,
+      "raw_bits": 124.09310940371968,
+      "ticket": false
+    },
+    {
+      "name": "outer_second_round_8",
+      "raw_error": 4.4081038176362615e-38,
+      "raw_bits": 124.09310940371968,
+      "ticket": false
+    },
+    {
+      "name": "outer_second_round_9",
+      "raw_error": 4.4081038176362615e-38,
+      "raw_bits": 124.09310940371968,
+      "ticket": false
+    },
+    {
+      "name": "outer_second_round_10",
+      "raw_error": 4.4081038176362615e-38,
+      "raw_bits": 124.09310940371968,
+      "ticket": false
+    },
+    {
+      "name": "outer_second_round_11",
+      "raw_error": 4.4081038176362615e-38,
+      "raw_bits": 124.09310940371968,
+      "ticket": false
+    },
+    {
+      "name": "outer_second_round_12",
+      "raw_error": 4.4081038176362615e-38,
+      "raw_bits": 124.09310940371968,
+      "ticket": false
+    },
+    {
+      "name": "outer_second_round_13",
+      "raw_error": 4.4081038176362615e-38,
+      "raw_bits": 124.09310940371968,
+      "ticket": false
+    },
+    {
+      "name": "outer_second_round_14",
+      "raw_error": 4.4081038176362615e-38,
+      "raw_bits": 124.09310940371968,
+      "ticket": false
+    },
+    {
+      "name": "outer_second_round_15",
+      "raw_error": 4.4081038176362615e-38,
+      "raw_bits": 124.09310940371968,
+      "ticket": false
+    },
+    {
+      "name": "outer_second_round_16",
+      "raw_error": 4.4081038176362615e-38,
+      "raw_bits": 124.09310940371968,
+      "ticket": false
+    },
+    {
+      "name": "outer_second_round_17",
+      "raw_error": 4.4081038176362615e-38,
+      "raw_bits": 124.09310940371968,
+      "ticket": false
+    },
+    {
+      "name": "outer_second_round_18",
+      "raw_error": 4.4081038176362615e-38,
+      "raw_bits": 124.09310940371968,
+      "ticket": false
+    },
+    {
+      "name": "outer_second_round_19",
+      "raw_error": 4.4081038176362615e-38,
+      "raw_bits": 124.09310940371968,
+      "ticket": false
+    },
+    {
+      "name": "outer_second_round_20",
+      "raw_error": 4.4081038176362615e-38,
+      "raw_bits": 124.09310940371968,
+      "ticket": false
+    },
+    {
+      "name": "outer_second_round_21",
+      "raw_error": 4.4081038176362615e-38,
+      "raw_bits": 124.09310940371968,
+      "ticket": false
+    },
+    {
+      "name": "outer_second_round_22",
+      "raw_error": 4.4081038176362615e-38,
+      "raw_bits": 124.09310940371968,
+      "ticket": false
+    },
+    {
+      "name": "outer_second_round_23",
+      "raw_error": 4.4081038176362615e-38,
+      "raw_bits": 124.09310940371968,
+      "ticket": false
+    },
+    {
+      "name": "outer_second_round_24",
+      "raw_error": 4.4081038176362615e-38,
+      "raw_bits": 124.09310940371968,
+      "ticket": false
+    },
+    {
+      "name": "outer_second_round_25",
+      "raw_error": 4.4081038176362615e-38,
+      "raw_bits": 124.09310940371968,
+      "ticket": false
+    },
+    {
+      "name": "outer_second_round_26",
+      "raw_error": 4.4081038176362615e-38,
+      "raw_bits": 124.09310940371968,
+      "ticket": false
+    },
+    {
+      "name": "outer_second_round_27",
+      "raw_error": 4.4081038176362615e-38,
+      "raw_bits": 124.09310940371968,
+      "ticket": false
+    },
+    {
+      "name": "private_claim_batch",
+      "raw_error": 1.5186513869104277e-24,
+      "raw_bits": 79.123483546428,
+      "ticket": true
+    },
+    {
+      "name": "epsilon_0",
+      "raw_error": 3.904892962948814e-36,
+      "raw_bits": 117.62412841276073,
+      "ticket": true
+    },
+    {
+      "name": "fold_0_0",
+      "raw_error": 3.796628467383454e-25,
+      "raw_bits": 81.1234835463872,
+      "ticket": true
+    },
+    {
+      "name": "fold_0_1",
+      "raw_error": 1.8983142337503003e-25,
+      "raw_bits": 82.12348354634268,
+      "ticket": true
+    },
+    {
+      "name": "fold_0_2",
+      "raw_error": 9.491571169337235e-26,
+      "raw_bits": 83.12348354625365,
+      "ticket": true
+    },
+    {
+      "name": "fold_0_3",
+      "raw_error": 4.745785585254352e-26,
+      "raw_bits": 84.12348354607559,
+      "ticket": true
+    },
+    {
+      "name": "main_queries_0",
+      "raw_error": 1.6288262162803166e-24,
+      "raw_bits": 79.02244159012137,
+      "ticket": true
+    },
+    {
+      "name": "epsilon_1",
+      "raw_error": 8.96158974798343e-36,
+      "raw_bits": 116.42565673298255,
+      "ticket": true
+    },
+    {
+      "name": "fold_1_0",
+      "raw_error": 3.9026775171122295e-25,
+      "raw_bits": 81.08373811609033,
+      "ticket": true
+    },
+    {
+      "name": "fold_1_1",
+      "raw_error": 1.9513387586905387e-25,
+      "raw_bits": 82.08373811599094,
+      "ticket": true
+    },
+    {
+      "name": "fold_1_2",
+      "raw_error": 9.756693794796932e-26,
+      "raw_bits": 83.08373811579217,
+      "ticket": true
+    },
+    {
+      "name": "fold_1_3",
+      "raw_error": 4.878346898742704e-26,
+      "raw_bits": 84.08373811539464,
+      "ticket": true
+    },
+    {
+      "name": "main_queries_1",
+      "raw_error": 5.684984414244832e-25,
+      "raw_bits": 80.54104597830357,
+      "ticket": true
+    },
+    {
+      "name": "ood_tuple_1",
+      "raw_error": 4.419794170859555e-59,
+      "raw_bits": 193.8497784132613,
+      "ticket": false
+    },
+    {
+      "name": "constraint_batch_1",
+      "raw_error": 5.376953848790058e-34,
+      "raw_bits": 110.51876613737402,
+      "ticket": true
+    },
+    {
+      "name": "epsilon_2",
+      "raw_error": 1.4533278951905973e-35,
+      "raw_bits": 115.72812308512268,
+      "ticket": true
+    },
+    {
+      "name": "fold_2_0",
+      "raw_error": 1.9847736956954931e-25,
+      "raw_bits": 82.05922785182351,
+      "ticket": true
+    },
+    {
+      "name": "fold_2_1",
+      "raw_error": 9.923868480657457e-26,
+      "raw_bits": 83.05922785150659,
+      "ticket": true
+    },
+    {
+      "name": "fold_2_2",
+      "raw_error": 4.9619342425087205e-26,
+      "raw_bits": 84.05922785087276,
+      "ticket": true
+    },
+    {
+      "name": "fold_2_3",
+      "raw_error": 2.480967123434352e-26,
+      "raw_bits": 85.05922784960508,
+      "ticket": true
+    },
+    {
+      "name": "main_queries_2",
+      "raw_error": 2.6809228278915816e-25,
+      "raw_bits": 81.62547268118158,
+      "ticket": true
+    },
+    {
+      "name": "ood_tuple_2",
+      "raw_error": 4.589282551190384e-61,
+      "raw_bits": 200.43934515534878,
+      "ticket": false
+    },
+    {
+      "name": "constraint_batch_2",
+      "raw_error": 4.505316475090852e-34,
+      "raw_bits": 110.7739267747358,
+      "ticket": true
+    },
+    {
+      "name": "epsilon_3",
+      "raw_error": 4.1035513111895516e-35,
+      "raw_bits": 114.23061032805374,
+      "ticket": true
+    },
+    {
+      "name": "fold_3_0",
+      "raw_error": 2.0660795256826e-24,
+      "raw_bits": 78.67937849109963,
+      "ticket": true
+    },
+    {
+      "name": "fold_3_1",
+      "raw_error": 1.0330397629028533e-24,
+      "raw_bits": 79.67937849101367,
+      "ticket": true
+    },
+    {
+      "name": "fold_3_2",
+      "raw_error": 5.165198815129799e-25,
+      "raw_bits": 80.67937849084173,
+      "ticket": true
+    },
+    {
+      "name": "fold_3_3",
+      "raw_error": 2.582599408180432e-25,
+      "raw_bits": 81.67937849049788,
+      "ticket": true
+    },
+    {
+      "name": "main_queries_3",
+      "raw_error": 9.524638026896465e-26,
+      "raw_bits": 83.11846620141816,
+      "ticket": true
+    },
+    {
+      "name": "ood_tuple_3",
+      "raw_error": 1.6241061231718407e-62,
+      "raw_bits": 205.2598959780971,
+      "ticket": false
+    },
+    {
+      "name": "constraint_batch_3",
+      "raw_error": 9.027812884617014e-34,
+      "raw_bits": 109.77117870941645,
+      "ticket": true
+    },
+    {
+      "name": "base_gamma",
+      "raw_error": 1.1585778237490651e-24,
+      "raw_bits": 79.51391932142727,
+      "ticket": true
+    },
+    {
+      "name": "mask_queries",
+      "raw_error": 2.107228233427568e-24,
+      "raw_bits": 78.65092769669543,
+      "ticket": true
+    },
+    {
+      "name": "aes_key_collision",
+      "raw_error": 1.642146637880645e-47,
+      "raw_bits": 155.41503749927884,
+      "ticket": false
+    },
+    {
+      "name": "indexed_hash_privacy",
+      "raw_error": 2.938735878424174e-39,
+      "raw_bits": 127.9999999993282,
+      "ticket": false
+    },
+    {
+      "name": "binding_reserve",
+      "raw_error": 1.1754943508222875e-38,
+      "raw_bits": 126.0,
+      "ticket": false
+    }
+  ],
+  "public_second_sumcheck": true,
+  "private_mask_pool_elements": 211,
+  "future_sumcheck_mask_elements": 64,
+  "main_message_elements": 16777216,
+  "arity": 16
+}

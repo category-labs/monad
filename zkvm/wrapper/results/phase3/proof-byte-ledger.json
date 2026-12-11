@@ -1,0 +1,23 @@
+{
+  "outer_field_words": 624,
+  "outer_magic_bytes": 4,
+  "outer_grouped_root_bytes": 36,
+  "outer_prefix_bytes": 10024,
+  "submission_header_bytes": 60,
+  "submission_statement_bytes": 209,
+  "fixed_non_pcs_bytes_in_submission": 10293,
+  "proofs": [
+    {
+      "number": 0,
+      "submission_bytes": 290516,
+      "proof_bytes": 290247,
+      "pcs_suffix_bytes": 280223
+    },
+    {
+      "number": 1,
+      "submission_bytes": 289812,
+      "proof_bytes": 289543,
+      "pcs_suffix_bytes": 279519
+    }
+  ]
+}

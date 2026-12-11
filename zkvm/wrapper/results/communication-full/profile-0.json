@@ -1,0 +1,416 @@
+{
+  "accounting": "outer phases are disjoint; details are nested; WHIR counters overlap outer phases; do not sum across these categories",
+  "format": "monad-zisk-prover-profile-v1",
+  "hyperplonk": {
+    "details": [
+      {
+        "calls": 1,
+        "name": "mulperm_gate_preparation",
+        "nanoseconds": 2960161731
+      },
+      {
+        "calls": 1,
+        "name": "mulperm_first_preparation",
+        "nanoseconds": 9812279293
+      },
+      {
+        "calls": 1,
+        "name": "mulperm_first_sumcheck",
+        "nanoseconds": 38102974983
+      },
+      {
+        "calls": 26,
+        "name": "mulperm_first_messages",
+        "nanoseconds": 29268373125
+      },
+      {
+        "calls": 26,
+        "name": "mulperm_first_gate_messages",
+        "nanoseconds": 20810504820
+      },
+      {
+        "calls": 26,
+        "name": "mulperm_first_bindings",
+        "nanoseconds": 8834502282
+      },
+      {
+        "calls": 1,
+        "name": "mulperm_second_preparation",
+        "nanoseconds": 2095501561
+      },
+      {
+        "calls": 1,
+        "name": "mulperm_second_sumcheck",
+        "nanoseconds": 63910874084
+      },
+      {
+        "calls": 2,
+        "name": "mulperm_second_group_messages",
+        "nanoseconds": 11560819752
+      },
+      {
+        "calls": 1,
+        "name": "mulperm_second_group_round_0",
+        "nanoseconds": 10481544197
+      },
+      {
+        "calls": 1,
+        "name": "mulperm_second_group_round_1",
+        "nanoseconds": 1079274802
+      },
+      {
+        "calls": 1,
+        "name": "mulperm_second_group_round_1_precompute",
+        "nanoseconds": 18645
+      },
+      {
+        "calls": 1,
+        "name": "mulperm_second_group_round_1_cells",
+        "nanoseconds": 1079254835
+      },
+      {
+        "calls": 1,
+        "name": "mulperm_second_materialization",
+        "nanoseconds": 10709728539
+      },
+      {
+        "calls": 26,
+        "name": "mulperm_second_x_messages",
+        "nanoseconds": 34335184971
+      },
+      {
+        "calls": 28,
+        "name": "mulperm_second_bindings",
+        "nanoseconds": 18014736554
+      }
+    ],
+    "instrumented_nanoseconds": 158169533746,
+    "phases": [
+      {
+        "calls": 0,
+        "name": "boundary_validation",
+        "nanoseconds": 0
+      },
+      {
+        "calls": 0,
+        "name": "witness_commitments",
+        "nanoseconds": 0
+      },
+      {
+        "calls": 0,
+        "name": "statement_transcript",
+        "nanoseconds": 0
+      },
+      {
+        "calls": 0,
+        "name": "permutation_witness",
+        "nanoseconds": 0
+      },
+      {
+        "calls": 0,
+        "name": "auxiliary_commitments",
+        "nanoseconds": 0
+      },
+      {
+        "calls": 0,
+        "name": "sumcheck_preparation",
+        "nanoseconds": 0
+      },
+      {
+        "calls": 0,
+        "name": "sumcheck_prove",
+        "nanoseconds": 0
+      },
+      {
+        "calls": 0,
+        "name": "opening_evaluations",
+        "nanoseconds": 0
+      },
+      {
+        "calls": 0,
+        "name": "pcs_opening",
+        "nanoseconds": 0
+      },
+      {
+        "calls": 1,
+        "name": "zk_boundary_validation",
+        "nanoseconds": 160
+      },
+      {
+        "calls": 1,
+        "name": "zk_statement_transcript",
+        "nanoseconds": 218196470
+      },
+      {
+        "calls": 1,
+        "name": "zk_witness_commitment",
+        "nanoseconds": 11499184812
+      },
+      {
+        "calls": 1,
+        "name": "zk_mask_sampling",
+        "nanoseconds": 32972
+      },
+      {
+        "calls": 1,
+        "name": "zk_mask_precommitment",
+        "nanoseconds": 339100266
+      },
+      {
+        "calls": 1,
+        "name": "zk_mulperm",
+        "nanoseconds": 116881821067
+      },
+      {
+        "calls": 1,
+        "name": "zk_terminal_evaluations",
+        "nanoseconds": 1860731867
+      },
+      {
+        "calls": 1,
+        "name": "zk_pcs_opening",
+        "nanoseconds": 27370466132
+      }
+    ],
+    "wall_nanoseconds": 158169539307
+  },
+  "scope": "one Snark::prove call; current-thread timers",
+  "whir": {
+    "details": [
+      {
+        "calls": 3,
+        "name": "hiding_source_commit_randomness",
+        "nanoseconds": 135714
+      },
+      {
+        "calls": 3,
+        "name": "hiding_source_commit_encode",
+        "nanoseconds": 5257422690
+      },
+      {
+        "calls": 1,
+        "name": "hiding_source_commit_merkle",
+        "nanoseconds": 5101573074
+      },
+      {
+        "calls": 3,
+        "name": "constraint_weights",
+        "nanoseconds": 426206808
+      },
+      {
+        "calls": 0,
+        "name": "constraint_right_factors",
+        "nanoseconds": 0
+      },
+      {
+        "calls": 0,
+        "name": "constraint_left_factors",
+        "nanoseconds": 0
+      },
+      {
+        "calls": 0,
+        "name": "constraint_dot_products",
+        "nanoseconds": 0
+      },
+      {
+        "calls": 1,
+        "name": "initial_residuals",
+        "nanoseconds": 248937569
+      },
+      {
+        "calls": 0,
+        "name": "hiding_batch_combination",
+        "nanoseconds": 0
+      },
+      {
+        "calls": 0,
+        "name": "hiding_initial_residual",
+        "nanoseconds": 0
+      },
+      {
+        "calls": 0,
+        "name": "hiding_initial_fold",
+        "nanoseconds": 0
+      },
+      {
+        "calls": 3,
+        "name": "hiding_code_switch_commitments",
+        "nanoseconds": 21978561791
+      },
+      {
+        "calls": 3,
+        "name": "hiding_destination_encode",
+        "nanoseconds": 21534373949
+      },
+      {
+        "calls": 3,
+        "name": "hiding_destination_merkle",
+        "nanoseconds": 369219791
+      },
+      {
+        "calls": 6,
+        "name": "hiding_switch_mask_encode",
+        "nanoseconds": 20985886
+      },
+      {
+        "calls": 3,
+        "name": "hiding_switch_mask_merkle",
+        "nanoseconds": 19302442
+      },
+      {
+        "calls": 3,
+        "name": "hiding_code_switch_ood",
+        "nanoseconds": 34112444
+      },
+      {
+        "calls": 3,
+        "name": "hiding_code_switch_fold",
+        "nanoseconds": 753563493
+      },
+      {
+        "calls": 1,
+        "name": "hiding_base_case",
+        "nanoseconds": 477153918
+      },
+      {
+        "calls": 1,
+        "name": "hiding_base_source_preparation",
+        "nanoseconds": 143458
+      },
+      {
+        "calls": 1,
+        "name": "hiding_base_fresh_main_encode",
+        "nanoseconds": 115029374
+      },
+      {
+        "calls": 1,
+        "name": "hiding_base_fresh_main_merkle",
+        "nanoseconds": 4852100
+      },
+      {
+        "calls": 1,
+        "name": "hiding_base_fresh_mask_encode",
+        "nanoseconds": 326340006
+      },
+      {
+        "calls": 1,
+        "name": "hiding_base_fresh_mask_merkle",
+        "nanoseconds": 13605584
+      },
+      {
+        "calls": 1,
+        "name": "hiding_base_reveals",
+        "nanoseconds": 96740
+      },
+      {
+        "calls": 1,
+        "name": "hiding_base_main_authentication",
+        "nanoseconds": 16899315
+      },
+      {
+        "calls": 1,
+        "name": "hiding_base_mask_authentication",
+        "nanoseconds": 39664
+      },
+      {
+        "calls": 1,
+        "name": "initial_materialization",
+        "nanoseconds": 255980810
+      },
+      {
+        "calls": 16,
+        "name": "sumcheck_message",
+        "nanoseconds": 15123631
+      },
+      {
+        "calls": 16,
+        "name": "sumcheck_bind",
+        "nanoseconds": 43686053
+      },
+      {
+        "calls": 0,
+        "name": "final_queries",
+        "nanoseconds": 0
+      },
+      {
+        "calls": 0,
+        "name": "final_sumcheck",
+        "nanoseconds": 0
+      },
+      {
+        "calls": 0,
+        "name": "final_identity",
+        "nanoseconds": 0
+      }
+    ],
+    "instrumented_nanoseconds": 0,
+    "phases": [
+      {
+        "calls": 0,
+        "name": "reduction",
+        "nanoseconds": 0
+      },
+      {
+        "calls": 0,
+        "name": "ood_evaluation",
+        "nanoseconds": 0
+      },
+      {
+        "calls": 0,
+        "name": "sumcheck",
+        "nanoseconds": 0
+      },
+      {
+        "calls": 0,
+        "name": "lde",
+        "nanoseconds": 0
+      },
+      {
+        "calls": 0,
+        "name": "codeword_allocation",
+        "nanoseconds": 0
+      },
+      {
+        "calls": 0,
+        "name": "tree_storage_allocation",
+        "nanoseconds": 0
+      },
+      {
+        "calls": 0,
+        "name": "merkle_build",
+        "nanoseconds": 0
+      },
+      {
+        "calls": 0,
+        "name": "transcript",
+        "nanoseconds": 0
+      },
+      {
+        "calls": 0,
+        "name": "query_derivation",
+        "nanoseconds": 0
+      },
+      {
+        "calls": 0,
+        "name": "merkle_opening",
+        "nanoseconds": 0
+      },
+      {
+        "calls": 0,
+        "name": "query_fold",
+        "nanoseconds": 0
+      },
+      {
+        "calls": 0,
+        "name": "merkle_verification",
+        "nanoseconds": 0
+      },
+      {
+        "calls": 0,
+        "name": "final_check",
+        "nanoseconds": 0
+      }
+    ],
+    "wall_nanoseconds": 158169540679
+  }
+}

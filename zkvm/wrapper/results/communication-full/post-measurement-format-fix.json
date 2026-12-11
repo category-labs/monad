@@ -1,0 +1,8 @@
+{
+  "file": "hypercat/hypercat/src/pcs/whir/zk/codec.rs",
+  "measured_sha256": "57ebe53933bb1fb1aaddaf4e5f40c4c25f8ad34d6f5264db2db4c2da694ed2fc",
+  "current_sha256": "41753d1b037af33e6fba699ce8359f6e09778f885dec4f2029009d06af5428ad",
+  "old_text": "    use super::*;\n    use super::super::HIDING_MAX_GROUP_SIZE;",
+  "new_text": "    use super::super::HIDING_MAX_GROUP_SIZE;\n    use super::*;",
+  "scope": "Rustfmt import ordering in the test module only. No production executable code changed."
+}

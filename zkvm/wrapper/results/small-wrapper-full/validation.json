@@ -1,0 +1,47 @@
+{
+  "status": "prepared_and_locally_checked_not_executed",
+  "source_files_verified": 1048,
+  "all_archive_payloads_match_manifest": true,
+  "workspace_path_dependencies": [
+    {
+      "manifest": "hypercat/hypercat/Cargo.toml",
+      "dependency": "blst-native",
+      "target": "hypercat/build/backends/blst/bindings/rust/Cargo.toml"
+    },
+    {
+      "manifest": "hypercat/hypercat-bench/Cargo.toml",
+      "dependency": "hypercat",
+      "target": "hypercat/hypercat/Cargo.toml"
+    },
+    {
+      "manifest": "hypercat/hypercat-bench/Cargo.toml",
+      "dependency": "blst-native",
+      "target": "hypercat/build/backends/blst/bindings/rust/Cargo.toml"
+    },
+    {
+      "manifest": "hypercat/shielded/Cargo.toml",
+      "dependency": "hypercat",
+      "target": "hypercat/hypercat/Cargo.toml"
+    },
+    {
+      "manifest": "hypercat/shielded-demo/Cargo.toml",
+      "dependency": "hypercat",
+      "target": "hypercat/hypercat/Cargo.toml"
+    },
+    {
+      "manifest": "hypercat/shielded-demo/Cargo.toml",
+      "dependency": "hypercat-shielded",
+      "target": "hypercat/shielded/Cargo.toml"
+    },
+    {
+      "manifest": "monad/zkvm/wrapper/adapter/Cargo.toml",
+      "dependency": "hypercat",
+      "target": "hypercat/hypercat/Cargo.toml"
+    }
+  ],
+  "python_syntax": "passed",
+  "bash_syntax": "passed",
+  "full_size_proofs_generated": 0,
+  "aes_medium_fixture": "both selectors; four-bit prefix and query grinding; exact49tickets;15outerregressionpassed",
+  "incoming_sha256": "ee65c337c63cd1edbdc336fc67e0c79d13293d06d0ff1d0e47debfeb7bb76428"
+}

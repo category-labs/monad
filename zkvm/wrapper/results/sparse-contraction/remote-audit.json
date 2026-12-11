@@ -1,0 +1,11 @@
+{
+  "baseline_files": 793,
+  "changed": [
+    "hypercat/hypercat/src/lib.rs",
+    "hypercat/hypercat/src/ml_plonk.rs",
+    "hypercat/hypercat/src/ml_plonk/hyper.rs",
+    "hypercat/hypercat/src/ml_plonk/hyper/mulperm.rs"
+  ],
+  "samples_verified": 3,
+  "mapping_hash_verified_after_run": true
+}

@@ -1,0 +1,15 @@
+{
+  "files": {
+    "circuit.r1cs": 12149019,
+    "profile.json": 1528,
+    "manifest.json": 673,
+    "ledger.json": 2120,
+    "submission-0.bin": 290516,
+    "submission-1.bin": 289812
+  },
+  "registered_public_package_bytes": 12153340,
+  "with_first_submission_bytes": 12443856,
+  "with_both_submissions_bytes": 12733668,
+  "gpu_transfer_seconds": 0,
+  "gpu_used": false
+}

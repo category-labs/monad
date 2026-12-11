@@ -1,0 +1,22 @@
+{
+  "child_verifier_key": "circuit constant at every recursion layer",
+  "final_folds": null,
+  "final_queries": 9,
+  "final_rate_bits": 9,
+  "fixture": "private x*x=y; padded with noops; public [y, context0, context1, context2]",
+  "leaf_noops": 4000,
+  "leaf_zk": true,
+  "mode": "recursive_size_probe",
+  "public_inputs": [
+    49,
+    8316312762727821935,
+    1,
+    20261203
+  ],
+  "randomness": "upstream prover randomness; proof bytes are not deterministic",
+  "rayon_num_threads": "8",
+  "security_limitations": "upstream README notes approximately 95-bit default Poseidon security; final KeccakGoldilocksConfig still uses Poseidon InnerHasher",
+  "security_status": "100-bit upstream configuration target, not certification; default Poseidon remains in recursive chain",
+  "standard_rounds": 1,
+  "terminal_zk": false
+}

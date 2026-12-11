@@ -1,0 +1,1325 @@
+{
+  "format": "monad-zisk-wire-audit-v1",
+  "proofs": [
+    {
+      "wire_format": "HZW2",
+      "submission_bytes": 182888,
+      "sha256": "6831f17dfbe297178ad76b46829d3354c1bdd7e4593f0736ec1599ec32b98f85",
+      "package_sha256": "9abcc0676d1fb330432cbe4a764de0221eb841412c3032e18286c602821de613",
+      "outer_prefix_bytes": 10024,
+      "submission_overhead_bytes": 269,
+      "pcs_bytes": 172595,
+      "pcs_categories_bits": {
+        "framing": 2967,
+        "commitment_roots": 3328,
+        "sumcheck_targets": 640,
+        "sumcheck_wires": 89088,
+        "grinding_nonces": 512,
+        "ood_answers": 768,
+        "opened_values": 382720,
+        "merkle_siblings": 719360,
+        "base_claim": 128,
+        "revealed_main_message": 32768,
+        "revealed_main_randomness": 2304,
+        "revealed_mask_messages": 102144,
+        "revealed_mask_randomness": 44032,
+        "padding": 1
+      },
+      "pcs_categories_bytes": {
+        "framing": 370.875,
+        "commitment_roots": 416.0,
+        "sumcheck_targets": 80.0,
+        "sumcheck_wires": 11136.0,
+        "grinding_nonces": 64.0,
+        "ood_answers": 96.0,
+        "opened_values": 47840.0,
+        "merkle_siblings": 89920.0,
+        "base_claim": 16.0,
+        "revealed_main_message": 4096.0,
+        "revealed_main_randomness": 288.0,
+        "revealed_mask_messages": 12768.0,
+        "revealed_mask_randomness": 5504.0,
+        "padding": 0.125
+      },
+      "sumcheck_wire_counts": [
+        648,
+        12,
+        12,
+        12,
+        12
+      ],
+      "rounds": [
+        {
+          "joint_commitment": false,
+          "ood_answers": 2,
+          "source_openings": 8
+        },
+        {
+          "joint_commitment": false,
+          "ood_answers": 2,
+          "source_openings": 1
+        },
+        {
+          "joint_commitment": false,
+          "ood_answers": 2,
+          "source_openings": 1
+        }
+      ],
+      "revealed_field_counts": {
+        "main_message": 256,
+        "main_randomness": 18,
+        "masks": [
+          {
+            "message": 672,
+            "randomness": 192
+          },
+          {
+            "message": 16,
+            "randomness": 32
+          },
+          {
+            "message": 30,
+            "randomness": 8
+          },
+          {
+            "message": 16,
+            "randomness": 32
+          },
+          {
+            "message": 17,
+            "randomness": 8
+          },
+          {
+            "message": 16,
+            "randomness": 32
+          },
+          {
+            "message": 15,
+            "randomness": 8
+          },
+          {
+            "message": 16,
+            "randomness": 32
+          }
+        ]
+      },
+      "openings": [
+        {
+          "name": "switch_0/source_0",
+          "field_bits": 64,
+          "values": 448,
+          "value_bytes": 3584,
+          "siblings": 482,
+          "sibling_bytes": 15424
+        },
+        {
+          "name": "switch_0/source_1",
+          "field_bits": 64,
+          "values": 448,
+          "value_bytes": 3584,
+          "siblings": 0,
+          "sibling_bytes": 0
+        },
+        {
+          "name": "switch_0/source_2",
+          "field_bits": 64,
+          "values": 448,
+          "value_bytes": 3584,
+          "siblings": 0,
+          "sibling_bytes": 0
+        },
+        {
+          "name": "switch_0/source_3",
+          "field_bits": 64,
+          "values": 448,
+          "value_bytes": 3584,
+          "siblings": 482,
+          "sibling_bytes": 15424
+        },
+        {
+          "name": "switch_0/source_4",
+          "field_bits": 64,
+          "values": 448,
+          "value_bytes": 3584,
+          "siblings": 0,
+          "sibling_bytes": 0
+        },
+        {
+          "name": "switch_0/source_5",
+          "field_bits": 64,
+          "values": 448,
+          "value_bytes": 3584,
+          "siblings": 0,
+          "sibling_bytes": 0
+        },
+        {
+          "name": "switch_0/source_6",
+          "field_bits": 64,
+          "values": 448,
+          "value_bytes": 3584,
+          "siblings": 0,
+          "sibling_bytes": 0
+        },
+        {
+          "name": "switch_0/source_7",
+          "field_bits": 64,
+          "values": 448,
+          "value_bytes": 3584,
+          "siblings": 0,
+          "sibling_bytes": 0
+        },
+        {
+          "name": "switch_1/source_0",
+          "field_bits": 128,
+          "values": 240,
+          "value_bytes": 3840,
+          "siblings": 253,
+          "sibling_bytes": 8096
+        },
+        {
+          "name": "switch_2/source_0",
+          "field_bits": 128,
+          "values": 208,
+          "value_bytes": 3328,
+          "siblings": 217,
+          "sibling_bytes": 6944
+        },
+        {
+          "name": "base/source_0",
+          "field_bits": 128,
+          "values": 288,
+          "value_bytes": 4608,
+          "siblings": 268,
+          "sibling_bytes": 8576
+        },
+        {
+          "name": "base/fresh_main",
+          "field_bits": 128,
+          "values": 54,
+          "value_bytes": 864,
+          "siblings": 232,
+          "sibling_bytes": 7424
+        },
+        {
+          "name": "base/mask_0/carried",
+          "field_bits": 128,
+          "values": 256,
+          "value_bytes": 4096,
+          "siblings": 101,
+          "sibling_bytes": 3232
+        },
+        {
+          "name": "base/mask_0/fresh",
+          "field_bits": 128,
+          "values": 0,
+          "value_bytes": 0,
+          "siblings": 101,
+          "sibling_bytes": 3232
+        },
+        {
+          "name": "base/mask_1/carried",
+          "field_bits": 128,
+          "values": 32,
+          "value_bytes": 512,
+          "siblings": 91,
+          "sibling_bytes": 2912
+        },
+        {
+          "name": "base/mask_1/fresh",
+          "field_bits": 128,
+          "values": 0,
+          "value_bytes": 0,
+          "siblings": 0,
+          "sibling_bytes": 0
+        },
+        {
+          "name": "base/mask_2/carried",
+          "field_bits": 128,
+          "values": 8,
+          "value_bytes": 128,
+          "siblings": 111,
+          "sibling_bytes": 3552
+        },
+        {
+          "name": "base/mask_2/fresh",
+          "field_bits": 128,
+          "values": 0,
+          "value_bytes": 0,
+          "siblings": 0,
+          "sibling_bytes": 0
+        },
+        {
+          "name": "base/mask_3/carried",
+          "field_bits": 128,
+          "values": 32,
+          "value_bytes": 512,
+          "siblings": 92,
+          "sibling_bytes": 2944
+        },
+        {
+          "name": "base/mask_3/fresh",
+          "field_bits": 128,
+          "values": 0,
+          "value_bytes": 0,
+          "siblings": 0,
+          "sibling_bytes": 0
+        },
+        {
+          "name": "base/mask_4/carried",
+          "field_bits": 128,
+          "values": 8,
+          "value_bytes": 128,
+          "siblings": 103,
+          "sibling_bytes": 3296
+        },
+        {
+          "name": "base/mask_4/fresh",
+          "field_bits": 128,
+          "values": 0,
+          "value_bytes": 0,
+          "siblings": 0,
+          "sibling_bytes": 0
+        },
+        {
+          "name": "base/mask_5/carried",
+          "field_bits": 128,
+          "values": 32,
+          "value_bytes": 512,
+          "siblings": 92,
+          "sibling_bytes": 2944
+        },
+        {
+          "name": "base/mask_5/fresh",
+          "field_bits": 128,
+          "values": 0,
+          "value_bytes": 0,
+          "siblings": 0,
+          "sibling_bytes": 0
+        },
+        {
+          "name": "base/mask_6/carried",
+          "field_bits": 128,
+          "values": 8,
+          "value_bytes": 128,
+          "siblings": 95,
+          "sibling_bytes": 3040
+        },
+        {
+          "name": "base/mask_6/fresh",
+          "field_bits": 128,
+          "values": 0,
+          "value_bytes": 0,
+          "siblings": 0,
+          "sibling_bytes": 0
+        },
+        {
+          "name": "base/mask_7/carried",
+          "field_bits": 128,
+          "values": 32,
+          "value_bytes": 512,
+          "siblings": 90,
+          "sibling_bytes": 2880
+        },
+        {
+          "name": "base/mask_7/fresh",
+          "field_bits": 128,
+          "values": 0,
+          "value_bytes": 0,
+          "siblings": 0,
+          "sibling_bytes": 0
+        }
+      ],
+      "exact_total_reconciled": true
+    },
+    {
+      "wire_format": "HZW2",
+      "submission_bytes": 183560,
+      "sha256": "8a57c8e8af791a04e1fd96502e444a4fc16d7df1f705cdb493401a77e1f5d738",
+      "package_sha256": "9abcc0676d1fb330432cbe4a764de0221eb841412c3032e18286c602821de613",
+      "outer_prefix_bytes": 10024,
+      "submission_overhead_bytes": 269,
+      "pcs_bytes": 173267,
+      "pcs_categories_bits": {
+        "framing": 2967,
+        "commitment_roots": 3328,
+        "sumcheck_targets": 640,
+        "sumcheck_wires": 89088,
+        "grinding_nonces": 512,
+        "ood_answers": 768,
+        "opened_values": 382720,
+        "merkle_siblings": 724736,
+        "base_claim": 128,
+        "revealed_main_message": 32768,
+        "revealed_main_randomness": 2304,
+        "revealed_mask_messages": 102144,
+        "revealed_mask_randomness": 44032,
+        "padding": 1
+      },
+      "pcs_categories_bytes": {
+        "framing": 370.875,
+        "commitment_roots": 416.0,
+        "sumcheck_targets": 80.0,
+        "sumcheck_wires": 11136.0,
+        "grinding_nonces": 64.0,
+        "ood_answers": 96.0,
+        "opened_values": 47840.0,
+        "merkle_siblings": 90592.0,
+        "base_claim": 16.0,
+        "revealed_main_message": 4096.0,
+        "revealed_main_randomness": 288.0,
+        "revealed_mask_messages": 12768.0,
+        "revealed_mask_randomness": 5504.0,
+        "padding": 0.125
+      },
+      "sumcheck_wire_counts": [
+        648,
+        12,
+        12,
+        12,
+        12
+      ],
+      "rounds": [
+        {
+          "joint_commitment": false,
+          "ood_answers": 2,
+          "source_openings": 8
+        },
+        {
+          "joint_commitment": false,
+          "ood_answers": 2,
+          "source_openings": 1
+        },
+        {
+          "joint_commitment": false,
+          "ood_answers": 2,
+          "source_openings": 1
+        }
+      ],
+      "revealed_field_counts": {
+        "main_message": 256,
+        "main_randomness": 18,
+        "masks": [
+          {
+            "message": 672,
+            "randomness": 192
+          },
+          {
+            "message": 16,
+            "randomness": 32
+          },
+          {
+            "message": 30,
+            "randomness": 8
+          },
+          {
+            "message": 16,
+            "randomness": 32
+          },
+          {
+            "message": 17,
+            "randomness": 8
+          },
+          {
+            "message": 16,
+            "randomness": 32
+          },
+          {
+            "message": 15,
+            "randomness": 8
+          },
+          {
+            "message": 16,
+            "randomness": 32
+          }
+        ]
+      },
+      "openings": [
+        {
+          "name": "switch_0/source_0",
+          "field_bits": 64,
+          "values": 448,
+          "value_bytes": 3584,
+          "siblings": 482,
+          "sibling_bytes": 15424
+        },
+        {
+          "name": "switch_0/source_1",
+          "field_bits": 64,
+          "values": 448,
+          "value_bytes": 3584,
+          "siblings": 0,
+          "sibling_bytes": 0
+        },
+        {
+          "name": "switch_0/source_2",
+          "field_bits": 64,
+          "values": 448,
+          "value_bytes": 3584,
+          "siblings": 0,
+          "sibling_bytes": 0
+        },
+        {
+          "name": "switch_0/source_3",
+          "field_bits": 64,
+          "values": 448,
+          "value_bytes": 3584,
+          "siblings": 482,
+          "sibling_bytes": 15424
+        },
+        {
+          "name": "switch_0/source_4",
+          "field_bits": 64,
+          "values": 448,
+          "value_bytes": 3584,
+          "siblings": 0,
+          "sibling_bytes": 0
+        },
+        {
+          "name": "switch_0/source_5",
+          "field_bits": 64,
+          "values": 448,
+          "value_bytes": 3584,
+          "siblings": 0,
+          "sibling_bytes": 0
+        },
+        {
+          "name": "switch_0/source_6",
+          "field_bits": 64,
+          "values": 448,
+          "value_bytes": 3584,
+          "siblings": 0,
+          "sibling_bytes": 0
+        },
+        {
+          "name": "switch_0/source_7",
+          "field_bits": 64,
+          "values": 448,
+          "value_bytes": 3584,
+          "siblings": 0,
+          "sibling_bytes": 0
+        },
+        {
+          "name": "switch_1/source_0",
+          "field_bits": 128,
+          "values": 240,
+          "value_bytes": 3840,
+          "siblings": 253,
+          "sibling_bytes": 8096
+        },
+        {
+          "name": "switch_2/source_0",
+          "field_bits": 128,
+          "values": 208,
+          "value_bytes": 3328,
+          "siblings": 210,
+          "sibling_bytes": 6720
+        },
+        {
+          "name": "base/source_0",
+          "field_bits": 128,
+          "values": 288,
+          "value_bytes": 4608,
+          "siblings": 273,
+          "sibling_bytes": 8736
+        },
+        {
+          "name": "base/fresh_main",
+          "field_bits": 128,
+          "values": 54,
+          "value_bytes": 864,
+          "siblings": 237,
+          "sibling_bytes": 7584
+        },
+        {
+          "name": "base/mask_0/carried",
+          "field_bits": 128,
+          "values": 256,
+          "value_bytes": 4096,
+          "siblings": 111,
+          "sibling_bytes": 3552
+        },
+        {
+          "name": "base/mask_0/fresh",
+          "field_bits": 128,
+          "values": 0,
+          "value_bytes": 0,
+          "siblings": 111,
+          "sibling_bytes": 3552
+        },
+        {
+          "name": "base/mask_1/carried",
+          "field_bits": 128,
+          "values": 32,
+          "value_bytes": 512,
+          "siblings": 87,
+          "sibling_bytes": 2784
+        },
+        {
+          "name": "base/mask_1/fresh",
+          "field_bits": 128,
+          "values": 0,
+          "value_bytes": 0,
+          "siblings": 0,
+          "sibling_bytes": 0
+        },
+        {
+          "name": "base/mask_2/carried",
+          "field_bits": 128,
+          "values": 8,
+          "value_bytes": 128,
+          "siblings": 108,
+          "sibling_bytes": 3456
+        },
+        {
+          "name": "base/mask_2/fresh",
+          "field_bits": 128,
+          "values": 0,
+          "value_bytes": 0,
+          "siblings": 0,
+          "sibling_bytes": 0
+        },
+        {
+          "name": "base/mask_3/carried",
+          "field_bits": 128,
+          "values": 32,
+          "value_bytes": 512,
+          "siblings": 93,
+          "sibling_bytes": 2976
+        },
+        {
+          "name": "base/mask_3/fresh",
+          "field_bits": 128,
+          "values": 0,
+          "value_bytes": 0,
+          "siblings": 0,
+          "sibling_bytes": 0
+        },
+        {
+          "name": "base/mask_4/carried",
+          "field_bits": 128,
+          "values": 8,
+          "value_bytes": 128,
+          "siblings": 96,
+          "sibling_bytes": 3072
+        },
+        {
+          "name": "base/mask_4/fresh",
+          "field_bits": 128,
+          "values": 0,
+          "value_bytes": 0,
+          "siblings": 0,
+          "sibling_bytes": 0
+        },
+        {
+          "name": "base/mask_5/carried",
+          "field_bits": 128,
+          "values": 32,
+          "value_bytes": 512,
+          "siblings": 90,
+          "sibling_bytes": 2880
+        },
+        {
+          "name": "base/mask_5/fresh",
+          "field_bits": 128,
+          "values": 0,
+          "value_bytes": 0,
+          "siblings": 0,
+          "sibling_bytes": 0
+        },
+        {
+          "name": "base/mask_6/carried",
+          "field_bits": 128,
+          "values": 8,
+          "value_bytes": 128,
+          "siblings": 103,
+          "sibling_bytes": 3296
+        },
+        {
+          "name": "base/mask_6/fresh",
+          "field_bits": 128,
+          "values": 0,
+          "value_bytes": 0,
+          "siblings": 0,
+          "sibling_bytes": 0
+        },
+        {
+          "name": "base/mask_7/carried",
+          "field_bits": 128,
+          "values": 32,
+          "value_bytes": 512,
+          "siblings": 95,
+          "sibling_bytes": 3040
+        },
+        {
+          "name": "base/mask_7/fresh",
+          "field_bits": 128,
+          "values": 0,
+          "value_bytes": 0,
+          "siblings": 0,
+          "sibling_bytes": 0
+        }
+      ],
+      "exact_total_reconciled": true
+    },
+    {
+      "wire_format": "HZWG",
+      "submission_bytes": 189704,
+      "sha256": "3882516fff7e1a1daa59eb72efe949f3a201add098778e893a7769220aedf772",
+      "package_sha256": "9abcc0676d1fb330432cbe4a764de0221eb841412c3032e18286c602821de613",
+      "outer_prefix_bytes": 10024,
+      "submission_overhead_bytes": 269,
+      "pcs_bytes": 179411,
+      "pcs_categories_bits": {
+        "framing": 2967,
+        "commitment_roots": 3328,
+        "sumcheck_targets": 640,
+        "sumcheck_wires": 89088,
+        "grinding_nonces": 512,
+        "ood_answers": 768,
+        "opened_values": 437248,
+        "merkle_siblings": 719360,
+        "base_claim": 128,
+        "revealed_main_message": 32768,
+        "revealed_main_randomness": 2304,
+        "revealed_mask_messages": 102144,
+        "revealed_mask_randomness": 44032,
+        "padding": 1
+      },
+      "pcs_categories_bytes": {
+        "framing": 370.875,
+        "commitment_roots": 416.0,
+        "sumcheck_targets": 80.0,
+        "sumcheck_wires": 11136.0,
+        "grinding_nonces": 64.0,
+        "ood_answers": 96.0,
+        "opened_values": 54656.0,
+        "merkle_siblings": 89920.0,
+        "base_claim": 16.0,
+        "revealed_main_message": 4096.0,
+        "revealed_main_randomness": 288.0,
+        "revealed_mask_messages": 12768.0,
+        "revealed_mask_randomness": 5504.0,
+        "padding": 0.125
+      },
+      "sumcheck_wire_counts": [
+        648,
+        12,
+        12,
+        12,
+        12
+      ],
+      "rounds": [
+        {
+          "joint_commitment": false,
+          "ood_answers": 2,
+          "source_openings": 8
+        },
+        {
+          "joint_commitment": false,
+          "ood_answers": 2,
+          "source_openings": 1
+        },
+        {
+          "joint_commitment": false,
+          "ood_answers": 2,
+          "source_openings": 1
+        }
+      ],
+      "revealed_field_counts": {
+        "main_message": 256,
+        "main_randomness": 18,
+        "masks": [
+          {
+            "message": 672,
+            "randomness": 192
+          },
+          {
+            "message": 16,
+            "randomness": 32
+          },
+          {
+            "message": 30,
+            "randomness": 8
+          },
+          {
+            "message": 16,
+            "randomness": 32
+          },
+          {
+            "message": 17,
+            "randomness": 8
+          },
+          {
+            "message": 16,
+            "randomness": 32
+          },
+          {
+            "message": 15,
+            "randomness": 8
+          },
+          {
+            "message": 16,
+            "randomness": 32
+          }
+        ]
+      },
+      "openings": [
+        {
+          "name": "switch_0/source_0",
+          "field_bits": 64,
+          "values": 448,
+          "value_bytes": 3584,
+          "siblings": 482,
+          "sibling_bytes": 15424
+        },
+        {
+          "name": "switch_0/source_1",
+          "field_bits": 64,
+          "values": 448,
+          "value_bytes": 3584,
+          "siblings": 0,
+          "sibling_bytes": 0
+        },
+        {
+          "name": "switch_0/source_2",
+          "field_bits": 64,
+          "values": 448,
+          "value_bytes": 3584,
+          "siblings": 0,
+          "sibling_bytes": 0
+        },
+        {
+          "name": "switch_0/source_3",
+          "field_bits": 64,
+          "values": 448,
+          "value_bytes": 3584,
+          "siblings": 482,
+          "sibling_bytes": 15424
+        },
+        {
+          "name": "switch_0/source_4",
+          "field_bits": 64,
+          "values": 448,
+          "value_bytes": 3584,
+          "siblings": 0,
+          "sibling_bytes": 0
+        },
+        {
+          "name": "switch_0/source_5",
+          "field_bits": 64,
+          "values": 448,
+          "value_bytes": 3584,
+          "siblings": 0,
+          "sibling_bytes": 0
+        },
+        {
+          "name": "switch_0/source_6",
+          "field_bits": 64,
+          "values": 448,
+          "value_bytes": 3584,
+          "siblings": 0,
+          "sibling_bytes": 0
+        },
+        {
+          "name": "switch_0/source_7",
+          "field_bits": 64,
+          "values": 448,
+          "value_bytes": 3584,
+          "siblings": 0,
+          "sibling_bytes": 0
+        },
+        {
+          "name": "switch_1/source_0",
+          "field_bits": 128,
+          "values": 240,
+          "value_bytes": 3840,
+          "siblings": 253,
+          "sibling_bytes": 8096
+        },
+        {
+          "name": "switch_2/source_0",
+          "field_bits": 128,
+          "values": 208,
+          "value_bytes": 3328,
+          "siblings": 217,
+          "sibling_bytes": 6944
+        },
+        {
+          "name": "base/source_0",
+          "field_bits": 128,
+          "values": 288,
+          "value_bytes": 4608,
+          "siblings": 268,
+          "sibling_bytes": 8576
+        },
+        {
+          "name": "base/fresh_main",
+          "field_bits": 128,
+          "values": 72,
+          "value_bytes": 1152,
+          "siblings": 232,
+          "sibling_bytes": 7424
+        },
+        {
+          "name": "base/mask_0/carried",
+          "field_bits": 128,
+          "values": 256,
+          "value_bytes": 4096,
+          "siblings": 101,
+          "sibling_bytes": 3232
+        },
+        {
+          "name": "base/mask_0/fresh",
+          "field_bits": 128,
+          "values": 256,
+          "value_bytes": 4096,
+          "siblings": 101,
+          "sibling_bytes": 3232
+        },
+        {
+          "name": "base/mask_1/carried",
+          "field_bits": 128,
+          "values": 32,
+          "value_bytes": 512,
+          "siblings": 91,
+          "sibling_bytes": 2912
+        },
+        {
+          "name": "base/mask_1/fresh",
+          "field_bits": 128,
+          "values": 32,
+          "value_bytes": 512,
+          "siblings": 0,
+          "sibling_bytes": 0
+        },
+        {
+          "name": "base/mask_2/carried",
+          "field_bits": 128,
+          "values": 8,
+          "value_bytes": 128,
+          "siblings": 111,
+          "sibling_bytes": 3552
+        },
+        {
+          "name": "base/mask_2/fresh",
+          "field_bits": 128,
+          "values": 8,
+          "value_bytes": 128,
+          "siblings": 0,
+          "sibling_bytes": 0
+        },
+        {
+          "name": "base/mask_3/carried",
+          "field_bits": 128,
+          "values": 32,
+          "value_bytes": 512,
+          "siblings": 92,
+          "sibling_bytes": 2944
+        },
+        {
+          "name": "base/mask_3/fresh",
+          "field_bits": 128,
+          "values": 32,
+          "value_bytes": 512,
+          "siblings": 0,
+          "sibling_bytes": 0
+        },
+        {
+          "name": "base/mask_4/carried",
+          "field_bits": 128,
+          "values": 8,
+          "value_bytes": 128,
+          "siblings": 103,
+          "sibling_bytes": 3296
+        },
+        {
+          "name": "base/mask_4/fresh",
+          "field_bits": 128,
+          "values": 8,
+          "value_bytes": 128,
+          "siblings": 0,
+          "sibling_bytes": 0
+        },
+        {
+          "name": "base/mask_5/carried",
+          "field_bits": 128,
+          "values": 32,
+          "value_bytes": 512,
+          "siblings": 92,
+          "sibling_bytes": 2944
+        },
+        {
+          "name": "base/mask_5/fresh",
+          "field_bits": 128,
+          "values": 32,
+          "value_bytes": 512,
+          "siblings": 0,
+          "sibling_bytes": 0
+        },
+        {
+          "name": "base/mask_6/carried",
+          "field_bits": 128,
+          "values": 8,
+          "value_bytes": 128,
+          "siblings": 95,
+          "sibling_bytes": 3040
+        },
+        {
+          "name": "base/mask_6/fresh",
+          "field_bits": 128,
+          "values": 8,
+          "value_bytes": 128,
+          "siblings": 0,
+          "sibling_bytes": 0
+        },
+        {
+          "name": "base/mask_7/carried",
+          "field_bits": 128,
+          "values": 32,
+          "value_bytes": 512,
+          "siblings": 90,
+          "sibling_bytes": 2880
+        },
+        {
+          "name": "base/mask_7/fresh",
+          "field_bits": 128,
+          "values": 32,
+          "value_bytes": 512,
+          "siblings": 0,
+          "sibling_bytes": 0
+        }
+      ],
+      "exact_total_reconciled": true
+    },
+    {
+      "wire_format": "HZWG",
+      "submission_bytes": 190376,
+      "sha256": "c5481fbbb737996fc42970fcb95014280a7cb031f2a9703f08952190cd1dc01a",
+      "package_sha256": "9abcc0676d1fb330432cbe4a764de0221eb841412c3032e18286c602821de613",
+      "outer_prefix_bytes": 10024,
+      "submission_overhead_bytes": 269,
+      "pcs_bytes": 180083,
+      "pcs_categories_bits": {
+        "framing": 2967,
+        "commitment_roots": 3328,
+        "sumcheck_targets": 640,
+        "sumcheck_wires": 89088,
+        "grinding_nonces": 512,
+        "ood_answers": 768,
+        "opened_values": 437248,
+        "merkle_siblings": 724736,
+        "base_claim": 128,
+        "revealed_main_message": 32768,
+        "revealed_main_randomness": 2304,
+        "revealed_mask_messages": 102144,
+        "revealed_mask_randomness": 44032,
+        "padding": 1
+      },
+      "pcs_categories_bytes": {
+        "framing": 370.875,
+        "commitment_roots": 416.0,
+        "sumcheck_targets": 80.0,
+        "sumcheck_wires": 11136.0,
+        "grinding_nonces": 64.0,
+        "ood_answers": 96.0,
+        "opened_values": 54656.0,
+        "merkle_siblings": 90592.0,
+        "base_claim": 16.0,
+        "revealed_main_message": 4096.0,
+        "revealed_main_randomness": 288.0,
+        "revealed_mask_messages": 12768.0,
+        "revealed_mask_randomness": 5504.0,
+        "padding": 0.125
+      },
+      "sumcheck_wire_counts": [
+        648,
+        12,
+        12,
+        12,
+        12
+      ],
+      "rounds": [
+        {
+          "joint_commitment": false,
+          "ood_answers": 2,
+          "source_openings": 8
+        },
+        {
+          "joint_commitment": false,
+          "ood_answers": 2,
+          "source_openings": 1
+        },
+        {
+          "joint_commitment": false,
+          "ood_answers": 2,
+          "source_openings": 1
+        }
+      ],
+      "revealed_field_counts": {
+        "main_message": 256,
+        "main_randomness": 18,
+        "masks": [
+          {
+            "message": 672,
+            "randomness": 192
+          },
+          {
+            "message": 16,
+            "randomness": 32
+          },
+          {
+            "message": 30,
+            "randomness": 8
+          },
+          {
+            "message": 16,
+            "randomness": 32
+          },
+          {
+            "message": 17,
+            "randomness": 8
+          },
+          {
+            "message": 16,
+            "randomness": 32
+          },
+          {
+            "message": 15,
+            "randomness": 8
+          },
+          {
+            "message": 16,
+            "randomness": 32
+          }
+        ]
+      },
+      "openings": [
+        {
+          "name": "switch_0/source_0",
+          "field_bits": 64,
+          "values": 448,
+          "value_bytes": 3584,
+          "siblings": 482,
+          "sibling_bytes": 15424
+        },
+        {
+          "name": "switch_0/source_1",
+          "field_bits": 64,
+          "values": 448,
+          "value_bytes": 3584,
+          "siblings": 0,
+          "sibling_bytes": 0
+        },
+        {
+          "name": "switch_0/source_2",
+          "field_bits": 64,
+          "values": 448,
+          "value_bytes": 3584,
+          "siblings": 0,
+          "sibling_bytes": 0
+        },
+        {
+          "name": "switch_0/source_3",
+          "field_bits": 64,
+          "values": 448,
+          "value_bytes": 3584,
+          "siblings": 482,
+          "sibling_bytes": 15424
+        },
+        {
+          "name": "switch_0/source_4",
+          "field_bits": 64,
+          "values": 448,
+          "value_bytes": 3584,
+          "siblings": 0,
+          "sibling_bytes": 0
+        },
+        {
+          "name": "switch_0/source_5",
+          "field_bits": 64,
+          "values": 448,
+          "value_bytes": 3584,
+          "siblings": 0,
+          "sibling_bytes": 0
+        },
+        {
+          "name": "switch_0/source_6",
+          "field_bits": 64,
+          "values": 448,
+          "value_bytes": 3584,
+          "siblings": 0,
+          "sibling_bytes": 0
+        },
+        {
+          "name": "switch_0/source_7",
+          "field_bits": 64,
+          "values": 448,
+          "value_bytes": 3584,
+          "siblings": 0,
+          "sibling_bytes": 0
+        },
+        {
+          "name": "switch_1/source_0",
+          "field_bits": 128,
+          "values": 240,
+          "value_bytes": 3840,
+          "siblings": 253,
+          "sibling_bytes": 8096
+        },
+        {
+          "name": "switch_2/source_0",
+          "field_bits": 128,
+          "values": 208,
+          "value_bytes": 3328,
+          "siblings": 210,
+          "sibling_bytes": 6720
+        },
+        {
+          "name": "base/source_0",
+          "field_bits": 128,
+          "values": 288,
+          "value_bytes": 4608,
+          "siblings": 273,
+          "sibling_bytes": 8736
+        },
+        {
+          "name": "base/fresh_main",
+          "field_bits": 128,
+          "values": 72,
+          "value_bytes": 1152,
+          "siblings": 237,
+          "sibling_bytes": 7584
+        },
+        {
+          "name": "base/mask_0/carried",
+          "field_bits": 128,
+          "values": 256,
+          "value_bytes": 4096,
+          "siblings": 111,
+          "sibling_bytes": 3552
+        },
+        {
+          "name": "base/mask_0/fresh",
+          "field_bits": 128,
+          "values": 256,
+          "value_bytes": 4096,
+          "siblings": 111,
+          "sibling_bytes": 3552
+        },
+        {
+          "name": "base/mask_1/carried",
+          "field_bits": 128,
+          "values": 32,
+          "value_bytes": 512,
+          "siblings": 87,
+          "sibling_bytes": 2784
+        },
+        {
+          "name": "base/mask_1/fresh",
+          "field_bits": 128,
+          "values": 32,
+          "value_bytes": 512,
+          "siblings": 0,
+          "sibling_bytes": 0
+        },
+        {
+          "name": "base/mask_2/carried",
+          "field_bits": 128,
+          "values": 8,
+          "value_bytes": 128,
+          "siblings": 108,
+          "sibling_bytes": 3456
+        },
+        {
+          "name": "base/mask_2/fresh",
+          "field_bits": 128,
+          "values": 8,
+          "value_bytes": 128,
+          "siblings": 0,
+          "sibling_bytes": 0
+        },
+        {
+          "name": "base/mask_3/carried",
+          "field_bits": 128,
+          "values": 32,
+          "value_bytes": 512,
+          "siblings": 93,
+          "sibling_bytes": 2976
+        },
+        {
+          "name": "base/mask_3/fresh",
+          "field_bits": 128,
+          "values": 32,
+          "value_bytes": 512,
+          "siblings": 0,
+          "sibling_bytes": 0
+        },
+        {
+          "name": "base/mask_4/carried",
+          "field_bits": 128,
+          "values": 8,
+          "value_bytes": 128,
+          "siblings": 96,
+          "sibling_bytes": 3072
+        },
+        {
+          "name": "base/mask_4/fresh",
+          "field_bits": 128,
+          "values": 8,
+          "value_bytes": 128,
+          "siblings": 0,
+          "sibling_bytes": 0
+        },
+        {
+          "name": "base/mask_5/carried",
+          "field_bits": 128,
+          "values": 32,
+          "value_bytes": 512,
+          "siblings": 90,
+          "sibling_bytes": 2880
+        },
+        {
+          "name": "base/mask_5/fresh",
+          "field_bits": 128,
+          "values": 32,
+          "value_bytes": 512,
+          "siblings": 0,
+          "sibling_bytes": 0
+        },
+        {
+          "name": "base/mask_6/carried",
+          "field_bits": 128,
+          "values": 8,
+          "value_bytes": 128,
+          "siblings": 103,
+          "sibling_bytes": 3296
+        },
+        {
+          "name": "base/mask_6/fresh",
+          "field_bits": 128,
+          "values": 8,
+          "value_bytes": 128,
+          "siblings": 0,
+          "sibling_bytes": 0
+        },
+        {
+          "name": "base/mask_7/carried",
+          "field_bits": 128,
+          "values": 32,
+          "value_bytes": 512,
+          "siblings": 95,
+          "sibling_bytes": 3040
+        },
+        {
+          "name": "base/mask_7/fresh",
+          "field_bits": 128,
+          "values": 32,
+          "value_bytes": 512,
+          "siblings": 0,
+          "sibling_bytes": 0
+        }
+      ],
+      "exact_total_reconciled": true
+    }
+  ]
+}

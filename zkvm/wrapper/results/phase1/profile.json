@@ -1,0 +1,34 @@
+{
+  "format": "monad-zisk-wrapper-phase1-profile-v1",
+  "purpose": "synthetic L2 fixture; wrapper relation not implemented",
+  "monad_revision": "3e01251d5df91144c1a8cd282bc3a53a44ed394a",
+  "monad_branch": "al/zkvm-l2-on-monad",
+  "zisk_revision": "306a9c934ba4947b1d586d69b67120f8b4c41466",
+  "proofman_revision": "8db05c95d94d40ddb08547afc6b96d36a541a869",
+  "elf_sha256": "e69f8f7f1e94a4a9def66b94a2d46371344d9a0517b4370cb875c7550bf9609f",
+  "elf_bytes": 20315608,
+  "hash_family": "Poseidon2",
+  "proof_kind": "VadcopFinal",
+  "leaf_flag": 1,
+  "expected_setup_key_decimal": [
+    "3795851652538957237",
+    "5482180048222491576",
+    "7011666722213697539",
+    "10203834865783479730"
+  ],
+  "expected_program_key_decimal": [
+    "7911411177648668813",
+    "16761123016192122323",
+    "13820942459597082426",
+    "11277076215552319719"
+  ],
+  "key_origin": "setup key from validated public setup; program key from pinned ELF in a fresh cache before proving",
+  "setup_key_tree_manifest_sha256": "cb6655cc10cd6c6c12f8d8f2a12a1e68f43160b68b2d14c82c64934b0edb0da1",
+  "r1cs_sha256": "3e349d39d65704f43ea162f236b35e26614e5fc028183c17ed861a880b90fc4b",
+  "leaf_flag_raw_wire": 85,
+  "public_words": 69,
+  "application_bytes": 209,
+  "application_output_slots": 64,
+  "output_encoding": "concatenate statement bytes, append 47 zero bytes, then decode 64 little-endian u32 values embedded canonically in Goldilocks",
+  "raw_public_wire_mapping": "wires 1..4 = program key; wires 5..68 = output slots 0..63; constant wire 0 = 1"
+}

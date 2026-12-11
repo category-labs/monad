@@ -1,0 +1,218 @@
+{
+  "schema": "local-zisk-provisioning-v1",
+  "date": "2026-12-03",
+  "heavy_stages_executed_by_this_worker": false,
+  "remote_execution_hosts_accessed": false,
+  "download_artifacts": [
+    {
+      "id": "circuits",
+      "filename": "zisk-circuits-1.3.1-alpha.tar.gz",
+      "url": "https://storage.googleapis.com/zisk-setup/zisk-circuits-1.3.1-alpha.tar.gz",
+      "bytes": 7532744,
+      "max_bytes": 8000000,
+      "scope": "Published default circuits; hash mode and correspondence must be checked. Not yet accepted Poseidon2 metadata.",
+      "sha256": "d4b25b6daa6533f5efec91f2a7ad3ffada108b9fba87ea9797001e680688b756",
+      "sha256_source": "locally measured pinned download, 2026-12-03; see private receipt URL"
+    },
+    {
+      "id": "cpu-cli",
+      "filename": "cargo_zisk_linux_amd64-v1.3.1-alpha.tar.gz",
+      "url": "https://github.com/0xPolygonHermez/zisk/releases/download/v1.3.1-alpha/cargo_zisk_linux_amd64.tar.gz",
+      "bytes": 293105701,
+      "max_bytes": 294000000,
+      "sha256": "13e590784e79a195db7e85465eef75e0820be7148d12f829e478047542aadef8",
+      "sha256_source": "https://api.github.com/repos/0xPolygonHermez/zisk/releases/tags/v1.3.1-alpha"
+    },
+    {
+      "id": "guest-toolchain",
+      "filename": "rust-toolchain-x86_64-unknown-linux-gnu-zisk-4.0.0.tar.gz",
+      "url": "https://github.com/0xPolygonHermez/rust/releases/download/zisk-4.0.0/rust-toolchain-x86_64-unknown-linux-gnu.tar.gz",
+      "bytes": 371654211,
+      "max_bytes": 372000000,
+      "sha256": "c4c44b5612dd025f630c2f984ae5f8a862b885c4b14bfc57c980eb8073b8cf62",
+      "sha256_source": "https://api.github.com/repos/0xPolygonHermez/rust/releases/tags/zisk-4.0.0"
+    },
+    {
+      "id": "zisk-source",
+      "filename": "zisk-306a9c934ba4947b1d586d69b67120f8b4c41466.tar.gz",
+      "url": "https://codeload.github.com/0xPolygonHermez/zisk/tar.gz/306a9c934ba4947b1d586d69b67120f8b4c41466",
+      "max_bytes": 500000000,
+      "bytes": 16155448,
+      "sha256": "2c4a119ba19a4369a3b2694ac3dfef1c4d81f8c02b62d2eea228c4fb21aebfe7",
+      "sha256_source": "locally measured immutable-commit source archive, 2026-12-03"
+    },
+    {
+      "id": "proofman-source",
+      "filename": "pil2-proofman-8db05c95d94d40ddb08547afc6b96d36a541a869.tar.gz",
+      "url": "https://codeload.github.com/0xPolygonHermez/pil2-proofman/tar.gz/8db05c95d94d40ddb08547afc6b96d36a541a869",
+      "max_bytes": 500000000,
+      "bytes": 11875872,
+      "sha256": "ebfc939d3c9e19cb5058bbafc20eb39781db86786cfe7202f87c1f40013d2510",
+      "sha256_source": "locally measured immutable-commit source archive, 2026-12-03"
+    },
+    {
+      "id": "blst-source",
+      "filename": "blst-806515251de5cfb9761ad12eb2f2f151b1ad0277.tar.gz",
+      "url": "https://codeload.github.com/supranational/blst/tar.gz/806515251de5cfb9761ad12eb2f2f151b1ad0277",
+      "max_bytes": 20000000,
+      "bytes": 615117,
+      "sha256": "e2ef0e73f7c1c37d485c0d137bd249379f9b28d6e201cf83895739cf925f6a97",
+      "sha256_source": "locally measured pinned download, 2026-12-03; see private receipt URL"
+    },
+    {
+      "id": "sppark-source",
+      "filename": "sppark-a0c37757c9320823a0cba5922a7f5401599062e8.tar.gz",
+      "url": "https://codeload.github.com/0xPolygonHermez/sppark/tar.gz/a0c37757c9320823a0cba5922a7f5401599062e8",
+      "max_bytes": 20000000,
+      "bytes": 131510,
+      "sha256": "4ed656e2c2ccad576d11e496ead122982edc0de402ad3bcc60eeae11dc301f00",
+      "sha256_source": "locally measured pinned download, 2026-12-03; see private receipt URL"
+    },
+    {
+      "id": "pil2-compiler-source",
+      "filename": "pil2-compiler-503862ca92a7493623bca1bc331cdbfb9398e435.tar.gz",
+      "url": "https://codeload.github.com/0xPolygonHermez/pil2-compiler/tar.gz/503862ca92a7493623bca1bc331cdbfb9398e435",
+      "max_bytes": 50000000,
+      "scope": "Resolved develop-0.14.0 on 2026-12-03. Original Phase1 compiler commit is not preserved; output identity must pass registered hash checks.",
+      "bytes": 274136,
+      "sha256": "a2f0c53c213ddb20a3f84d0b5e16c403387b95995767c714f934ba1fe7202249",
+      "sha256_source": "locally measured pinned download, 2026-12-03; see private receipt URL"
+    }
+  ],
+  "storage_reference": {
+    "schema": "proofman-gl-constant-tree-storage-v1",
+    "tree_count": 135,
+    "constant_tree_bytes": 59293479072,
+    "constant_polynomial_bytes": 9248964608,
+    "listed_archive_file_bytes": 15751416032,
+    "archive_plus_cpu_trees_bytes": 75044895104,
+    "max_cpu_aux_stage1_min_bytes": 26530370976,
+    "max_base_witness_trace_bytes": 5234491392,
+    "max_cpu_aux_geometry_bytes_before_expression_temporaries": 26530370976,
+    "not_included": [
+      "compiler outputs outside archive",
+      "program cache",
+      "guest/native/Rust builds",
+      "proof working memory",
+      "pagefile/swap"
+    ],
+    "source": "https://github.com/0xPolygonHermez/pil2-proofman/blob/8db05c95d94d40ddb08547afc6b96d36a541a869/pil2-stark/src/starkpil/merkleTree/merkleTreeGL.cpp"
+  },
+  "public_archive": {
+    "schema": "zisk-public-setup-stream-inventory-v1",
+    "url": "https://storage.googleapis.com/zisk-setup/zisk-provingkey-1.3.1-alpha.tar.gz",
+    "compressed_bytes": 5099129502,
+    "sha256": "fbd1679b0209db922254d27706ced05fe2890aad1e29311b05110cc5ec91d113",
+    "uncompressed_file_bytes": 15751416032,
+    "member_count": 1496,
+    "elapsed_seconds": 217.00687050819397,
+    "accepted_poseidon2_fixture": false,
+    "consttrees_in_published_archive": false
+  },
+  "upstream_source_clean_against_fetched_git_objects": true,
+  "compiler_historical_pin_verified": false,
+  "accepted_poseidon2_metadata_recovered": false,
+  "files": [
+    {
+      "path": "tools/rebuild/ZISK_PROVISIONING.md",
+      "sha256": "142919647db14aa95255d2cd00bb08523d8ef1394332f5b3cc3311d8ce5b8921",
+      "bytes": 13169
+    },
+    {
+      "path": "tools/rebuild/bootstrap_local.sh",
+      "sha256": "d83c36031ce6cb9beb3d0a13cce3da2f2f7c4a7c144528ba31249affab367ba5",
+      "bytes": 4198
+    },
+    {
+      "path": "tools/rebuild/zisk_bounded_make.py",
+      "sha256": "818026f2209e51e08468a42067736f5db9e59ec8bd52a9cfcdf34a2b2e8abbb1",
+      "bytes": 3206
+    },
+    {
+      "path": "tools/rebuild/zisk_build_limits.sh",
+      "sha256": "2a0cd0691cef61d2dea586e2ea1f37371f1ceb13ed1ef7d9bac66e28ce3c8770",
+      "bytes": 1226
+    },
+    {
+      "path": "tools/rebuild/zisk_environment.sh",
+      "sha256": "ed46903f03f796b0c76a95e182470c39d29a5dd12eb4338dfec5e6af5ba1d99f",
+      "bytes": 1813
+    },
+    {
+      "path": "tools/rebuild/zisk_frontend_build.sh",
+      "sha256": "4ef767bef232867d5067c4b24a55bc373a73d582086932abdb5a56f56655f6b3",
+      "bytes": 882
+    },
+    {
+      "path": "tools/rebuild/zisk_git_metadata.sh",
+      "sha256": "1806f648f815b51d0dc9887dcc1ef1b5eaf6cad4cd3b744ef752087c43472ac4",
+      "bytes": 1666
+    },
+    {
+      "path": "tools/rebuild/zisk_instruction_scan.py",
+      "sha256": "19f03833c6ae6683a81ed83fcf5c72aaa59075a980ca7c60f295733b10961d98",
+      "bytes": 1177
+    },
+    {
+      "path": "tools/rebuild/zisk_prerequisites.py",
+      "sha256": "b1ffaaedc11dd755e8025a076953006b3ab0bcdfc05b19f0824d205cfd295277",
+      "bytes": 3222
+    },
+    {
+      "path": "tools/rebuild/zisk_setup_inventory.py",
+      "sha256": "341c3c3fb152b5630db0c093dc6f2f4d1e64de05a209edf644cd348034a3b435",
+      "bytes": 5769
+    },
+    {
+      "path": "tools/rebuild/zisk_setup_local.sh",
+      "sha256": "8fee03c753c6f6888119de4891a39ff4895d93f6245c08673ae611afa4044653",
+      "bytes": 2728
+    },
+    {
+      "path": "tools/rebuild/zisk_sources.json",
+      "sha256": "90cd31d861f7d98fab330e124e4ba0435a1957ae983e9b020e041ea7c272bc92",
+      "bytes": 4266
+    },
+    {
+      "path": "tools/rebuild/zisk_sources.py",
+      "sha256": "c42814b2f3dfe8b041599b0c8be535e3f180e6360ce90e5d1077d5244e1c12ec",
+      "bytes": 3589
+    },
+    {
+      "path": "tools/rebuild/zisk_sources.sh",
+      "sha256": "c969b62ee7171123bc0522d3777e4df835c22dc2df4a9ceaf3b369b5a05b66cb",
+      "bytes": 3086
+    },
+    {
+      "path": "tools/rebuild/zisk_storage.py",
+      "sha256": "4c8edb141685b069a236686370b014ff32e32d3f2de163c495ad451e400af9c4",
+      "bytes": 6048
+    }
+  ],
+  "npm_prerequisites": {
+    "receipt": "prerequisites/npm-20261203T214439Z/receipt.json",
+    "success": true,
+    "node_version": "v18.19.1",
+    "npm_version": "9.2.0",
+    "tracked_inputs_unchanged": true
+  },
+  "historical_pil_sha256": "ee53a560863f9b9211d28af335e7d3b57598ea624cd6e9b05c023733e6ed2a5e",
+  "historical_pil_identity_verified_locally": false,
+  "native_system_dependencies": {
+    "receipt_directory": "stages/proofman-system-dependencies-01",
+    "success": true,
+    "packages": {
+      "nlohmann-json3-dev": "3.11.3-1",
+      "nasm": "2.16.01-1build1",
+      "libsodium-dev": "1.0.18-1ubuntu0.24.04.1",
+      "libomp-dev": "1:18.0-59~exp2"
+    }
+  },
+  "protobuf_system_dependency": {
+    "receipt_directory": "stages/proofman-system-dependencies-02",
+    "success": true,
+    "package": "protobuf-compiler",
+    "version": "3.21.12-8.2ubuntu0.4",
+    "protoc_version": "libprotoc 3.21.12"
+  }
+}

@@ -1,0 +1,36 @@
+{
+  "status": "accepted_inputs_not_recovered",
+  "scope": "Read-only task-artifact inventory, including hidden and ignored files; witness contents were not read.",
+  "searched_windows": [
+    "C:/Users/peter/.cache",
+    "C:/Users/peter/repo/monad/zkvm",
+    "C:/Users/peter/repo/hypercat",
+    "Hypercat archived checkout",
+    "juniper-zkvm-comparison checkout",
+    "task Temp directory zisk-wrapper-reference-research",
+    "task Temp directory zisk-zk-source-review"
+  ],
+  "searched_wsl": [
+    "Ubuntu-24.04:/root/.cache",
+    "Ubuntu-24.04-Clean:/root/.cache"
+  ],
+  "wsl_fallback": "rg was unavailable; find searches completed successfully.",
+  "targets": [
+    "vadcop_final_compressed.r1cs",
+    "raw-witness.bin",
+    "expected-statement.bin",
+    "raw-witness-receipt.json"
+  ],
+  "accepted_r1cs_sha256": "3e349d39d65704f43ea162f236b35e26614e5fc028183c17ed861a880b90fc4b",
+  "alias_candidates_rejected": [
+    "704-byte synthetic November prototype statement",
+    "53204-byte synthetic November prototype statements",
+    "1566-byte gnark issue1045.r1cs with a different SHA-256 digest"
+  ],
+  "local_phase1_metadata": {
+    "file": "results/phase1/leaf-flag-map.json",
+    "bytes": 2064,
+    "sha256": "2d9ed27942f6cd9e4d79e44c52b2e525f04e829e073f693d017a8c1b62a2d6b9"
+  },
+  "next_required_resource": "The accepted Phase 1 cache on a reachable full-size execution host."
+}

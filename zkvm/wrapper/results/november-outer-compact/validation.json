@@ -1,0 +1,23 @@
+{
+  "tests_passed": 20,
+  "standalone_full_accepted": true,
+  "standalone_compact_accepted": true,
+  "digest": "921dba83f6db457e1a875192c8deedc441a7574f6040f6a855dfeaa6a02def41",
+  "complete_compact_bytes": 88484,
+  "combined_view_coupling": {
+    "outer_fields": 90,
+    "scope": "finite ideal field-view coupling; not a universal or compiled ZK proof",
+    "coin_variants": [
+      0,
+      5
+    ],
+    "inner_fields": 66,
+    "distinct_satisfying_witnesses": 2
+  },
+  "verifier_parameters_pinned": true,
+  "outer_rows": 64,
+  "actual_outer_mask_elements": 141,
+  "full_zisk_wrapper": false,
+  "security_certified": false,
+  "benchmark_run": false
+}

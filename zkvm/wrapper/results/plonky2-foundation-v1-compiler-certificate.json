@@ -1,0 +1,618 @@
+{
+  "status": "Full preserved source relation inventoried; foundation registration integration remains open",
+  "scope": "Provenance and complete public structure only; semantic implications are in the companion written proof",
+  "registration_id": "monad-zisk-l2-rebuild-20261208-r1cs6f0e13ff0c7e",
+  "r1cs_sha256": "6f0e13ff0c7e7d655bf8681fa03ed8a366be99a6688d80cc168835314f541312",
+  "source_inventory_sha256": "d7ce67f23e8a10eec4e1ca7264026fed5e807a3808e1c7f82d4f6f32933d9c0e",
+  "frozen_source_files": {
+    "monad/zkvm/wrapper/adapter/Cargo.lock": {
+      "bytes": 11226,
+      "sha256": "64d3a3b631a61a187623475f5cc5881a40c7d7eddd699ac1deb5f1b8ade2006e"
+    },
+    "monad/zkvm/wrapper/adapter/Cargo.toml": {
+      "bytes": 984,
+      "sha256": "cf8dcddec26194686ecd4c1c257053fb6d673ad657f71b69a3c70b49f07f12c3"
+    },
+    "monad/zkvm/wrapper/adapter/src/bin/canopy.rs": {
+      "bytes": 267,
+      "sha256": "4988066347bb8fde8b2f1a028ce15fa914363a9558d989c0ed1d5b82080ba839"
+    },
+    "monad/zkvm/wrapper/adapter/src/bin/canopy_johnson_shapes.rs": {
+      "bytes": 707,
+      "sha256": "2a967bcf56ecff39d04a31ddf0870db3cf3a71795b4fff4ed912f09ba76f515c"
+    },
+    "monad/zkvm/wrapper/adapter/src/bin/canopy_joint_sweep.rs": {
+      "bytes": 3972,
+      "sha256": "fe5c16d534d810cfbf247e705b1f14287bb668b189e0be102c831cf59f96102a"
+    },
+    "monad/zkvm/wrapper/adapter/src/bin/canopy_shared_mask_shapes.rs": {
+      "bytes": 429,
+      "sha256": "d61a93d2af5e5b1869a50abdd2f180623c81d57c9a58f27d588d34e0fc407e55"
+    },
+    "monad/zkvm/wrapper/adapter/src/bin/canopy_tuned.rs": {
+      "bytes": 189,
+      "sha256": "a7bb6ab6b93e5de800e1218792d88362964263ebfe2f4cad89bcc43c3eabe1cc"
+    },
+    "monad/zkvm/wrapper/adapter/src/bin/export_permutation.rs": {
+      "bytes": 6151,
+      "sha256": "d54e0b4e6c6b5f4281db2af21be1f83d8a68382599b9c0a2b9ed55af9cf11f58"
+    },
+    "monad/zkvm/wrapper/adapter/src/bin/johnson_bound_geometry.rs": {
+      "bytes": 2411,
+      "sha256": "82e23e7bd2518cdcec4b481a186fc4956489551710536409c813f1641955891d"
+    },
+    "monad/zkvm/wrapper/adapter/src/bin/scalar_fold_shapes.rs": {
+      "bytes": 772,
+      "sha256": "a7f6b0cf304315348f812c232d4b71328392dd36f1b859f8da244807262ad52e"
+    },
+    "monad/zkvm/wrapper/adapter/src/bin/selector_probe.rs": {
+      "bytes": 7597,
+      "sha256": "da5b637272e7233a335600255d042c5c81798ab8727481e0e62af7a22f675d9a"
+    },
+    "monad/zkvm/wrapper/adapter/src/bin/size_sweep.rs": {
+      "bytes": 32076,
+      "sha256": "1f0d92261cdfb71af3fb7709dc2dd62f51135c902ac947994662e8d6e2a34c71"
+    },
+    "monad/zkvm/wrapper/adapter/src/bin/wrapper.rs": {
+      "bytes": 26531,
+      "sha256": "73f3b425e40e39d147b3041da9922fca53bb07bc00c66c1e6386ded69c85d28a"
+    },
+    "monad/zkvm/wrapper/adapter/src/canopy_prototype/forest.rs": {
+      "bytes": 5350,
+      "sha256": "06b582e509469b8f0891ccc6de9d801ddb6aff99c358724b4fc7a7f8fae2dbc0"
+    },
+    "monad/zkvm/wrapper/adapter/src/canopy_prototype/mod.rs": {
+      "bytes": 17485,
+      "sha256": "0eb5062c3611c9222665acd446f3088b51729660a33230739500faad076a6853"
+    },
+    "monad/zkvm/wrapper/adapter/src/canopy_prototype/parameters.rs": {
+      "bytes": 6134,
+      "sha256": "46e49a47740ea4ec7f843b5b6e7c38b95f332f842eb737e12f0ccbac28f7c611"
+    },
+    "monad/zkvm/wrapper/adapter/src/canopy_tuned/forest.rs": {
+      "bytes": 5350,
+      "sha256": "06b582e509469b8f0891ccc6de9d801ddb6aff99c358724b4fc7a7f8fae2dbc0"
+    },
+    "monad/zkvm/wrapper/adapter/src/canopy_tuned/mod.rs": {
+      "bytes": 24027,
+      "sha256": "05c190171ce92b9eeedef557bd3f1027fe3f636a774c5be916f2c21841a01967"
+    },
+    "monad/zkvm/wrapper/adapter/src/canopy_tuned/parameters/shape.rs": {
+      "bytes": 1908,
+      "sha256": "5864ae457b40c94fd53933e3d05857416bda32b55b2095fc8adee88e7eeb2a5a"
+    },
+    "monad/zkvm/wrapper/adapter/src/canopy_tuned/parameters.rs": {
+      "bytes": 11661,
+      "sha256": "6040f464f49fdd0d07ca4f03215fdd6d63622d74cda00b7e5e6d44ea5aceef4e"
+    },
+    "monad/zkvm/wrapper/adapter/src/gates.rs": {
+      "bytes": 18576,
+      "sha256": "ef879e3c0e7c657390f2d6f0335d72fbb5c94ea935dcf4ba3fb6b2f8b44765da"
+    },
+    "monad/zkvm/wrapper/adapter/src/hypercat_bridge.rs": {
+      "bytes": 18611,
+      "sha256": "47de0dbc3a08a42659f50d7058edb85b7f3f13aca7e060691c188eecf4b6ba58"
+    },
+    "monad/zkvm/wrapper/adapter/src/ir.rs": {
+      "bytes": 7165,
+      "sha256": "5b05703e52a299159b694c6c12fe958f00beebfd2821f6f6c7b337084851d779"
+    },
+    "monad/zkvm/wrapper/adapter/src/lib.rs": {
+      "bytes": 402,
+      "sha256": "b226605b0b643ee1b5084c6fd0abb97576e3574e6fd7a774dab7a98c9e672766"
+    },
+    "monad/zkvm/wrapper/adapter/src/lower.rs": {
+      "bytes": 10377,
+      "sha256": "faee61456f205bc1f0796ab7d3107d0ac7885596562e8d55edd062cb6a63ca83"
+    },
+    "monad/zkvm/wrapper/adapter/src/lower_tests.rs": {
+      "bytes": 11311,
+      "sha256": "0c0d2d389337da4aedf601fa176a2f720723784d3695bd19f487988d9607e53e"
+    },
+    "monad/zkvm/wrapper/adapter/src/main.rs": {
+      "bytes": 11879,
+      "sha256": "df42a11ee7c08127154328b878d3aa4fccec19281180d55d181b6f78721e33ab"
+    },
+    "monad/zkvm/wrapper/adapter/src/poseidon2_constants.rs": {
+      "bytes": 4283,
+      "sha256": "a90ac0f64322c75a2b3ac39a85d0ae56b4acb55ee93330a171448b7842508667"
+    },
+    "monad/zkvm/wrapper/adapter/src/profile.rs": {
+      "bytes": 4280,
+      "sha256": "726a73c2c1fe6ca039ed9019b0426ce114f850f436893b38e8b4464e5017ed75"
+    },
+    "monad/zkvm/wrapper/adapter/src/prover_parameters.rs": {
+      "bytes": 24577,
+      "sha256": "25a403a2c3a2dee29fbca6e3f73539a341eff301198a17dfea7351a40fd131e0"
+    },
+    "monad/zkvm/wrapper/adapter/src/prover_parameters_v2.rs": {
+      "bytes": 20492,
+      "sha256": "fe42de185391bcbe4b24ac02ba43956e440b32e6d0bd8fb0cb242c0c892fb42a"
+    },
+    "monad/zkvm/wrapper/adapter/src/public_selectors.rs": {
+      "bytes": 9429,
+      "sha256": "706913471bd7359adc54de994f024389e87ddabc7936d0e3ab214afd4a26f23a"
+    },
+    "monad/zkvm/wrapper/adapter/src/r1cs.rs": {
+      "bytes": 19599,
+      "sha256": "177bfd214a4b879195690d736c74893c5ce265be1488afded1facb5c0c17fdfa"
+    },
+    "monad/zkvm/wrapper/adapter/src/submission.rs": {
+      "bytes": 3536,
+      "sha256": "2fc3eef74388e536c773a4ed223b9d1c950f47d8032ce6964fa89ad83b2d1ea7"
+    },
+    "monad/zkvm/wrapper/plonky2_bridge/Cargo.lock": {
+      "bytes": 23740,
+      "sha256": "a315d5ab6edebba972fef1918b767876e29ee114ca12ec759cb5c32e4fb8c972"
+    },
+    "monad/zkvm/wrapper/plonky2_bridge/Cargo.toml": {
+      "bytes": 450,
+      "sha256": "9fbf1a1ac857bcdb03c06b43c5452a2f1367be20aa1e50d35337f2f1481e7428"
+    },
+    "monad/zkvm/wrapper/plonky2_bridge/src/accounting.rs": {
+      "bytes": 17731,
+      "sha256": "f0f2e6a5bb0c6fbf0e81cf5bb04bd08419ba7a7c534f9d32290f3e0d964e291d"
+    },
+    "monad/zkvm/wrapper/plonky2_bridge/src/compiler.rs": {
+      "bytes": 20565,
+      "sha256": "d30974168a6bab12265b9f1078f3f54f06f2a17f098c52d5879c99838ee5b59a"
+    },
+    "monad/zkvm/wrapper/plonky2_bridge/src/gadgets.rs": {
+      "bytes": 20643,
+      "sha256": "b75c3b893b196aa8ffbc7b6db5f6cd83d80b079ef6574965fd8e2094e469750e"
+    },
+    "monad/zkvm/wrapper/plonky2_bridge/src/input.rs": {
+      "bytes": 7452,
+      "sha256": "28d7d72fe337421d78f153c51b80b978d64c059fcc33e888e27a7d96592a59d1"
+    },
+    "monad/zkvm/wrapper/plonky2_bridge/src/lib.rs": {
+      "bytes": 451,
+      "sha256": "64453518d015e5dc908fa7b0276ffc9d7c00c9974f4e6ebbc3bff94486a84ab4"
+    },
+    "monad/zkvm/wrapper/plonky2_bridge/src/main.rs": {
+      "bytes": 23365,
+      "sha256": "36e3cd044ebbb6e2a4252e847d7a3b7a894e2c52511e688855f643f3149eb99a"
+    },
+    "monad/zkvm/wrapper/plonky2_bridge/src/preflight.rs": {
+      "bytes": 17814,
+      "sha256": "1012f0e36905d05ccbf0547dac5d4b26af7ea50b79b618608ab2ad36750b39e8"
+    },
+    "monad/zkvm/wrapper/plonky2_bridge/src/recursion.rs": {
+      "bytes": 25295,
+      "sha256": "fb8c17c5c25cddb00846f430c47aadd4535846e8514657607552eff5568eac1c"
+    },
+    "monad/zkvm/wrapper/plonky2_bridge/src/submission.rs": {
+      "bytes": 12557,
+      "sha256": "f883683c3ba0c0657a71e075c387818a3269f7e7acf610fc28dbf311edd1b646"
+    },
+    "monad/zkvm/wrapper/plonky2_bridge/src/synthetic.rs": {
+      "bytes": 23036,
+      "sha256": "0fa1290e7248a0a747daec66837fcd2d1beddf006a4aaf4c92049d8967bf2ed4"
+    },
+    "plonky2/plonky2/src/plonk/circuit_data.rs": {
+      "bytes": 25294,
+      "sha256": "4be682476799094620eb28f263bf2201528844dff02628d3b5b895fcc2b1fa14"
+    }
+  },
+  "foundation_backend_files_matched": 221,
+  "foundation_backend_manifest_sha256": "da1b405d3873ca657e83a98dd1f143a417f876da10596a2af6e09506a8978ffa",
+  "artifacts": {
+    "phase1/final-compressed-export/build/vadcop_final_compressed.r1cs": {
+      "bytes": 12149019,
+      "sha256": "6f0e13ff0c7e7d655bf8681fa03ed8a366be99a6688d80cc168835314f541312"
+    },
+    "registration/20261208/profile.json": {
+      "bytes": 3489,
+      "sha256": "439f3931e799a7c54d9cd46108b352d9472520ae718fa5e2f20bf8ebc3da6755"
+    },
+    "recursive-proof-001/report.json": {
+      "bytes": 21024,
+      "sha256": "c907d5f0238add43fc407047349ac50ff9c02756b7e5ac2fcae798edc0785090"
+    }
+  },
+  "census": {
+    "r1cs_version": 1,
+    "semantic_validation": false,
+    "header": {
+      "field_bytes": 8,
+      "field_modulus": "18446744069414584321",
+      "wire_count": 336368,
+      "public_output_count": 68,
+      "public_input_count": 0,
+      "private_input_count": 46240,
+      "label_count": 1284262,
+      "ordinary_constraint_count": 167454
+    },
+    "ordinary_linear_combinations": {
+      "A": {
+        "stored_terms": 15237,
+        "nonconstant_nonzero_terms": 10876,
+        "max_stored_terms": 65
+      },
+      "B": {
+        "stored_terms": 7686,
+        "nonconstant_nonzero_terms": 7244,
+        "max_stored_terms": 64
+      },
+      "C": {
+        "stored_terms": 363709,
+        "nonconstant_nonzero_terms": 363329,
+        "max_stored_terms": 39
+      }
+    },
+    "custom_gate_definition_count": 23,
+    "custom_gate_application_count": 18202,
+    "custom_gate_histogram": [
+      {
+        "template_name": "CMul",
+        "parameters": [],
+        "definition_count": 1,
+        "signal_arities": [
+          {
+            "signal_arity": 9,
+            "application_count": 8524
+          }
+        ]
+      },
+      {
+        "template_name": "CustPoseidon2_16",
+        "parameters": [],
+        "definition_count": 1,
+        "signal_arities": [
+          {
+            "signal_arity": 34,
+            "application_count": 2430
+          }
+        ]
+      },
+      {
+        "template_name": "EvPol4",
+        "parameters": [],
+        "definition_count": 1,
+        "signal_arities": [
+          {
+            "signal_arity": 27,
+            "application_count": 756
+          }
+        ]
+      },
+      {
+        "template_name": "FFT4",
+        "parameters": [
+          "1",
+          "64",
+          "1",
+          "2"
+        ],
+        "definition_count": 1,
+        "signal_arities": [
+          {
+            "signal_arity": 24,
+            "application_count": 1
+          }
+        ]
+      },
+      {
+        "template_name": "FFT4",
+        "parameters": [
+          "1",
+          "16777216",
+          "1",
+          "2"
+        ],
+        "definition_count": 1,
+        "signal_arities": [
+          {
+            "signal_arity": 24,
+            "application_count": 54
+          }
+        ]
+      },
+      {
+        "template_name": "FFT4",
+        "parameters": [
+          "1",
+          "281474976710656",
+          "1",
+          "4"
+        ],
+        "definition_count": 1,
+        "signal_arities": [
+          {
+            "signal_arity": 24,
+            "application_count": 164
+          }
+        ]
+      },
+      {
+        "template_name": "FFT4",
+        "parameters": [
+          "1",
+          "281474976710656",
+          "16140901060737761281",
+          "4"
+        ],
+        "definition_count": 1,
+        "signal_arities": [
+          {
+            "signal_arity": 24,
+            "application_count": 108
+          }
+        ]
+      },
+      {
+        "template_name": "FFT4",
+        "parameters": [
+          "1",
+          "281474976710656",
+          "17293822565076172801",
+          "4"
+        ],
+        "definition_count": 1,
+        "signal_arities": [
+          {
+            "signal_arity": 24,
+            "application_count": 648
+          }
+        ]
+      },
+      {
+        "template_name": "FFT4",
+        "parameters": [
+          "1",
+          "281474976710656",
+          "17870283317245378561",
+          "4"
+        ],
+        "definition_count": 1,
+        "signal_arities": [
+          {
+            "signal_arity": 24,
+            "application_count": 8
+          }
+        ]
+      },
+      {
+        "template_name": "FFT4",
+        "parameters": [
+          "4096",
+          "64",
+          "1",
+          "2"
+        ],
+        "definition_count": 1,
+        "signal_arities": [
+          {
+            "signal_arity": 24,
+            "application_count": 1
+          }
+        ]
+      },
+      {
+        "template_name": "FFT4",
+        "parameters": [
+          "4096",
+          "281474976710656",
+          "1",
+          "4"
+        ],
+        "definition_count": 1,
+        "signal_arities": [
+          {
+            "signal_arity": 24,
+            "application_count": 164
+          }
+        ]
+      },
+      {
+        "template_name": "FFT4",
+        "parameters": [
+          "16777216",
+          "64",
+          "1",
+          "2"
+        ],
+        "definition_count": 1,
+        "signal_arities": [
+          {
+            "signal_arity": 24,
+            "application_count": 1
+          }
+        ]
+      },
+      {
+        "template_name": "FFT4",
+        "parameters": [
+          "16777216",
+          "281474976710656",
+          "1",
+          "4"
+        ],
+        "definition_count": 1,
+        "signal_arities": [
+          {
+            "signal_arity": 24,
+            "application_count": 164
+          }
+        ]
+      },
+      {
+        "template_name": "FFT4",
+        "parameters": [
+          "68719476736",
+          "64",
+          "1",
+          "2"
+        ],
+        "definition_count": 1,
+        "signal_arities": [
+          {
+            "signal_arity": 24,
+            "application_count": 1
+          }
+        ]
+      },
+      {
+        "template_name": "FFT4",
+        "parameters": [
+          "68719476736",
+          "281474976710656",
+          "1",
+          "4"
+        ],
+        "definition_count": 1,
+        "signal_arities": [
+          {
+            "signal_arity": 24,
+            "application_count": 164
+          }
+        ]
+      },
+      {
+        "template_name": "FFT4",
+        "parameters": [
+          "1099511627520",
+          "64",
+          "1",
+          "2"
+        ],
+        "definition_count": 1,
+        "signal_arities": [
+          {
+            "signal_arity": 24,
+            "application_count": 1
+          }
+        ]
+      },
+      {
+        "template_name": "FFT4",
+        "parameters": [
+          "281474976710656",
+          "64",
+          "1",
+          "2"
+        ],
+        "definition_count": 1,
+        "signal_arities": [
+          {
+            "signal_arity": 24,
+            "application_count": 1
+          }
+        ]
+      },
+      {
+        "template_name": "FFT4",
+        "parameters": [
+          "281474976710656",
+          "16777216",
+          "1",
+          "2"
+        ],
+        "definition_count": 1,
+        "signal_arities": [
+          {
+            "signal_arity": 24,
+            "application_count": 54
+          }
+        ]
+      },
+      {
+        "template_name": "FFT4",
+        "parameters": [
+          "4503599626321920",
+          "64",
+          "1",
+          "2"
+        ],
+        "definition_count": 1,
+        "signal_arities": [
+          {
+            "signal_arity": 24,
+            "application_count": 1
+          }
+        ]
+      },
+      {
+        "template_name": "FFT4",
+        "parameters": [
+          "1152921504606846976",
+          "64",
+          "1",
+          "2"
+        ],
+        "definition_count": 1,
+        "signal_arities": [
+          {
+            "signal_arity": 24,
+            "application_count": 1
+          }
+        ]
+      },
+      {
+        "template_name": "Poseidon2_16",
+        "parameters": [],
+        "definition_count": 1,
+        "signal_arities": [
+          {
+            "signal_arity": 32,
+            "application_count": 1446
+          }
+        ]
+      },
+      {
+        "template_name": "SelectValueArity4",
+        "parameters": [],
+        "definition_count": 1,
+        "signal_arities": [
+          {
+            "signal_arity": 22,
+            "application_count": 2052
+          }
+        ]
+      },
+      {
+        "template_name": "TreeSelector4",
+        "parameters": [],
+        "definition_count": 1,
+        "signal_arities": [
+          {
+            "signal_arity": 17,
+            "application_count": 1458
+          }
+        ]
+      }
+    ],
+    "unrecognized_poseidon2_templates": []
+  },
+  "flag_wire_label": 149629,
+  "registered_program_limbs": [
+    8194579440936376595,
+    16253681800075274608,
+    3966714102746242643,
+    12563738594351712436
+  ],
+  "source_custom_family_counts": {
+    "CMul": 8524,
+    "CustPoseidon2_16": 2430,
+    "EvPol4": 756,
+    "FFT4": 1536,
+    "Poseidon2_16": 1446,
+    "SelectValueArity4": 2052,
+    "TreeSelector4": 1458
+  },
+  "historical_leaf": {
+    "routed_wires": 80,
+    "rows": 524288,
+    "stock_blinding": true
+  },
+  "foundation_required": {
+    "routed_wires": 37,
+    "stock_blinding": false,
+    "terminal_mask_rows": 512,
+    "actual_registration_certified": false
+  },
+  "checker_sha256": "5f737546bccd0b927c60c92e5472e5ab06308b7ed3f50d030999e49fadae6774",
+  "census_helper_sha256": "5bcfa50f24844f64916b0b8aa622a364e93cf80d8a4e5eddfd65ab1f6d87ab75",
+  "no_witness_read": true,
+  "no_native_proof_or_benchmark": true
+}

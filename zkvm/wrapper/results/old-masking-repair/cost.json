@@ -1,0 +1,44 @@
+{
+  "status": "arithmetic_cost_screen_not_an_emitted_or_security_qualified_proof",
+  "candidate": "private common-point entry; group zero is auxiliary data only",
+  "removed_wire_bytes": 10368,
+  "new_commitments": 0,
+  "retained": [
+    "all eight mask groups",
+    "all mask reveals and query costs",
+    "all roots, framing and nonces",
+    "8-byte initial source symbols"
+  ],
+  "baseline_expected_bytes": 127857.51321024801,
+  "projected_expected_bytes": 117489.51321024801,
+  "projected_expected_kib": 114.73585274438283,
+  "projected_headroom_below_128_kib": 13582.486789751987,
+  "historical_measured_bytes": [
+    127184,
+    127696
+  ],
+  "historical_shapes_minus_removed_wires": [
+    {
+      "bytes": 116816,
+      "kib": 114.078125
+    },
+    {
+      "bytes": 117328,
+      "kib": 114.578125
+    }
+  ],
+  "historical_shape_caveat": "New transcript changes Merkle path sharing; these are deltas, not predicted samples.",
+  "fallback_mask_queries": 82,
+  "fallback_subtotal_minus_removed_wires": 481235.798534255,
+  "fallback_caveat": "Conservative separate-mask unique-decoding screen, not a lower bound or complete secure construction.",
+  "not_priced": [
+    "soundness retuning",
+    "additional per-prefix tickets",
+    "codec changes",
+    "full privacy composition"
+  ],
+  "input_sha256": {
+    "comparison.json": "d1f934f1aebe0011211f639355dad1ae23a4a9253092d4ecceab4859eaec2d16",
+    "AES_GRINDING_INTEGRATION.md": "792564b42808fad33ddcf516508a7c91530b992cb51ffbe72c97a9ce24b2f0c2"
+  }
+}

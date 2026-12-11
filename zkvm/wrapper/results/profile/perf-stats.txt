@@ -1,0 +1,16 @@
+
+Aggregated stats:
+               TOTAL events:      85742
+                COMM events:          2  ( 0.0%)
+                EXIT events:          1  ( 0.0%)
+              SAMPLE events:      83810  (97.7%)
+               MMAP2 events:        534  ( 0.6%)
+      FINISHED_ROUND events:       1389  ( 1.6%)
+            ID_INDEX events:          1  ( 0.0%)
+          THREAD_MAP events:          1  ( 0.0%)
+             CPU_MAP events:          1  ( 0.0%)
+        EVENT_UPDATE events:          1  ( 0.0%)
+           TIME_CONV events:          1  ( 0.0%)
+       FINISHED_INIT events:          1  ( 0.0%)
+cycles:u stats:
+              SAMPLE events:      83810

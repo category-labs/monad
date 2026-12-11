@@ -1,0 +1,57 @@
+{
+  "artifacts": {
+    "dat": {
+      "path": "provingKey/zisk/vadcop_final_compressed/vadcop_final_compressed.dat",
+      "sha256": "b16ffda5a89b1758db31e78cbbc1adbaac8c206c239927436c87e1773513c439"
+    },
+    "generated_cpp": {
+      "path": "provingKey/zisk/vadcop_final_compressed/vadcop_final_compressed.cpp",
+      "sha256": "77d47af14f6bbd786d600e46c866ea77a7912458d5aff9707ce03d887b196a41"
+    },
+    "generated_template": {
+      "path": "circom/vadcop_final_compressed.circom",
+      "sha256": "cc883ed4cc378075e47a60639c520a573a4d39347f34659421f9bd9de034d869"
+    },
+    "generated_verifier": {
+      "path": "circom/vadcop_final_stark.verifier.circom",
+      "sha256": "b899066e82af8ec6b7650d244cc49549705558dba021b983501eabf8c7f34702"
+    },
+    "library": {
+      "path": "provingKey/zisk/vadcop_final_compressed/vadcop_final_compressed.so",
+      "sha256": "dbd2d268ffd1814c494fcdefe2619a7fba5186769ec71f5967f95004bc194ae1"
+    },
+    "r1cs": {
+      "path": "build/vadcop_final_compressed.r1cs",
+      "sha256": "3e349d39d65704f43ea162f236b35e26614e5fc028183c17ed861a880b90fc4b"
+    }
+  },
+  "circom_executable_sha256": "41a601012d4797b6bf6db8962c82e0e67161dfc0e8306d24cd28d2301ab40bc8",
+  "circom_version": "circom compiler 2.2.3",
+  "dat_sha256": "b16ffda5a89b1758db31e78cbbc1adbaac8c206c239927436c87e1773513c439",
+  "format": "monad-zisk-final-compressed-frontend-v1",
+  "hash": "Poseidon2",
+  "library_sha256": "dbd2d268ffd1814c494fcdefe2619a7fba5186769ec71f5967f95004bc194ae1",
+  "proofman_executable_sha256": "518d3984082f02eae474c44683c48cc18261ce5523adc6c3dd086bfa726893f2",
+  "proofman_frontend_patch_sha256": "85e1fe3e9f1b50780d9a9a69996556132c4b90bb28c5e55843f2f0b51ad1bee8",
+  "proofman_revision": "8db05c95d94d40ddb08547afc6b96d36a541a869",
+  "proofman_source_diff_sha256": "f8e37500348ab6e16ed460c2d15bd02fb77ecbae0030a8c8223c10e373ee3d08",
+  "r1cs_sha256": "3e349d39d65704f43ea162f236b35e26614e5fc028183c17ed861a880b90fc4b",
+  "setup_metadata": [
+    {
+      "path": "provingKey/pilout.globalInfo.json",
+      "sha256": "e10f950dcbc8c951e32fb365c1ad0d5b4849b37196560b5411d876242165c1d0"
+    },
+    {
+      "path": "provingKey/zisk/vadcop_final/vadcop_final.verkey.json",
+      "sha256": "207e2555f4e92f3a7b49f38247ecb6b49dddc17fbdcd58da95b22cecdc3d26ad"
+    },
+    {
+      "path": "provingKey/zisk/vadcop_final/vadcop_final.starkinfo.json",
+      "sha256": "297e2acfcc8570c34723b58cab1f3118284d5f57d69b24a6ed8682fb66eed82d"
+    },
+    {
+      "path": "provingKey/zisk/vadcop_final/vadcop_final.verifierinfo.json",
+      "sha256": "c210b1d69bd0a1f928b65a35023854d11ebe91ea4b84109a68426b57ad5a581b"
+    }
+  ]
+}

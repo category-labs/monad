@@ -1,0 +1,31 @@
+{
+  "scope": "Audit snapshot; working trees are dirty; no security-qualified profile or full proof run",
+  "repositories": {
+    "monad": {
+      "head": "3e01251d5df91144c1a8cd282bc3a53a44ed394a",
+      "branch": "rindal/zisk-wapper"
+    },
+    "hypercat": {
+      "head": "75cf1cdbf640fc51c8947acfe895887140b14b47",
+      "branch": "rindal/zisk-wapper"
+    }
+  },
+  "sha256": {
+    "C:\\Users\\peter\\repo\\monad\\zkvm\\wrapper\\SCALAR_FOLD_ACCOUNTING.md": "c96b63dd72a552ac2d291142e5a60e62ac2a06a7d4d600c4c2c047b39d7645b9",
+    "C:\\Users\\peter\\repo\\monad\\zkvm\\wrapper\\tools\\scalar_fold_accounting.py": "ec69740b1429ea6c41474495a9d09e6ccd00439eccbe90d20a959b5703e74db2",
+    "C:\\Users\\peter\\repo\\monad\\zkvm\\wrapper\\tools\\test_scalar_fold_accounting.py": "5cef5ae14f1b1863252b6f4775c8df9ea25c33c9fe5610522239903faa86c627",
+    "C:\\Users\\peter\\repo\\monad\\zkvm\\wrapper\\adapter\\src\\bin\\scalar_fold_shapes.rs": "a7f6b0cf304315348f812c232d4b71328392dd36f1b859f8da244807262ad52e",
+    "C:\\Users\\peter\\repo\\monad\\zkvm\\wrapper\\adapter\\src\\bin\\size_sweep.rs": "1f0d92261cdfb71af3fb7709dc2dd62f51135c902ac947994662e8d6e2a34c71",
+    "C:\\Users\\peter\\repo\\monad\\zkvm\\wrapper\\adapter\\src\\prover_parameters.rs": "afccee7cb9741af224c06424b9106fba19e1b76dc9163757dfd44e5cb7474159",
+    "C:\\Users\\peter\\repo\\hypercat\\hypercat\\src\\pcs\\stir\\soundness.rs": "366d63e6a04cc7e84c47983b7eb4cde7d90d91018005a2445bad425e29c20210",
+    "C:\\Users\\peter\\repo\\hypercat\\hypercat\\src\\pcs\\whir\\zk\\fold_conditioning_tests.rs": "133821d19d92ac1e345e7e9e20974722a39e5104b98621d3f39c449487d63628",
+    "C:\\Users\\peter\\repo\\hypercat\\hypercat\\src\\pcs\\whir\\zk\\soundness.rs": "af600f6284a41ab509d9cdb85adffb59c3de56d9910989474a78d2d0e420920d",
+    "C:\\Users\\peter\\repo\\hypercat\\hypercat\\src\\iop\\sumcheck\\masked.rs": "907cd8bc9179f070d895c866a2779453a1fa61823b8abd0a46177fa03782942d",
+    "C:\\Users\\peter\\repo\\monad\\zkvm\\wrapper\\results\\scalar-fold-accounting\\backend-shapes.json": "f686b31a747c5cb52d9fc0cb6c4cf17bcd64cc9d6972d104e1f346887c92218d",
+    "C:\\Users\\peter\\repo\\monad\\zkvm\\wrapper\\results\\scalar-fold-accounting\\accounting.json": "983ccc6ec35d5f1340303888d60c83303c36e2618327f02a73398e504c0de78c",
+    "C:\\Users\\peter\\repo\\monad\\zkvm\\wrapper\\results\\scalar-fold-accounting\\sources\\zk-iopp-2026-02.pdf": "6a2092b7bc50e5ea68ec8e679c4b830f2fe260c961dc08ee7582b7e652a46f7c",
+    "C:\\Users\\peter\\repo\\monad\\zkvm\\wrapper\\results\\scalar-fold-accounting\\sources\\zk-iopp-2026-02.txt": "976e49c03539beaf11630b55bc06e2d6f7afa453a8c1f314d7d47e12c157503e",
+    "C:\\Users\\peter\\repo\\monad\\zkvm\\wrapper\\results\\scalar-fold-accounting\\sources\\zk-iopp-2026-11.pdf": "472f52b29d65d898c6b0dc9854ff4a25928467a14133eb77be5ca60357c2a0b1",
+    "C:\\Users\\peter\\repo\\monad\\zkvm\\wrapper\\results\\scalar-fold-accounting\\sources\\zk-iopp-2026-11.txt": "f5b4911c08106429276ee2a1e12d10da86ec9facc16c45e7e6b14f36d905b7ec"
+  }
+}

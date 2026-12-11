@@ -1,0 +1,6882 @@
+{
+  "scope": "Explicit-bound and expected complete-size comparison; not an emitted proof or composed Canopy security proof",
+  "geometry_sha256": "4eddc6b64dae53a5b7b3a7bf0ca23240c278eb981d131df77e87dfa1e6b9cd89",
+  "input_parameters": {
+    "field_bits_lower_bound": 127.999999999328,
+    "fold_grinding_bits": 24,
+    "log_rows": 24,
+    "mask_log_blowups": [
+      11,
+      12,
+      13,
+      14
+    ],
+    "outer_target_bits": 100,
+    "query_grinding_bits": 26,
+    "transparent_target_bits": 101
+  },
+  "total_geometry_candidates": 108,
+  "valid_geometries": 39,
+  "full_profiles_ruled_out_by_bcgm_first_fold": 156,
+  "bcgm_admitted_profiles": 0,
+  "bcgm_proof_size": null,
+  "best_bcgm_first_fold": {
+    "geometry": {
+      "final_log_dimension": 4,
+      "fold_arity": 16,
+      "log_blowup": 1,
+      "stages": [
+        {
+          "log_degree": 24,
+          "log_domain": 25,
+          "log_inverse_rate": 1
+        },
+        {
+          "log_degree": 20,
+          "log_domain": 24,
+          "log_inverse_rate": 4
+        },
+        {
+          "log_degree": 16,
+          "log_domain": 23,
+          "log_inverse_rate": 7
+        },
+        {
+          "log_degree": 12,
+          "log_domain": 22,
+          "log_inverse_rate": 10
+        },
+        {
+          "log_degree": 8,
+          "log_domain": 21,
+          "log_inverse_rate": 13
+        }
+      ]
+    },
+    "status": "bcgm_first_fold_bound_insufficient",
+    "first_fold_degree": 1048576.0,
+    "first_fold_rs_length": 2097152.0,
+    "bounds": {
+      "single_affine_optimistic": {
+        "m3_bits_including_fold_grinding": 97.43347804564593,
+        "m10_bits_including_fold_grinding": 86.33874054059784
+      },
+      "multilinear": {
+        "m3_bits_including_fold_grinding": 95.43347804564593,
+        "m10_bits_including_fold_grinding": 84.33874054059784
+      },
+      "powers": {
+        "m3_bits_including_fold_grinding": 93.5265874500374,
+        "m10_bits_including_fold_grinding": 82.43184994498932
+      }
+    }
+  },
+  "uniform_dominance_minimum": {
+    "fold_arity": 4,
+    "log_blowup": 1,
+    "final_log_dimension": 2,
+    "stage": 10,
+    "role": "fold",
+    "bcgm_over_bchks_error_lower_bound": 480.8731207369649
+  },
+  "bchks_and_pointwise_minimum": {
+    "admitted_profiles": 50,
+    "best_outer": {
+      "schedule": {
+        "final_log_dimension": 9,
+        "fold_arity": 8,
+        "fold_grinding_bits": 24,
+        "fresh_main_leaf_group_size": 4,
+        "joint_final_round_commitment": false,
+        "log_blowup": 2,
+        "mask_log_blowup": 14,
+        "maximum_claims": 5,
+        "query_grinding_bits": 26
+      },
+      "expected_bytes": 288512.2782094232,
+      "security": {
+        "agreement_id": "rs-johnson-bchks-2025-11-09-thm-4.6",
+        "authentication_assumption_bits": 128.0,
+        "outer_knowledge_bits": 117.8901693450492,
+        "pcs_knowledge_bits": 100.58029408326617,
+        "pcs_privacy_bits": "zero probability",
+        "private_linear_batching_bits_included_in_pcs": 125.999999999328,
+        "projected_complete_honest_verifier_privacy_bits": 126.999999999328,
+        "projected_complete_interactive_knowledge_bits": 100.58028519587336,
+        "scope": "Selected PCS model and shape-level outer union bound for the pinned circuit. No proof or verifier calibration was run.",
+        "stir_transitions": [
+          {
+            "eta": 0.1909404348069153,
+            "list_size": 10.47447075326114,
+            "rate": 0.0625,
+            "shift_error_bits": 102.7073040728817,
+            "stage": 1
+          },
+          {
+            "eta": 0.13501527625467774,
+            "list_size": 29.626277195884462,
+            "rate": 0.015625,
+            "shift_error_bits": 102.67772907403308,
+            "stage": 2
+          },
+          {
+            "eta": 0.09547021740345765,
+            "list_size": 83.79576602608913,
+            "rate": 0.00390625,
+            "shift_error_bits": 103.26192266457899,
+            "stage": 3
+          },
+          {
+            "eta": 0.06750763812733887,
+            "list_size": 237.0102175670757,
+            "rate": 0.0009765625,
+            "shift_error_bits": 102.3566417852712,
+            "stage": 4
+          }
+        ],
+        "target_pcs_bits": 100,
+        "transparent_target_bits": 101
+      }
+    },
+    "best_four_element": {
+      "schedule": {
+        "final_log_dimension": 9,
+        "fold_arity": 8,
+        "fold_grinding_bits": 24,
+        "fresh_main_leaf_group_size": 4,
+        "joint_final_round_commitment": false,
+        "log_blowup": 2,
+        "mask_log_blowup": 14,
+        "maximum_claims": 5,
+        "query_grinding_bits": 26
+      },
+      "agreement_model": "johnson",
+      "digest_slots": 4,
+      "height": 4,
+      "main_queries": [
+        82,
+        65,
+        40,
+        29,
+        23
+      ],
+      "mask_queries": 12,
+      "outer_expected_bytes": 288512.2782094232,
+      "joined_expected_bytes": 293255.5785713897,
+      "saved_bytes": -4743.300361966532,
+      "removed_paths": 41357.456653009256,
+      "bottom_paths": 10495.429936539382,
+      "added_cap_paths": 31405.35881655875,
+      "added_cap_values": 4159.968261877656,
+      "cross_message_bytes": 16,
+      "added_blinded_coefficient_bytes": 16,
+      "extra_source_framing_bits": 65,
+      "fixed_and_framing_delta_bytes": 40,
+      "shared_mask": {
+        "message_before": 83,
+        "message_after": 84,
+        "randomness": 12,
+        "occupied_before": 95,
+        "occupied_after": 96,
+        "capacity": 128,
+        "codeword_rows": 2097152,
+        "root_delta": 0,
+        "value_delta": 0,
+        "frontier_delta": 0
+      },
+      "sensitivity_one_more_joint_query_minimum_bytes": 1064.5641071930395,
+      "sensitivity_using_Ext_cap_values_extra_bytes": 4159.968261877656,
+      "conditional_security_screen": {
+        "outer_bits": 100.58028519587336,
+        "added_cap_query_event_bits": 151.41306910099024,
+        "fixed_witness_algebra_bits": 119.63805622559295,
+        "one_cap_event_union_bits": 100.58028255216581,
+        "two_cap_events_union_bits": 100.58028255216581,
+        "scope": "Arithmetic headroom only. Not a composed list-decoding or Fiat-Shamir theorem."
+      }
+    },
+    "exact_match_to_prior_accounting": true
+  },
+  "geometry_results": [
+    {
+      "geometry": {
+        "final_log_dimension": 1,
+        "fold_arity": 4,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 1
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 2,
+        "fold_arity": 4,
+        "log_blowup": 1,
+        "stages": [
+          {
+            "log_degree": 24,
+            "log_domain": 25,
+            "log_inverse_rate": 1
+          },
+          {
+            "log_degree": 22,
+            "log_domain": 24,
+            "log_inverse_rate": 2
+          },
+          {
+            "log_degree": 20,
+            "log_domain": 23,
+            "log_inverse_rate": 3
+          },
+          {
+            "log_degree": 18,
+            "log_domain": 22,
+            "log_inverse_rate": 4
+          },
+          {
+            "log_degree": 16,
+            "log_domain": 21,
+            "log_inverse_rate": 5
+          },
+          {
+            "log_degree": 14,
+            "log_domain": 20,
+            "log_inverse_rate": 6
+          },
+          {
+            "log_degree": 12,
+            "log_domain": 19,
+            "log_inverse_rate": 7
+          },
+          {
+            "log_degree": 10,
+            "log_domain": 18,
+            "log_inverse_rate": 8
+          },
+          {
+            "log_degree": 8,
+            "log_domain": 17,
+            "log_inverse_rate": 9
+          },
+          {
+            "log_degree": 6,
+            "log_domain": 16,
+            "log_inverse_rate": 10
+          },
+          {
+            "log_degree": 4,
+            "log_domain": 15,
+            "log_inverse_rate": 11
+          }
+        ]
+      },
+      "status": "bcgm_first_fold_bound_insufficient",
+      "first_fold_degree": 4194304.0,
+      "first_fold_rs_length": 8388608.0,
+      "bounds": {
+        "single_affine_optimistic": {
+          "m3_bits_including_fold_grinding": 93.43347804564593,
+          "m10_bits_including_fold_grinding": 82.33874054059784
+        },
+        "multilinear": {
+          "m3_bits_including_fold_grinding": 92.43347804564593,
+          "m10_bits_including_fold_grinding": 81.33874054059784
+        },
+        "powers": {
+          "m3_bits_including_fold_grinding": 91.84851554492477,
+          "m10_bits_including_fold_grinding": 80.75377803987668
+        }
+      }
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 3,
+        "fold_arity": 4,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 1
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 4,
+        "fold_arity": 4,
+        "log_blowup": 1,
+        "stages": [
+          {
+            "log_degree": 24,
+            "log_domain": 25,
+            "log_inverse_rate": 1
+          },
+          {
+            "log_degree": 22,
+            "log_domain": 24,
+            "log_inverse_rate": 2
+          },
+          {
+            "log_degree": 20,
+            "log_domain": 23,
+            "log_inverse_rate": 3
+          },
+          {
+            "log_degree": 18,
+            "log_domain": 22,
+            "log_inverse_rate": 4
+          },
+          {
+            "log_degree": 16,
+            "log_domain": 21,
+            "log_inverse_rate": 5
+          },
+          {
+            "log_degree": 14,
+            "log_domain": 20,
+            "log_inverse_rate": 6
+          },
+          {
+            "log_degree": 12,
+            "log_domain": 19,
+            "log_inverse_rate": 7
+          },
+          {
+            "log_degree": 10,
+            "log_domain": 18,
+            "log_inverse_rate": 8
+          },
+          {
+            "log_degree": 8,
+            "log_domain": 17,
+            "log_inverse_rate": 9
+          },
+          {
+            "log_degree": 6,
+            "log_domain": 16,
+            "log_inverse_rate": 10
+          }
+        ]
+      },
+      "status": "bcgm_first_fold_bound_insufficient",
+      "first_fold_degree": 4194304.0,
+      "first_fold_rs_length": 8388608.0,
+      "bounds": {
+        "single_affine_optimistic": {
+          "m3_bits_including_fold_grinding": 93.43347804564593,
+          "m10_bits_including_fold_grinding": 82.33874054059784
+        },
+        "multilinear": {
+          "m3_bits_including_fold_grinding": 92.43347804564593,
+          "m10_bits_including_fold_grinding": 81.33874054059784
+        },
+        "powers": {
+          "m3_bits_including_fold_grinding": 91.84851554492477,
+          "m10_bits_including_fold_grinding": 80.75377803987668
+        }
+      }
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 5,
+        "fold_arity": 4,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 1
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 6,
+        "fold_arity": 4,
+        "log_blowup": 1,
+        "stages": [
+          {
+            "log_degree": 24,
+            "log_domain": 25,
+            "log_inverse_rate": 1
+          },
+          {
+            "log_degree": 22,
+            "log_domain": 24,
+            "log_inverse_rate": 2
+          },
+          {
+            "log_degree": 20,
+            "log_domain": 23,
+            "log_inverse_rate": 3
+          },
+          {
+            "log_degree": 18,
+            "log_domain": 22,
+            "log_inverse_rate": 4
+          },
+          {
+            "log_degree": 16,
+            "log_domain": 21,
+            "log_inverse_rate": 5
+          },
+          {
+            "log_degree": 14,
+            "log_domain": 20,
+            "log_inverse_rate": 6
+          },
+          {
+            "log_degree": 12,
+            "log_domain": 19,
+            "log_inverse_rate": 7
+          },
+          {
+            "log_degree": 10,
+            "log_domain": 18,
+            "log_inverse_rate": 8
+          },
+          {
+            "log_degree": 8,
+            "log_domain": 17,
+            "log_inverse_rate": 9
+          }
+        ]
+      },
+      "status": "bcgm_first_fold_bound_insufficient",
+      "first_fold_degree": 4194304.0,
+      "first_fold_rs_length": 8388608.0,
+      "bounds": {
+        "single_affine_optimistic": {
+          "m3_bits_including_fold_grinding": 93.43347804564593,
+          "m10_bits_including_fold_grinding": 82.33874054059784
+        },
+        "multilinear": {
+          "m3_bits_including_fold_grinding": 92.43347804564593,
+          "m10_bits_including_fold_grinding": 81.33874054059784
+        },
+        "powers": {
+          "m3_bits_including_fold_grinding": 91.84851554492477,
+          "m10_bits_including_fold_grinding": 80.75377803987668
+        }
+      }
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 7,
+        "fold_arity": 4,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 1
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 8,
+        "fold_arity": 4,
+        "log_blowup": 1,
+        "stages": [
+          {
+            "log_degree": 24,
+            "log_domain": 25,
+            "log_inverse_rate": 1
+          },
+          {
+            "log_degree": 22,
+            "log_domain": 24,
+            "log_inverse_rate": 2
+          },
+          {
+            "log_degree": 20,
+            "log_domain": 23,
+            "log_inverse_rate": 3
+          },
+          {
+            "log_degree": 18,
+            "log_domain": 22,
+            "log_inverse_rate": 4
+          },
+          {
+            "log_degree": 16,
+            "log_domain": 21,
+            "log_inverse_rate": 5
+          },
+          {
+            "log_degree": 14,
+            "log_domain": 20,
+            "log_inverse_rate": 6
+          },
+          {
+            "log_degree": 12,
+            "log_domain": 19,
+            "log_inverse_rate": 7
+          },
+          {
+            "log_degree": 10,
+            "log_domain": 18,
+            "log_inverse_rate": 8
+          }
+        ]
+      },
+      "status": "bcgm_first_fold_bound_insufficient",
+      "first_fold_degree": 4194304.0,
+      "first_fold_rs_length": 8388608.0,
+      "bounds": {
+        "single_affine_optimistic": {
+          "m3_bits_including_fold_grinding": 93.43347804564593,
+          "m10_bits_including_fold_grinding": 82.33874054059784
+        },
+        "multilinear": {
+          "m3_bits_including_fold_grinding": 92.43347804564593,
+          "m10_bits_including_fold_grinding": 81.33874054059784
+        },
+        "powers": {
+          "m3_bits_including_fold_grinding": 91.84851554492477,
+          "m10_bits_including_fold_grinding": 80.75377803987668
+        }
+      }
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 9,
+        "fold_arity": 4,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 1
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 10,
+        "fold_arity": 4,
+        "log_blowup": 1,
+        "stages": [
+          {
+            "log_degree": 24,
+            "log_domain": 25,
+            "log_inverse_rate": 1
+          },
+          {
+            "log_degree": 22,
+            "log_domain": 24,
+            "log_inverse_rate": 2
+          },
+          {
+            "log_degree": 20,
+            "log_domain": 23,
+            "log_inverse_rate": 3
+          },
+          {
+            "log_degree": 18,
+            "log_domain": 22,
+            "log_inverse_rate": 4
+          },
+          {
+            "log_degree": 16,
+            "log_domain": 21,
+            "log_inverse_rate": 5
+          },
+          {
+            "log_degree": 14,
+            "log_domain": 20,
+            "log_inverse_rate": 6
+          },
+          {
+            "log_degree": 12,
+            "log_domain": 19,
+            "log_inverse_rate": 7
+          }
+        ]
+      },
+      "status": "bcgm_first_fold_bound_insufficient",
+      "first_fold_degree": 4194304.0,
+      "first_fold_rs_length": 8388608.0,
+      "bounds": {
+        "single_affine_optimistic": {
+          "m3_bits_including_fold_grinding": 93.43347804564593,
+          "m10_bits_including_fold_grinding": 82.33874054059784
+        },
+        "multilinear": {
+          "m3_bits_including_fold_grinding": 92.43347804564593,
+          "m10_bits_including_fold_grinding": 81.33874054059784
+        },
+        "powers": {
+          "m3_bits_including_fold_grinding": 91.84851554492477,
+          "m10_bits_including_fold_grinding": 80.75377803987668
+        }
+      }
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 11,
+        "fold_arity": 4,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 1
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 12,
+        "fold_arity": 4,
+        "log_blowup": 1,
+        "stages": [
+          {
+            "log_degree": 24,
+            "log_domain": 25,
+            "log_inverse_rate": 1
+          },
+          {
+            "log_degree": 22,
+            "log_domain": 24,
+            "log_inverse_rate": 2
+          },
+          {
+            "log_degree": 20,
+            "log_domain": 23,
+            "log_inverse_rate": 3
+          },
+          {
+            "log_degree": 18,
+            "log_domain": 22,
+            "log_inverse_rate": 4
+          },
+          {
+            "log_degree": 16,
+            "log_domain": 21,
+            "log_inverse_rate": 5
+          },
+          {
+            "log_degree": 14,
+            "log_domain": 20,
+            "log_inverse_rate": 6
+          }
+        ]
+      },
+      "status": "bcgm_first_fold_bound_insufficient",
+      "first_fold_degree": 4194304.0,
+      "first_fold_rs_length": 8388608.0,
+      "bounds": {
+        "single_affine_optimistic": {
+          "m3_bits_including_fold_grinding": 93.43347804564593,
+          "m10_bits_including_fold_grinding": 82.33874054059784
+        },
+        "multilinear": {
+          "m3_bits_including_fold_grinding": 92.43347804564593,
+          "m10_bits_including_fold_grinding": 81.33874054059784
+        },
+        "powers": {
+          "m3_bits_including_fold_grinding": 91.84851554492477,
+          "m10_bits_including_fold_grinding": 80.75377803987668
+        }
+      }
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 1,
+        "fold_arity": 4,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 2
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 2,
+        "fold_arity": 4,
+        "log_blowup": 2,
+        "stages": [
+          {
+            "log_degree": 24,
+            "log_domain": 26,
+            "log_inverse_rate": 2
+          },
+          {
+            "log_degree": 22,
+            "log_domain": 25,
+            "log_inverse_rate": 3
+          },
+          {
+            "log_degree": 20,
+            "log_domain": 24,
+            "log_inverse_rate": 4
+          },
+          {
+            "log_degree": 18,
+            "log_domain": 23,
+            "log_inverse_rate": 5
+          },
+          {
+            "log_degree": 16,
+            "log_domain": 22,
+            "log_inverse_rate": 6
+          },
+          {
+            "log_degree": 14,
+            "log_domain": 21,
+            "log_inverse_rate": 7
+          },
+          {
+            "log_degree": 12,
+            "log_domain": 20,
+            "log_inverse_rate": 8
+          },
+          {
+            "log_degree": 10,
+            "log_domain": 19,
+            "log_inverse_rate": 9
+          },
+          {
+            "log_degree": 8,
+            "log_domain": 18,
+            "log_inverse_rate": 10
+          },
+          {
+            "log_degree": 6,
+            "log_domain": 17,
+            "log_inverse_rate": 11
+          },
+          {
+            "log_degree": 4,
+            "log_domain": 16,
+            "log_inverse_rate": 12
+          }
+        ]
+      },
+      "status": "bcgm_first_fold_bound_insufficient",
+      "first_fold_degree": 4194304.0,
+      "first_fold_rs_length": 16777216.0,
+      "bounds": {
+        "single_affine_optimistic": {
+          "m3_bits_including_fold_grinding": 89.93347804564593,
+          "m10_bits_including_fold_grinding": 78.83874054059784
+        },
+        "multilinear": {
+          "m3_bits_including_fold_grinding": 88.93347804564593,
+          "m10_bits_including_fold_grinding": 77.83874054059784
+        },
+        "powers": {
+          "m3_bits_including_fold_grinding": 88.34851554492477,
+          "m10_bits_including_fold_grinding": 77.25377803987668
+        }
+      }
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 3,
+        "fold_arity": 4,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 2
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 4,
+        "fold_arity": 4,
+        "log_blowup": 2,
+        "stages": [
+          {
+            "log_degree": 24,
+            "log_domain": 26,
+            "log_inverse_rate": 2
+          },
+          {
+            "log_degree": 22,
+            "log_domain": 25,
+            "log_inverse_rate": 3
+          },
+          {
+            "log_degree": 20,
+            "log_domain": 24,
+            "log_inverse_rate": 4
+          },
+          {
+            "log_degree": 18,
+            "log_domain": 23,
+            "log_inverse_rate": 5
+          },
+          {
+            "log_degree": 16,
+            "log_domain": 22,
+            "log_inverse_rate": 6
+          },
+          {
+            "log_degree": 14,
+            "log_domain": 21,
+            "log_inverse_rate": 7
+          },
+          {
+            "log_degree": 12,
+            "log_domain": 20,
+            "log_inverse_rate": 8
+          },
+          {
+            "log_degree": 10,
+            "log_domain": 19,
+            "log_inverse_rate": 9
+          },
+          {
+            "log_degree": 8,
+            "log_domain": 18,
+            "log_inverse_rate": 10
+          },
+          {
+            "log_degree": 6,
+            "log_domain": 17,
+            "log_inverse_rate": 11
+          }
+        ]
+      },
+      "status": "bcgm_first_fold_bound_insufficient",
+      "first_fold_degree": 4194304.0,
+      "first_fold_rs_length": 16777216.0,
+      "bounds": {
+        "single_affine_optimistic": {
+          "m3_bits_including_fold_grinding": 89.93347804564593,
+          "m10_bits_including_fold_grinding": 78.83874054059784
+        },
+        "multilinear": {
+          "m3_bits_including_fold_grinding": 88.93347804564593,
+          "m10_bits_including_fold_grinding": 77.83874054059784
+        },
+        "powers": {
+          "m3_bits_including_fold_grinding": 88.34851554492477,
+          "m10_bits_including_fold_grinding": 77.25377803987668
+        }
+      }
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 5,
+        "fold_arity": 4,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 2
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 6,
+        "fold_arity": 4,
+        "log_blowup": 2,
+        "stages": [
+          {
+            "log_degree": 24,
+            "log_domain": 26,
+            "log_inverse_rate": 2
+          },
+          {
+            "log_degree": 22,
+            "log_domain": 25,
+            "log_inverse_rate": 3
+          },
+          {
+            "log_degree": 20,
+            "log_domain": 24,
+            "log_inverse_rate": 4
+          },
+          {
+            "log_degree": 18,
+            "log_domain": 23,
+            "log_inverse_rate": 5
+          },
+          {
+            "log_degree": 16,
+            "log_domain": 22,
+            "log_inverse_rate": 6
+          },
+          {
+            "log_degree": 14,
+            "log_domain": 21,
+            "log_inverse_rate": 7
+          },
+          {
+            "log_degree": 12,
+            "log_domain": 20,
+            "log_inverse_rate": 8
+          },
+          {
+            "log_degree": 10,
+            "log_domain": 19,
+            "log_inverse_rate": 9
+          },
+          {
+            "log_degree": 8,
+            "log_domain": 18,
+            "log_inverse_rate": 10
+          }
+        ]
+      },
+      "status": "bcgm_first_fold_bound_insufficient",
+      "first_fold_degree": 4194304.0,
+      "first_fold_rs_length": 16777216.0,
+      "bounds": {
+        "single_affine_optimistic": {
+          "m3_bits_including_fold_grinding": 89.93347804564593,
+          "m10_bits_including_fold_grinding": 78.83874054059784
+        },
+        "multilinear": {
+          "m3_bits_including_fold_grinding": 88.93347804564593,
+          "m10_bits_including_fold_grinding": 77.83874054059784
+        },
+        "powers": {
+          "m3_bits_including_fold_grinding": 88.34851554492477,
+          "m10_bits_including_fold_grinding": 77.25377803987668
+        }
+      }
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 7,
+        "fold_arity": 4,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 2
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 8,
+        "fold_arity": 4,
+        "log_blowup": 2,
+        "stages": [
+          {
+            "log_degree": 24,
+            "log_domain": 26,
+            "log_inverse_rate": 2
+          },
+          {
+            "log_degree": 22,
+            "log_domain": 25,
+            "log_inverse_rate": 3
+          },
+          {
+            "log_degree": 20,
+            "log_domain": 24,
+            "log_inverse_rate": 4
+          },
+          {
+            "log_degree": 18,
+            "log_domain": 23,
+            "log_inverse_rate": 5
+          },
+          {
+            "log_degree": 16,
+            "log_domain": 22,
+            "log_inverse_rate": 6
+          },
+          {
+            "log_degree": 14,
+            "log_domain": 21,
+            "log_inverse_rate": 7
+          },
+          {
+            "log_degree": 12,
+            "log_domain": 20,
+            "log_inverse_rate": 8
+          },
+          {
+            "log_degree": 10,
+            "log_domain": 19,
+            "log_inverse_rate": 9
+          }
+        ]
+      },
+      "status": "bcgm_first_fold_bound_insufficient",
+      "first_fold_degree": 4194304.0,
+      "first_fold_rs_length": 16777216.0,
+      "bounds": {
+        "single_affine_optimistic": {
+          "m3_bits_including_fold_grinding": 89.93347804564593,
+          "m10_bits_including_fold_grinding": 78.83874054059784
+        },
+        "multilinear": {
+          "m3_bits_including_fold_grinding": 88.93347804564593,
+          "m10_bits_including_fold_grinding": 77.83874054059784
+        },
+        "powers": {
+          "m3_bits_including_fold_grinding": 88.34851554492477,
+          "m10_bits_including_fold_grinding": 77.25377803987668
+        }
+      }
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 9,
+        "fold_arity": 4,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 2
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 10,
+        "fold_arity": 4,
+        "log_blowup": 2,
+        "stages": [
+          {
+            "log_degree": 24,
+            "log_domain": 26,
+            "log_inverse_rate": 2
+          },
+          {
+            "log_degree": 22,
+            "log_domain": 25,
+            "log_inverse_rate": 3
+          },
+          {
+            "log_degree": 20,
+            "log_domain": 24,
+            "log_inverse_rate": 4
+          },
+          {
+            "log_degree": 18,
+            "log_domain": 23,
+            "log_inverse_rate": 5
+          },
+          {
+            "log_degree": 16,
+            "log_domain": 22,
+            "log_inverse_rate": 6
+          },
+          {
+            "log_degree": 14,
+            "log_domain": 21,
+            "log_inverse_rate": 7
+          },
+          {
+            "log_degree": 12,
+            "log_domain": 20,
+            "log_inverse_rate": 8
+          }
+        ]
+      },
+      "status": "bcgm_first_fold_bound_insufficient",
+      "first_fold_degree": 4194304.0,
+      "first_fold_rs_length": 16777216.0,
+      "bounds": {
+        "single_affine_optimistic": {
+          "m3_bits_including_fold_grinding": 89.93347804564593,
+          "m10_bits_including_fold_grinding": 78.83874054059784
+        },
+        "multilinear": {
+          "m3_bits_including_fold_grinding": 88.93347804564593,
+          "m10_bits_including_fold_grinding": 77.83874054059784
+        },
+        "powers": {
+          "m3_bits_including_fold_grinding": 88.34851554492477,
+          "m10_bits_including_fold_grinding": 77.25377803987668
+        }
+      }
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 11,
+        "fold_arity": 4,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 2
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 12,
+        "fold_arity": 4,
+        "log_blowup": 2,
+        "stages": [
+          {
+            "log_degree": 24,
+            "log_domain": 26,
+            "log_inverse_rate": 2
+          },
+          {
+            "log_degree": 22,
+            "log_domain": 25,
+            "log_inverse_rate": 3
+          },
+          {
+            "log_degree": 20,
+            "log_domain": 24,
+            "log_inverse_rate": 4
+          },
+          {
+            "log_degree": 18,
+            "log_domain": 23,
+            "log_inverse_rate": 5
+          },
+          {
+            "log_degree": 16,
+            "log_domain": 22,
+            "log_inverse_rate": 6
+          },
+          {
+            "log_degree": 14,
+            "log_domain": 21,
+            "log_inverse_rate": 7
+          }
+        ]
+      },
+      "status": "bcgm_first_fold_bound_insufficient",
+      "first_fold_degree": 4194304.0,
+      "first_fold_rs_length": 16777216.0,
+      "bounds": {
+        "single_affine_optimistic": {
+          "m3_bits_including_fold_grinding": 89.93347804564593,
+          "m10_bits_including_fold_grinding": 78.83874054059784
+        },
+        "multilinear": {
+          "m3_bits_including_fold_grinding": 88.93347804564593,
+          "m10_bits_including_fold_grinding": 77.83874054059784
+        },
+        "powers": {
+          "m3_bits_including_fold_grinding": 88.34851554492477,
+          "m10_bits_including_fold_grinding": 77.25377803987668
+        }
+      }
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 1,
+        "fold_arity": 4,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 3
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 2,
+        "fold_arity": 4,
+        "log_blowup": 3,
+        "stages": [
+          {
+            "log_degree": 24,
+            "log_domain": 27,
+            "log_inverse_rate": 3
+          },
+          {
+            "log_degree": 22,
+            "log_domain": 26,
+            "log_inverse_rate": 4
+          },
+          {
+            "log_degree": 20,
+            "log_domain": 25,
+            "log_inverse_rate": 5
+          },
+          {
+            "log_degree": 18,
+            "log_domain": 24,
+            "log_inverse_rate": 6
+          },
+          {
+            "log_degree": 16,
+            "log_domain": 23,
+            "log_inverse_rate": 7
+          },
+          {
+            "log_degree": 14,
+            "log_domain": 22,
+            "log_inverse_rate": 8
+          },
+          {
+            "log_degree": 12,
+            "log_domain": 21,
+            "log_inverse_rate": 9
+          },
+          {
+            "log_degree": 10,
+            "log_domain": 20,
+            "log_inverse_rate": 10
+          },
+          {
+            "log_degree": 8,
+            "log_domain": 19,
+            "log_inverse_rate": 11
+          },
+          {
+            "log_degree": 6,
+            "log_domain": 18,
+            "log_inverse_rate": 12
+          },
+          {
+            "log_degree": 4,
+            "log_domain": 17,
+            "log_inverse_rate": 13
+          }
+        ]
+      },
+      "status": "bcgm_first_fold_bound_insufficient",
+      "first_fold_degree": 4194304.0,
+      "first_fold_rs_length": 33554432.0,
+      "bounds": {
+        "single_affine_optimistic": {
+          "m3_bits_including_fold_grinding": 86.43347804564593,
+          "m10_bits_including_fold_grinding": 75.33874054059784
+        },
+        "multilinear": {
+          "m3_bits_including_fold_grinding": 85.43347804564593,
+          "m10_bits_including_fold_grinding": 74.33874054059784
+        },
+        "powers": {
+          "m3_bits_including_fold_grinding": 84.84851554492477,
+          "m10_bits_including_fold_grinding": 73.75377803987668
+        }
+      }
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 3,
+        "fold_arity": 4,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 3
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 4,
+        "fold_arity": 4,
+        "log_blowup": 3,
+        "stages": [
+          {
+            "log_degree": 24,
+            "log_domain": 27,
+            "log_inverse_rate": 3
+          },
+          {
+            "log_degree": 22,
+            "log_domain": 26,
+            "log_inverse_rate": 4
+          },
+          {
+            "log_degree": 20,
+            "log_domain": 25,
+            "log_inverse_rate": 5
+          },
+          {
+            "log_degree": 18,
+            "log_domain": 24,
+            "log_inverse_rate": 6
+          },
+          {
+            "log_degree": 16,
+            "log_domain": 23,
+            "log_inverse_rate": 7
+          },
+          {
+            "log_degree": 14,
+            "log_domain": 22,
+            "log_inverse_rate": 8
+          },
+          {
+            "log_degree": 12,
+            "log_domain": 21,
+            "log_inverse_rate": 9
+          },
+          {
+            "log_degree": 10,
+            "log_domain": 20,
+            "log_inverse_rate": 10
+          },
+          {
+            "log_degree": 8,
+            "log_domain": 19,
+            "log_inverse_rate": 11
+          },
+          {
+            "log_degree": 6,
+            "log_domain": 18,
+            "log_inverse_rate": 12
+          }
+        ]
+      },
+      "status": "bcgm_first_fold_bound_insufficient",
+      "first_fold_degree": 4194304.0,
+      "first_fold_rs_length": 33554432.0,
+      "bounds": {
+        "single_affine_optimistic": {
+          "m3_bits_including_fold_grinding": 86.43347804564593,
+          "m10_bits_including_fold_grinding": 75.33874054059784
+        },
+        "multilinear": {
+          "m3_bits_including_fold_grinding": 85.43347804564593,
+          "m10_bits_including_fold_grinding": 74.33874054059784
+        },
+        "powers": {
+          "m3_bits_including_fold_grinding": 84.84851554492477,
+          "m10_bits_including_fold_grinding": 73.75377803987668
+        }
+      }
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 5,
+        "fold_arity": 4,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 3
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 6,
+        "fold_arity": 4,
+        "log_blowup": 3,
+        "stages": [
+          {
+            "log_degree": 24,
+            "log_domain": 27,
+            "log_inverse_rate": 3
+          },
+          {
+            "log_degree": 22,
+            "log_domain": 26,
+            "log_inverse_rate": 4
+          },
+          {
+            "log_degree": 20,
+            "log_domain": 25,
+            "log_inverse_rate": 5
+          },
+          {
+            "log_degree": 18,
+            "log_domain": 24,
+            "log_inverse_rate": 6
+          },
+          {
+            "log_degree": 16,
+            "log_domain": 23,
+            "log_inverse_rate": 7
+          },
+          {
+            "log_degree": 14,
+            "log_domain": 22,
+            "log_inverse_rate": 8
+          },
+          {
+            "log_degree": 12,
+            "log_domain": 21,
+            "log_inverse_rate": 9
+          },
+          {
+            "log_degree": 10,
+            "log_domain": 20,
+            "log_inverse_rate": 10
+          },
+          {
+            "log_degree": 8,
+            "log_domain": 19,
+            "log_inverse_rate": 11
+          }
+        ]
+      },
+      "status": "bcgm_first_fold_bound_insufficient",
+      "first_fold_degree": 4194304.0,
+      "first_fold_rs_length": 33554432.0,
+      "bounds": {
+        "single_affine_optimistic": {
+          "m3_bits_including_fold_grinding": 86.43347804564593,
+          "m10_bits_including_fold_grinding": 75.33874054059784
+        },
+        "multilinear": {
+          "m3_bits_including_fold_grinding": 85.43347804564593,
+          "m10_bits_including_fold_grinding": 74.33874054059784
+        },
+        "powers": {
+          "m3_bits_including_fold_grinding": 84.84851554492477,
+          "m10_bits_including_fold_grinding": 73.75377803987668
+        }
+      }
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 7,
+        "fold_arity": 4,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 3
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 8,
+        "fold_arity": 4,
+        "log_blowup": 3,
+        "stages": [
+          {
+            "log_degree": 24,
+            "log_domain": 27,
+            "log_inverse_rate": 3
+          },
+          {
+            "log_degree": 22,
+            "log_domain": 26,
+            "log_inverse_rate": 4
+          },
+          {
+            "log_degree": 20,
+            "log_domain": 25,
+            "log_inverse_rate": 5
+          },
+          {
+            "log_degree": 18,
+            "log_domain": 24,
+            "log_inverse_rate": 6
+          },
+          {
+            "log_degree": 16,
+            "log_domain": 23,
+            "log_inverse_rate": 7
+          },
+          {
+            "log_degree": 14,
+            "log_domain": 22,
+            "log_inverse_rate": 8
+          },
+          {
+            "log_degree": 12,
+            "log_domain": 21,
+            "log_inverse_rate": 9
+          },
+          {
+            "log_degree": 10,
+            "log_domain": 20,
+            "log_inverse_rate": 10
+          }
+        ]
+      },
+      "status": "bcgm_first_fold_bound_insufficient",
+      "first_fold_degree": 4194304.0,
+      "first_fold_rs_length": 33554432.0,
+      "bounds": {
+        "single_affine_optimistic": {
+          "m3_bits_including_fold_grinding": 86.43347804564593,
+          "m10_bits_including_fold_grinding": 75.33874054059784
+        },
+        "multilinear": {
+          "m3_bits_including_fold_grinding": 85.43347804564593,
+          "m10_bits_including_fold_grinding": 74.33874054059784
+        },
+        "powers": {
+          "m3_bits_including_fold_grinding": 84.84851554492477,
+          "m10_bits_including_fold_grinding": 73.75377803987668
+        }
+      }
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 9,
+        "fold_arity": 4,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 3
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 10,
+        "fold_arity": 4,
+        "log_blowup": 3,
+        "stages": [
+          {
+            "log_degree": 24,
+            "log_domain": 27,
+            "log_inverse_rate": 3
+          },
+          {
+            "log_degree": 22,
+            "log_domain": 26,
+            "log_inverse_rate": 4
+          },
+          {
+            "log_degree": 20,
+            "log_domain": 25,
+            "log_inverse_rate": 5
+          },
+          {
+            "log_degree": 18,
+            "log_domain": 24,
+            "log_inverse_rate": 6
+          },
+          {
+            "log_degree": 16,
+            "log_domain": 23,
+            "log_inverse_rate": 7
+          },
+          {
+            "log_degree": 14,
+            "log_domain": 22,
+            "log_inverse_rate": 8
+          },
+          {
+            "log_degree": 12,
+            "log_domain": 21,
+            "log_inverse_rate": 9
+          }
+        ]
+      },
+      "status": "bcgm_first_fold_bound_insufficient",
+      "first_fold_degree": 4194304.0,
+      "first_fold_rs_length": 33554432.0,
+      "bounds": {
+        "single_affine_optimistic": {
+          "m3_bits_including_fold_grinding": 86.43347804564593,
+          "m10_bits_including_fold_grinding": 75.33874054059784
+        },
+        "multilinear": {
+          "m3_bits_including_fold_grinding": 85.43347804564593,
+          "m10_bits_including_fold_grinding": 74.33874054059784
+        },
+        "powers": {
+          "m3_bits_including_fold_grinding": 84.84851554492477,
+          "m10_bits_including_fold_grinding": 73.75377803987668
+        }
+      }
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 11,
+        "fold_arity": 4,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 3
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 12,
+        "fold_arity": 4,
+        "log_blowup": 3,
+        "stages": [
+          {
+            "log_degree": 24,
+            "log_domain": 27,
+            "log_inverse_rate": 3
+          },
+          {
+            "log_degree": 22,
+            "log_domain": 26,
+            "log_inverse_rate": 4
+          },
+          {
+            "log_degree": 20,
+            "log_domain": 25,
+            "log_inverse_rate": 5
+          },
+          {
+            "log_degree": 18,
+            "log_domain": 24,
+            "log_inverse_rate": 6
+          },
+          {
+            "log_degree": 16,
+            "log_domain": 23,
+            "log_inverse_rate": 7
+          },
+          {
+            "log_degree": 14,
+            "log_domain": 22,
+            "log_inverse_rate": 8
+          }
+        ]
+      },
+      "status": "bcgm_first_fold_bound_insufficient",
+      "first_fold_degree": 4194304.0,
+      "first_fold_rs_length": 33554432.0,
+      "bounds": {
+        "single_affine_optimistic": {
+          "m3_bits_including_fold_grinding": 86.43347804564593,
+          "m10_bits_including_fold_grinding": 75.33874054059784
+        },
+        "multilinear": {
+          "m3_bits_including_fold_grinding": 85.43347804564593,
+          "m10_bits_including_fold_grinding": 74.33874054059784
+        },
+        "powers": {
+          "m3_bits_including_fold_grinding": 84.84851554492477,
+          "m10_bits_including_fold_grinding": 73.75377803987668
+        }
+      }
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 1,
+        "fold_arity": 8,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 1
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 2,
+        "fold_arity": 8,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 1
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 3,
+        "fold_arity": 8,
+        "log_blowup": 1,
+        "stages": [
+          {
+            "log_degree": 24,
+            "log_domain": 25,
+            "log_inverse_rate": 1
+          },
+          {
+            "log_degree": 21,
+            "log_domain": 24,
+            "log_inverse_rate": 3
+          },
+          {
+            "log_degree": 18,
+            "log_domain": 23,
+            "log_inverse_rate": 5
+          },
+          {
+            "log_degree": 15,
+            "log_domain": 22,
+            "log_inverse_rate": 7
+          },
+          {
+            "log_degree": 12,
+            "log_domain": 21,
+            "log_inverse_rate": 9
+          },
+          {
+            "log_degree": 9,
+            "log_domain": 20,
+            "log_inverse_rate": 11
+          },
+          {
+            "log_degree": 6,
+            "log_domain": 19,
+            "log_inverse_rate": 13
+          }
+        ]
+      },
+      "status": "bcgm_first_fold_bound_insufficient",
+      "first_fold_degree": 2097152.0,
+      "first_fold_rs_length": 4194304.0,
+      "bounds": {
+        "single_affine_optimistic": {
+          "m3_bits_including_fold_grinding": 95.43347804564593,
+          "m10_bits_including_fold_grinding": 84.33874054059784
+        },
+        "multilinear": {
+          "m3_bits_including_fold_grinding": 93.84851554492477,
+          "m10_bits_including_fold_grinding": 82.75377803987668
+        },
+        "powers": {
+          "m3_bits_including_fold_grinding": 92.62612312358831,
+          "m10_bits_including_fold_grinding": 81.53138561854023
+        }
+      }
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 4,
+        "fold_arity": 8,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 1
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 5,
+        "fold_arity": 8,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 1
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 6,
+        "fold_arity": 8,
+        "log_blowup": 1,
+        "stages": [
+          {
+            "log_degree": 24,
+            "log_domain": 25,
+            "log_inverse_rate": 1
+          },
+          {
+            "log_degree": 21,
+            "log_domain": 24,
+            "log_inverse_rate": 3
+          },
+          {
+            "log_degree": 18,
+            "log_domain": 23,
+            "log_inverse_rate": 5
+          },
+          {
+            "log_degree": 15,
+            "log_domain": 22,
+            "log_inverse_rate": 7
+          },
+          {
+            "log_degree": 12,
+            "log_domain": 21,
+            "log_inverse_rate": 9
+          },
+          {
+            "log_degree": 9,
+            "log_domain": 20,
+            "log_inverse_rate": 11
+          }
+        ]
+      },
+      "status": "bcgm_first_fold_bound_insufficient",
+      "first_fold_degree": 2097152.0,
+      "first_fold_rs_length": 4194304.0,
+      "bounds": {
+        "single_affine_optimistic": {
+          "m3_bits_including_fold_grinding": 95.43347804564593,
+          "m10_bits_including_fold_grinding": 84.33874054059784
+        },
+        "multilinear": {
+          "m3_bits_including_fold_grinding": 93.84851554492477,
+          "m10_bits_including_fold_grinding": 82.75377803987668
+        },
+        "powers": {
+          "m3_bits_including_fold_grinding": 92.62612312358831,
+          "m10_bits_including_fold_grinding": 81.53138561854023
+        }
+      }
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 7,
+        "fold_arity": 8,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 1
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 8,
+        "fold_arity": 8,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 1
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 9,
+        "fold_arity": 8,
+        "log_blowup": 1,
+        "stages": [
+          {
+            "log_degree": 24,
+            "log_domain": 25,
+            "log_inverse_rate": 1
+          },
+          {
+            "log_degree": 21,
+            "log_domain": 24,
+            "log_inverse_rate": 3
+          },
+          {
+            "log_degree": 18,
+            "log_domain": 23,
+            "log_inverse_rate": 5
+          },
+          {
+            "log_degree": 15,
+            "log_domain": 22,
+            "log_inverse_rate": 7
+          },
+          {
+            "log_degree": 12,
+            "log_domain": 21,
+            "log_inverse_rate": 9
+          }
+        ]
+      },
+      "status": "bcgm_first_fold_bound_insufficient",
+      "first_fold_degree": 2097152.0,
+      "first_fold_rs_length": 4194304.0,
+      "bounds": {
+        "single_affine_optimistic": {
+          "m3_bits_including_fold_grinding": 95.43347804564593,
+          "m10_bits_including_fold_grinding": 84.33874054059784
+        },
+        "multilinear": {
+          "m3_bits_including_fold_grinding": 93.84851554492477,
+          "m10_bits_including_fold_grinding": 82.75377803987668
+        },
+        "powers": {
+          "m3_bits_including_fold_grinding": 92.62612312358831,
+          "m10_bits_including_fold_grinding": 81.53138561854023
+        }
+      }
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 10,
+        "fold_arity": 8,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 1
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 11,
+        "fold_arity": 8,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 1
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 12,
+        "fold_arity": 8,
+        "log_blowup": 1,
+        "stages": [
+          {
+            "log_degree": 24,
+            "log_domain": 25,
+            "log_inverse_rate": 1
+          },
+          {
+            "log_degree": 21,
+            "log_domain": 24,
+            "log_inverse_rate": 3
+          },
+          {
+            "log_degree": 18,
+            "log_domain": 23,
+            "log_inverse_rate": 5
+          },
+          {
+            "log_degree": 15,
+            "log_domain": 22,
+            "log_inverse_rate": 7
+          }
+        ]
+      },
+      "status": "bcgm_first_fold_bound_insufficient",
+      "first_fold_degree": 2097152.0,
+      "first_fold_rs_length": 4194304.0,
+      "bounds": {
+        "single_affine_optimistic": {
+          "m3_bits_including_fold_grinding": 95.43347804564593,
+          "m10_bits_including_fold_grinding": 84.33874054059784
+        },
+        "multilinear": {
+          "m3_bits_including_fold_grinding": 93.84851554492477,
+          "m10_bits_including_fold_grinding": 82.75377803987668
+        },
+        "powers": {
+          "m3_bits_including_fold_grinding": 92.62612312358831,
+          "m10_bits_including_fold_grinding": 81.53138561854023
+        }
+      }
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 1,
+        "fold_arity": 8,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 2
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 2,
+        "fold_arity": 8,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 2
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 3,
+        "fold_arity": 8,
+        "log_blowup": 2,
+        "stages": [
+          {
+            "log_degree": 24,
+            "log_domain": 26,
+            "log_inverse_rate": 2
+          },
+          {
+            "log_degree": 21,
+            "log_domain": 25,
+            "log_inverse_rate": 4
+          },
+          {
+            "log_degree": 18,
+            "log_domain": 24,
+            "log_inverse_rate": 6
+          },
+          {
+            "log_degree": 15,
+            "log_domain": 23,
+            "log_inverse_rate": 8
+          },
+          {
+            "log_degree": 12,
+            "log_domain": 22,
+            "log_inverse_rate": 10
+          },
+          {
+            "log_degree": 9,
+            "log_domain": 21,
+            "log_inverse_rate": 12
+          },
+          {
+            "log_degree": 6,
+            "log_domain": 20,
+            "log_inverse_rate": 14
+          }
+        ]
+      },
+      "status": "bcgm_first_fold_bound_insufficient",
+      "first_fold_degree": 2097152.0,
+      "first_fold_rs_length": 8388608.0,
+      "bounds": {
+        "single_affine_optimistic": {
+          "m3_bits_including_fold_grinding": 91.93347804564593,
+          "m10_bits_including_fold_grinding": 80.83874054059784
+        },
+        "multilinear": {
+          "m3_bits_including_fold_grinding": 90.34851554492477,
+          "m10_bits_including_fold_grinding": 79.25377803987668
+        },
+        "powers": {
+          "m3_bits_including_fold_grinding": 89.12612312358831,
+          "m10_bits_including_fold_grinding": 78.03138561854023
+        }
+      }
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 4,
+        "fold_arity": 8,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 2
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 5,
+        "fold_arity": 8,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 2
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 6,
+        "fold_arity": 8,
+        "log_blowup": 2,
+        "stages": [
+          {
+            "log_degree": 24,
+            "log_domain": 26,
+            "log_inverse_rate": 2
+          },
+          {
+            "log_degree": 21,
+            "log_domain": 25,
+            "log_inverse_rate": 4
+          },
+          {
+            "log_degree": 18,
+            "log_domain": 24,
+            "log_inverse_rate": 6
+          },
+          {
+            "log_degree": 15,
+            "log_domain": 23,
+            "log_inverse_rate": 8
+          },
+          {
+            "log_degree": 12,
+            "log_domain": 22,
+            "log_inverse_rate": 10
+          },
+          {
+            "log_degree": 9,
+            "log_domain": 21,
+            "log_inverse_rate": 12
+          }
+        ]
+      },
+      "status": "bcgm_first_fold_bound_insufficient",
+      "first_fold_degree": 2097152.0,
+      "first_fold_rs_length": 8388608.0,
+      "bounds": {
+        "single_affine_optimistic": {
+          "m3_bits_including_fold_grinding": 91.93347804564593,
+          "m10_bits_including_fold_grinding": 80.83874054059784
+        },
+        "multilinear": {
+          "m3_bits_including_fold_grinding": 90.34851554492477,
+          "m10_bits_including_fold_grinding": 79.25377803987668
+        },
+        "powers": {
+          "m3_bits_including_fold_grinding": 89.12612312358831,
+          "m10_bits_including_fold_grinding": 78.03138561854023
+        }
+      }
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 7,
+        "fold_arity": 8,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 2
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 8,
+        "fold_arity": 8,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 2
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 9,
+        "fold_arity": 8,
+        "log_blowup": 2,
+        "stages": [
+          {
+            "log_degree": 24,
+            "log_domain": 26,
+            "log_inverse_rate": 2
+          },
+          {
+            "log_degree": 21,
+            "log_domain": 25,
+            "log_inverse_rate": 4
+          },
+          {
+            "log_degree": 18,
+            "log_domain": 24,
+            "log_inverse_rate": 6
+          },
+          {
+            "log_degree": 15,
+            "log_domain": 23,
+            "log_inverse_rate": 8
+          },
+          {
+            "log_degree": 12,
+            "log_domain": 22,
+            "log_inverse_rate": 10
+          }
+        ]
+      },
+      "status": "bcgm_first_fold_bound_insufficient",
+      "first_fold_degree": 2097152.0,
+      "first_fold_rs_length": 8388608.0,
+      "bounds": {
+        "single_affine_optimistic": {
+          "m3_bits_including_fold_grinding": 91.93347804564593,
+          "m10_bits_including_fold_grinding": 80.83874054059784
+        },
+        "multilinear": {
+          "m3_bits_including_fold_grinding": 90.34851554492477,
+          "m10_bits_including_fold_grinding": 79.25377803987668
+        },
+        "powers": {
+          "m3_bits_including_fold_grinding": 89.12612312358831,
+          "m10_bits_including_fold_grinding": 78.03138561854023
+        }
+      }
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 10,
+        "fold_arity": 8,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 2
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 11,
+        "fold_arity": 8,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 2
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 12,
+        "fold_arity": 8,
+        "log_blowup": 2,
+        "stages": [
+          {
+            "log_degree": 24,
+            "log_domain": 26,
+            "log_inverse_rate": 2
+          },
+          {
+            "log_degree": 21,
+            "log_domain": 25,
+            "log_inverse_rate": 4
+          },
+          {
+            "log_degree": 18,
+            "log_domain": 24,
+            "log_inverse_rate": 6
+          },
+          {
+            "log_degree": 15,
+            "log_domain": 23,
+            "log_inverse_rate": 8
+          }
+        ]
+      },
+      "status": "bcgm_first_fold_bound_insufficient",
+      "first_fold_degree": 2097152.0,
+      "first_fold_rs_length": 8388608.0,
+      "bounds": {
+        "single_affine_optimistic": {
+          "m3_bits_including_fold_grinding": 91.93347804564593,
+          "m10_bits_including_fold_grinding": 80.83874054059784
+        },
+        "multilinear": {
+          "m3_bits_including_fold_grinding": 90.34851554492477,
+          "m10_bits_including_fold_grinding": 79.25377803987668
+        },
+        "powers": {
+          "m3_bits_including_fold_grinding": 89.12612312358831,
+          "m10_bits_including_fold_grinding": 78.03138561854023
+        }
+      }
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 1,
+        "fold_arity": 8,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 3
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 2,
+        "fold_arity": 8,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 3
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 3,
+        "fold_arity": 8,
+        "log_blowup": 3,
+        "stages": [
+          {
+            "log_degree": 24,
+            "log_domain": 27,
+            "log_inverse_rate": 3
+          },
+          {
+            "log_degree": 21,
+            "log_domain": 26,
+            "log_inverse_rate": 5
+          },
+          {
+            "log_degree": 18,
+            "log_domain": 25,
+            "log_inverse_rate": 7
+          },
+          {
+            "log_degree": 15,
+            "log_domain": 24,
+            "log_inverse_rate": 9
+          },
+          {
+            "log_degree": 12,
+            "log_domain": 23,
+            "log_inverse_rate": 11
+          },
+          {
+            "log_degree": 9,
+            "log_domain": 22,
+            "log_inverse_rate": 13
+          },
+          {
+            "log_degree": 6,
+            "log_domain": 21,
+            "log_inverse_rate": 15
+          }
+        ]
+      },
+      "status": "bcgm_first_fold_bound_insufficient",
+      "first_fold_degree": 2097152.0,
+      "first_fold_rs_length": 16777216.0,
+      "bounds": {
+        "single_affine_optimistic": {
+          "m3_bits_including_fold_grinding": 88.43347804564593,
+          "m10_bits_including_fold_grinding": 77.33874054059784
+        },
+        "multilinear": {
+          "m3_bits_including_fold_grinding": 86.84851554492477,
+          "m10_bits_including_fold_grinding": 75.75377803987668
+        },
+        "powers": {
+          "m3_bits_including_fold_grinding": 85.62612312358831,
+          "m10_bits_including_fold_grinding": 74.53138561854023
+        }
+      }
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 4,
+        "fold_arity": 8,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 3
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 5,
+        "fold_arity": 8,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 3
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 6,
+        "fold_arity": 8,
+        "log_blowup": 3,
+        "stages": [
+          {
+            "log_degree": 24,
+            "log_domain": 27,
+            "log_inverse_rate": 3
+          },
+          {
+            "log_degree": 21,
+            "log_domain": 26,
+            "log_inverse_rate": 5
+          },
+          {
+            "log_degree": 18,
+            "log_domain": 25,
+            "log_inverse_rate": 7
+          },
+          {
+            "log_degree": 15,
+            "log_domain": 24,
+            "log_inverse_rate": 9
+          },
+          {
+            "log_degree": 12,
+            "log_domain": 23,
+            "log_inverse_rate": 11
+          },
+          {
+            "log_degree": 9,
+            "log_domain": 22,
+            "log_inverse_rate": 13
+          }
+        ]
+      },
+      "status": "bcgm_first_fold_bound_insufficient",
+      "first_fold_degree": 2097152.0,
+      "first_fold_rs_length": 16777216.0,
+      "bounds": {
+        "single_affine_optimistic": {
+          "m3_bits_including_fold_grinding": 88.43347804564593,
+          "m10_bits_including_fold_grinding": 77.33874054059784
+        },
+        "multilinear": {
+          "m3_bits_including_fold_grinding": 86.84851554492477,
+          "m10_bits_including_fold_grinding": 75.75377803987668
+        },
+        "powers": {
+          "m3_bits_including_fold_grinding": 85.62612312358831,
+          "m10_bits_including_fold_grinding": 74.53138561854023
+        }
+      }
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 7,
+        "fold_arity": 8,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 3
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 8,
+        "fold_arity": 8,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 3
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 9,
+        "fold_arity": 8,
+        "log_blowup": 3,
+        "stages": [
+          {
+            "log_degree": 24,
+            "log_domain": 27,
+            "log_inverse_rate": 3
+          },
+          {
+            "log_degree": 21,
+            "log_domain": 26,
+            "log_inverse_rate": 5
+          },
+          {
+            "log_degree": 18,
+            "log_domain": 25,
+            "log_inverse_rate": 7
+          },
+          {
+            "log_degree": 15,
+            "log_domain": 24,
+            "log_inverse_rate": 9
+          },
+          {
+            "log_degree": 12,
+            "log_domain": 23,
+            "log_inverse_rate": 11
+          }
+        ]
+      },
+      "status": "bcgm_first_fold_bound_insufficient",
+      "first_fold_degree": 2097152.0,
+      "first_fold_rs_length": 16777216.0,
+      "bounds": {
+        "single_affine_optimistic": {
+          "m3_bits_including_fold_grinding": 88.43347804564593,
+          "m10_bits_including_fold_grinding": 77.33874054059784
+        },
+        "multilinear": {
+          "m3_bits_including_fold_grinding": 86.84851554492477,
+          "m10_bits_including_fold_grinding": 75.75377803987668
+        },
+        "powers": {
+          "m3_bits_including_fold_grinding": 85.62612312358831,
+          "m10_bits_including_fold_grinding": 74.53138561854023
+        }
+      }
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 10,
+        "fold_arity": 8,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 3
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 11,
+        "fold_arity": 8,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 3
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 12,
+        "fold_arity": 8,
+        "log_blowup": 3,
+        "stages": [
+          {
+            "log_degree": 24,
+            "log_domain": 27,
+            "log_inverse_rate": 3
+          },
+          {
+            "log_degree": 21,
+            "log_domain": 26,
+            "log_inverse_rate": 5
+          },
+          {
+            "log_degree": 18,
+            "log_domain": 25,
+            "log_inverse_rate": 7
+          },
+          {
+            "log_degree": 15,
+            "log_domain": 24,
+            "log_inverse_rate": 9
+          }
+        ]
+      },
+      "status": "bcgm_first_fold_bound_insufficient",
+      "first_fold_degree": 2097152.0,
+      "first_fold_rs_length": 16777216.0,
+      "bounds": {
+        "single_affine_optimistic": {
+          "m3_bits_including_fold_grinding": 88.43347804564593,
+          "m10_bits_including_fold_grinding": 77.33874054059784
+        },
+        "multilinear": {
+          "m3_bits_including_fold_grinding": 86.84851554492477,
+          "m10_bits_including_fold_grinding": 75.75377803987668
+        },
+        "powers": {
+          "m3_bits_including_fold_grinding": 85.62612312358831,
+          "m10_bits_including_fold_grinding": 74.53138561854023
+        }
+      }
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 1,
+        "fold_arity": 16,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 1
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 2,
+        "fold_arity": 16,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 1
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 3,
+        "fold_arity": 16,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 1
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 4,
+        "fold_arity": 16,
+        "log_blowup": 1,
+        "stages": [
+          {
+            "log_degree": 24,
+            "log_domain": 25,
+            "log_inverse_rate": 1
+          },
+          {
+            "log_degree": 20,
+            "log_domain": 24,
+            "log_inverse_rate": 4
+          },
+          {
+            "log_degree": 16,
+            "log_domain": 23,
+            "log_inverse_rate": 7
+          },
+          {
+            "log_degree": 12,
+            "log_domain": 22,
+            "log_inverse_rate": 10
+          },
+          {
+            "log_degree": 8,
+            "log_domain": 21,
+            "log_inverse_rate": 13
+          }
+        ]
+      },
+      "status": "bcgm_first_fold_bound_insufficient",
+      "first_fold_degree": 1048576.0,
+      "first_fold_rs_length": 2097152.0,
+      "bounds": {
+        "single_affine_optimistic": {
+          "m3_bits_including_fold_grinding": 97.43347804564593,
+          "m10_bits_including_fold_grinding": 86.33874054059784
+        },
+        "multilinear": {
+          "m3_bits_including_fold_grinding": 95.43347804564593,
+          "m10_bits_including_fold_grinding": 84.33874054059784
+        },
+        "powers": {
+          "m3_bits_including_fold_grinding": 93.5265874500374,
+          "m10_bits_including_fold_grinding": 82.43184994498932
+        }
+      }
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 5,
+        "fold_arity": 16,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 1
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 6,
+        "fold_arity": 16,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 1
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 7,
+        "fold_arity": 16,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 1
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 8,
+        "fold_arity": 16,
+        "log_blowup": 1,
+        "stages": [
+          {
+            "log_degree": 24,
+            "log_domain": 25,
+            "log_inverse_rate": 1
+          },
+          {
+            "log_degree": 20,
+            "log_domain": 24,
+            "log_inverse_rate": 4
+          },
+          {
+            "log_degree": 16,
+            "log_domain": 23,
+            "log_inverse_rate": 7
+          },
+          {
+            "log_degree": 12,
+            "log_domain": 22,
+            "log_inverse_rate": 10
+          }
+        ]
+      },
+      "status": "bcgm_first_fold_bound_insufficient",
+      "first_fold_degree": 1048576.0,
+      "first_fold_rs_length": 2097152.0,
+      "bounds": {
+        "single_affine_optimistic": {
+          "m3_bits_including_fold_grinding": 97.43347804564593,
+          "m10_bits_including_fold_grinding": 86.33874054059784
+        },
+        "multilinear": {
+          "m3_bits_including_fold_grinding": 95.43347804564593,
+          "m10_bits_including_fold_grinding": 84.33874054059784
+        },
+        "powers": {
+          "m3_bits_including_fold_grinding": 93.5265874500374,
+          "m10_bits_including_fold_grinding": 82.43184994498932
+        }
+      }
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 9,
+        "fold_arity": 16,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 1
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 10,
+        "fold_arity": 16,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 1
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 11,
+        "fold_arity": 16,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 1
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 12,
+        "fold_arity": 16,
+        "log_blowup": 1,
+        "stages": [
+          {
+            "log_degree": 24,
+            "log_domain": 25,
+            "log_inverse_rate": 1
+          },
+          {
+            "log_degree": 20,
+            "log_domain": 24,
+            "log_inverse_rate": 4
+          },
+          {
+            "log_degree": 16,
+            "log_domain": 23,
+            "log_inverse_rate": 7
+          }
+        ]
+      },
+      "status": "bcgm_first_fold_bound_insufficient",
+      "first_fold_degree": 1048576.0,
+      "first_fold_rs_length": 2097152.0,
+      "bounds": {
+        "single_affine_optimistic": {
+          "m3_bits_including_fold_grinding": 97.43347804564593,
+          "m10_bits_including_fold_grinding": 86.33874054059784
+        },
+        "multilinear": {
+          "m3_bits_including_fold_grinding": 95.43347804564593,
+          "m10_bits_including_fold_grinding": 84.33874054059784
+        },
+        "powers": {
+          "m3_bits_including_fold_grinding": 93.5265874500374,
+          "m10_bits_including_fold_grinding": 82.43184994498932
+        }
+      }
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 1,
+        "fold_arity": 16,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 2
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 2,
+        "fold_arity": 16,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 2
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 3,
+        "fold_arity": 16,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 2
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 4,
+        "fold_arity": 16,
+        "log_blowup": 2,
+        "stages": [
+          {
+            "log_degree": 24,
+            "log_domain": 26,
+            "log_inverse_rate": 2
+          },
+          {
+            "log_degree": 20,
+            "log_domain": 25,
+            "log_inverse_rate": 5
+          },
+          {
+            "log_degree": 16,
+            "log_domain": 24,
+            "log_inverse_rate": 8
+          },
+          {
+            "log_degree": 12,
+            "log_domain": 23,
+            "log_inverse_rate": 11
+          },
+          {
+            "log_degree": 8,
+            "log_domain": 22,
+            "log_inverse_rate": 14
+          }
+        ]
+      },
+      "status": "bcgm_first_fold_bound_insufficient",
+      "first_fold_degree": 1048576.0,
+      "first_fold_rs_length": 4194304.0,
+      "bounds": {
+        "single_affine_optimistic": {
+          "m3_bits_including_fold_grinding": 93.93347804564593,
+          "m10_bits_including_fold_grinding": 82.83874054059784
+        },
+        "multilinear": {
+          "m3_bits_including_fold_grinding": 91.93347804564593,
+          "m10_bits_including_fold_grinding": 80.83874054059784
+        },
+        "powers": {
+          "m3_bits_including_fold_grinding": 90.0265874500374,
+          "m10_bits_including_fold_grinding": 78.93184994498932
+        }
+      }
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 5,
+        "fold_arity": 16,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 2
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 6,
+        "fold_arity": 16,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 2
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 7,
+        "fold_arity": 16,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 2
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 8,
+        "fold_arity": 16,
+        "log_blowup": 2,
+        "stages": [
+          {
+            "log_degree": 24,
+            "log_domain": 26,
+            "log_inverse_rate": 2
+          },
+          {
+            "log_degree": 20,
+            "log_domain": 25,
+            "log_inverse_rate": 5
+          },
+          {
+            "log_degree": 16,
+            "log_domain": 24,
+            "log_inverse_rate": 8
+          },
+          {
+            "log_degree": 12,
+            "log_domain": 23,
+            "log_inverse_rate": 11
+          }
+        ]
+      },
+      "status": "bcgm_first_fold_bound_insufficient",
+      "first_fold_degree": 1048576.0,
+      "first_fold_rs_length": 4194304.0,
+      "bounds": {
+        "single_affine_optimistic": {
+          "m3_bits_including_fold_grinding": 93.93347804564593,
+          "m10_bits_including_fold_grinding": 82.83874054059784
+        },
+        "multilinear": {
+          "m3_bits_including_fold_grinding": 91.93347804564593,
+          "m10_bits_including_fold_grinding": 80.83874054059784
+        },
+        "powers": {
+          "m3_bits_including_fold_grinding": 90.0265874500374,
+          "m10_bits_including_fold_grinding": 78.93184994498932
+        }
+      }
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 9,
+        "fold_arity": 16,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 2
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 10,
+        "fold_arity": 16,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 2
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 11,
+        "fold_arity": 16,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 2
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 12,
+        "fold_arity": 16,
+        "log_blowup": 2,
+        "stages": [
+          {
+            "log_degree": 24,
+            "log_domain": 26,
+            "log_inverse_rate": 2
+          },
+          {
+            "log_degree": 20,
+            "log_domain": 25,
+            "log_inverse_rate": 5
+          },
+          {
+            "log_degree": 16,
+            "log_domain": 24,
+            "log_inverse_rate": 8
+          }
+        ]
+      },
+      "status": "bcgm_first_fold_bound_insufficient",
+      "first_fold_degree": 1048576.0,
+      "first_fold_rs_length": 4194304.0,
+      "bounds": {
+        "single_affine_optimistic": {
+          "m3_bits_including_fold_grinding": 93.93347804564593,
+          "m10_bits_including_fold_grinding": 82.83874054059784
+        },
+        "multilinear": {
+          "m3_bits_including_fold_grinding": 91.93347804564593,
+          "m10_bits_including_fold_grinding": 80.83874054059784
+        },
+        "powers": {
+          "m3_bits_including_fold_grinding": 90.0265874500374,
+          "m10_bits_including_fold_grinding": 78.93184994498932
+        }
+      }
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 1,
+        "fold_arity": 16,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 3
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 2,
+        "fold_arity": 16,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 3
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 3,
+        "fold_arity": 16,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 3
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 4,
+        "fold_arity": 16,
+        "log_blowup": 3,
+        "stages": [
+          {
+            "log_degree": 24,
+            "log_domain": 27,
+            "log_inverse_rate": 3
+          },
+          {
+            "log_degree": 20,
+            "log_domain": 26,
+            "log_inverse_rate": 6
+          },
+          {
+            "log_degree": 16,
+            "log_domain": 25,
+            "log_inverse_rate": 9
+          },
+          {
+            "log_degree": 12,
+            "log_domain": 24,
+            "log_inverse_rate": 12
+          },
+          {
+            "log_degree": 8,
+            "log_domain": 23,
+            "log_inverse_rate": 15
+          }
+        ]
+      },
+      "status": "bcgm_first_fold_bound_insufficient",
+      "first_fold_degree": 1048576.0,
+      "first_fold_rs_length": 8388608.0,
+      "bounds": {
+        "single_affine_optimistic": {
+          "m3_bits_including_fold_grinding": 90.43347804564593,
+          "m10_bits_including_fold_grinding": 79.33874054059784
+        },
+        "multilinear": {
+          "m3_bits_including_fold_grinding": 88.43347804564593,
+          "m10_bits_including_fold_grinding": 77.33874054059784
+        },
+        "powers": {
+          "m3_bits_including_fold_grinding": 86.5265874500374,
+          "m10_bits_including_fold_grinding": 75.43184994498932
+        }
+      }
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 5,
+        "fold_arity": 16,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 3
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 6,
+        "fold_arity": 16,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 3
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 7,
+        "fold_arity": 16,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 3
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 8,
+        "fold_arity": 16,
+        "log_blowup": 3,
+        "stages": [
+          {
+            "log_degree": 24,
+            "log_domain": 27,
+            "log_inverse_rate": 3
+          },
+          {
+            "log_degree": 20,
+            "log_domain": 26,
+            "log_inverse_rate": 6
+          },
+          {
+            "log_degree": 16,
+            "log_domain": 25,
+            "log_inverse_rate": 9
+          },
+          {
+            "log_degree": 12,
+            "log_domain": 24,
+            "log_inverse_rate": 12
+          }
+        ]
+      },
+      "status": "bcgm_first_fold_bound_insufficient",
+      "first_fold_degree": 1048576.0,
+      "first_fold_rs_length": 8388608.0,
+      "bounds": {
+        "single_affine_optimistic": {
+          "m3_bits_including_fold_grinding": 90.43347804564593,
+          "m10_bits_including_fold_grinding": 79.33874054059784
+        },
+        "multilinear": {
+          "m3_bits_including_fold_grinding": 88.43347804564593,
+          "m10_bits_including_fold_grinding": 77.33874054059784
+        },
+        "powers": {
+          "m3_bits_including_fold_grinding": 86.5265874500374,
+          "m10_bits_including_fold_grinding": 75.43184994498932
+        }
+      }
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 9,
+        "fold_arity": 16,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 3
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 10,
+        "fold_arity": 16,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 3
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 11,
+        "fold_arity": 16,
+        "geometry_error": "invalid parameter",
+        "log_blowup": 3
+      },
+      "status": "invalid_geometry"
+    },
+    {
+      "geometry": {
+        "final_log_dimension": 12,
+        "fold_arity": 16,
+        "log_blowup": 3,
+        "stages": [
+          {
+            "log_degree": 24,
+            "log_domain": 27,
+            "log_inverse_rate": 3
+          },
+          {
+            "log_degree": 20,
+            "log_domain": 26,
+            "log_inverse_rate": 6
+          },
+          {
+            "log_degree": 16,
+            "log_domain": 25,
+            "log_inverse_rate": 9
+          }
+        ]
+      },
+      "status": "bcgm_first_fold_bound_insufficient",
+      "first_fold_degree": 1048576.0,
+      "first_fold_rs_length": 8388608.0,
+      "bounds": {
+        "single_affine_optimistic": {
+          "m3_bits_including_fold_grinding": 90.43347804564593,
+          "m10_bits_including_fold_grinding": 79.33874054059784
+        },
+        "multilinear": {
+          "m3_bits_including_fold_grinding": 88.43347804564593,
+          "m10_bits_including_fold_grinding": 77.33874054059784
+        },
+        "powers": {
+          "m3_bits_including_fold_grinding": 86.5265874500374,
+          "m10_bits_including_fold_grinding": 75.43184994498932
+        }
+      }
+    }
+  ],
+  "dominance_checks": [
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 2,
+      "stage": 0,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 757941.2646999791
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 2,
+      "stage": 1,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 379015.1354470975
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 2,
+      "stage": 1,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 2274093.252375534
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 2,
+      "stage": 2,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 189517.98383097415
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 2,
+      "stage": 2,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 1137112.7827769802
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 2,
+      "stage": 3,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 94760.17283190491
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 2,
+      "stage": 3,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 568570.7969845925
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 2,
+      "stage": 4,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 47377.53496122333
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 2,
+      "stage": 4,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 284284.7299383222
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 2,
+      "stage": 5,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 23682.43651131491
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 2,
+      "stage": 5,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 142133.65764873457
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 2,
+      "stage": 6,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 11828.252140812981
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 2,
+      "stage": 6,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 71047.57260841668
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 2,
+      "stage": 7,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 5888.140860381613
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 2,
+      "stage": 7,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 35484.82207140829
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 2,
+      "stage": 8,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 2892.2720524502156
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 2,
+      "stage": 8,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 17664.438873559127
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 2,
+      "stage": 9,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 1344.0808831222728
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 2,
+      "stage": 9,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 8676.820111808052
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 2,
+      "stage": 10,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 480.8731207369649
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 2,
+      "stage": 10,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 4032.2435244994003
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 4,
+      "stage": 0,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 757941.2646999791
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 4,
+      "stage": 1,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 379015.1354470975
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 4,
+      "stage": 1,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 2274093.252375534
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 4,
+      "stage": 2,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 189517.98383097415
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 4,
+      "stage": 2,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 1137112.7827769802
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 4,
+      "stage": 3,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 94760.17283190491
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 4,
+      "stage": 3,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 568570.7969845925
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 4,
+      "stage": 4,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 47377.53496122333
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 4,
+      "stage": 4,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 284284.7299383222
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 4,
+      "stage": 5,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 23682.43651131491
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 4,
+      "stage": 5,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 142133.65764873457
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 4,
+      "stage": 6,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 11828.252140812981
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 4,
+      "stage": 6,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 71047.57260841668
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 4,
+      "stage": 7,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 5888.140860381613
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 4,
+      "stage": 7,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 35484.82207140829
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 4,
+      "stage": 8,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 2892.2720524502156
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 4,
+      "stage": 8,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 17664.438873559127
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 4,
+      "stage": 9,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 1344.0808831222728
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 4,
+      "stage": 9,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 8676.820111808052
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 6,
+      "stage": 0,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 757941.2646999791
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 6,
+      "stage": 1,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 379015.1354470975
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 6,
+      "stage": 1,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 2274093.252375534
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 6,
+      "stage": 2,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 189517.98383097415
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 6,
+      "stage": 2,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 1137112.7827769802
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 6,
+      "stage": 3,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 94760.17283190491
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 6,
+      "stage": 3,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 568570.7969845925
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 6,
+      "stage": 4,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 47377.53496122333
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 6,
+      "stage": 4,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 284284.7299383222
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 6,
+      "stage": 5,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 23682.43651131491
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 6,
+      "stage": 5,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 142133.65764873457
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 6,
+      "stage": 6,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 11828.252140812981
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 6,
+      "stage": 6,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 71047.57260841668
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 6,
+      "stage": 7,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 5888.140860381613
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 6,
+      "stage": 7,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 35484.82207140829
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 6,
+      "stage": 8,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 2892.2720524502156
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 6,
+      "stage": 8,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 17664.438873559127
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 8,
+      "stage": 0,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 757941.2646999791
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 8,
+      "stage": 1,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 379015.1354470975
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 8,
+      "stage": 1,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 2274093.252375534
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 8,
+      "stage": 2,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 189517.98383097415
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 8,
+      "stage": 2,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 1137112.7827769802
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 8,
+      "stage": 3,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 94760.17283190491
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 8,
+      "stage": 3,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 568570.7969845925
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 8,
+      "stage": 4,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 47377.53496122333
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 8,
+      "stage": 4,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 284284.7299383222
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 8,
+      "stage": 5,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 23682.43651131491
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 8,
+      "stage": 5,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 142133.65764873457
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 8,
+      "stage": 6,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 11828.252140812981
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 8,
+      "stage": 6,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 71047.57260841668
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 8,
+      "stage": 7,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 5888.140860381613
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 8,
+      "stage": 7,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 35484.82207140829
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 10,
+      "stage": 0,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 757941.2646999791
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 10,
+      "stage": 1,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 379015.1354470975
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 10,
+      "stage": 1,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 2274093.252375534
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 10,
+      "stage": 2,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 189517.98383097415
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 10,
+      "stage": 2,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 1137112.7827769802
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 10,
+      "stage": 3,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 94760.17283190491
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 10,
+      "stage": 3,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 568570.7969845925
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 10,
+      "stage": 4,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 47377.53496122333
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 10,
+      "stage": 4,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 284284.7299383222
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 10,
+      "stage": 5,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 23682.43651131491
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 10,
+      "stage": 5,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 142133.65764873457
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 10,
+      "stage": 6,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 11828.252140812981
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 10,
+      "stage": 6,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 71047.57260841668
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 12,
+      "stage": 0,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 757941.2646999791
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 12,
+      "stage": 1,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 379015.1354470975
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 12,
+      "stage": 1,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 2274093.252375534
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 12,
+      "stage": 2,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 189517.98383097415
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 12,
+      "stage": 2,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 1137112.7827769802
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 12,
+      "stage": 3,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 94760.17283190491
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 12,
+      "stage": 3,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 568570.7969845925
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 12,
+      "stage": 4,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 47377.53496122333
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 12,
+      "stage": 4,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 284284.7299383222
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 12,
+      "stage": 5,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 23682.43651131491
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 12,
+      "stage": 5,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 142133.65764873457
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 2,
+      "stage": 0,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 1516062.1682503556
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 2,
+      "stage": 1,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 758075.1885179868
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 2,
+      "stage": 1,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 4548456.010903419
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 2,
+      "stage": 2,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 379047.19798972824
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 2,
+      "stage": 2,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 2274292.9479664345
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 2,
+      "stage": 3,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 189523.1532922148
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 2,
+      "stage": 3,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 1137158.440203505
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 2,
+      "stage": 4,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 94755.77176582302
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 2,
+      "stage": 4,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 568573.671409825
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 2,
+      "stage": 5,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 47365.048405611116
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 2,
+      "stage": 5,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 284268.3680727244
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 2,
+      "stage": 6,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 23656.548047605527
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 2,
+      "stage": 6,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 142095.40829201383
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 2,
+      "stage": 7,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 11776.292582372747
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 2,
+      "stage": 7,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 70969.70979159248
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 2,
+      "stage": 8,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 5784.546741205369
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 2,
+      "stage": 8,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 35328.894039368635
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 2,
+      "stage": 9,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 2688.162349666267
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 2,
+      "stage": 9,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 17353.64417798571
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 2,
+      "stage": 10,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 961.7463249741259
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 2,
+      "stage": 10,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 8064.487924091611
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 4,
+      "stage": 0,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 1516062.1682503556
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 4,
+      "stage": 1,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 758075.1885179868
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 4,
+      "stage": 1,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 4548456.010903419
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 4,
+      "stage": 2,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 379047.19798972824
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 4,
+      "stage": 2,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 2274292.9479664345
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 4,
+      "stage": 3,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 189523.1532922148
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 4,
+      "stage": 3,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 1137158.440203505
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 4,
+      "stage": 4,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 94755.77176582302
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 4,
+      "stage": 4,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 568573.671409825
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 4,
+      "stage": 5,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 47365.048405611116
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 4,
+      "stage": 5,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 284268.3680727244
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 4,
+      "stage": 6,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 23656.548047605527
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 4,
+      "stage": 6,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 142095.40829201383
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 4,
+      "stage": 7,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 11776.292582372747
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 4,
+      "stage": 7,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 70969.70979159248
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 4,
+      "stage": 8,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 5784.546741205369
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 4,
+      "stage": 8,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 35328.894039368635
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 4,
+      "stage": 9,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 2688.162349666267
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 4,
+      "stage": 9,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 17353.64417798571
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 6,
+      "stage": 0,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 1516062.1682503556
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 6,
+      "stage": 1,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 758075.1885179868
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 6,
+      "stage": 1,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 4548456.010903419
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 6,
+      "stage": 2,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 379047.19798972824
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 6,
+      "stage": 2,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 2274292.9479664345
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 6,
+      "stage": 3,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 189523.1532922148
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 6,
+      "stage": 3,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 1137158.440203505
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 6,
+      "stage": 4,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 94755.77176582302
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 6,
+      "stage": 4,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 568573.671409825
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 6,
+      "stage": 5,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 47365.048405611116
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 6,
+      "stage": 5,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 284268.3680727244
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 6,
+      "stage": 6,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 23656.548047605527
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 6,
+      "stage": 6,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 142095.40829201383
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 6,
+      "stage": 7,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 11776.292582372747
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 6,
+      "stage": 7,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 70969.70979159248
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 6,
+      "stage": 8,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 5784.546741205369
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 6,
+      "stage": 8,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 35328.894039368635
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 8,
+      "stage": 0,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 1516062.1682503556
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 8,
+      "stage": 1,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 758075.1885179868
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 8,
+      "stage": 1,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 4548456.010903419
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 8,
+      "stage": 2,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 379047.19798972824
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 8,
+      "stage": 2,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 2274292.9479664345
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 8,
+      "stage": 3,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 189523.1532922148
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 8,
+      "stage": 3,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 1137158.440203505
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 8,
+      "stage": 4,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 94755.77176582302
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 8,
+      "stage": 4,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 568573.671409825
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 8,
+      "stage": 5,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 47365.048405611116
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 8,
+      "stage": 5,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 284268.3680727244
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 8,
+      "stage": 6,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 23656.548047605527
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 8,
+      "stage": 6,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 142095.40829201383
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 8,
+      "stage": 7,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 11776.292582372747
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 8,
+      "stage": 7,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 70969.70979159248
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 10,
+      "stage": 0,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 1516062.1682503556
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 10,
+      "stage": 1,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 758075.1885179868
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 10,
+      "stage": 1,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 4548456.010903419
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 10,
+      "stage": 2,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 379047.19798972824
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 10,
+      "stage": 2,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 2274292.9479664345
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 10,
+      "stage": 3,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 189523.1532922148
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 10,
+      "stage": 3,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 1137158.440203505
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 10,
+      "stage": 4,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 94755.77176582302
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 10,
+      "stage": 4,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 568573.671409825
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 10,
+      "stage": 5,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 47365.048405611116
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 10,
+      "stage": 5,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 284268.3680727244
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 10,
+      "stage": 6,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 23656.548047605527
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 10,
+      "stage": 6,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 142095.40829201383
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 12,
+      "stage": 0,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 1516062.1682503556
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 12,
+      "stage": 1,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 758075.1885179868
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 12,
+      "stage": 1,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 4548456.010903419
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 12,
+      "stage": 2,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 379047.19798972824
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 12,
+      "stage": 2,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 2274292.9479664345
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 12,
+      "stage": 3,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 189523.1532922148
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 12,
+      "stage": 3,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 1137158.440203505
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 12,
+      "stage": 4,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 94755.77176582302
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 12,
+      "stage": 4,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 568573.671409825
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 12,
+      "stage": 5,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 47365.048405611116
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 12,
+      "stage": 5,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 284268.3680727244
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 2,
+      "stage": 0,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 3032304.0072689457
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 2,
+      "stage": 1,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 1516195.2986442894
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 2,
+      "stage": 1,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 9097181.551902527
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 2,
+      "stage": 2,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 758105.6268023367
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 2,
+      "stage": 2,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 4548653.281334045
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 2,
+      "stage": 3,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 379049.11427321663
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 2,
+      "stage": 3,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 2274333.7270126753
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 2,
+      "stage": 4,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 189512.2453818162
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 2,
+      "stage": 4,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 1137151.5543981188
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 2,
+      "stage": 5,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 94730.27219467587
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 2,
+      "stage": 5,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 568537.7889257993
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 2,
+      "stage": 6,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 47313.139861061645
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 2,
+      "stage": 6,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 284191.0796595624
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 2,
+      "stage": 7,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 23552.59602624575
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 2,
+      "stage": 7,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 141939.48523186412
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 2,
+      "stage": 8,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 11569.09611865714
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 2,
+      "stage": 8,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 70657.80437090568
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 2,
+      "stage": 9,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 5376.32528272774
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 2,
+      "stage": 9,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 34707.292310297125
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 2,
+      "stage": 10,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 1923.4927334408153
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 2,
+      "stage": 10,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 16128.976723256146
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 4,
+      "stage": 0,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 3032304.0072689457
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 4,
+      "stage": 1,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 1516195.2986442894
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 4,
+      "stage": 1,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 9097181.551902527
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 4,
+      "stage": 2,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 758105.6268023367
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 4,
+      "stage": 2,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 4548653.281334045
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 4,
+      "stage": 3,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 379049.11427321663
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 4,
+      "stage": 3,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 2274333.7270126753
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 4,
+      "stage": 4,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 189512.2453818162
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 4,
+      "stage": 4,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 1137151.5543981188
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 4,
+      "stage": 5,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 94730.27219467587
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 4,
+      "stage": 5,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 568537.7889257993
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 4,
+      "stage": 6,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 47313.139861061645
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 4,
+      "stage": 6,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 284191.0796595624
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 4,
+      "stage": 7,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 23552.59602624575
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 4,
+      "stage": 7,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 141939.48523186412
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 4,
+      "stage": 8,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 11569.09611865714
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 4,
+      "stage": 8,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 70657.80437090568
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 4,
+      "stage": 9,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 5376.32528272774
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 4,
+      "stage": 9,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 34707.292310297125
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 6,
+      "stage": 0,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 3032304.0072689457
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 6,
+      "stage": 1,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 1516195.2986442894
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 6,
+      "stage": 1,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 9097181.551902527
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 6,
+      "stage": 2,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 758105.6268023367
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 6,
+      "stage": 2,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 4548653.281334045
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 6,
+      "stage": 3,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 379049.11427321663
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 6,
+      "stage": 3,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 2274333.7270126753
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 6,
+      "stage": 4,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 189512.2453818162
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 6,
+      "stage": 4,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 1137151.5543981188
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 6,
+      "stage": 5,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 94730.27219467587
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 6,
+      "stage": 5,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 568537.7889257993
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 6,
+      "stage": 6,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 47313.139861061645
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 6,
+      "stage": 6,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 284191.0796595624
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 6,
+      "stage": 7,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 23552.59602624575
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 6,
+      "stage": 7,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 141939.48523186412
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 6,
+      "stage": 8,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 11569.09611865714
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 6,
+      "stage": 8,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 70657.80437090568
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 8,
+      "stage": 0,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 3032304.0072689457
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 8,
+      "stage": 1,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 1516195.2986442894
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 8,
+      "stage": 1,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 9097181.551902527
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 8,
+      "stage": 2,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 758105.6268023367
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 8,
+      "stage": 2,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 4548653.281334045
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 8,
+      "stage": 3,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 379049.11427321663
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 8,
+      "stage": 3,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 2274333.7270126753
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 8,
+      "stage": 4,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 189512.2453818162
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 8,
+      "stage": 4,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 1137151.5543981188
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 8,
+      "stage": 5,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 94730.27219467587
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 8,
+      "stage": 5,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 568537.7889257993
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 8,
+      "stage": 6,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 47313.139861061645
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 8,
+      "stage": 6,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 284191.0796595624
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 8,
+      "stage": 7,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 23552.59602624575
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 8,
+      "stage": 7,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 141939.48523186412
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 10,
+      "stage": 0,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 3032304.0072689457
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 10,
+      "stage": 1,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 1516195.2986442894
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 10,
+      "stage": 1,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 9097181.551902527
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 10,
+      "stage": 2,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 758105.6268023367
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 10,
+      "stage": 2,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 4548653.281334045
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 10,
+      "stage": 3,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 379049.11427321663
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 10,
+      "stage": 3,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 2274333.7270126753
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 10,
+      "stage": 4,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 189512.2453818162
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 10,
+      "stage": 4,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 1137151.5543981188
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 10,
+      "stage": 5,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 94730.27219467587
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 10,
+      "stage": 5,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 568537.7889257993
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 10,
+      "stage": 6,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 47313.139861061645
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 10,
+      "stage": 6,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 284191.0796595624
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 12,
+      "stage": 0,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 3032304.0072689457
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 12,
+      "stage": 1,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 1516195.2986442894
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 12,
+      "stage": 1,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 9097181.551902527
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 12,
+      "stage": 2,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 758105.6268023367
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 12,
+      "stage": 2,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 4548653.281334045
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 12,
+      "stage": 3,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 379049.11427321663
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 12,
+      "stage": 3,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 2274333.7270126753
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 12,
+      "stage": 4,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 189512.2453818162
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 12,
+      "stage": 4,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 1137151.5543981188
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 12,
+      "stage": 5,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 94730.27219467587
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 12,
+      "stage": 5,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 568537.7889257993
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 1,
+      "final_log_dimension": 3,
+      "stage": 0,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 243623.89081942194
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 1,
+      "final_log_dimension": 3,
+      "stage": 1,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 121832.98960562625
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 1,
+      "final_log_dimension": 3,
+      "stage": 1,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 2274227.192152363
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 1,
+      "final_log_dimension": 3,
+      "stage": 2,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 60916.76210678991
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 1,
+      "final_log_dimension": 3,
+      "stage": 2,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 1137158.440203505
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 1,
+      "final_log_dimension": 3,
+      "stage": 3,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 30448.959689321437
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 1,
+      "final_log_dimension": 3,
+      "stage": 3,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 568562.7634152333
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 1,
+      "final_log_dimension": 3,
+      "stage": 4,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 15185.50159972052
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 1,
+      "final_log_dimension": 3,
+      "stage": 4,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 284191.0796595624
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 1,
+      "final_log_dimension": 3,
+      "stage": 5,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 7437.27607627959
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 1,
+      "final_log_dimension": 3,
+      "stage": 5,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 141731.44649681586
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 1,
+      "final_log_dimension": 3,
+      "stage": 6,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 3116.4143876336325
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 1,
+      "final_log_dimension": 3,
+      "stage": 6,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 69414.588574898
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 1,
+      "final_log_dimension": 6,
+      "stage": 0,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 243623.89081942194
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 1,
+      "final_log_dimension": 6,
+      "stage": 1,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 121832.98960562625
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 1,
+      "final_log_dimension": 6,
+      "stage": 1,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 2274227.192152363
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 1,
+      "final_log_dimension": 6,
+      "stage": 2,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 60916.76210678991
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 1,
+      "final_log_dimension": 6,
+      "stage": 2,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 1137158.440203505
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 1,
+      "final_log_dimension": 6,
+      "stage": 3,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 30448.959689321437
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 1,
+      "final_log_dimension": 6,
+      "stage": 3,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 568562.7634152333
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 1,
+      "final_log_dimension": 6,
+      "stage": 4,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 15185.50159972052
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 1,
+      "final_log_dimension": 6,
+      "stage": 4,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 284191.0796595624
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 1,
+      "final_log_dimension": 6,
+      "stage": 5,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 7437.27607627959
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 1,
+      "final_log_dimension": 6,
+      "stage": 5,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 141731.44649681586
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 1,
+      "final_log_dimension": 9,
+      "stage": 0,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 243623.89081942194
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 1,
+      "final_log_dimension": 9,
+      "stage": 1,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 121832.98960562625
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 1,
+      "final_log_dimension": 9,
+      "stage": 1,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 2274227.192152363
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 1,
+      "final_log_dimension": 9,
+      "stage": 2,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 60916.76210678991
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 1,
+      "final_log_dimension": 9,
+      "stage": 2,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 1137158.440203505
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 1,
+      "final_log_dimension": 9,
+      "stage": 3,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 30448.959689321437
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 1,
+      "final_log_dimension": 9,
+      "stage": 3,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 568562.7634152333
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 1,
+      "final_log_dimension": 9,
+      "stage": 4,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 15185.50159972052
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 1,
+      "final_log_dimension": 9,
+      "stage": 4,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 284191.0796595624
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 1,
+      "final_log_dimension": 12,
+      "stage": 0,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 243623.89081942194
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 1,
+      "final_log_dimension": 12,
+      "stage": 1,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 121832.98960562625
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 1,
+      "final_log_dimension": 12,
+      "stage": 1,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 2274227.192152363
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 1,
+      "final_log_dimension": 12,
+      "stage": 2,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 60916.76210678991
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 1,
+      "final_log_dimension": 12,
+      "stage": 2,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 1137158.440203505
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 1,
+      "final_log_dimension": 12,
+      "stage": 3,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 30448.959689321437
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 1,
+      "final_log_dimension": 12,
+      "stage": 3,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 568562.7634152333
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 2,
+      "final_log_dimension": 3,
+      "stage": 0,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 487305.52267381153
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 2,
+      "final_log_dimension": 3,
+      "stage": 1,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 243673.19870768246
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 2,
+      "final_log_dimension": 3,
+      "stage": 1,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 4548589.149278272
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 2,
+      "final_log_dimension": 3,
+      "stage": 2,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 121834.42665119476
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 2,
+      "final_log_dimension": 3,
+      "stage": 2,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 2274333.7270126753
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 2,
+      "final_log_dimension": 3,
+      "stage": 3,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 60898.032125148784
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 2,
+      "final_log_dimension": 3,
+      "stage": 3,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 1137127.6325510696
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 2,
+      "final_log_dimension": 3,
+      "stage": 4,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 30371.017232702274
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 2,
+      "final_log_dimension": 3,
+      "stage": 4,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 568382.4223948366
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 2,
+      "final_log_dimension": 3,
+      "stage": 5,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 14874.553847270196
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 2,
+      "final_log_dimension": 3,
+      "stage": 5,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 283462.9257378015
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 2,
+      "final_log_dimension": 3,
+      "stage": 6,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 6232.828933075421
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 2,
+      "final_log_dimension": 3,
+      "stage": 6,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 138829.18110408876
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 2,
+      "final_log_dimension": 6,
+      "stage": 0,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 487305.52267381153
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 2,
+      "final_log_dimension": 6,
+      "stage": 1,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 243673.19870768246
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 2,
+      "final_log_dimension": 6,
+      "stage": 1,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 4548589.149278272
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 2,
+      "final_log_dimension": 6,
+      "stage": 2,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 121834.42665119476
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 2,
+      "final_log_dimension": 6,
+      "stage": 2,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 2274333.7270126753
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 2,
+      "final_log_dimension": 6,
+      "stage": 3,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 60898.032125148784
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 2,
+      "final_log_dimension": 6,
+      "stage": 3,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 1137127.6325510696
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 2,
+      "final_log_dimension": 6,
+      "stage": 4,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 30371.017232702274
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 2,
+      "final_log_dimension": 6,
+      "stage": 4,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 568382.4223948366
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 2,
+      "final_log_dimension": 6,
+      "stage": 5,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 14874.553847270196
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 2,
+      "final_log_dimension": 6,
+      "stage": 5,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 283462.9257378015
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 2,
+      "final_log_dimension": 9,
+      "stage": 0,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 487305.52267381153
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 2,
+      "final_log_dimension": 9,
+      "stage": 1,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 243673.19870768246
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 2,
+      "final_log_dimension": 9,
+      "stage": 1,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 4548589.149278272
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 2,
+      "final_log_dimension": 9,
+      "stage": 2,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 121834.42665119476
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 2,
+      "final_log_dimension": 9,
+      "stage": 2,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 2274333.7270126753
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 2,
+      "final_log_dimension": 9,
+      "stage": 3,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 60898.032125148784
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 2,
+      "final_log_dimension": 9,
+      "stage": 3,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 1137127.6325510696
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 2,
+      "final_log_dimension": 9,
+      "stage": 4,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 30371.017232702274
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 2,
+      "final_log_dimension": 9,
+      "stage": 4,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 568382.4223948366
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 2,
+      "final_log_dimension": 12,
+      "stage": 0,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 487305.52267381153
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 2,
+      "final_log_dimension": 12,
+      "stage": 1,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 243673.19870768246
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 2,
+      "final_log_dimension": 12,
+      "stage": 1,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 4548589.149278272
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 2,
+      "final_log_dimension": 12,
+      "stage": 2,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 121834.42665119476
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 2,
+      "final_log_dimension": 12,
+      "stage": 2,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 2274333.7270126753
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 2,
+      "final_log_dimension": 12,
+      "stage": 3,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 60898.032125148784
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 2,
+      "final_log_dimension": 12,
+      "stage": 3,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 1137127.6325510696
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 3,
+      "final_log_dimension": 3,
+      "stage": 0,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 974668.7966367268
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 3,
+      "final_log_dimension": 3,
+      "stage": 1,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 487353.61723007367
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 3,
+      "final_log_dimension": 3,
+      "stage": 1,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 9097313.069513528
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 3,
+      "final_log_dimension": 3,
+      "stage": 2,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 243669.75574938572
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 3,
+      "final_log_dimension": 3,
+      "stage": 2,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 4548684.3008166915
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 3,
+      "final_log_dimension": 3,
+      "stage": 3,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 121796.1769969553
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 3,
+      "final_log_dimension": 3,
+      "stage": 3,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 2274257.3708282146
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 3,
+      "final_log_dimension": 3,
+      "stage": 4,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 60742.04849863537
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 3,
+      "final_log_dimension": 3,
+      "stage": 4,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 1136765.1078654735
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 3,
+      "final_log_dimension": 3,
+      "stage": 5,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 29749.109389242003
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 3,
+      "final_log_dimension": 3,
+      "stage": 5,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 566925.8842197548
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 3,
+      "final_log_dimension": 3,
+      "stage": 6,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 12465.6580239572
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 3,
+      "final_log_dimension": 3,
+      "stage": 6,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 277658.36616246484
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 3,
+      "final_log_dimension": 6,
+      "stage": 0,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 974668.7966367268
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 3,
+      "final_log_dimension": 6,
+      "stage": 1,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 487353.61723007367
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 3,
+      "final_log_dimension": 6,
+      "stage": 1,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 9097313.069513528
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 3,
+      "final_log_dimension": 6,
+      "stage": 2,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 243669.75574938572
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 3,
+      "final_log_dimension": 6,
+      "stage": 2,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 4548684.3008166915
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 3,
+      "final_log_dimension": 6,
+      "stage": 3,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 121796.1769969553
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 3,
+      "final_log_dimension": 6,
+      "stage": 3,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 2274257.3708282146
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 3,
+      "final_log_dimension": 6,
+      "stage": 4,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 60742.04849863537
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 3,
+      "final_log_dimension": 6,
+      "stage": 4,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 1136765.1078654735
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 3,
+      "final_log_dimension": 6,
+      "stage": 5,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 29749.109389242003
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 3,
+      "final_log_dimension": 6,
+      "stage": 5,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 566925.8842197548
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 3,
+      "final_log_dimension": 9,
+      "stage": 0,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 974668.7966367268
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 3,
+      "final_log_dimension": 9,
+      "stage": 1,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 487353.61723007367
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 3,
+      "final_log_dimension": 9,
+      "stage": 1,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 9097313.069513528
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 3,
+      "final_log_dimension": 9,
+      "stage": 2,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 243669.75574938572
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 3,
+      "final_log_dimension": 9,
+      "stage": 2,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 4548684.3008166915
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 3,
+      "final_log_dimension": 9,
+      "stage": 3,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 121796.1769969553
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 3,
+      "final_log_dimension": 9,
+      "stage": 3,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 2274257.3708282146
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 3,
+      "final_log_dimension": 9,
+      "stage": 4,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 60742.04849863537
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 3,
+      "final_log_dimension": 9,
+      "stage": 4,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 1136765.1078654735
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 3,
+      "final_log_dimension": 12,
+      "stage": 0,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 974668.7966367268
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 3,
+      "final_log_dimension": 12,
+      "stage": 1,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 487353.61723007367
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 3,
+      "final_log_dimension": 12,
+      "stage": 1,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 9097313.069513528
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 3,
+      "final_log_dimension": 12,
+      "stage": 2,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 243669.75574938572
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 3,
+      "final_log_dimension": 12,
+      "stage": 2,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 4548684.3008166915
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 3,
+      "final_log_dimension": 12,
+      "stage": 3,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 121796.1769969553
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 3,
+      "final_log_dimension": 12,
+      "stage": 3,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 2274257.3708282146
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 1,
+      "final_log_dimension": 4,
+      "stage": 0,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 75794.04515814099
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 1,
+      "final_log_dimension": 4,
+      "stage": 1,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 37904.069132761964
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 1,
+      "final_log_dimension": 4,
+      "stage": 1,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 2274292.9479664345
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 1,
+      "final_log_dimension": 4,
+      "stage": 2,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 18946.01936224445
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 1,
+      "final_log_dimension": 4,
+      "stage": 2,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 1137151.5543981188
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 1,
+      "final_log_dimension": 4,
+      "stage": 3,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 9421.0384104983
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 1,
+      "final_log_dimension": 4,
+      "stage": 3,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 568382.4223948366
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 1,
+      "final_log_dimension": 4,
+      "stage": 4,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 4301.060459534971
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 1,
+      "final_log_dimension": 4,
+      "stage": 4,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 282631.2663599846
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 1,
+      "final_log_dimension": 8,
+      "stage": 0,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 75794.04515814099
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 1,
+      "final_log_dimension": 8,
+      "stage": 1,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 37904.069132761964
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 1,
+      "final_log_dimension": 8,
+      "stage": 1,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 2274292.9479664345
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 1,
+      "final_log_dimension": 8,
+      "stage": 2,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 18946.01936224445
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 1,
+      "final_log_dimension": 8,
+      "stage": 2,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 1137151.5543981188
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 1,
+      "final_log_dimension": 8,
+      "stage": 3,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 9421.0384104983
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 1,
+      "final_log_dimension": 8,
+      "stage": 3,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 568382.4223948366
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 1,
+      "final_log_dimension": 12,
+      "stage": 0,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 75794.04515814099
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 1,
+      "final_log_dimension": 12,
+      "stage": 1,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 37904.069132761964
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 1,
+      "final_log_dimension": 12,
+      "stage": 1,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 2274292.9479664345
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 1,
+      "final_log_dimension": 12,
+      "stage": 2,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 18946.01936224445
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 1,
+      "final_log_dimension": 12,
+      "stage": 2,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 1137151.5543981188
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 2,
+      "final_log_dimension": 4,
+      "stage": 0,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 151606.05417883903
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 2,
+      "final_log_dimension": 4,
+      "stage": 1,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 75809.26131688591
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 2,
+      "final_log_dimension": 4,
+      "stage": 1,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 4548653.281334045
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 2,
+      "final_log_dimension": 4,
+      "stage": 2,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 37892.10887787035
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 2,
+      "final_log_dimension": 4,
+      "stage": 2,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 2274307.32039735
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 2,
+      "final_log_dimension": 4,
+      "stage": 3,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 18842.081165574848
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 2,
+      "final_log_dimension": 4,
+      "stage": 3,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 1136765.1078654735
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 2,
+      "final_log_dimension": 4,
+      "stage": 4,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 8602.121152420072
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 2,
+      "final_log_dimension": 4,
+      "stage": 4,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 565262.5490120659
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 2,
+      "final_log_dimension": 8,
+      "stage": 0,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 151606.05417883903
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 2,
+      "final_log_dimension": 8,
+      "stage": 1,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 75809.26131688591
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 2,
+      "final_log_dimension": 8,
+      "stage": 1,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 4548653.281334045
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 2,
+      "final_log_dimension": 8,
+      "stage": 2,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 37892.10887787035
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 2,
+      "final_log_dimension": 8,
+      "stage": 2,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 2274307.32039735
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 2,
+      "final_log_dimension": 8,
+      "stage": 3,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 18842.081165574848
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 2,
+      "final_log_dimension": 8,
+      "stage": 3,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 1136765.1078654735
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 2,
+      "final_log_dimension": 12,
+      "stage": 0,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 151606.05417883903
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 2,
+      "final_log_dimension": 12,
+      "stage": 1,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 75809.26131688591
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 2,
+      "final_log_dimension": 12,
+      "stage": 1,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 4548653.281334045
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 2,
+      "final_log_dimension": 12,
+      "stage": 2,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 37892.10887787035
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 2,
+      "final_log_dimension": 12,
+      "stage": 2,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 2274307.32039735
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 3,
+      "final_log_dimension": 4,
+      "stage": 0,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 303230.07540719473
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 3,
+      "final_log_dimension": 4,
+      "stage": 1,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 151619.64570928665
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 3,
+      "final_log_dimension": 4,
+      "stage": 1,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 9097373.949563695
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 3,
+      "final_log_dimension": 4,
+      "stage": 2,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 75784.28790921663
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 3,
+      "final_log_dimension": 4,
+      "stage": 2,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 4548618.852407134
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 3,
+      "final_log_dimension": 4,
+      "stage": 3,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 37684.16667571702
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 3,
+      "final_log_dimension": 4,
+      "stage": 3,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 2273530.478806792
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 3,
+      "final_log_dimension": 4,
+      "stage": 4,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 17204.242538188948
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 3,
+      "final_log_dimension": 4,
+      "stage": 4,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 1130525.1143162234
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 3,
+      "final_log_dimension": 8,
+      "stage": 0,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 303230.07540719473
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 3,
+      "final_log_dimension": 8,
+      "stage": 1,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 151619.64570928665
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 3,
+      "final_log_dimension": 8,
+      "stage": 1,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 9097373.949563695
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 3,
+      "final_log_dimension": 8,
+      "stage": 2,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 75784.28790921663
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 3,
+      "final_log_dimension": 8,
+      "stage": 2,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 4548618.852407134
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 3,
+      "final_log_dimension": 8,
+      "stage": 3,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 37684.16667571702
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 3,
+      "final_log_dimension": 8,
+      "stage": 3,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 2273530.478806792
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 3,
+      "final_log_dimension": 12,
+      "stage": 0,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 303230.07540719473
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 3,
+      "final_log_dimension": 12,
+      "stage": 1,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 151619.64570928665
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 3,
+      "final_log_dimension": 12,
+      "stage": 1,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 9097373.949563695
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 3,
+      "final_log_dimension": 12,
+      "stage": 2,
+      "role": "fold",
+      "bcgm_over_bchks_error_lower_bound": 75784.28790921663
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 3,
+      "final_log_dimension": 12,
+      "stage": 2,
+      "role": "powers_combination",
+      "bcgm_over_bchks_error_lower_bound": 4548618.852407134
+    }
+  ]
+}

@@ -1,0 +1,518 @@
+{
+  "scope": "Necessary accounting screen only; transfer to the current globally discounted ledger is not established",
+  "static_interactive_tensor_transfer": "holds by BCHKS25 Thm 4.6 and BCGM26 Lemmas 4.1/4.4",
+  "block_grinding_transfer": "not established; late prover messages can fork after a valid ticket",
+  "admitted_for_certified_retuning": 0,
+  "retuned_complete_size": null,
+  "valid_geometries": 39,
+  "mask_choices": [
+    11,
+    12,
+    13,
+    14
+  ],
+  "ruled_out_profiles": 156,
+  "best_optimistic_affine_bits_ceiling": 97.04818582253012,
+  "best_second_coordinate_affine_bits_ceiling": 95.04818737295356,
+  "geometry_sha256": "4eddc6b64dae53a5b7b3a7bf0ca23240c278eb981d131df77e87dfa1e6b9cd89",
+  "rows": [
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 2,
+      "coordinate_grinding_bits": [
+        24,
+        0
+      ],
+      "optimistic_final_column_affine_bits_ceiling": 95.04818737295356,
+      "whir_second_coordinate_affine_bits_ceiling": 95.04818737295356,
+      "status": "explicit_affine_bound_cannot_certify_target_without_late_ticket"
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 4,
+      "coordinate_grinding_bits": [
+        24,
+        0
+      ],
+      "optimistic_final_column_affine_bits_ceiling": 95.04818737295356,
+      "whir_second_coordinate_affine_bits_ceiling": 95.04818737295356,
+      "status": "explicit_affine_bound_cannot_certify_target_without_late_ticket"
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 6,
+      "coordinate_grinding_bits": [
+        24,
+        0
+      ],
+      "optimistic_final_column_affine_bits_ceiling": 95.04818737295356,
+      "whir_second_coordinate_affine_bits_ceiling": 95.04818737295356,
+      "status": "explicit_affine_bound_cannot_certify_target_without_late_ticket"
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 8,
+      "coordinate_grinding_bits": [
+        24,
+        0
+      ],
+      "optimistic_final_column_affine_bits_ceiling": 95.04818737295356,
+      "whir_second_coordinate_affine_bits_ceiling": 95.04818737295356,
+      "status": "explicit_affine_bound_cannot_certify_target_without_late_ticket"
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 10,
+      "coordinate_grinding_bits": [
+        24,
+        0
+      ],
+      "optimistic_final_column_affine_bits_ceiling": 95.04818737295356,
+      "whir_second_coordinate_affine_bits_ceiling": 95.04818737295356,
+      "status": "explicit_affine_bound_cannot_certify_target_without_late_ticket"
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "final_log_dimension": 12,
+      "coordinate_grinding_bits": [
+        24,
+        0
+      ],
+      "optimistic_final_column_affine_bits_ceiling": 95.04818737295356,
+      "whir_second_coordinate_affine_bits_ceiling": 95.04818737295356,
+      "status": "explicit_affine_bound_cannot_certify_target_without_late_ticket"
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 2,
+      "coordinate_grinding_bits": [
+        24,
+        0
+      ],
+      "optimistic_final_column_affine_bits_ceiling": 92.54818737359824,
+      "whir_second_coordinate_affine_bits_ceiling": 92.54818737359824,
+      "status": "explicit_affine_bound_cannot_certify_target_without_late_ticket"
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 4,
+      "coordinate_grinding_bits": [
+        24,
+        0
+      ],
+      "optimistic_final_column_affine_bits_ceiling": 92.54818737359824,
+      "whir_second_coordinate_affine_bits_ceiling": 92.54818737359824,
+      "status": "explicit_affine_bound_cannot_certify_target_without_late_ticket"
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 6,
+      "coordinate_grinding_bits": [
+        24,
+        0
+      ],
+      "optimistic_final_column_affine_bits_ceiling": 92.54818737359824,
+      "whir_second_coordinate_affine_bits_ceiling": 92.54818737359824,
+      "status": "explicit_affine_bound_cannot_certify_target_without_late_ticket"
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 8,
+      "coordinate_grinding_bits": [
+        24,
+        0
+      ],
+      "optimistic_final_column_affine_bits_ceiling": 92.54818737359824,
+      "whir_second_coordinate_affine_bits_ceiling": 92.54818737359824,
+      "status": "explicit_affine_bound_cannot_certify_target_without_late_ticket"
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 10,
+      "coordinate_grinding_bits": [
+        24,
+        0
+      ],
+      "optimistic_final_column_affine_bits_ceiling": 92.54818737359824,
+      "whir_second_coordinate_affine_bits_ceiling": 92.54818737359824,
+      "status": "explicit_affine_bound_cannot_certify_target_without_late_ticket"
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "final_log_dimension": 12,
+      "coordinate_grinding_bits": [
+        24,
+        0
+      ],
+      "optimistic_final_column_affine_bits_ceiling": 92.54818737359824,
+      "whir_second_coordinate_affine_bits_ceiling": 92.54818737359824,
+      "status": "explicit_affine_bound_cannot_certify_target_without_late_ticket"
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 2,
+      "coordinate_grinding_bits": [
+        24,
+        0
+      ],
+      "optimistic_final_column_affine_bits_ceiling": 90.04818737375939,
+      "whir_second_coordinate_affine_bits_ceiling": 90.04818737375939,
+      "status": "explicit_affine_bound_cannot_certify_target_without_late_ticket"
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 4,
+      "coordinate_grinding_bits": [
+        24,
+        0
+      ],
+      "optimistic_final_column_affine_bits_ceiling": 90.04818737375939,
+      "whir_second_coordinate_affine_bits_ceiling": 90.04818737375939,
+      "status": "explicit_affine_bound_cannot_certify_target_without_late_ticket"
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 6,
+      "coordinate_grinding_bits": [
+        24,
+        0
+      ],
+      "optimistic_final_column_affine_bits_ceiling": 90.04818737375939,
+      "whir_second_coordinate_affine_bits_ceiling": 90.04818737375939,
+      "status": "explicit_affine_bound_cannot_certify_target_without_late_ticket"
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 8,
+      "coordinate_grinding_bits": [
+        24,
+        0
+      ],
+      "optimistic_final_column_affine_bits_ceiling": 90.04818737375939,
+      "whir_second_coordinate_affine_bits_ceiling": 90.04818737375939,
+      "status": "explicit_affine_bound_cannot_certify_target_without_late_ticket"
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 10,
+      "coordinate_grinding_bits": [
+        24,
+        0
+      ],
+      "optimistic_final_column_affine_bits_ceiling": 90.04818737375939,
+      "whir_second_coordinate_affine_bits_ceiling": 90.04818737375939,
+      "status": "explicit_affine_bound_cannot_certify_target_without_late_ticket"
+    },
+    {
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "final_log_dimension": 12,
+      "coordinate_grinding_bits": [
+        24,
+        0
+      ],
+      "optimistic_final_column_affine_bits_ceiling": 90.04818737375939,
+      "whir_second_coordinate_affine_bits_ceiling": 90.04818737375939,
+      "status": "explicit_affine_bound_cannot_certify_target_without_late_ticket"
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 1,
+      "final_log_dimension": 3,
+      "coordinate_grinding_bits": [
+        24,
+        0,
+        0
+      ],
+      "optimistic_final_column_affine_bits_ceiling": 96.04818685614588,
+      "whir_second_coordinate_affine_bits_ceiling": 95.04818737295356,
+      "status": "explicit_affine_bound_cannot_certify_target_without_late_ticket"
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 1,
+      "final_log_dimension": 6,
+      "coordinate_grinding_bits": [
+        24,
+        0,
+        0
+      ],
+      "optimistic_final_column_affine_bits_ceiling": 96.04818685614588,
+      "whir_second_coordinate_affine_bits_ceiling": 95.04818737295356,
+      "status": "explicit_affine_bound_cannot_certify_target_without_late_ticket"
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 1,
+      "final_log_dimension": 9,
+      "coordinate_grinding_bits": [
+        24,
+        0,
+        0
+      ],
+      "optimistic_final_column_affine_bits_ceiling": 96.04818685614588,
+      "whir_second_coordinate_affine_bits_ceiling": 95.04818737295356,
+      "status": "explicit_affine_bound_cannot_certify_target_without_late_ticket"
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 1,
+      "final_log_dimension": 12,
+      "coordinate_grinding_bits": [
+        24,
+        0,
+        0
+      ],
+      "optimistic_final_column_affine_bits_ceiling": 96.04818685614588,
+      "whir_second_coordinate_affine_bits_ceiling": 95.04818737295356,
+      "status": "explicit_affine_bound_cannot_certify_target_without_late_ticket"
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 2,
+      "final_log_dimension": 3,
+      "coordinate_grinding_bits": [
+        24,
+        0,
+        0
+      ],
+      "optimistic_final_column_affine_bits_ceiling": 93.54818685743521,
+      "whir_second_coordinate_affine_bits_ceiling": 92.54818737359824,
+      "status": "explicit_affine_bound_cannot_certify_target_without_late_ticket"
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 2,
+      "final_log_dimension": 6,
+      "coordinate_grinding_bits": [
+        24,
+        0,
+        0
+      ],
+      "optimistic_final_column_affine_bits_ceiling": 93.54818685743521,
+      "whir_second_coordinate_affine_bits_ceiling": 92.54818737359824,
+      "status": "explicit_affine_bound_cannot_certify_target_without_late_ticket"
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 2,
+      "final_log_dimension": 9,
+      "coordinate_grinding_bits": [
+        24,
+        0,
+        0
+      ],
+      "optimistic_final_column_affine_bits_ceiling": 93.54818685743521,
+      "whir_second_coordinate_affine_bits_ceiling": 92.54818737359824,
+      "status": "explicit_affine_bound_cannot_certify_target_without_late_ticket"
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 2,
+      "final_log_dimension": 12,
+      "coordinate_grinding_bits": [
+        24,
+        0,
+        0
+      ],
+      "optimistic_final_column_affine_bits_ceiling": 93.54818685743521,
+      "whir_second_coordinate_affine_bits_ceiling": 92.54818737359824,
+      "status": "explicit_affine_bound_cannot_certify_target_without_late_ticket"
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 3,
+      "final_log_dimension": 3,
+      "coordinate_grinding_bits": [
+        24,
+        0,
+        0
+      ],
+      "optimistic_final_column_affine_bits_ceiling": 91.04818685775754,
+      "whir_second_coordinate_affine_bits_ceiling": 90.04818737375939,
+      "status": "explicit_affine_bound_cannot_certify_target_without_late_ticket"
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 3,
+      "final_log_dimension": 6,
+      "coordinate_grinding_bits": [
+        24,
+        0,
+        0
+      ],
+      "optimistic_final_column_affine_bits_ceiling": 91.04818685775754,
+      "whir_second_coordinate_affine_bits_ceiling": 90.04818737375939,
+      "status": "explicit_affine_bound_cannot_certify_target_without_late_ticket"
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 3,
+      "final_log_dimension": 9,
+      "coordinate_grinding_bits": [
+        24,
+        0,
+        0
+      ],
+      "optimistic_final_column_affine_bits_ceiling": 91.04818685775754,
+      "whir_second_coordinate_affine_bits_ceiling": 90.04818737375939,
+      "status": "explicit_affine_bound_cannot_certify_target_without_late_ticket"
+    },
+    {
+      "fold_arity": 8,
+      "log_blowup": 3,
+      "final_log_dimension": 12,
+      "coordinate_grinding_bits": [
+        24,
+        0,
+        0
+      ],
+      "optimistic_final_column_affine_bits_ceiling": 91.04818685775754,
+      "whir_second_coordinate_affine_bits_ceiling": 90.04818737375939,
+      "status": "explicit_affine_bound_cannot_certify_target_without_late_ticket"
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 1,
+      "final_log_dimension": 4,
+      "coordinate_grinding_bits": [
+        24,
+        0,
+        0,
+        0
+      ],
+      "optimistic_final_column_affine_bits_ceiling": 97.04818582253012,
+      "whir_second_coordinate_affine_bits_ceiling": 95.04818737295356,
+      "status": "explicit_affine_bound_cannot_certify_target_without_late_ticket"
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 1,
+      "final_log_dimension": 8,
+      "coordinate_grinding_bits": [
+        24,
+        0,
+        0,
+        0
+      ],
+      "optimistic_final_column_affine_bits_ceiling": 97.04818582253012,
+      "whir_second_coordinate_affine_bits_ceiling": 95.04818737295356,
+      "status": "explicit_affine_bound_cannot_certify_target_without_late_ticket"
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 1,
+      "final_log_dimension": 12,
+      "coordinate_grinding_bits": [
+        24,
+        0,
+        0,
+        0
+      ],
+      "optimistic_final_column_affine_bits_ceiling": 97.04818582253012,
+      "whir_second_coordinate_affine_bits_ceiling": 95.04818737295356,
+      "status": "explicit_affine_bound_cannot_certify_target_without_late_ticket"
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 2,
+      "final_log_dimension": 4,
+      "coordinate_grinding_bits": [
+        24,
+        0,
+        0,
+        0
+      ],
+      "optimistic_final_column_affine_bits_ceiling": 94.54818582510879,
+      "whir_second_coordinate_affine_bits_ceiling": 92.54818737359824,
+      "status": "explicit_affine_bound_cannot_certify_target_without_late_ticket"
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 2,
+      "final_log_dimension": 8,
+      "coordinate_grinding_bits": [
+        24,
+        0,
+        0,
+        0
+      ],
+      "optimistic_final_column_affine_bits_ceiling": 94.54818582510879,
+      "whir_second_coordinate_affine_bits_ceiling": 92.54818737359824,
+      "status": "explicit_affine_bound_cannot_certify_target_without_late_ticket"
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 2,
+      "final_log_dimension": 12,
+      "coordinate_grinding_bits": [
+        24,
+        0,
+        0,
+        0
+      ],
+      "optimistic_final_column_affine_bits_ceiling": 94.54818582510879,
+      "whir_second_coordinate_affine_bits_ceiling": 92.54818737359824,
+      "status": "explicit_affine_bound_cannot_certify_target_without_late_ticket"
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 3,
+      "final_log_dimension": 4,
+      "coordinate_grinding_bits": [
+        24,
+        0,
+        0,
+        0
+      ],
+      "optimistic_final_column_affine_bits_ceiling": 92.04818582575345,
+      "whir_second_coordinate_affine_bits_ceiling": 90.04818737375939,
+      "status": "explicit_affine_bound_cannot_certify_target_without_late_ticket"
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 3,
+      "final_log_dimension": 8,
+      "coordinate_grinding_bits": [
+        24,
+        0,
+        0,
+        0
+      ],
+      "optimistic_final_column_affine_bits_ceiling": 92.04818582575345,
+      "whir_second_coordinate_affine_bits_ceiling": 90.04818737375939,
+      "status": "explicit_affine_bound_cannot_certify_target_without_late_ticket"
+    },
+    {
+      "fold_arity": 16,
+      "log_blowup": 3,
+      "final_log_dimension": 12,
+      "coordinate_grinding_bits": [
+        24,
+        0,
+        0,
+        0
+      ],
+      "optimistic_final_column_affine_bits_ceiling": 92.04818582575345,
+      "whir_second_coordinate_affine_bits_ceiling": 90.04818737375939,
+      "status": "explicit_affine_bound_cannot_certify_target_without_late_ticket"
+    }
+  ]
+}

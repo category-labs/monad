@@ -1,0 +1,78 @@
+{
+  "scope": "Single-core, sequential primitive benchmark. No full AES wrapper proof.",
+  "controlled_candidates_per_sample": 16777216,
+  "samples_per_backend": 7,
+  "aes_backends_match_each_other": true,
+  "blake3_control_stream_unchanged": true,
+  "controlled": {
+    "blake3": {
+      "median_ns_per_candidate": 8.445921838283539,
+      "million_candidates_per_second": 118.40033795567656,
+      "speedup_over_blake3": 1.0,
+      "min_ns_per_candidate": 8.435596883296967,
+      "max_ns_per_candidate": 8.45210599899292,
+      "projected_seconds_for_335544320_candidates": 2.8339811
+    },
+    "aesni8": {
+      "median_ns_per_candidate": 2.2716590762138367,
+      "million_candidates_per_second": 440.206900089381,
+      "speedup_over_blake3": 3.717953070828003,
+      "min_ns_per_candidate": 2.266813039779663,
+      "max_ns_per_candidate": 2.2792394161224365,
+      "projected_seconds_for_335544320_candidates": 0.7622423
+    },
+    "vaes256": {
+      "median_ns_per_candidate": 1.4239790439605713,
+      "million_candidates_per_second": 702.257525657582,
+      "speedup_over_blake3": 5.931212172050334,
+      "min_ns_per_candidate": 1.422596037387848,
+      "max_ns_per_candidate": 1.4277154803276062,
+      "projected_seconds_for_335544320_candidates": 0.47780808
+    },
+    "vaes512": {
+      "median_ns_per_candidate": 1.4216889142990112,
+      "million_candidates_per_second": 703.3887582172416,
+      "speedup_over_blake3": 5.940766473830141,
+      "min_ns_per_candidate": 1.4172926545143127,
+      "max_ns_per_candidate": 1.4270323514938354,
+      "projected_seconds_for_335544320_candidates": 0.47703964
+    }
+  },
+  "searches": {
+    "blake3": {
+      "seconds": 2.090848704,
+      "candidates_evaluated": 247967232,
+      "aggregate_ns_per_candidate": 8.431955654527773,
+      "all_verified": true,
+      "nonces": [
+        14797702,
+        16126316,
+        19660289,
+        4437836,
+        52964014,
+        25256364,
+        85017796,
+        29706284
+      ]
+    },
+    "vaes512": {
+      "seconds": 0.735426866,
+      "candidates_evaluated": 436516864,
+      "aggregate_ns_per_candidate": 1.6847616361506712,
+      "all_verified": true,
+      "nonces": [
+        14048416,
+        7291474,
+        2812809,
+        1476969,
+        54609238,
+        125107184,
+        136533612,
+        94636727
+      ]
+    }
+  },
+  "blake3_after_median_ns_per_candidate": 8.429492115974426,
+  "blake3_control_drift_percent": -0.19452846739168583,
+  "aes256_key_expansion_ns_per_key": 25.82354
+}

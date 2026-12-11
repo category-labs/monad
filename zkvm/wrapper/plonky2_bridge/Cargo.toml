@@ -1,0 +1,19 @@
+[package]
+name = "monad-zisk-plonky2-bridge"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+plonky2 = { path = "../../../../plonky2/plonky2" }
+monad-zisk-relation = { path = "../adapter", default-features = false }
+hypercat = { path = "../../../../hypercat/hypercat", default-features = false }
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+
+[profile.release]
+debug = 1

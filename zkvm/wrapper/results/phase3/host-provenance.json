@@ -1,0 +1,28 @@
+{
+  "host": "peach48",
+  "machine": "Linux 6.17.0-41-generic x86_64",
+  "cpu": "AMD Ryzen 9 7950X 16-Core Processor",
+  "rustc": "rustc 1.94.1 (e408947bf 2026-03-25)\nbinary: rustc\ncommit-hash: e408947bfd200af42db322daf0fadfe7e26d3bd1\ncommit-date: 2026-03-25\nhost: x86_64-unknown-linux-gnu\nrelease: 1.94.1\nLLVM version: 21.1.8",
+  "cmake": "cmake version 3.31.6",
+  "gpu_used": false,
+  "gpu_transfer_seconds": 0,
+  "record_scope": "Single sequential bring-up execution of both proofs and public verifier checks",
+  "failed_run": "prove.OUkgNQuL (Goldilocks quadratic BLAKE3 leaf compressor rejected the 32-field reduction-mask leaf)",
+  "recovery": "Enabled 512-byte single and 1024-byte paired canonical BLAKE3 leaf encodings for group size 32. The calibration geometry and security assumptions are unchanged.",
+  "diagnostics": [
+    "pcs-diagnostic.Xu6XZLFj",
+    "pcs-instrumented.vnshnaOt"
+  ],
+  "accepted_prove": "prove.J0bfYlcY",
+  "accepted_public_verification": "verifier.TLKICu5o",
+  "raw_witness_repeat": "raw-duration.Tmp3oRiw",
+  "raw_witness_repeat_matched": true,
+  "phase1_receipt_chain_checked_privately": true,
+  "trusted_manifest_sha256": "f8a9bdf4b5821276ece9f3f0a9ad63391c8d4bb8cac722f96ce344994dc3d7d5",
+  "release_archive_sha256": {
+    "adapter": "abb49ccfe8b8cdf8082e0e27a72bfe296417728bbcdf0618690fa5a6a3c8abf9",
+    "hypercat": "36b3042aa2f0434063de613f4f65cefe38f0ed9ef5bbd8c146638346366c4541"
+  },
+  "successful_locked_release_build_log_sha256": "fbece3eca5c9ae8cdbb086a03ab942705ea7a8b3cac3efe84b5dd1d4d320bfd5",
+  "successful_locked_release_test_log_sha256": "d2794c3875811dc77730ac7f596b79ea1dee0ab4002585dd3281ad5bde6bc722"
+}

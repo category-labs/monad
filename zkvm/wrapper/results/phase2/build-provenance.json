@@ -1,0 +1,27 @@
+{
+  "format": "monad-zisk-phase2-build-v1",
+  "monad_revision": "3e01251d5df91144c1a8cd282bc3a53a44ed394a",
+  "branch": "rindal/zisk-wapper",
+  "adapter_source_manifest_sha256": "6cfae8ca352569dffb689e7fbd3e6b2751851634c814d1b7d1dc66ad641c787a",
+  "hypercat_source_manifest_sha256": "741acb812fc646424ebb7552aa257858a3cf214a3cd3111878195d07fd43d522",
+  "binary_sha256": "f74d3b21abc4f2f045ce8649845668cda8fbabb64202a214075e25abfa373f45",
+  "cargo_lock_sha256": "30fc505bed0fbdce7b4163d1ac2b1f8571b90646a7e54c2c6688ba46cc01998b",
+  "rustc": "1.94.1 (e408947bfd200af42db322daf0fadfe7e26d3bd1)",
+  "llvm": "21.1.8",
+  "target": "x86_64-unknown-linux-gnu",
+  "native_cxx": "Ubuntu 15.2.0-4ubuntu4 GCC 15.2.0",
+  "cmake": "3.31.6",
+  "build": "cargo +1.94.1 build --release --locked -j2",
+  "tests": "cargo +1.94.1 test --release --locked -j2",
+  "tests_passed": 19,
+  "validation_driver_sha256": "9dac93976cb353a6126eb61a8a4a906bc9f0b7a3500947c2b71cf0450ddb7ef2",
+  "public_report_sha256": "9836ac084a1e712e900950d1a54ce2285b8ec03b47fbd93981cad578ab01ffb0",
+  "host_cpu": "AMD Ryzen 9 7950X; 16 logical CPUs; boost disabled at inspection",
+  "diagnostic_run": {
+    "elapsed_seconds": 5.50,
+    "peak_rss_kib": 3243096,
+    "exit_status": 0,
+    "is_benchmark": false,
+    "scope": "input/source checks, relation generation, index compilation, witness placement, compiled evaluation and rejection checks; no outer proof"
+  }
+}

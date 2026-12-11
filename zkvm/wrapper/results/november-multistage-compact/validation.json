@@ -1,0 +1,9 @@
+{
+  "original_full_bytes": 234592,
+  "compact_bytes": 88544,
+  "statement_bytes": 53204,
+  "combined_bytes": 141748,
+  "exact_original_proof_recovered": true,
+  "standalone_accepted": true,
+  "digest": "4639280123f4ad917e1f1ff9a60681ee4e0317f6ecccb1b0b87de9b845822fc4"
+}

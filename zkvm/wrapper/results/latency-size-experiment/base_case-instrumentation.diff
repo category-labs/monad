@@ -1,0 +1,26 @@
+--- accepted/hypercat/hypercat/src/pcs/whir/zk/base_case.rs
+
++++ candidate/hypercat/hypercat/src/pcs/whir/zk/base_case.rs
+
+@@ -648,12 +648,14 @@
+
+ 
+     whir_profile_detail!(HidingBaseMainAuthentication, {
+         if transparent.query_grinding_bits != 0 {
+-            proof.query_grinding_nonce = Some(grind_transcript(
+-                transcript,
+-                transparent.query_grinding_bits,
+-                QUERY_CHALLENGE_LABEL,
+-                QUERY_NONCE_LABEL,
+-            )?);
++            proof.query_grinding_nonce = Some(whir_profile_detail!(HidingQueryGrinding, {
++                grind_transcript(
++                    transcript,
++                    transparent.query_grinding_bits,
++                    QUERY_CHALLENGE_LABEL,
++                    QUERY_NONCE_LABEL,
++                )
++            })?);
+         }
+         derive_unique_group_slices(
+             &transparent.query_schedule,

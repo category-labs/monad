@@ -1,0 +1,5 @@
+Cpus_allowed_list:	0-15
+scaling_governor=userspace
+scaling_driver=acpi-cpufreq
+boost=0
+global_boost=0

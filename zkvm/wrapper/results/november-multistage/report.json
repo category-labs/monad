@@ -1,0 +1,141 @@
+{
+  "agreement": 0.6,
+  "application_scope": "synthetic common-point contract fixture; not an outer execution proof",
+  "capacity_assumptions": false,
+  "claims": 5,
+  "code_stages": 3,
+  "events": [
+    {
+      "bits": 125.99999999,
+      "error": 1.1754943589701883e-38,
+      "event": "private-claim-batching",
+      "stage": 0
+    },
+    {
+      "bits": 127.99999999,
+      "error": 2.938735897425471e-39,
+      "event": "epsilon",
+      "stage": 0
+    },
+    {
+      "bits": 103.77290218230532,
+      "error": 5.770902089425379e-32,
+      "event": "fold-0",
+      "stage": 0
+    },
+    {
+      "bits": 104.77290203537164,
+      "error": 2.885451338586279e-32,
+      "event": "fold-1",
+      "stage": 0
+    },
+    {
+      "bits": 239.9923485040085,
+      "error": 5.689896550559863e-73,
+      "event": "ood-tuple",
+      "stage": 0
+    },
+    {
+      "bits": 106.12299087097352,
+      "error": 1.1318699194204649e-32,
+      "event": "source-query-and-batching",
+      "stage": 0
+    },
+    {
+      "bits": 127.99999999,
+      "error": 2.938735897425471e-39,
+      "event": "epsilon",
+      "stage": 1
+    },
+    {
+      "bits": 102.87148700257174,
+      "error": 1.0779452761659816e-31,
+      "event": "fold-0",
+      "stage": 1
+    },
+    {
+      "bits": 103.87148692390913,
+      "error": 5.389726674703498e-32,
+      "event": "fold-1",
+      "stage": 1
+    },
+    {
+      "bits": 241.21036445338413,
+      "error": 2.4459356920816952e-73,
+      "event": "ood-tuple",
+      "stage": 1
+    },
+    {
+      "bits": 106.12299087097352,
+      "error": 1.1318699194204649e-32,
+      "event": "source-query-and-batching",
+      "stage": 1
+    },
+    {
+      "bits": 104.91325411168212,
+      "error": 2.617963393914375e-32,
+      "event": "base-gamma",
+      "stage": 2
+    },
+    {
+      "bits": 106.1230455599337,
+      "error": 1.1318270138763625e-32,
+      "event": "base-query",
+      "stage": 2
+    }
+  ],
+  "fold_switch_iterations": 2,
+  "grinding_bits": 0,
+  "interactive_union_bits": 101.35501192209637,
+  "layouts": [
+    {
+      "auxiliary_per_column": 165,
+      "fresh_ood_padding": 0,
+      "main_per_column": 48,
+      "mask_per_column": 2,
+      "occupied_degree": 359,
+      "seed_per_column": 144,
+      "stage": 0,
+      "width": 4
+    },
+    {
+      "auxiliary_per_column": 79,
+      "fresh_ood_padding": 5,
+      "main_per_column": 12,
+      "mask_per_column": 2,
+      "occupied_degree": 237,
+      "seed_per_column": 144,
+      "stage": 1,
+      "width": 4
+    },
+    {
+      "auxiliary_per_column": 227,
+      "fresh_ood_padding": 2,
+      "main_per_column": 12,
+      "mask_per_column": 0,
+      "occupied_degree": 383,
+      "seed_per_column": 144,
+      "stage": 2,
+      "width": 1
+    }
+  ],
+  "polynomial_elements": 64,
+  "polynomials": 3,
+  "private_elements": 659,
+  "proof_bytes": 234592,
+  "proof_components_bytes": {
+    "fold_messages_roots_ood": 288,
+    "header": 32,
+    "merkle_siblings": 202752,
+    "queried_field_values": 23040,
+    "query_indices": 2304,
+    "terminal_blinded_message_and_seed": 6128,
+    "terminal_root_and_blind_claim": 48
+  },
+  "queries": 144,
+  "replay_digest": "4639280123f4ad917e1f1ff9a60681ee4e0317f6ecccb1b0b87de9b845822fc4",
+  "rows": 2048,
+  "statement_bytes": 53204,
+  "status": "interactive event ledger only; compiled security and outer composition not certified",
+  "verified_in_process": true
+}

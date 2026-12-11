@@ -1,0 +1,12 @@
+{
+  "format": "monad-zisk-public-package-v2",
+  "pcs_profile": "monad-zisk-conditional-full-rate-compression-v1",
+  "r1cs_sha256": "3e349d39d65704f43ea162f236b35e26614e5fc028183c17ed861a880b90fc4b",
+  "relation_sha256": "15f548b97be1711506a514c1feea4bf1b3714b4497e9935ea80f3f815b7e5da9",
+  "profile_sha256": "4ad3f33da979205473714539cf23108864ca90860a5398f3965863381f4cb823",
+  "parameter_id": "4c91abd524879331c2b908d4dd3d2a6abf3fd8c1f275e22d9bc8dd0f9e6eefe8",
+  "pcs_parameter_id": "a49df6b21cdb1c762b7dedb88eea40111bdb0e1397f43877f4721d2dad1aefd1",
+  "fixed_commitments": [
+    "dd74b462c5e17b38ad3d43b9295362a34c050cc43682a03f51d4649302e99e0905000000"
+  ]
+}

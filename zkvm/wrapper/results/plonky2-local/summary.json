@@ -1,0 +1,2626 @@
+{
+  "environment": {
+    "repository": "https://github.com/0xPolygonZero/plonky2",
+    "revision": "5d9da5a65bbcba2c66eb29c035090eb2e9ccb05f",
+    "branch": "codex/plonky2-size-eval",
+    "rustc": "rustc 1.97.0-nightly (f53b654a8 2026-04-30)",
+    "cargo": "cargo 1.97.0-nightly (eb9b60f1f 2026-04-24)",
+    "rustflags": "-C target-cpu=native",
+    "rayon_num_threads": 8,
+    "cpu": {
+      "Name": "13th Gen Intel(R) Core(TM) i7-13700H",
+      "NumberOfCores": 14,
+      "NumberOfLogicalProcessors": 20
+    },
+    "os": {
+      "Caption": "Microsoft Windows 11 Home",
+      "Version": "10.0.26200",
+      "TotalVisibleMemorySize": 33217592
+    },
+    "upstream_changes": "none",
+    "clock": "2026-12-03T18:51:11.2751410Z"
+  },
+  "scope": "Single runs of a padded arithmetic fixture; no ZisK verifier; conjectured upstream settings, not a certified composed security target.",
+  "timing_scope": "Stage timers are single observations. Construct+build+prove sum excludes validation, serialization and file IO; it is not whole-process wall time.",
+  "cases": [
+    {
+      "case": "zk-leaf-rate8",
+      "parameters": {
+        "child_verifier_key": "circuit constant at every recursion layer",
+        "final_folds": null,
+        "final_queries": 10,
+        "final_rate_bits": 8,
+        "fixture": "private x*x=y; padded with noops; public [y, context0, context1, context2]",
+        "leaf_noops": 4000,
+        "leaf_zk": true,
+        "mode": "recursive_size_probe",
+        "public_inputs": [
+          49,
+          8316312762727821935,
+          1,
+          20261203
+        ],
+        "randomness": "upstream prover randomness; proof bytes are not deterministic",
+        "rayon_num_threads": "8",
+        "security_limitations": "upstream README notes approximately 95-bit default Poseidon security; final KeccakGoldilocksConfig still uses Poseidon InnerHasher",
+        "security_status": "100-bit upstream configuration target, not certification; default Poseidon remains in recursive chain",
+        "standard_rounds": 1,
+        "terminal_zk": false
+      },
+      "rows": [
+        16384,
+        8192,
+        4096,
+        4096
+      ],
+      "raw_bytes": 51183,
+      "compact_bytes": 45345,
+      "compact_kib": 44.2822265625,
+      "final_verifier_data_bytes": 1053,
+      "final_prove_seconds": 3.8423185,
+      "final_build_seconds": 0.7459363,
+      "sum_construct_build_prove_seconds": 17.3519847,
+      "fresh_process_verification": {
+        "compact_bytes": 45345,
+        "compact_verify_seconds": 0.0022026,
+        "mode": "public_only_replay",
+        "mutated_public_inputs_rejected": 4,
+        "raw_bytes": 51183,
+        "raw_verify_seconds": 0.0014929,
+        "verified": true,
+        "verifier_key_trust": "saved public key is an externally trusted input, not authenticated by this file format"
+      },
+      "final_compact_breakdown": {
+        "commitment_caps": 75,
+        "framing": 100,
+        "fri_commitment_caps": 50,
+        "fri_fold_authentication": 5900,
+        "fri_fold_values": 2240,
+        "fri_initial_authentication": 16300,
+        "fri_initial_values": 16320,
+        "opening_values": 3296,
+        "pow_witness": 8,
+        "public_inputs": 32,
+        "terminal_polynomial": 1024,
+        "total": 45345
+      },
+      "stages": [
+        {
+          "checks": {
+            "compact_roundtrip": true,
+            "decompression_identity": true,
+            "mutated_public_inputs_rejected": 4,
+            "public_verifier_roundtrip": true,
+            "raw_roundtrip": true
+          },
+          "compact_breakdown": {
+            "commitment_caps": 1536,
+            "framing": 301,
+            "fri_commitment_caps": 1536,
+            "fri_fold_authentication": 10208,
+            "fri_fold_values": 18480,
+            "fri_initial_authentication": 41472,
+            "fri_initial_values": 59808,
+            "opening_values": 4112,
+            "pow_witness": 8,
+            "public_inputs": 32,
+            "terminal_polynomial": 64,
+            "total": 137557
+          },
+          "compact_bytes": 137557,
+          "config": {
+            "fri_config": {
+              "cap_height": 4,
+              "num_query_rounds": 28,
+              "proof_of_work_bits": 16,
+              "rate_bits": 3,
+              "reduction_strategy": {
+                "ConstantArityBits": [
+                  4,
+                  5
+                ]
+              }
+            },
+            "max_quotient_degree_factor": 8,
+            "num_challenges": 2,
+            "num_constants": 2,
+            "num_routed_wires": 80,
+            "num_wires": 135,
+            "security_bits": 100,
+            "use_base_arithmetic_gate": true,
+            "zero_knowledge": true
+          },
+          "degree_bits": 14,
+          "fri_hiding": true,
+          "gates_before_build": 4001,
+          "hash_bytes": 32,
+          "hash_config": "plonky2::plonk::config::PoseidonGoldilocksConfig",
+          "num_constants": 4,
+          "num_partial_products": 9,
+          "opening_vector_lengths": {
+            "constants": 4,
+            "lookup_zs": 0,
+            "lookup_zs_next": 0,
+            "partial_products": 18,
+            "quotient": 16,
+            "sigmas": 80,
+            "wires": 135,
+            "zs": 2,
+            "zs_next": 2
+          },
+          "public_inputs": [
+            49,
+            8316312762727821935,
+            1,
+            20261203
+          ],
+          "public_verifier_data_bytes": 1577,
+          "quotient_degree_factor": 8,
+          "raw_breakdown": {
+            "commitment_caps": 1536,
+            "framing": 204,
+            "fri_commitment_caps": 1536,
+            "fri_fold_authentication": 13440,
+            "fri_fold_values": 21504,
+            "fri_initial_authentication": 46592,
+            "fri_initial_values": 59808,
+            "opening_values": 4112,
+            "pow_witness": 8,
+            "public_inputs": 32,
+            "terminal_polynomial": 64,
+            "total": 148836
+          },
+          "raw_bytes": 148836,
+          "reduction_arity_bits": [
+            4,
+            4,
+            4
+          ],
+          "rows": 16384,
+          "seconds": {
+            "build": 1.4010869000000001,
+            "compress": 0.0006728,
+            "construct": 0.0011578,
+            "decode_compact": 0.000488,
+            "decode_raw": 0.0005902,
+            "decompress": 0.007348,
+            "prove": 1.9751071,
+            "serialize_compact": 0.000187,
+            "serialize_raw": 0.0003557,
+            "verify": 0.0070434,
+            "verify_compact": 0.0153004,
+            "verify_raw_roundtrip": 0.0076325
+          },
+          "security_status": "upstream target 100 bits; conjectured FRI; not certified; recursive Poseidon assumptions remain",
+          "stage": "leaf",
+          "terminal_coefficients": 4
+        },
+        {
+          "checks": {
+            "compact_roundtrip": true,
+            "decompression_identity": true,
+            "mutated_public_inputs_rejected": 4,
+            "public_verifier_roundtrip": true,
+            "raw_roundtrip": true
+          },
+          "compact_breakdown": {
+            "commitment_caps": 1536,
+            "framing": 279,
+            "fri_commitment_caps": 1024,
+            "fri_fold_authentication": 8256,
+            "fri_fold_values": 13200,
+            "fri_initial_authentication": 37760,
+            "fri_initial_values": 57344,
+            "opening_values": 4128,
+            "pow_witness": 8,
+            "public_inputs": 32,
+            "terminal_polynomial": 512,
+            "total": 124079
+          },
+          "compact_bytes": 124079,
+          "config": {
+            "fri_config": {
+              "cap_height": 4,
+              "num_query_rounds": 28,
+              "proof_of_work_bits": 16,
+              "rate_bits": 3,
+              "reduction_strategy": {
+                "ConstantArityBits": [
+                  4,
+                  5
+                ]
+              }
+            },
+            "max_quotient_degree_factor": 8,
+            "num_challenges": 2,
+            "num_constants": 2,
+            "num_routed_wires": 80,
+            "num_wires": 135,
+            "security_bits": 100,
+            "use_base_arithmetic_gate": true,
+            "zero_knowledge": false
+          },
+          "degree_bits": 13,
+          "fri_hiding": false,
+          "gates_before_build": 4229,
+          "hash_bytes": 32,
+          "hash_config": "plonky2::plonk::config::PoseidonGoldilocksConfig",
+          "num_constants": 5,
+          "num_partial_products": 9,
+          "opening_vector_lengths": {
+            "constants": 5,
+            "lookup_zs": 0,
+            "lookup_zs_next": 0,
+            "partial_products": 18,
+            "quotient": 16,
+            "sigmas": 80,
+            "wires": 135,
+            "zs": 2,
+            "zs_next": 2
+          },
+          "public_inputs": [
+            49,
+            8316312762727821935,
+            1,
+            20261203
+          ],
+          "public_verifier_data_bytes": 1897,
+          "quotient_degree_factor": 8,
+          "raw_breakdown": {
+            "commitment_caps": 1536,
+            "framing": 176,
+            "fri_commitment_caps": 1024,
+            "fri_fold_authentication": 10752,
+            "fri_fold_values": 14336,
+            "fri_initial_authentication": 43008,
+            "fri_initial_values": 57344,
+            "opening_values": 4128,
+            "pow_witness": 8,
+            "public_inputs": 32,
+            "terminal_polynomial": 512,
+            "total": 132856
+          },
+          "raw_bytes": 132856,
+          "reduction_arity_bits": [
+            4,
+            4
+          ],
+          "rows": 8192,
+          "seconds": {
+            "build": 0.6341111,
+            "compress": 0.0005642,
+            "construct": 0.0780735,
+            "decode_compact": 0.0004254,
+            "decode_raw": 0.0004481,
+            "decompress": 0.0068182,
+            "prove": 0.9926304,
+            "serialize_compact": 0.0001536,
+            "serialize_raw": 0.0003258,
+            "verify": 0.0060034,
+            "verify_compact": 0.0126888,
+            "verify_raw_roundtrip": 0.006162
+          },
+          "security_status": "upstream target 100 bits; conjectured FRI; not certified; recursive Poseidon assumptions remain",
+          "stage": "standard",
+          "terminal_coefficients": 32
+        },
+        {
+          "checks": {
+            "compact_roundtrip": true,
+            "decompression_identity": true,
+            "mutated_public_inputs_rejected": 4,
+            "public_verifier_roundtrip": true,
+            "raw_roundtrip": true
+          },
+          "compact_breakdown": {
+            "commitment_caps": 1536,
+            "framing": 120,
+            "fri_commitment_caps": 1024,
+            "fri_fold_authentication": 6208,
+            "fri_fold_values": 5760,
+            "fri_initial_authentication": 21632,
+            "fri_initial_values": 24576,
+            "opening_values": 4128,
+            "pow_witness": 8,
+            "public_inputs": 32,
+            "terminal_polynomial": 256,
+            "total": 65280
+          },
+          "compact_bytes": 65280,
+          "config": {
+            "fri_config": {
+              "cap_height": 4,
+              "num_query_rounds": 12,
+              "proof_of_work_bits": 16,
+              "rate_bits": 7,
+              "reduction_strategy": {
+                "ConstantArityBits": [
+                  4,
+                  5
+                ]
+              }
+            },
+            "max_quotient_degree_factor": 8,
+            "num_challenges": 2,
+            "num_constants": 2,
+            "num_routed_wires": 80,
+            "num_wires": 135,
+            "security_bits": 100,
+            "use_base_arithmetic_gate": true,
+            "zero_knowledge": false
+          },
+          "degree_bits": 12,
+          "fri_hiding": false,
+          "gates_before_build": 3966,
+          "hash_bytes": 32,
+          "hash_config": "plonky2::plonk::config::PoseidonGoldilocksConfig",
+          "num_constants": 5,
+          "num_partial_products": 9,
+          "opening_vector_lengths": {
+            "constants": 5,
+            "lookup_zs": 0,
+            "lookup_zs_next": 0,
+            "partial_products": 18,
+            "quotient": 16,
+            "sigmas": 80,
+            "wires": 135,
+            "zs": 2,
+            "zs_next": 2
+          },
+          "public_inputs": [
+            49,
+            8316312762727821935,
+            1,
+            20261203
+          ],
+          "public_verifier_data_bytes": 1897,
+          "quotient_degree_factor": 8,
+          "raw_breakdown": {
+            "commitment_caps": 1536,
+            "framing": 80,
+            "fri_commitment_caps": 1024,
+            "fri_fold_authentication": 6912,
+            "fri_fold_values": 6144,
+            "fri_initial_authentication": 23040,
+            "fri_initial_values": 24576,
+            "opening_values": 4128,
+            "pow_witness": 8,
+            "public_inputs": 32,
+            "terminal_polynomial": 256,
+            "total": 67736
+          },
+          "raw_bytes": 67736,
+          "reduction_arity_bits": [
+            4,
+            4
+          ],
+          "rows": 4096,
+          "seconds": {
+            "build": 2.449906,
+            "compress": 0.0007677,
+            "construct": 0.0907935,
+            "decode_compact": 0.0002154,
+            "decode_raw": 0.0002289,
+            "decompress": 0.0031815,
+            "prove": 5.0839883,
+            "serialize_compact": 8.35e-05,
+            "serialize_raw": 0.000163,
+            "verify": 0.0030691,
+            "verify_compact": 0.0060292,
+            "verify_raw_roundtrip": 0.0030337
+          },
+          "security_status": "upstream target 100 bits; conjectured FRI; not certified; recursive Poseidon assumptions remain",
+          "stage": "high_rate",
+          "terminal_coefficients": 16
+        },
+        {
+          "checks": {
+            "compact_roundtrip": true,
+            "decompression_identity": true,
+            "mutated_public_inputs_rejected": 4,
+            "public_verifier_roundtrip": true,
+            "raw_roundtrip": true
+          },
+          "compact_breakdown": {
+            "commitment_caps": 75,
+            "framing": 100,
+            "fri_commitment_caps": 50,
+            "fri_fold_authentication": 5900,
+            "fri_fold_values": 2240,
+            "fri_initial_authentication": 16300,
+            "fri_initial_values": 16320,
+            "opening_values": 3296,
+            "pow_witness": 8,
+            "public_inputs": 32,
+            "terminal_polynomial": 1024,
+            "total": 45345
+          },
+          "compact_bytes": 45345,
+          "config": {
+            "fri_config": {
+              "cap_height": 0,
+              "num_query_rounds": 10,
+              "proof_of_work_bits": 20,
+              "rate_bits": 8,
+              "reduction_strategy": {
+                "MinSize": null
+              }
+            },
+            "max_quotient_degree_factor": 8,
+            "num_challenges": 2,
+            "num_constants": 2,
+            "num_routed_wires": 37,
+            "num_wires": 135,
+            "security_bits": 100,
+            "use_base_arithmetic_gate": true,
+            "zero_knowledge": false
+          },
+          "degree_bits": 12,
+          "fri_hiding": false,
+          "gates_before_build": 3262,
+          "hash_bytes": 25,
+          "hash_config": "plonky2::plonk::config::KeccakGoldilocksConfig",
+          "num_constants": 6,
+          "num_partial_products": 4,
+          "opening_vector_lengths": {
+            "constants": 6,
+            "lookup_zs": 0,
+            "lookup_zs_next": 0,
+            "partial_products": 8,
+            "quotient": 16,
+            "sigmas": 37,
+            "wires": 135,
+            "zs": 2,
+            "zs_next": 2
+          },
+          "public_inputs": [
+            49,
+            8316312762727821935,
+            1,
+            20261203
+          ],
+          "public_verifier_data_bytes": 1053,
+          "quotient_degree_factor": 8,
+          "raw_breakdown": {
+            "commitment_caps": 75,
+            "framing": 68,
+            "fri_commitment_caps": 50,
+            "fri_fold_authentication": 7750,
+            "fri_fold_values": 2560,
+            "fri_initial_authentication": 20000,
+            "fri_initial_values": 16320,
+            "opening_values": 3296,
+            "pow_witness": 8,
+            "public_inputs": 32,
+            "terminal_polynomial": 1024,
+            "total": 51183
+          },
+          "raw_bytes": 51183,
+          "reduction_arity_bits": [
+            3,
+            3
+          ],
+          "rows": 4096,
+          "seconds": {
+            "build": 0.7459363,
+            "compress": 0.0008404,
+            "construct": 0.0568753,
+            "decode_compact": 0.000161,
+            "decode_raw": 0.0001821,
+            "decompress": 0.001065,
+            "prove": 3.8423185,
+            "serialize_compact": 2.27e-05,
+            "serialize_raw": 5.84e-05,
+            "verify": 0.0010395,
+            "verify_compact": 0.0018965,
+            "verify_raw_roundtrip": 0.0009508
+          },
+          "security_status": "upstream target 100 bits; conjectured FRI; not certified; recursive Poseidon assumptions remain",
+          "stage": "final",
+          "terminal_coefficients": 64
+        }
+      ]
+    },
+    {
+      "case": "no-zk-leaf-rate8",
+      "parameters": {
+        "child_verifier_key": "circuit constant at every recursion layer",
+        "final_folds": null,
+        "final_queries": 10,
+        "final_rate_bits": 8,
+        "fixture": "private x*x=y; padded with noops; public [y, context0, context1, context2]",
+        "leaf_noops": 4000,
+        "leaf_zk": false,
+        "mode": "recursive_size_probe",
+        "public_inputs": [
+          49,
+          8316312762727821935,
+          1,
+          20261203
+        ],
+        "randomness": "upstream prover randomness; proof bytes are not deterministic",
+        "rayon_num_threads": "8",
+        "security_limitations": "upstream README notes approximately 95-bit default Poseidon security; final KeccakGoldilocksConfig still uses Poseidon InnerHasher",
+        "security_status": "100-bit upstream configuration target, not certification; default Poseidon remains in recursive chain",
+        "standard_rounds": 1,
+        "terminal_zk": false
+      },
+      "rows": [
+        4096,
+        4096,
+        4096,
+        4096
+      ],
+      "raw_bytes": 51183,
+      "compact_bytes": 44595,
+      "compact_kib": 43.5498046875,
+      "final_verifier_data_bytes": 1053,
+      "final_prove_seconds": 5.1122616,
+      "final_build_seconds": 0.9481329,
+      "sum_construct_build_prove_seconds": 16.0722388,
+      "fresh_process_verification": {
+        "compact_bytes": 44595,
+        "compact_verify_seconds": 0.0026048,
+        "mode": "public_only_replay",
+        "mutated_public_inputs_rejected": 4,
+        "raw_bytes": 51183,
+        "raw_verify_seconds": 0.0014303,
+        "verified": true,
+        "verifier_key_trust": "saved public key is an externally trusted input, not authenticated by this file format"
+      },
+      "final_compact_breakdown": {
+        "commitment_caps": 75,
+        "framing": 100,
+        "fri_commitment_caps": 50,
+        "fri_fold_authentication": 5650,
+        "fri_fold_values": 2240,
+        "fri_initial_authentication": 15800,
+        "fri_initial_values": 16320,
+        "opening_values": 3296,
+        "pow_witness": 8,
+        "public_inputs": 32,
+        "terminal_polynomial": 1024,
+        "total": 44595
+      },
+      "stages": [
+        {
+          "checks": {
+            "compact_roundtrip": true,
+            "decompression_identity": true,
+            "mutated_public_inputs_rejected": 4,
+            "public_verifier_roundtrip": true,
+            "raw_roundtrip": true
+          },
+          "compact_breakdown": {
+            "commitment_caps": 1536,
+            "framing": 280,
+            "fri_commitment_caps": 1024,
+            "fri_fold_authentication": 6336,
+            "fri_fold_values": 13440,
+            "fri_initial_authentication": 34176,
+            "fri_initial_values": 57120,
+            "opening_values": 4112,
+            "pow_witness": 8,
+            "public_inputs": 32,
+            "terminal_polynomial": 256,
+            "total": 118320
+          },
+          "compact_bytes": 118320,
+          "config": {
+            "fri_config": {
+              "cap_height": 4,
+              "num_query_rounds": 28,
+              "proof_of_work_bits": 16,
+              "rate_bits": 3,
+              "reduction_strategy": {
+                "ConstantArityBits": [
+                  4,
+                  5
+                ]
+              }
+            },
+            "max_quotient_degree_factor": 8,
+            "num_challenges": 2,
+            "num_constants": 2,
+            "num_routed_wires": 80,
+            "num_wires": 135,
+            "security_bits": 100,
+            "use_base_arithmetic_gate": true,
+            "zero_knowledge": false
+          },
+          "degree_bits": 12,
+          "fri_hiding": false,
+          "gates_before_build": 4001,
+          "hash_bytes": 32,
+          "hash_config": "plonky2::plonk::config::PoseidonGoldilocksConfig",
+          "num_constants": 4,
+          "num_partial_products": 9,
+          "opening_vector_lengths": {
+            "constants": 4,
+            "lookup_zs": 0,
+            "lookup_zs_next": 0,
+            "partial_products": 18,
+            "quotient": 16,
+            "sigmas": 80,
+            "wires": 135,
+            "zs": 2,
+            "zs_next": 2
+          },
+          "public_inputs": [
+            49,
+            8316312762727821935,
+            1,
+            20261203
+          ],
+          "public_verifier_data_bytes": 1569,
+          "quotient_degree_factor": 8,
+          "raw_breakdown": {
+            "commitment_caps": 1536,
+            "framing": 176,
+            "fri_commitment_caps": 1024,
+            "fri_fold_authentication": 8960,
+            "fri_fold_values": 14336,
+            "fri_initial_authentication": 39424,
+            "fri_initial_values": 57120,
+            "opening_values": 4112,
+            "pow_witness": 8,
+            "public_inputs": 32,
+            "terminal_polynomial": 256,
+            "total": 126984
+          },
+          "raw_bytes": 126984,
+          "reduction_arity_bits": [
+            4,
+            4
+          ],
+          "rows": 4096,
+          "seconds": {
+            "build": 0.3986023,
+            "compress": 0.0004254,
+            "construct": 0.001738,
+            "decode_compact": 0.0003818,
+            "decode_raw": 0.0004481,
+            "decompress": 0.0112229,
+            "prove": 0.3906172,
+            "serialize_compact": 0.0002087,
+            "serialize_raw": 0.000218,
+            "verify": 0.0057636,
+            "verify_compact": 0.0114297,
+            "verify_raw_roundtrip": 0.0055789
+          },
+          "security_status": "upstream target 100 bits; conjectured FRI; not certified; recursive Poseidon assumptions remain",
+          "stage": "leaf",
+          "terminal_coefficients": 16
+        },
+        {
+          "checks": {
+            "compact_roundtrip": true,
+            "decompression_identity": true,
+            "mutated_public_inputs_rejected": 4,
+            "public_verifier_roundtrip": true,
+            "raw_roundtrip": true
+          },
+          "compact_breakdown": {
+            "commitment_caps": 1536,
+            "framing": 278,
+            "fri_commitment_caps": 1024,
+            "fri_fold_authentication": 5792,
+            "fri_fold_values": 12960,
+            "fri_initial_authentication": 32640,
+            "fri_initial_values": 57344,
+            "opening_values": 4128,
+            "pow_witness": 8,
+            "public_inputs": 32,
+            "terminal_polynomial": 256,
+            "total": 115998
+          },
+          "compact_bytes": 115998,
+          "config": {
+            "fri_config": {
+              "cap_height": 4,
+              "num_query_rounds": 28,
+              "proof_of_work_bits": 16,
+              "rate_bits": 3,
+              "reduction_strategy": {
+                "ConstantArityBits": [
+                  4,
+                  5
+                ]
+              }
+            },
+            "max_quotient_degree_factor": 8,
+            "num_challenges": 2,
+            "num_constants": 2,
+            "num_routed_wires": 80,
+            "num_wires": 135,
+            "security_bits": 100,
+            "use_base_arithmetic_gate": true,
+            "zero_knowledge": false
+          },
+          "degree_bits": 12,
+          "fri_hiding": false,
+          "gates_before_build": 3619,
+          "hash_bytes": 32,
+          "hash_config": "plonky2::plonk::config::PoseidonGoldilocksConfig",
+          "num_constants": 5,
+          "num_partial_products": 9,
+          "opening_vector_lengths": {
+            "constants": 5,
+            "lookup_zs": 0,
+            "lookup_zs_next": 0,
+            "partial_products": 18,
+            "quotient": 16,
+            "sigmas": 80,
+            "wires": 135,
+            "zs": 2,
+            "zs_next": 2
+          },
+          "public_inputs": [
+            49,
+            8316312762727821935,
+            1,
+            20261203
+          ],
+          "public_verifier_data_bytes": 1897,
+          "quotient_degree_factor": 8,
+          "raw_breakdown": {
+            "commitment_caps": 1536,
+            "framing": 176,
+            "fri_commitment_caps": 1024,
+            "fri_fold_authentication": 8960,
+            "fri_fold_values": 14336,
+            "fri_initial_authentication": 39424,
+            "fri_initial_values": 57344,
+            "opening_values": 4128,
+            "pow_witness": 8,
+            "public_inputs": 32,
+            "terminal_polynomial": 256,
+            "total": 127224
+          },
+          "raw_bytes": 127224,
+          "reduction_arity_bits": [
+            4,
+            4
+          ],
+          "rows": 4096,
+          "seconds": {
+            "build": 0.4536704,
+            "compress": 0.0006321,
+            "construct": 0.0708961,
+            "decode_compact": 0.0005367,
+            "decode_raw": 0.0004316,
+            "decompress": 0.0058392,
+            "prove": 0.5287995,
+            "serialize_compact": 0.0002504,
+            "serialize_raw": 0.0002081,
+            "verify": 0.0058371,
+            "verify_compact": 0.011374,
+            "verify_raw_roundtrip": 0.0069957
+          },
+          "security_status": "upstream target 100 bits; conjectured FRI; not certified; recursive Poseidon assumptions remain",
+          "stage": "standard",
+          "terminal_coefficients": 16
+        },
+        {
+          "checks": {
+            "compact_roundtrip": true,
+            "decompression_identity": true,
+            "mutated_public_inputs_rejected": 4,
+            "public_verifier_roundtrip": true,
+            "raw_roundtrip": true
+          },
+          "compact_breakdown": {
+            "commitment_caps": 1536,
+            "framing": 119,
+            "fri_commitment_caps": 1024,
+            "fri_fold_authentication": 5536,
+            "fri_fold_values": 5520,
+            "fri_initial_authentication": 19968,
+            "fri_initial_values": 24576,
+            "opening_values": 4128,
+            "pow_witness": 8,
+            "public_inputs": 32,
+            "terminal_polynomial": 256,
+            "total": 62703
+          },
+          "compact_bytes": 62703,
+          "config": {
+            "fri_config": {
+              "cap_height": 4,
+              "num_query_rounds": 12,
+              "proof_of_work_bits": 16,
+              "rate_bits": 7,
+              "reduction_strategy": {
+                "ConstantArityBits": [
+                  4,
+                  5
+                ]
+              }
+            },
+            "max_quotient_degree_factor": 8,
+            "num_challenges": 2,
+            "num_constants": 2,
+            "num_routed_wires": 80,
+            "num_wires": 135,
+            "security_bits": 100,
+            "use_base_arithmetic_gate": true,
+            "zero_knowledge": false
+          },
+          "degree_bits": 12,
+          "fri_hiding": false,
+          "gates_before_build": 3792,
+          "hash_bytes": 32,
+          "hash_config": "plonky2::plonk::config::PoseidonGoldilocksConfig",
+          "num_constants": 5,
+          "num_partial_products": 9,
+          "opening_vector_lengths": {
+            "constants": 5,
+            "lookup_zs": 0,
+            "lookup_zs_next": 0,
+            "partial_products": 18,
+            "quotient": 16,
+            "sigmas": 80,
+            "wires": 135,
+            "zs": 2,
+            "zs_next": 2
+          },
+          "public_inputs": [
+            49,
+            8316312762727821935,
+            1,
+            20261203
+          ],
+          "public_verifier_data_bytes": 1897,
+          "quotient_degree_factor": 8,
+          "raw_breakdown": {
+            "commitment_caps": 1536,
+            "framing": 80,
+            "fri_commitment_caps": 1024,
+            "fri_fold_authentication": 6912,
+            "fri_fold_values": 6144,
+            "fri_initial_authentication": 23040,
+            "fri_initial_values": 24576,
+            "opening_values": 4128,
+            "pow_witness": 8,
+            "public_inputs": 32,
+            "terminal_polynomial": 256,
+            "total": 67736
+          },
+          "raw_bytes": 67736,
+          "reduction_arity_bits": [
+            4,
+            4
+          ],
+          "rows": 4096,
+          "seconds": {
+            "build": 2.483024,
+            "compress": 0.000735,
+            "construct": 0.0899779,
+            "decode_compact": 0.0002172,
+            "decode_raw": 0.0002328,
+            "decompress": 0.003274,
+            "prove": 5.5381066,
+            "serialize_compact": 8.25e-05,
+            "serialize_raw": 0.0001804,
+            "verify": 0.0032156,
+            "verify_compact": 0.0068137,
+            "verify_raw_roundtrip": 0.0031554
+          },
+          "security_status": "upstream target 100 bits; conjectured FRI; not certified; recursive Poseidon assumptions remain",
+          "stage": "high_rate",
+          "terminal_coefficients": 16
+        },
+        {
+          "checks": {
+            "compact_roundtrip": true,
+            "decompression_identity": true,
+            "mutated_public_inputs_rejected": 4,
+            "public_verifier_roundtrip": true,
+            "raw_roundtrip": true
+          },
+          "compact_breakdown": {
+            "commitment_caps": 75,
+            "framing": 100,
+            "fri_commitment_caps": 50,
+            "fri_fold_authentication": 5650,
+            "fri_fold_values": 2240,
+            "fri_initial_authentication": 15800,
+            "fri_initial_values": 16320,
+            "opening_values": 3296,
+            "pow_witness": 8,
+            "public_inputs": 32,
+            "terminal_polynomial": 1024,
+            "total": 44595
+          },
+          "compact_bytes": 44595,
+          "config": {
+            "fri_config": {
+              "cap_height": 0,
+              "num_query_rounds": 10,
+              "proof_of_work_bits": 20,
+              "rate_bits": 8,
+              "reduction_strategy": {
+                "MinSize": null
+              }
+            },
+            "max_quotient_degree_factor": 8,
+            "num_challenges": 2,
+            "num_constants": 2,
+            "num_routed_wires": 37,
+            "num_wires": 135,
+            "security_bits": 100,
+            "use_base_arithmetic_gate": true,
+            "zero_knowledge": false
+          },
+          "degree_bits": 12,
+          "fri_hiding": false,
+          "gates_before_build": 3262,
+          "hash_bytes": 25,
+          "hash_config": "plonky2::plonk::config::KeccakGoldilocksConfig",
+          "num_constants": 6,
+          "num_partial_products": 4,
+          "opening_vector_lengths": {
+            "constants": 6,
+            "lookup_zs": 0,
+            "lookup_zs_next": 0,
+            "partial_products": 8,
+            "quotient": 16,
+            "sigmas": 37,
+            "wires": 135,
+            "zs": 2,
+            "zs_next": 2
+          },
+          "public_inputs": [
+            49,
+            8316312762727821935,
+            1,
+            20261203
+          ],
+          "public_verifier_data_bytes": 1053,
+          "quotient_degree_factor": 8,
+          "raw_breakdown": {
+            "commitment_caps": 75,
+            "framing": 68,
+            "fri_commitment_caps": 50,
+            "fri_fold_authentication": 7750,
+            "fri_fold_values": 2560,
+            "fri_initial_authentication": 20000,
+            "fri_initial_values": 16320,
+            "opening_values": 3296,
+            "pow_witness": 8,
+            "public_inputs": 32,
+            "terminal_polynomial": 1024,
+            "total": 51183
+          },
+          "raw_bytes": 51183,
+          "reduction_arity_bits": [
+            3,
+            3
+          ],
+          "rows": 4096,
+          "seconds": {
+            "build": 0.9481329,
+            "compress": 0.0008981,
+            "construct": 0.0564123,
+            "decode_compact": 0.0001481,
+            "decode_raw": 0.0001865,
+            "decompress": 0.0010759,
+            "prove": 5.1122616,
+            "serialize_compact": 2.65e-05,
+            "serialize_raw": 7.21e-05,
+            "verify": 0.0011513,
+            "verify_compact": 0.0020415,
+            "verify_raw_roundtrip": 0.0010448
+          },
+          "security_status": "upstream target 100 bits; conjectured FRI; not certified; recursive Poseidon assumptions remain",
+          "stage": "final",
+          "terminal_coefficients": 64
+        }
+      ]
+    },
+    {
+      "case": "zk-leaf-rate7",
+      "parameters": {
+        "child_verifier_key": "circuit constant at every recursion layer",
+        "final_folds": null,
+        "final_queries": 12,
+        "final_rate_bits": 7,
+        "fixture": "private x*x=y; padded with noops; public [y, context0, context1, context2]",
+        "leaf_noops": 4000,
+        "leaf_zk": true,
+        "mode": "recursive_size_probe",
+        "public_inputs": [
+          49,
+          8316312762727821935,
+          1,
+          20261203
+        ],
+        "randomness": "upstream prover randomness; proof bytes are not deterministic",
+        "rayon_num_threads": "8",
+        "security_limitations": "upstream README notes approximately 95-bit default Poseidon security; final KeccakGoldilocksConfig still uses Poseidon InnerHasher",
+        "security_status": "100-bit upstream configuration target, not certification; default Poseidon remains in recursive chain",
+        "standard_rounds": 1,
+        "terminal_zk": false
+      },
+      "rows": [
+        16384,
+        8192,
+        4096,
+        4096
+      ],
+      "raw_bytes": 58721,
+      "compact_bytes": 50127,
+      "compact_kib": 48.9521484375,
+      "final_verifier_data_bytes": 1053,
+      "final_prove_seconds": 3.8784202,
+      "final_build_seconds": 0.5884149,
+      "sum_construct_build_prove_seconds": 22.0614903,
+      "fresh_process_verification": {
+        "compact_bytes": 50127,
+        "compact_verify_seconds": 0.0025084,
+        "mode": "public_only_replay",
+        "mutated_public_inputs_rejected": 4,
+        "raw_bytes": 58721,
+        "raw_verify_seconds": 0.0015493,
+        "verified": true,
+        "verifier_key_trust": "saved public key is an externally trusted input, not authenticated by this file format"
+      },
+      "final_compact_breakdown": {
+        "commitment_caps": 75,
+        "framing": 120,
+        "fri_commitment_caps": 50,
+        "fri_fold_authentication": 5950,
+        "fri_fold_values": 2688,
+        "fri_initial_authentication": 17300,
+        "fri_initial_values": 19584,
+        "opening_values": 3296,
+        "pow_witness": 8,
+        "public_inputs": 32,
+        "terminal_polynomial": 1024,
+        "total": 50127
+      },
+      "stages": [
+        {
+          "checks": {
+            "compact_roundtrip": true,
+            "decompression_identity": true,
+            "mutated_public_inputs_rejected": 4,
+            "public_verifier_roundtrip": true,
+            "raw_roundtrip": true
+          },
+          "compact_breakdown": {
+            "commitment_caps": 1536,
+            "framing": 296,
+            "fri_commitment_caps": 1536,
+            "fri_fold_authentication": 9376,
+            "fri_fold_values": 17280,
+            "fri_initial_authentication": 39680,
+            "fri_initial_values": 59808,
+            "opening_values": 4112,
+            "pow_witness": 8,
+            "public_inputs": 32,
+            "terminal_polynomial": 64,
+            "total": 133728
+          },
+          "compact_bytes": 133728,
+          "config": {
+            "fri_config": {
+              "cap_height": 4,
+              "num_query_rounds": 28,
+              "proof_of_work_bits": 16,
+              "rate_bits": 3,
+              "reduction_strategy": {
+                "ConstantArityBits": [
+                  4,
+                  5
+                ]
+              }
+            },
+            "max_quotient_degree_factor": 8,
+            "num_challenges": 2,
+            "num_constants": 2,
+            "num_routed_wires": 80,
+            "num_wires": 135,
+            "security_bits": 100,
+            "use_base_arithmetic_gate": true,
+            "zero_knowledge": true
+          },
+          "degree_bits": 14,
+          "fri_hiding": true,
+          "gates_before_build": 4001,
+          "hash_bytes": 32,
+          "hash_config": "plonky2::plonk::config::PoseidonGoldilocksConfig",
+          "num_constants": 4,
+          "num_partial_products": 9,
+          "opening_vector_lengths": {
+            "constants": 4,
+            "lookup_zs": 0,
+            "lookup_zs_next": 0,
+            "partial_products": 18,
+            "quotient": 16,
+            "sigmas": 80,
+            "wires": 135,
+            "zs": 2,
+            "zs_next": 2
+          },
+          "public_inputs": [
+            49,
+            8316312762727821935,
+            1,
+            20261203
+          ],
+          "public_verifier_data_bytes": 1577,
+          "quotient_degree_factor": 8,
+          "raw_breakdown": {
+            "commitment_caps": 1536,
+            "framing": 204,
+            "fri_commitment_caps": 1536,
+            "fri_fold_authentication": 13440,
+            "fri_fold_values": 21504,
+            "fri_initial_authentication": 46592,
+            "fri_initial_values": 59808,
+            "opening_values": 4112,
+            "pow_witness": 8,
+            "public_inputs": 32,
+            "terminal_polynomial": 64,
+            "total": 148836
+          },
+          "raw_bytes": 148836,
+          "reduction_arity_bits": [
+            4,
+            4,
+            4
+          ],
+          "rows": 16384,
+          "seconds": {
+            "build": 1.5036984,
+            "compress": 0.0005845,
+            "construct": 0.0011253,
+            "decode_compact": 0.0004566,
+            "decode_raw": 0.0006367,
+            "decompress": 0.0096231,
+            "prove": 2.4576111,
+            "serialize_compact": 0.0002093,
+            "serialize_raw": 0.0003382,
+            "verify": 0.0073353,
+            "verify_compact": 0.016009,
+            "verify_raw_roundtrip": 0.0068439
+          },
+          "security_status": "upstream target 100 bits; conjectured FRI; not certified; recursive Poseidon assumptions remain",
+          "stage": "leaf",
+          "terminal_coefficients": 4
+        },
+        {
+          "checks": {
+            "compact_roundtrip": true,
+            "decompression_identity": true,
+            "mutated_public_inputs_rejected": 4,
+            "public_verifier_roundtrip": true,
+            "raw_roundtrip": true
+          },
+          "compact_breakdown": {
+            "commitment_caps": 1536,
+            "framing": 280,
+            "fri_commitment_caps": 1024,
+            "fri_fold_authentication": 7552,
+            "fri_fold_values": 13440,
+            "fri_initial_authentication": 36608,
+            "fri_initial_values": 57344,
+            "opening_values": 4128,
+            "pow_witness": 8,
+            "public_inputs": 32,
+            "terminal_polynomial": 512,
+            "total": 122464
+          },
+          "compact_bytes": 122464,
+          "config": {
+            "fri_config": {
+              "cap_height": 4,
+              "num_query_rounds": 28,
+              "proof_of_work_bits": 16,
+              "rate_bits": 3,
+              "reduction_strategy": {
+                "ConstantArityBits": [
+                  4,
+                  5
+                ]
+              }
+            },
+            "max_quotient_degree_factor": 8,
+            "num_challenges": 2,
+            "num_constants": 2,
+            "num_routed_wires": 80,
+            "num_wires": 135,
+            "security_bits": 100,
+            "use_base_arithmetic_gate": true,
+            "zero_knowledge": false
+          },
+          "degree_bits": 13,
+          "fri_hiding": false,
+          "gates_before_build": 4229,
+          "hash_bytes": 32,
+          "hash_config": "plonky2::plonk::config::PoseidonGoldilocksConfig",
+          "num_constants": 5,
+          "num_partial_products": 9,
+          "opening_vector_lengths": {
+            "constants": 5,
+            "lookup_zs": 0,
+            "lookup_zs_next": 0,
+            "partial_products": 18,
+            "quotient": 16,
+            "sigmas": 80,
+            "wires": 135,
+            "zs": 2,
+            "zs_next": 2
+          },
+          "public_inputs": [
+            49,
+            8316312762727821935,
+            1,
+            20261203
+          ],
+          "public_verifier_data_bytes": 1897,
+          "quotient_degree_factor": 8,
+          "raw_breakdown": {
+            "commitment_caps": 1536,
+            "framing": 176,
+            "fri_commitment_caps": 1024,
+            "fri_fold_authentication": 10752,
+            "fri_fold_values": 14336,
+            "fri_initial_authentication": 43008,
+            "fri_initial_values": 57344,
+            "opening_values": 4128,
+            "pow_witness": 8,
+            "public_inputs": 32,
+            "terminal_polynomial": 512,
+            "total": 132856
+          },
+          "raw_bytes": 132856,
+          "reduction_arity_bits": [
+            4,
+            4
+          ],
+          "rows": 8192,
+          "seconds": {
+            "build": 1.1526818,
+            "compress": 0.0004227,
+            "construct": 0.0949897,
+            "decode_compact": 0.0004675,
+            "decode_raw": 0.0004326,
+            "decompress": 0.0096002,
+            "prove": 1.5382310000000001,
+            "serialize_compact": 0.000371,
+            "serialize_raw": 0.0002946,
+            "verify": 0.0059386,
+            "verify_compact": 0.0124219,
+            "verify_raw_roundtrip": 0.0058913
+          },
+          "security_status": "upstream target 100 bits; conjectured FRI; not certified; recursive Poseidon assumptions remain",
+          "stage": "standard",
+          "terminal_coefficients": 32
+        },
+        {
+          "checks": {
+            "compact_roundtrip": true,
+            "decompression_identity": true,
+            "mutated_public_inputs_rejected": 4,
+            "public_verifier_roundtrip": true,
+            "raw_roundtrip": true
+          },
+          "compact_breakdown": {
+            "commitment_caps": 1536,
+            "framing": 120,
+            "fri_commitment_caps": 1024,
+            "fri_fold_authentication": 6464,
+            "fri_fold_values": 5760,
+            "fri_initial_authentication": 22144,
+            "fri_initial_values": 24576,
+            "opening_values": 4128,
+            "pow_witness": 8,
+            "public_inputs": 32,
+            "terminal_polynomial": 256,
+            "total": 66048
+          },
+          "compact_bytes": 66048,
+          "config": {
+            "fri_config": {
+              "cap_height": 4,
+              "num_query_rounds": 12,
+              "proof_of_work_bits": 16,
+              "rate_bits": 7,
+              "reduction_strategy": {
+                "ConstantArityBits": [
+                  4,
+                  5
+                ]
+              }
+            },
+            "max_quotient_degree_factor": 8,
+            "num_challenges": 2,
+            "num_constants": 2,
+            "num_routed_wires": 80,
+            "num_wires": 135,
+            "security_bits": 100,
+            "use_base_arithmetic_gate": true,
+            "zero_knowledge": false
+          },
+          "degree_bits": 12,
+          "fri_hiding": false,
+          "gates_before_build": 3966,
+          "hash_bytes": 32,
+          "hash_config": "plonky2::plonk::config::PoseidonGoldilocksConfig",
+          "num_constants": 5,
+          "num_partial_products": 9,
+          "opening_vector_lengths": {
+            "constants": 5,
+            "lookup_zs": 0,
+            "lookup_zs_next": 0,
+            "partial_products": 18,
+            "quotient": 16,
+            "sigmas": 80,
+            "wires": 135,
+            "zs": 2,
+            "zs_next": 2
+          },
+          "public_inputs": [
+            49,
+            8316312762727821935,
+            1,
+            20261203
+          ],
+          "public_verifier_data_bytes": 1897,
+          "quotient_degree_factor": 8,
+          "raw_breakdown": {
+            "commitment_caps": 1536,
+            "framing": 80,
+            "fri_commitment_caps": 1024,
+            "fri_fold_authentication": 6912,
+            "fri_fold_values": 6144,
+            "fri_initial_authentication": 23040,
+            "fri_initial_values": 24576,
+            "opening_values": 4128,
+            "pow_witness": 8,
+            "public_inputs": 32,
+            "terminal_polynomial": 256,
+            "total": 67736
+          },
+          "raw_bytes": 67736,
+          "reduction_arity_bits": [
+            4,
+            4
+          ],
+          "rows": 4096,
+          "seconds": {
+            "build": 3.5144197,
+            "compress": 0.0007391,
+            "construct": 0.127118,
+            "decode_compact": 0.0002256,
+            "decode_raw": 0.0002309,
+            "decompress": 0.003134,
+            "prove": 7.0971406,
+            "serialize_compact": 0.0001165,
+            "serialize_raw": 0.0001887,
+            "verify": 0.0032397,
+            "verify_compact": 0.0060269,
+            "verify_raw_roundtrip": 0.003099
+          },
+          "security_status": "upstream target 100 bits; conjectured FRI; not certified; recursive Poseidon assumptions remain",
+          "stage": "high_rate",
+          "terminal_coefficients": 16
+        },
+        {
+          "checks": {
+            "compact_roundtrip": true,
+            "decompression_identity": true,
+            "mutated_public_inputs_rejected": 4,
+            "public_verifier_roundtrip": true,
+            "raw_roundtrip": true
+          },
+          "compact_breakdown": {
+            "commitment_caps": 75,
+            "framing": 120,
+            "fri_commitment_caps": 50,
+            "fri_fold_authentication": 5950,
+            "fri_fold_values": 2688,
+            "fri_initial_authentication": 17300,
+            "fri_initial_values": 19584,
+            "opening_values": 3296,
+            "pow_witness": 8,
+            "public_inputs": 32,
+            "terminal_polynomial": 1024,
+            "total": 50127
+          },
+          "compact_bytes": 50127,
+          "config": {
+            "fri_config": {
+              "cap_height": 0,
+              "num_query_rounds": 12,
+              "proof_of_work_bits": 20,
+              "rate_bits": 7,
+              "reduction_strategy": {
+                "MinSize": null
+              }
+            },
+            "max_quotient_degree_factor": 8,
+            "num_challenges": 2,
+            "num_constants": 2,
+            "num_routed_wires": 37,
+            "num_wires": 135,
+            "security_bits": 100,
+            "use_base_arithmetic_gate": true,
+            "zero_knowledge": false
+          },
+          "degree_bits": 12,
+          "fri_hiding": false,
+          "gates_before_build": 3262,
+          "hash_bytes": 25,
+          "hash_config": "plonky2::plonk::config::KeccakGoldilocksConfig",
+          "num_constants": 6,
+          "num_partial_products": 4,
+          "opening_vector_lengths": {
+            "constants": 6,
+            "lookup_zs": 0,
+            "lookup_zs_next": 0,
+            "partial_products": 8,
+            "quotient": 16,
+            "sigmas": 37,
+            "wires": 135,
+            "zs": 2,
+            "zs_next": 2
+          },
+          "public_inputs": [
+            49,
+            8316312762727821935,
+            1,
+            20261203
+          ],
+          "public_verifier_data_bytes": 1053,
+          "quotient_degree_factor": 8,
+          "raw_breakdown": {
+            "commitment_caps": 75,
+            "framing": 80,
+            "fri_commitment_caps": 50,
+            "fri_fold_authentication": 8700,
+            "fri_fold_values": 3072,
+            "fri_initial_authentication": 22800,
+            "fri_initial_values": 19584,
+            "opening_values": 3296,
+            "pow_witness": 8,
+            "public_inputs": 32,
+            "terminal_polynomial": 1024,
+            "total": 58721
+          },
+          "raw_bytes": 58721,
+          "reduction_arity_bits": [
+            3,
+            3
+          ],
+          "rows": 4096,
+          "seconds": {
+            "build": 0.5884149,
+            "compress": 0.0018406,
+            "construct": 0.1076396,
+            "decode_compact": 0.000351,
+            "decode_raw": 0.000421,
+            "decompress": 0.0029744,
+            "prove": 3.8784202,
+            "serialize_compact": 8.77e-05,
+            "serialize_raw": 0.0001895,
+            "verify": 0.0026719,
+            "verify_compact": 0.0051119,
+            "verify_raw_roundtrip": 0.0025583
+          },
+          "security_status": "upstream target 100 bits; conjectured FRI; not certified; recursive Poseidon assumptions remain",
+          "stage": "final",
+          "terminal_coefficients": 64
+        }
+      ]
+    },
+    {
+      "case": "zk-leaf-rate9",
+      "parameters": {
+        "child_verifier_key": "circuit constant at every recursion layer",
+        "final_folds": null,
+        "final_queries": 9,
+        "final_rate_bits": 9,
+        "fixture": "private x*x=y; padded with noops; public [y, context0, context1, context2]",
+        "leaf_noops": 4000,
+        "leaf_zk": true,
+        "mode": "recursive_size_probe",
+        "public_inputs": [
+          49,
+          8316312762727821935,
+          1,
+          20261203
+        ],
+        "randomness": "upstream prover randomness; proof bytes are not deterministic",
+        "rayon_num_threads": "8",
+        "security_limitations": "upstream README notes approximately 95-bit default Poseidon security; final KeccakGoldilocksConfig still uses Poseidon InnerHasher",
+        "security_status": "100-bit upstream configuration target, not certification; default Poseidon remains in recursive chain",
+        "standard_rounds": 1,
+        "terminal_zk": false
+      },
+      "rows": [
+        16384,
+        8192,
+        4096,
+        4096
+      ],
+      "raw_bytes": 47864,
+      "compact_bytes": 41004,
+      "compact_kib": 40.04296875,
+      "final_verifier_data_bytes": 1053,
+      "final_prove_seconds": 11.2338795,
+      "final_build_seconds": 2.4403509,
+      "sum_construct_build_prove_seconds": 32.0159857,
+      "fresh_process_verification": {
+        "compact_bytes": 41004,
+        "compact_verify_seconds": 0.001992,
+        "mode": "public_only_replay",
+        "mutated_public_inputs_rejected": 4,
+        "raw_bytes": 47864,
+        "raw_verify_seconds": 0.0012485,
+        "verified": true,
+        "verifier_key_trust": "saved public key is an externally trusted input, not authenticated by this file format"
+      },
+      "final_compact_breakdown": {
+        "commitment_caps": 75,
+        "framing": 90,
+        "fri_commitment_caps": 50,
+        "fri_fold_authentication": 5225,
+        "fri_fold_values": 2016,
+        "fri_initial_authentication": 14500,
+        "fri_initial_values": 14688,
+        "opening_values": 3296,
+        "pow_witness": 8,
+        "public_inputs": 32,
+        "terminal_polynomial": 1024,
+        "total": 41004
+      },
+      "stages": [
+        {
+          "checks": {
+            "compact_roundtrip": true,
+            "decompression_identity": true,
+            "mutated_public_inputs_rejected": 4,
+            "public_verifier_roundtrip": true,
+            "raw_roundtrip": true
+          },
+          "compact_breakdown": {
+            "commitment_caps": 1536,
+            "framing": 293,
+            "fri_commitment_caps": 1536,
+            "fri_fold_authentication": 9472,
+            "fri_fold_values": 16560,
+            "fri_initial_authentication": 39296,
+            "fri_initial_values": 59808,
+            "opening_values": 4112,
+            "pow_witness": 8,
+            "public_inputs": 32,
+            "terminal_polynomial": 64,
+            "total": 132717
+          },
+          "compact_bytes": 132717,
+          "config": {
+            "fri_config": {
+              "cap_height": 4,
+              "num_query_rounds": 28,
+              "proof_of_work_bits": 16,
+              "rate_bits": 3,
+              "reduction_strategy": {
+                "ConstantArityBits": [
+                  4,
+                  5
+                ]
+              }
+            },
+            "max_quotient_degree_factor": 8,
+            "num_challenges": 2,
+            "num_constants": 2,
+            "num_routed_wires": 80,
+            "num_wires": 135,
+            "security_bits": 100,
+            "use_base_arithmetic_gate": true,
+            "zero_knowledge": true
+          },
+          "degree_bits": 14,
+          "fri_hiding": true,
+          "gates_before_build": 4001,
+          "hash_bytes": 32,
+          "hash_config": "plonky2::plonk::config::PoseidonGoldilocksConfig",
+          "num_constants": 4,
+          "num_partial_products": 9,
+          "opening_vector_lengths": {
+            "constants": 4,
+            "lookup_zs": 0,
+            "lookup_zs_next": 0,
+            "partial_products": 18,
+            "quotient": 16,
+            "sigmas": 80,
+            "wires": 135,
+            "zs": 2,
+            "zs_next": 2
+          },
+          "public_inputs": [
+            49,
+            8316312762727821935,
+            1,
+            20261203
+          ],
+          "public_verifier_data_bytes": 1577,
+          "quotient_degree_factor": 8,
+          "raw_breakdown": {
+            "commitment_caps": 1536,
+            "framing": 204,
+            "fri_commitment_caps": 1536,
+            "fri_fold_authentication": 13440,
+            "fri_fold_values": 21504,
+            "fri_initial_authentication": 46592,
+            "fri_initial_values": 59808,
+            "opening_values": 4112,
+            "pow_witness": 8,
+            "public_inputs": 32,
+            "terminal_polynomial": 64,
+            "total": 148836
+          },
+          "raw_bytes": 148836,
+          "reduction_arity_bits": [
+            4,
+            4,
+            4
+          ],
+          "rows": 16384,
+          "seconds": {
+            "build": 1.3072203,
+            "compress": 0.0008764,
+            "construct": 0.0011559,
+            "decode_compact": 0.0006199,
+            "decode_raw": 0.0006195,
+            "decompress": 0.0133004,
+            "prove": 1.9650474999999998,
+            "serialize_compact": 0.0002486,
+            "serialize_raw": 0.0004375,
+            "verify": 0.0072609,
+            "verify_compact": 0.027379,
+            "verify_raw_roundtrip": 0.0095949
+          },
+          "security_status": "upstream target 100 bits; conjectured FRI; not certified; recursive Poseidon assumptions remain",
+          "stage": "leaf",
+          "terminal_coefficients": 4
+        },
+        {
+          "checks": {
+            "compact_roundtrip": true,
+            "decompression_identity": true,
+            "mutated_public_inputs_rejected": 4,
+            "public_verifier_roundtrip": true,
+            "raw_roundtrip": true
+          },
+          "compact_breakdown": {
+            "commitment_caps": 1536,
+            "framing": 279,
+            "fri_commitment_caps": 1024,
+            "fri_fold_authentication": 8032,
+            "fri_fold_values": 13200,
+            "fri_initial_authentication": 37376,
+            "fri_initial_values": 57344,
+            "opening_values": 4128,
+            "pow_witness": 8,
+            "public_inputs": 32,
+            "terminal_polynomial": 512,
+            "total": 123471
+          },
+          "compact_bytes": 123471,
+          "config": {
+            "fri_config": {
+              "cap_height": 4,
+              "num_query_rounds": 28,
+              "proof_of_work_bits": 16,
+              "rate_bits": 3,
+              "reduction_strategy": {
+                "ConstantArityBits": [
+                  4,
+                  5
+                ]
+              }
+            },
+            "max_quotient_degree_factor": 8,
+            "num_challenges": 2,
+            "num_constants": 2,
+            "num_routed_wires": 80,
+            "num_wires": 135,
+            "security_bits": 100,
+            "use_base_arithmetic_gate": true,
+            "zero_knowledge": false
+          },
+          "degree_bits": 13,
+          "fri_hiding": false,
+          "gates_before_build": 4229,
+          "hash_bytes": 32,
+          "hash_config": "plonky2::plonk::config::PoseidonGoldilocksConfig",
+          "num_constants": 5,
+          "num_partial_products": 9,
+          "opening_vector_lengths": {
+            "constants": 5,
+            "lookup_zs": 0,
+            "lookup_zs_next": 0,
+            "partial_products": 18,
+            "quotient": 16,
+            "sigmas": 80,
+            "wires": 135,
+            "zs": 2,
+            "zs_next": 2
+          },
+          "public_inputs": [
+            49,
+            8316312762727821935,
+            1,
+            20261203
+          ],
+          "public_verifier_data_bytes": 1897,
+          "quotient_degree_factor": 8,
+          "raw_breakdown": {
+            "commitment_caps": 1536,
+            "framing": 176,
+            "fri_commitment_caps": 1024,
+            "fri_fold_authentication": 10752,
+            "fri_fold_values": 14336,
+            "fri_initial_authentication": 43008,
+            "fri_initial_values": 57344,
+            "opening_values": 4128,
+            "pow_witness": 8,
+            "public_inputs": 32,
+            "terminal_polynomial": 512,
+            "total": 132856
+          },
+          "raw_bytes": 132856,
+          "reduction_arity_bits": [
+            4,
+            4
+          ],
+          "rows": 8192,
+          "seconds": {
+            "build": 0.9957719,
+            "compress": 0.0011805,
+            "construct": 0.1554753,
+            "decode_compact": 0.0009765,
+            "decode_raw": 0.0004661,
+            "decompress": 0.026249,
+            "prove": 1.7119859,
+            "serialize_compact": 0.0003343,
+            "serialize_raw": 0.0008025,
+            "verify": 0.01181,
+            "verify_compact": 0.0290341,
+            "verify_raw_roundtrip": 0.0079062
+          },
+          "security_status": "upstream target 100 bits; conjectured FRI; not certified; recursive Poseidon assumptions remain",
+          "stage": "standard",
+          "terminal_coefficients": 32
+        },
+        {
+          "checks": {
+            "compact_roundtrip": true,
+            "decompression_identity": true,
+            "mutated_public_inputs_rejected": 4,
+            "public_verifier_roundtrip": true,
+            "raw_roundtrip": true
+          },
+          "compact_breakdown": {
+            "commitment_caps": 1536,
+            "framing": 120,
+            "fri_commitment_caps": 1024,
+            "fri_fold_authentication": 6528,
+            "fri_fold_values": 5760,
+            "fri_initial_authentication": 22272,
+            "fri_initial_values": 24576,
+            "opening_values": 4128,
+            "pow_witness": 8,
+            "public_inputs": 32,
+            "terminal_polynomial": 256,
+            "total": 66240
+          },
+          "compact_bytes": 66240,
+          "config": {
+            "fri_config": {
+              "cap_height": 4,
+              "num_query_rounds": 12,
+              "proof_of_work_bits": 16,
+              "rate_bits": 7,
+              "reduction_strategy": {
+                "ConstantArityBits": [
+                  4,
+                  5
+                ]
+              }
+            },
+            "max_quotient_degree_factor": 8,
+            "num_challenges": 2,
+            "num_constants": 2,
+            "num_routed_wires": 80,
+            "num_wires": 135,
+            "security_bits": 100,
+            "use_base_arithmetic_gate": true,
+            "zero_knowledge": false
+          },
+          "degree_bits": 12,
+          "fri_hiding": false,
+          "gates_before_build": 3966,
+          "hash_bytes": 32,
+          "hash_config": "plonky2::plonk::config::PoseidonGoldilocksConfig",
+          "num_constants": 5,
+          "num_partial_products": 9,
+          "opening_vector_lengths": {
+            "constants": 5,
+            "lookup_zs": 0,
+            "lookup_zs_next": 0,
+            "partial_products": 18,
+            "quotient": 16,
+            "sigmas": 80,
+            "wires": 135,
+            "zs": 2,
+            "zs_next": 2
+          },
+          "public_inputs": [
+            49,
+            8316312762727821935,
+            1,
+            20261203
+          ],
+          "public_verifier_data_bytes": 1897,
+          "quotient_degree_factor": 8,
+          "raw_breakdown": {
+            "commitment_caps": 1536,
+            "framing": 80,
+            "fri_commitment_caps": 1024,
+            "fri_fold_authentication": 6912,
+            "fri_fold_values": 6144,
+            "fri_initial_authentication": 23040,
+            "fri_initial_values": 24576,
+            "opening_values": 4128,
+            "pow_witness": 8,
+            "public_inputs": 32,
+            "terminal_polynomial": 256,
+            "total": 67736
+          },
+          "raw_bytes": 67736,
+          "reduction_arity_bits": [
+            4,
+            4
+          ],
+          "rows": 4096,
+          "seconds": {
+            "build": 3.6522871,
+            "compress": 0.0010861,
+            "construct": 0.2208676,
+            "decode_compact": 0.0003946,
+            "decode_raw": 0.0002375,
+            "decompress": 0.0061532,
+            "prove": 8.2664573,
+            "serialize_compact": 0.0001809,
+            "serialize_raw": 0.0001818,
+            "verify": 0.0031928,
+            "verify_compact": 0.0120033,
+            "verify_raw_roundtrip": 0.003386
+          },
+          "security_status": "upstream target 100 bits; conjectured FRI; not certified; recursive Poseidon assumptions remain",
+          "stage": "high_rate",
+          "terminal_coefficients": 16
+        },
+        {
+          "checks": {
+            "compact_roundtrip": true,
+            "decompression_identity": true,
+            "mutated_public_inputs_rejected": 4,
+            "public_verifier_roundtrip": true,
+            "raw_roundtrip": true
+          },
+          "compact_breakdown": {
+            "commitment_caps": 75,
+            "framing": 90,
+            "fri_commitment_caps": 50,
+            "fri_fold_authentication": 5225,
+            "fri_fold_values": 2016,
+            "fri_initial_authentication": 14500,
+            "fri_initial_values": 14688,
+            "opening_values": 3296,
+            "pow_witness": 8,
+            "public_inputs": 32,
+            "terminal_polynomial": 1024,
+            "total": 41004
+          },
+          "compact_bytes": 41004,
+          "config": {
+            "fri_config": {
+              "cap_height": 0,
+              "num_query_rounds": 9,
+              "proof_of_work_bits": 20,
+              "rate_bits": 9,
+              "reduction_strategy": {
+                "MinSize": null
+              }
+            },
+            "max_quotient_degree_factor": 8,
+            "num_challenges": 2,
+            "num_constants": 2,
+            "num_routed_wires": 37,
+            "num_wires": 135,
+            "security_bits": 100,
+            "use_base_arithmetic_gate": true,
+            "zero_knowledge": false
+          },
+          "degree_bits": 12,
+          "fri_hiding": false,
+          "gates_before_build": 3262,
+          "hash_bytes": 25,
+          "hash_config": "plonky2::plonk::config::KeccakGoldilocksConfig",
+          "num_constants": 6,
+          "num_partial_products": 4,
+          "opening_vector_lengths": {
+            "constants": 6,
+            "lookup_zs": 0,
+            "lookup_zs_next": 0,
+            "partial_products": 8,
+            "quotient": 16,
+            "sigmas": 37,
+            "wires": 135,
+            "zs": 2,
+            "zs_next": 2
+          },
+          "public_inputs": [
+            49,
+            8316312762727821935,
+            1,
+            20261203
+          ],
+          "public_verifier_data_bytes": 1053,
+          "quotient_degree_factor": 8,
+          "raw_breakdown": {
+            "commitment_caps": 75,
+            "framing": 62,
+            "fri_commitment_caps": 50,
+            "fri_fold_authentication": 7425,
+            "fri_fold_values": 2304,
+            "fri_initial_authentication": 18900,
+            "fri_initial_values": 14688,
+            "opening_values": 3296,
+            "pow_witness": 8,
+            "public_inputs": 32,
+            "terminal_polynomial": 1024,
+            "total": 47864
+          },
+          "raw_bytes": 47864,
+          "reduction_arity_bits": [
+            3,
+            3
+          ],
+          "rows": 4096,
+          "seconds": {
+            "build": 2.4403509,
+            "compress": 0.0014879,
+            "construct": 0.0654865,
+            "decode_compact": 0.0002226,
+            "decode_raw": 0.0002618,
+            "decompress": 0.0015518,
+            "prove": 11.2338795,
+            "serialize_compact": 0.0001849,
+            "serialize_raw": 9.68e-05,
+            "verify": 0.0017571,
+            "verify_compact": 0.0026976,
+            "verify_raw_roundtrip": 0.0014572
+          },
+          "security_status": "upstream target 100 bits; conjectured FRI; not certified; recursive Poseidon assumptions remain",
+          "stage": "final",
+          "terminal_coefficients": 64
+        }
+      ]
+    },
+    {
+      "case": "large-zk-leaf-rate8",
+      "parameters": {
+        "child_verifier_key": "circuit constant at every recursion layer",
+        "final_folds": null,
+        "final_queries": 10,
+        "final_rate_bits": 8,
+        "fixture": "private x*x=y; padded with noops; public [y, context0, context1, context2]",
+        "leaf_noops": 16000,
+        "leaf_zk": true,
+        "mode": "recursive_size_probe",
+        "public_inputs": [
+          49,
+          8316312762727821935,
+          1,
+          20261203
+        ],
+        "randomness": "upstream prover randomness; proof bytes are not deterministic",
+        "rayon_num_threads": "8",
+        "security_limitations": "upstream README notes approximately 95-bit default Poseidon security; final KeccakGoldilocksConfig still uses Poseidon InnerHasher",
+        "security_status": "100-bit upstream configuration target, not certification; default Poseidon remains in recursive chain",
+        "standard_rounds": 2,
+        "terminal_zk": false
+      },
+      "rows": [
+        32768,
+        8192,
+        4096,
+        4096,
+        4096
+      ],
+      "raw_bytes": 51183,
+      "compact_bytes": 43995,
+      "compact_kib": 42.9638671875,
+      "final_verifier_data_bytes": 1053,
+      "final_prove_seconds": 6.5244286,
+      "final_build_seconds": 1.1736257,
+      "sum_construct_build_prove_seconds": 31.6659732,
+      "fresh_process_verification": {
+        "compact_bytes": 43995,
+        "compact_verify_seconds": 0.0021072,
+        "mode": "public_only_replay",
+        "mutated_public_inputs_rejected": 4,
+        "raw_bytes": 51183,
+        "raw_verify_seconds": 0.0013085,
+        "verified": true,
+        "verifier_key_trust": "saved public key is an externally trusted input, not authenticated by this file format"
+      },
+      "final_compact_breakdown": {
+        "commitment_caps": 75,
+        "framing": 100,
+        "fri_commitment_caps": 50,
+        "fri_fold_authentication": 5450,
+        "fri_fold_values": 2240,
+        "fri_initial_authentication": 15400,
+        "fri_initial_values": 16320,
+        "opening_values": 3296,
+        "pow_witness": 8,
+        "public_inputs": 32,
+        "terminal_polynomial": 1024,
+        "total": 43995
+      },
+      "stages": [
+        {
+          "checks": {
+            "compact_roundtrip": true,
+            "decompression_identity": true,
+            "mutated_public_inputs_rejected": 4,
+            "public_verifier_roundtrip": true,
+            "raw_roundtrip": true
+          },
+          "compact_breakdown": {
+            "commitment_caps": 1536,
+            "framing": 300,
+            "fri_commitment_caps": 1536,
+            "fri_fold_authentication": 11456,
+            "fri_fold_values": 18240,
+            "fri_initial_authentication": 43008,
+            "fri_initial_values": 59808,
+            "opening_values": 4112,
+            "pow_witness": 8,
+            "public_inputs": 32,
+            "terminal_polynomial": 128,
+            "total": 140164
+          },
+          "compact_bytes": 140164,
+          "config": {
+            "fri_config": {
+              "cap_height": 4,
+              "num_query_rounds": 28,
+              "proof_of_work_bits": 16,
+              "rate_bits": 3,
+              "reduction_strategy": {
+                "ConstantArityBits": [
+                  4,
+                  5
+                ]
+              }
+            },
+            "max_quotient_degree_factor": 8,
+            "num_challenges": 2,
+            "num_constants": 2,
+            "num_routed_wires": 80,
+            "num_wires": 135,
+            "security_bits": 100,
+            "use_base_arithmetic_gate": true,
+            "zero_knowledge": true
+          },
+          "degree_bits": 15,
+          "fri_hiding": true,
+          "gates_before_build": 16001,
+          "hash_bytes": 32,
+          "hash_config": "plonky2::plonk::config::PoseidonGoldilocksConfig",
+          "num_constants": 4,
+          "num_partial_products": 9,
+          "opening_vector_lengths": {
+            "constants": 4,
+            "lookup_zs": 0,
+            "lookup_zs_next": 0,
+            "partial_products": 18,
+            "quotient": 16,
+            "sigmas": 80,
+            "wires": 135,
+            "zs": 2,
+            "zs_next": 2
+          },
+          "public_inputs": [
+            49,
+            8316312762727821935,
+            1,
+            20261203
+          ],
+          "public_verifier_data_bytes": 1577,
+          "quotient_degree_factor": 8,
+          "raw_breakdown": {
+            "commitment_caps": 1536,
+            "framing": 204,
+            "fri_commitment_caps": 1536,
+            "fri_fold_authentication": 16128,
+            "fri_fold_values": 21504,
+            "fri_initial_authentication": 50176,
+            "fri_initial_values": 59808,
+            "opening_values": 4112,
+            "pow_witness": 8,
+            "public_inputs": 32,
+            "terminal_polynomial": 128,
+            "total": 155172
+          },
+          "raw_bytes": 155172,
+          "reduction_arity_bits": [
+            4,
+            4,
+            4
+          ],
+          "rows": 32768,
+          "seconds": {
+            "build": 2.9860407,
+            "compress": 0.0008956,
+            "construct": 0.0039906,
+            "decode_compact": 0.0005893,
+            "decode_raw": 0.0008755,
+            "decompress": 0.0117668,
+            "prove": 5.6134260000000005,
+            "serialize_compact": 0.0002566,
+            "serialize_raw": 0.0005394,
+            "verify": 0.0107009,
+            "verify_compact": 0.0269048,
+            "verify_raw_roundtrip": 0.0100953
+          },
+          "security_status": "upstream target 100 bits; conjectured FRI; not certified; recursive Poseidon assumptions remain",
+          "stage": "leaf",
+          "terminal_coefficients": 8
+        },
+        {
+          "checks": {
+            "compact_roundtrip": true,
+            "decompression_identity": true,
+            "mutated_public_inputs_rejected": 4,
+            "public_verifier_roundtrip": true,
+            "raw_roundtrip": true
+          },
+          "compact_breakdown": {
+            "commitment_caps": 1536,
+            "framing": 279,
+            "fri_commitment_caps": 1024,
+            "fri_fold_authentication": 7296,
+            "fri_fold_values": 13200,
+            "fri_initial_authentication": 35968,
+            "fri_initial_values": 57344,
+            "opening_values": 4128,
+            "pow_witness": 8,
+            "public_inputs": 32,
+            "terminal_polynomial": 512,
+            "total": 121327
+          },
+          "compact_bytes": 121327,
+          "config": {
+            "fri_config": {
+              "cap_height": 4,
+              "num_query_rounds": 28,
+              "proof_of_work_bits": 16,
+              "rate_bits": 3,
+              "reduction_strategy": {
+                "ConstantArityBits": [
+                  4,
+                  5
+                ]
+              }
+            },
+            "max_quotient_degree_factor": 8,
+            "num_challenges": 2,
+            "num_constants": 2,
+            "num_routed_wires": 80,
+            "num_wires": 135,
+            "security_bits": 100,
+            "use_base_arithmetic_gate": true,
+            "zero_knowledge": false
+          },
+          "degree_bits": 13,
+          "fri_hiding": false,
+          "gates_before_build": 4440,
+          "hash_bytes": 32,
+          "hash_config": "plonky2::plonk::config::PoseidonGoldilocksConfig",
+          "num_constants": 5,
+          "num_partial_products": 9,
+          "opening_vector_lengths": {
+            "constants": 5,
+            "lookup_zs": 0,
+            "lookup_zs_next": 0,
+            "partial_products": 18,
+            "quotient": 16,
+            "sigmas": 80,
+            "wires": 135,
+            "zs": 2,
+            "zs_next": 2
+          },
+          "public_inputs": [
+            49,
+            8316312762727821935,
+            1,
+            20261203
+          ],
+          "public_verifier_data_bytes": 1897,
+          "quotient_degree_factor": 8,
+          "raw_breakdown": {
+            "commitment_caps": 1536,
+            "framing": 176,
+            "fri_commitment_caps": 1024,
+            "fri_fold_authentication": 10752,
+            "fri_fold_values": 14336,
+            "fri_initial_authentication": 43008,
+            "fri_initial_values": 57344,
+            "opening_values": 4128,
+            "pow_witness": 8,
+            "public_inputs": 32,
+            "terminal_polynomial": 512,
+            "total": 132856
+          },
+          "raw_bytes": 132856,
+          "reduction_arity_bits": [
+            4,
+            4
+          ],
+          "rows": 8192,
+          "seconds": {
+            "build": 0.8017026,
+            "compress": 0.0008952,
+            "construct": 0.152052,
+            "decode_compact": 0.0008686,
+            "decode_raw": 0.0006264,
+            "decompress": 0.0106453,
+            "prove": 1.5012155,
+            "serialize_compact": 0.000359,
+            "serialize_raw": 0.0003491,
+            "verify": 0.0061972,
+            "verify_compact": 0.0241036,
+            "verify_raw_roundtrip": 0.0093601
+          },
+          "security_status": "upstream target 100 bits; conjectured FRI; not certified; recursive Poseidon assumptions remain",
+          "stage": "standard_1",
+          "terminal_coefficients": 32
+        },
+        {
+          "checks": {
+            "compact_roundtrip": true,
+            "decompression_identity": true,
+            "mutated_public_inputs_rejected": 4,
+            "public_verifier_roundtrip": true,
+            "raw_roundtrip": true
+          },
+          "compact_breakdown": {
+            "commitment_caps": 1536,
+            "framing": 276,
+            "fri_commitment_caps": 1024,
+            "fri_fold_authentication": 6368,
+            "fri_fold_values": 12480,
+            "fri_initial_authentication": 33408,
+            "fri_initial_values": 57344,
+            "opening_values": 4128,
+            "pow_witness": 8,
+            "public_inputs": 32,
+            "terminal_polynomial": 256,
+            "total": 116860
+          },
+          "compact_bytes": 116860,
+          "config": {
+            "fri_config": {
+              "cap_height": 4,
+              "num_query_rounds": 28,
+              "proof_of_work_bits": 16,
+              "rate_bits": 3,
+              "reduction_strategy": {
+                "ConstantArityBits": [
+                  4,
+                  5
+                ]
+              }
+            },
+            "max_quotient_degree_factor": 8,
+            "num_challenges": 2,
+            "num_constants": 2,
+            "num_routed_wires": 80,
+            "num_wires": 135,
+            "security_bits": 100,
+            "use_base_arithmetic_gate": true,
+            "zero_knowledge": false
+          },
+          "degree_bits": 12,
+          "fri_hiding": false,
+          "gates_before_build": 3966,
+          "hash_bytes": 32,
+          "hash_config": "plonky2::plonk::config::PoseidonGoldilocksConfig",
+          "num_constants": 5,
+          "num_partial_products": 9,
+          "opening_vector_lengths": {
+            "constants": 5,
+            "lookup_zs": 0,
+            "lookup_zs_next": 0,
+            "partial_products": 18,
+            "quotient": 16,
+            "sigmas": 80,
+            "wires": 135,
+            "zs": 2,
+            "zs_next": 2
+          },
+          "public_inputs": [
+            49,
+            8316312762727821935,
+            1,
+            20261203
+          ],
+          "public_verifier_data_bytes": 1897,
+          "quotient_degree_factor": 8,
+          "raw_breakdown": {
+            "commitment_caps": 1536,
+            "framing": 176,
+            "fri_commitment_caps": 1024,
+            "fri_fold_authentication": 8960,
+            "fri_fold_values": 14336,
+            "fri_initial_authentication": 39424,
+            "fri_initial_values": 57344,
+            "opening_values": 4128,
+            "pow_witness": 8,
+            "public_inputs": 32,
+            "terminal_polynomial": 256,
+            "total": 127224
+          },
+          "raw_bytes": 127224,
+          "reduction_arity_bits": [
+            4,
+            4
+          ],
+          "rows": 4096,
+          "seconds": {
+            "build": 0.5465143,
+            "compress": 0.0004035,
+            "construct": 0.0884503,
+            "decode_compact": 0.000357,
+            "decode_raw": 0.0004261,
+            "decompress": 0.0145536,
+            "prove": 0.8526325,
+            "serialize_compact": 0.0001989,
+            "serialize_raw": 0.0002855,
+            "verify": 0.0141783,
+            "verify_compact": 0.0113614,
+            "verify_raw_roundtrip": 0.0091542
+          },
+          "security_status": "upstream target 100 bits; conjectured FRI; not certified; recursive Poseidon assumptions remain",
+          "stage": "standard_2",
+          "terminal_coefficients": 16
+        },
+        {
+          "checks": {
+            "compact_roundtrip": true,
+            "decompression_identity": true,
+            "mutated_public_inputs_rejected": 4,
+            "public_verifier_roundtrip": true,
+            "raw_roundtrip": true
+          },
+          "compact_breakdown": {
+            "commitment_caps": 1536,
+            "framing": 120,
+            "fri_commitment_caps": 1024,
+            "fri_fold_authentication": 6208,
+            "fri_fold_values": 5760,
+            "fri_initial_authentication": 21632,
+            "fri_initial_values": 24576,
+            "opening_values": 4128,
+            "pow_witness": 8,
+            "public_inputs": 32,
+            "terminal_polynomial": 256,
+            "total": 65280
+          },
+          "compact_bytes": 65280,
+          "config": {
+            "fri_config": {
+              "cap_height": 4,
+              "num_query_rounds": 12,
+              "proof_of_work_bits": 16,
+              "rate_bits": 7,
+              "reduction_strategy": {
+                "ConstantArityBits": [
+                  4,
+                  5
+                ]
+              }
+            },
+            "max_quotient_degree_factor": 8,
+            "num_challenges": 2,
+            "num_constants": 2,
+            "num_routed_wires": 80,
+            "num_wires": 135,
+            "security_bits": 100,
+            "use_base_arithmetic_gate": true,
+            "zero_knowledge": false
+          },
+          "degree_bits": 12,
+          "fri_hiding": false,
+          "gates_before_build": 3792,
+          "hash_bytes": 32,
+          "hash_config": "plonky2::plonk::config::PoseidonGoldilocksConfig",
+          "num_constants": 5,
+          "num_partial_products": 9,
+          "opening_vector_lengths": {
+            "constants": 5,
+            "lookup_zs": 0,
+            "lookup_zs_next": 0,
+            "partial_products": 18,
+            "quotient": 16,
+            "sigmas": 80,
+            "wires": 135,
+            "zs": 2,
+            "zs_next": 2
+          },
+          "public_inputs": [
+            49,
+            8316312762727821935,
+            1,
+            20261203
+          ],
+          "public_verifier_data_bytes": 1897,
+          "quotient_degree_factor": 8,
+          "raw_breakdown": {
+            "commitment_caps": 1536,
+            "framing": 80,
+            "fri_commitment_caps": 1024,
+            "fri_fold_authentication": 6912,
+            "fri_fold_values": 6144,
+            "fri_initial_authentication": 23040,
+            "fri_initial_values": 24576,
+            "opening_values": 4128,
+            "pow_witness": 8,
+            "public_inputs": 32,
+            "terminal_polynomial": 256,
+            "total": 67736
+          },
+          "raw_bytes": 67736,
+          "reduction_arity_bits": [
+            4,
+            4
+          ],
+          "rows": 4096,
+          "seconds": {
+            "build": 3.4051815,
+            "compress": 0.0010482,
+            "construct": 0.0991849,
+            "decode_compact": 0.0003377,
+            "decode_raw": 0.0003,
+            "decompress": 0.0049768,
+            "prove": 7.8504245,
+            "serialize_compact": 0.0001329,
+            "serialize_raw": 0.0001778,
+            "verify": 0.0032648,
+            "verify_compact": 0.0100317,
+            "verify_raw_roundtrip": 0.0038622
+          },
+          "security_status": "upstream target 100 bits; conjectured FRI; not certified; recursive Poseidon assumptions remain",
+          "stage": "high_rate",
+          "terminal_coefficients": 16
+        },
+        {
+          "checks": {
+            "compact_roundtrip": true,
+            "decompression_identity": true,
+            "mutated_public_inputs_rejected": 4,
+            "public_verifier_roundtrip": true,
+            "raw_roundtrip": true
+          },
+          "compact_breakdown": {
+            "commitment_caps": 75,
+            "framing": 100,
+            "fri_commitment_caps": 50,
+            "fri_fold_authentication": 5450,
+            "fri_fold_values": 2240,
+            "fri_initial_authentication": 15400,
+            "fri_initial_values": 16320,
+            "opening_values": 3296,
+            "pow_witness": 8,
+            "public_inputs": 32,
+            "terminal_polynomial": 1024,
+            "total": 43995
+          },
+          "compact_bytes": 43995,
+          "config": {
+            "fri_config": {
+              "cap_height": 0,
+              "num_query_rounds": 10,
+              "proof_of_work_bits": 20,
+              "rate_bits": 8,
+              "reduction_strategy": {
+                "MinSize": null
+              }
+            },
+            "max_quotient_degree_factor": 8,
+            "num_challenges": 2,
+            "num_constants": 2,
+            "num_routed_wires": 37,
+            "num_wires": 135,
+            "security_bits": 100,
+            "use_base_arithmetic_gate": true,
+            "zero_knowledge": false
+          },
+          "degree_bits": 12,
+          "fri_hiding": false,
+          "gates_before_build": 3262,
+          "hash_bytes": 25,
+          "hash_config": "plonky2::plonk::config::KeccakGoldilocksConfig",
+          "num_constants": 6,
+          "num_partial_products": 4,
+          "opening_vector_lengths": {
+            "constants": 6,
+            "lookup_zs": 0,
+            "lookup_zs_next": 0,
+            "partial_products": 8,
+            "quotient": 16,
+            "sigmas": 37,
+            "wires": 135,
+            "zs": 2,
+            "zs_next": 2
+          },
+          "public_inputs": [
+            49,
+            8316312762727821935,
+            1,
+            20261203
+          ],
+          "public_verifier_data_bytes": 1053,
+          "quotient_degree_factor": 8,
+          "raw_breakdown": {
+            "commitment_caps": 75,
+            "framing": 68,
+            "fri_commitment_caps": 50,
+            "fri_fold_authentication": 7750,
+            "fri_fold_values": 2560,
+            "fri_initial_authentication": 20000,
+            "fri_initial_values": 16320,
+            "opening_values": 3296,
+            "pow_witness": 8,
+            "public_inputs": 32,
+            "terminal_polynomial": 1024,
+            "total": 51183
+          },
+          "raw_bytes": 51183,
+          "reduction_arity_bits": [
+            3,
+            3
+          ],
+          "rows": 4096,
+          "seconds": {
+            "build": 1.1736257,
+            "compress": 0.0008926,
+            "construct": 0.0671035,
+            "decode_compact": 0.0001454,
+            "decode_raw": 0.0001902,
+            "decompress": 0.0010975,
+            "prove": 6.5244286,
+            "serialize_compact": 2.93e-05,
+            "serialize_raw": 6.13e-05,
+            "verify": 0.0010083,
+            "verify_compact": 0.0020732,
+            "verify_raw_roundtrip": 0.0009942
+          },
+          "security_status": "upstream target 100 bits; conjectured FRI; not certified; recursive Poseidon assumptions remain",
+          "stage": "final",
+          "terminal_coefficients": 64
+        }
+      ]
+    }
+  ]
+}

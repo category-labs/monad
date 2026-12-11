@@ -1,0 +1,16 @@
+{
+  "compact_components_bytes": {
+    "fold_messages_roots_ood": 288,
+    "header": 32,
+    "merkle_siblings": 57568,
+    "queried_field_values": 22176,
+    "query_indices": 2304,
+    "terminal_blinded_message_and_seed": 6128,
+    "terminal_root_and_blind_claim": 48
+  },
+  "compact_proof_bytes": 88544,
+  "exact_full_proof_recovered": true,
+  "original_proof_bytes": 234592,
+  "replay_digest": "4639280123f4ad917e1f1ff9a60681ee4e0317f6ecccb1b0b87de9b845822fc4",
+  "statement_bytes": 53204
+}

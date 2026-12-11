@@ -1,0 +1,42 @@
+{
+  "rows": 65536,
+  "arity": 16,
+  "switches": 3,
+  "permutation_columns": 3,
+  "outer_variables": 18,
+  "prefix_grinding_bits": 4,
+  "query_grinding_bits": 4,
+  "grinding_algorithm": "aes256-transcript-key-feedforward-v1",
+  "tickets": {
+    "sumcheck": 21,
+    "constraints": 3,
+    "gamma": 1,
+    "queries": 4,
+    "pcs": 29,
+    "outer": 20,
+    "total": 49
+  },
+  "proofs": [
+    {
+      "direct_selectors": false,
+      "private_elements": 369,
+      "compact_bytes": 67739,
+      "canonical_bytes": 70107
+    },
+    {
+      "direct_selectors": true,
+      "private_elements": 387,
+      "compact_bytes": 68507,
+      "canonical_bytes": 70875
+    }
+  ],
+  "verified_paths": [
+    "public verifier",
+    "canonical independent decode",
+    "compact independent decode",
+    "fresh repeated proving",
+    "instance nonce mutation rejection",
+    "ticket mutation rejection",
+    "invalid witness rejection"
+  ]
+}

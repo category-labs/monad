@@ -1,0 +1,15 @@
+{
+  "baseline_files": 793,
+  "changed": [
+    "hypercat/hypercat/src/lib.rs",
+    "hypercat/hypercat/src/ml_plonk.rs",
+    "hypercat/hypercat/src/ml_plonk/hyper.rs",
+    "hypercat/hypercat/src/ml_plonk/hyper/mulperm.rs",
+    "hypercat/hypercat/src/ml_plonk/hyper/zk_snark.rs",
+    "monad/zkvm/wrapper/adapter/src/bin/wrapper.rs",
+    "monad/zkvm/wrapper/adapter/src/prover_parameters.rs"
+  ],
+  "prove_run": "/home/prindal/.cache/zisk-wrapper-contraction-full/runs/prove.Ub5imwar",
+  "verify_run": "/home/prindal/.cache/zisk-wrapper-contraction-full/runs/verifier.lC8PCxSG",
+  "original_verifier_accepted_proofs": 2
+}

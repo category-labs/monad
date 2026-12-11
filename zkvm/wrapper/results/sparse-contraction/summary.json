@@ -1,0 +1,95 @@
+{
+  "date": "2026-12-01",
+  "scope": "Accepted wrapper permutation, three deterministic synthetic challenge sets; isolated second group round",
+  "scalar_sample_0_seconds": 179.699319998,
+  "samples": [
+    {
+      "sample": 0,
+      "equality_s": 2.101426647,
+      "full_simd_kernel_s": 16.027315876,
+      "sparse_simd_kernel_s": 6.1524814,
+      "contraction_kernel_s": 1.057469814,
+      "full_simd_online_s": 18.128798648,
+      "sparse_simd_online_s": 8.392688426,
+      "contraction_online_s": 3.1589199150000002
+    },
+    {
+      "sample": 1,
+      "equality_s": 2.096451713,
+      "full_simd_kernel_s": 16.024858779,
+      "sparse_simd_kernel_s": 6.154651953,
+      "contraction_kernel_s": 1.064539404,
+      "full_simd_online_s": 18.121350897,
+      "sparse_simd_online_s": 8.390188693,
+      "contraction_online_s": 3.161011395
+    },
+    {
+      "sample": 2,
+      "equality_s": 2.100855756,
+      "full_simd_kernel_s": 16.026936943,
+      "sparse_simd_kernel_s": 6.153848531,
+      "contraction_kernel_s": 1.068953725,
+      "full_simd_online_s": 18.127833505999998,
+      "sparse_simd_online_s": 8.393347974000001,
+      "contraction_online_s": 3.169833145
+    }
+  ],
+  "medians": {
+    "equality_s": 2.100855756,
+    "full_simd_kernel_s": 16.026936943,
+    "sparse_simd_kernel_s": 6.153848531,
+    "contraction_kernel_s": 1.064539404,
+    "full_simd_online_s": 18.127833505999998,
+    "sparse_simd_online_s": 8.392688426,
+    "contraction_online_s": 3.161011395
+  },
+  "full_simd_to_sparse_simd_online_speedup": 2.159955497673565,
+  "full_simd_to_contraction_online_speedup": 5.734820676279149,
+  "preprocessing": [
+    {
+      "stage": "mapping",
+      "seconds": 0.199838194,
+      "cells": 67108864,
+      "moved": 25765731,
+      "r1cs_sha256": "3e349d39d65704f43ea162f236b35e26614e5fc028183c17ed861a880b90fc4b",
+      "relation_sha256": "15f548b97be1711506a514c1feea4bf1b3714b4497e9935ea80f3f815b7e5da9",
+      "mapping_bytes": 268435456
+    },
+    {
+      "stage": "patterns",
+      "full_pattern_s": 0.153327748,
+      "moved_sort_and_pattern_s": 0.623978001,
+      "full_pattern_bytes": 268435456,
+      "moved_pair_bytes": 206125848,
+      "moved_pattern_bytes": 103062924
+    },
+    {
+      "stage": "contraction_plan",
+      "seconds": 0.843888684,
+      "retained_bytes": 309188772
+    },
+    {
+      "stage": "workspace",
+      "seconds": 0.495467942,
+      "equality_bytes": 1073741824,
+      "delta_weight_bytes": 412251696
+    },
+    {
+      "stage": "scalar_bitplanes",
+      "seconds": 5.014662627,
+      "bitplane_bytes": 13958643712
+    }
+  ],
+  "mapping_receipt": {
+    "active_width": 3,
+    "format": "MPMAP001",
+    "log_rows": 24,
+    "mapping_bytes": 268435544,
+    "mapping_cells": 67108864,
+    "mapping_sha256": "f0815cbf53a081b4d55cf776ba722f1442a3b62a4a8de255d062474dbe333fd9",
+    "moved_cells": 25765731,
+    "padded_width": 4,
+    "r1cs_sha256": "3e349d39d65704f43ea162f236b35e26614e5fc028183c17ed861a880b90fc4b",
+    "relation_sha256": "15f548b97be1711506a514c1feea4bf1b3714b4497e9935ea80f3f815b7e5da9"
+  }
+}

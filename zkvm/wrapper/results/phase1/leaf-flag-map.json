@@ -1,0 +1,47 @@
+{
+  "compiler_sha256": "41a601012d4797b6bf6db8962c82e0e67161dfc0e8306d24cd28d2301ab40bc8",
+  "compiler_version": "circom compiler 2.2.3",
+  "diagnostic_compiler_flags": [
+    "--O2",
+    "--sym",
+    "--simplification_substitution",
+    "--prime",
+    "goldilocks",
+    "--verbose",
+    "-l",
+    "setup/stark-recurser/stark2circom/circom_verifier/helper_circuits",
+    "-l",
+    "setup/stark-recurser/stark2circom/circom_verifier/circuits.gl"
+  ],
+  "diagnostic_substitution": {
+    "69": {
+      "149629": "1"
+    }
+  },
+  "diagnostic_substitutions_sha256": "2ec286e5a0083a7243e906707b2067395c44903643bf0a6e79f17792d55b9ef7",
+  "diagnostic_sym_sha256": "02ac327bff73c28ea079f067bcb85110b872acf6f14fef6690aedf241450fe5f",
+  "diagnostic_symbol_rows": [
+    "69,-1,115,main.publics[0]",
+    "149629,85,0,main.sV.Transcript0_5216_429250.Poseidon2_271_7853.p.in[0]"
+  ],
+  "direct_raw_witness_wires": [],
+  "identity_substitution_chain": [
+    69,
+    149629
+  ],
+  "include_tree_digest_rule": "SHA-256 of concatenated sorted UTF-8 relative POSIX path, NUL, lowercase file SHA-256, LF",
+  "include_trees": {
+    "setup/stark-recurser/stark2circom/circom_verifier/circuits.gl": "cb6e6d062028be56b70dd587a246a0f6e4b58d225519883a7c7b0cee2bcb4f84",
+    "setup/stark-recurser/stark2circom/circom_verifier/helper_circuits": "ac5fe07675f3b727cf6435940726f46983773ec1cb1180cc9d703d66bb55b422"
+  },
+  "input_template_sha256": "cc883ed4cc378075e47a60639c520a573a4d39347f34659421f9bd9de034d869",
+  "input_verifier_sha256": "b899066e82af8ec6b7650d244cc49549705558dba021b983501eabf8c7f34702",
+  "primary_dat_sha256": "b16ffda5a89b1758db31e78cbbc1adbaac8c206c239927436c87e1773513c439",
+  "primary_r1cs_sha256": "3e349d39d65704f43ea162f236b35e26614e5fc028183c17ed861a880b90fc4b",
+  "primary_r1cs_wire_map_sha256": "54e68741beb53cd46f99d4708ae1a8d226a63588e05383a6506f3c6b85c4f26b",
+  "proofman_revision": "8db05c95d94d40ddb08547afc6b96d36a541a869",
+  "raw_witness_flag_wire": 85,
+  "source_signal": "main.publics[0]",
+  "source_signal_label": 69,
+  "surviving_r1cs_label": 149629
+}

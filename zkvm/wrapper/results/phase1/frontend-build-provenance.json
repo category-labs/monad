@@ -1,0 +1,26 @@
+{
+  "build_command": "make -C <temporary-helper-build> -j witness WITNESS_DIR=<export-directory> WITNESS_FILE=vadcop_final_compressed.so",
+  "circuit_artifact_manifest_sha256": "cbba2f3e391a54cc75bd63c16839cb9849863035fcfbbdc87ba64695783610e7",
+  "goldilocks_directory": "pil2-stark/src/goldilocks/src",
+  "goldilocks_source_tree_sha256": "8e6821c92c25788d39dfee8095d2ccee4318c39c70c4aa715912d943fb6c10a4",
+  "helper_directory": "setup/circom",
+  "helper_makefile_sha256": "8fbccebe990419a14f944208009a9015b7f6b08b56bc858ea227de03938bd5a1",
+  "helper_source_tree_sha256": "8d706cbd3f60c18598f4247bb8c759c752d206b066cf57b0b2ea9cb351d9cc9c",
+  "make_wrapper_sha256": "4cbc6f2732a39f29e093830cad754462b36b3f767d1f6ff17df91e484eb88c76",
+  "native_cc1plus": {
+    "name": "cc1plus",
+    "sha256": "bbba9d2d03128bc1a81ac1c6490206bf672ceeb3e732d569f6885f61a69916a1"
+  },
+  "native_cpp_driver": {
+    "name": "x86_64-linux-gnu-g++-15",
+    "sha256": "148558fc6e291be5a3a1c14adef7638c4c8bec30d085ebaff740244c0204be37",
+    "version": "x86_64-linux-gnu-g++-15 (Ubuntu 15.2.0-4ubuntu4) 15.2.0"
+  },
+  "native_make": {
+    "sha256": "93fc2b4bbe134f593c864748fce8a101588d0ca68577b216ae09aa08acd3e61e",
+    "version": "GNU Make 4.4.1"
+  },
+  "proofman_revision": "8db05c95d94d40ddb08547afc6b96d36a541a869",
+  "source_tree_digest_rule": "SHA-256 of concatenated sorted UTF-8 relative POSIX path, NUL, lowercase file SHA-256, LF; skip files within build directories",
+  "witness_library_sha256": "dbd2d268ffd1814c494fcdefe2619a7fba5186769ec71f5967f95004bc194ae1"
+}

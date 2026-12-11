@@ -1,0 +1,7 @@
+{"backend":"aesni8","candidates":16777216,"checksum":14222756818512040920,"hits":0,"kind":"controlled","nanoseconds":41565841,"ns_per_candidate":2.4775171875953674,"sample":0,"setup_ns":120}
+{"backend":"aesni8","candidates":16777216,"checksum":15261895858028038279,"hits":0,"kind":"controlled","nanoseconds":40927529,"ns_per_candidate":2.4394708275794983,"sample":1,"setup_ns":50}
+{"backend":"aesni8","candidates":16777216,"checksum":6446272315313146244,"hits":0,"kind":"controlled","nanoseconds":40618862,"ns_per_candidate":2.421072840690613,"sample":2,"setup_ns":50}
+{"backend":"aesni8","candidates":16777216,"checksum":15941817478966250108,"hits":1,"kind":"controlled","nanoseconds":41515497,"ns_per_candidate":2.474516451358795,"sample":3,"setup_ns":50}
+{"backend":"aesni8","candidates":16777216,"checksum":6920606071798422400,"hits":0,"kind":"controlled","nanoseconds":41259950,"ns_per_candidate":2.4592846632003784,"sample":4,"setup_ns":50}
+{"backend":"aesni8","candidates":16777216,"checksum":3984054709627766742,"hits":0,"kind":"controlled","nanoseconds":41901669,"ns_per_candidate":2.4975340962409973,"sample":5,"setup_ns":50}
+{"backend":"aesni8","candidates":16777216,"checksum":16936667507766488420,"hits":0,"kind":"controlled","nanoseconds":41643967,"ns_per_candidate":2.4821738600730896,"sample":6,"setup_ns":50}

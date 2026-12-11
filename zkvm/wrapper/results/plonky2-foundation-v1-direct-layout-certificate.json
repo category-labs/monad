@@ -1,0 +1,107 @@
+{
+  "status": "Layout transfer bound; full foundation registration not constructed",
+  "historical_arithmetic_rows": 423585,
+  "new_arithmetic_rows_lower": 423585,
+  "new_arithmetic_rows_upper": 1270755,
+  "prepadding_rows": [
+    425059,
+    1272229
+  ],
+  "possible_profiles": [
+    {
+      "n": 524288,
+      "domains": [
+        1073741824,
+        67108864,
+        8388608
+      ],
+      "strict_degrees": [
+        524352,
+        32776,
+        4100
+      ]
+    },
+    {
+      "n": 1048576,
+      "domains": [
+        2147483648,
+        134217728,
+        16777216
+      ],
+      "strict_degrees": [
+        1048640,
+        65544,
+        8196
+      ]
+    },
+    {
+      "n": 2097152,
+      "domains": [
+        4294967296,
+        268435456,
+        33554432
+      ],
+      "strict_degrees": [
+        2097216,
+        131080,
+        16388
+      ]
+    }
+  ],
+  "source_comparisons": {
+    "plonky2/src/gadgets/arithmetic.rs": "byte-identical",
+    "plonky2/src/gates/arithmetic_base.rs": "byte-identical",
+    "plonky2/src/iop/target.rs": "byte-identical",
+    "plonky2/src/gadgets/arithmetic_extension.rs": "byte-identical",
+    "plonky2/src/gadgets/select.rs": "byte-identical",
+    "plonky2/src/plonk/circuit_builder.rs::find_slot": {
+      "normalized_sha256": "955bb7fc5ce0ce1fd627dd327f541a415666634292e3d5a8078ebeb9bde45a05",
+      "identical": true
+    },
+    "plonky2/src/plonk/circuit_builder.rs::constant": {
+      "normalized_sha256": "96206900cfa2a085d0d8c6ac0c0baba4473b5f7851c3c178d4aa25eac08158ed",
+      "identical": true
+    },
+    "plonky2/src/plonk/circuit_builder.rs::target_as_constant": {
+      "normalized_sha256": "87e10ff39a47eda74d56cff7700ad5603bce25f70232b1d3c40ef5ccc861ad24",
+      "identical": true
+    },
+    "plonky2/src/plonk/circuit_builder.rs::add_virtual_target": {
+      "normalized_sha256": "a21d7caf9ff43a7e15e96a561cda53071b4d06dda8447e7b25c038ea3c21a53b",
+      "identical": true
+    }
+  },
+  "preserved_source_files": {
+    "plonky2/plonky2/src/gadgets/arithmetic.rs": {
+      "bytes": 15342,
+      "sha256": "71e0ea7d056926f28504fabab4e3aa386560bf8a23446e66285ec5777c3258df"
+    },
+    "plonky2/plonky2/src/gates/arithmetic_base.rs": {
+      "bytes": 9573,
+      "sha256": "0d1c42678cce11860fdb7a08810acf9a556f4540a14520a30a4ec51244e0d85f"
+    },
+    "plonky2/plonky2/src/iop/target.rs": {
+      "bytes": 3062,
+      "sha256": "857294631c5792a752f8e9cb3d768293aeda7667d5e0df8530eecf1640740b9e"
+    },
+    "plonky2/plonky2/src/gadgets/arithmetic_extension.rs": {
+      "bytes": 24785,
+      "sha256": "1a0f9b6ec6bef2ccaef764f9115409b283499435ab7c377668e112d6f073089f"
+    },
+    "plonky2/plonky2/src/gadgets/select.rs": {
+      "bytes": 2879,
+      "sha256": "008c81646117c632e6ac026ec96b61dec395be7bd2b7c5f964b5c980c21100d2"
+    },
+    "plonky2/plonky2/src/plonk/circuit_builder.rs": {
+      "bytes": 52950,
+      "sha256": "626662c8d7e6274b2eba38dd388e54ec79b5387c0b7765eb4c41a02d131115df"
+    }
+  },
+  "report": {
+    "bytes": 21024,
+    "sha256": "c907d5f0238add43fc407047349ac50ff9c02756b7e5ac2fcae798edc0785090"
+  },
+  "full_registration_constructed": false,
+  "larger_f2_budgets_established": false,
+  "frozen_worked_profile_changed": false
+}

@@ -1,0 +1,107 @@
+diff --git a/setup/pil2-stark/src/proving_key/compressed_final.rs b/setup/pil2-stark/src/proving_key/compressed_final.rs
+--- a/setup/pil2-stark/src/proving_key/compressed_final.rs
++++ b/setup/pil2-stark/src/proving_key/compressed_final.rs
+@@ -52,6 +52,22 @@
+ ///
+ /// Ports `genCompressedFinalSetup()` from `generateCompressedFinalSetup.js`.
+ pub fn gen_compressed_final_setup(config: &CompressedFinalConfig<'_>, witness_tracker: &WitnessTracker) -> Result<()> {
++    generate_compressed_final(config, witness_tracker, false)
++}
++
++/// Generate only the Circom verifier, extended R1CS, and witness artifacts.
++pub(crate) fn gen_compressed_final_frontend(
++    config: &CompressedFinalConfig<'_>,
++    witness_tracker: &WitnessTracker,
++) -> Result<()> {
++    generate_compressed_final(config, witness_tracker, true)
++}
++
++fn generate_compressed_final(
++    config: &CompressedFinalConfig<'_>,
++    witness_tracker: &WitnessTracker,
++    frontend_only: bool,
++) -> Result<()> {
+     // The compressed final exists to feed the BN128 wrap, so a family without a snark stage has no
+     // use for it -- and the geometry below is the poseidon one, which would silently give such a
+     // family fewer grinding bits than its own policy asks for. Guarded here rather than at the two
+@@ -167,6 +183,10 @@
+         template,
+         config.circom_helpers_dir,
+     );
++
++    if frontend_only {
++        return Ok(());
++    }
+ 
+     // plonk2pil
+     let r1cs_path = build_path.join(format!("{}.r1cs", template));
+diff --git a/setup/pil2-stark/src/commands/setup_compressed_final.rs b/setup/pil2-stark/src/commands/setup_compressed_final.rs
+--- a/setup/pil2-stark/src/commands/setup_compressed_final.rs
++++ b/setup/pil2-stark/src/commands/setup_compressed_final.rs
+@@ -10,7 +10,9 @@
+ 
+ use crate::commands::recursive_setup::{resolve_circom_exec, resolve_path_env};
+ use crate::output::witness_gen::WitnessTracker;
+-use crate::proving_key::compressed_final::{gen_compressed_final_setup, CompressedFinalConfig};
++use crate::proving_key::compressed_final::{
++    gen_compressed_final_frontend, gen_compressed_final_setup, CompressedFinalConfig,
++};
+ 
+ pub struct SetupCompressedFinalOptions {
+     /// Build directory containing `provingKey/<name>/vadcop_final/`.
+@@ -18,6 +20,15 @@
+ }
+ 
+ pub fn run_setup_compressed_final(opts: &SetupCompressedFinalOptions) -> Result<()> {
++    run_compressed_final(opts, false)
++}
++
++/// Export the standalone FinalCompressed frontend and wait for its witness library.
++pub fn run_export_compressed_final(opts: &SetupCompressedFinalOptions) -> Result<()> {
++    run_compressed_final(opts, true)
++}
++
++fn run_compressed_final(opts: &SetupCompressedFinalOptions, frontend_only: bool) -> Result<()> {
+     let build_dir = &opts.build_dir;
+ 
+     let global_info_path = PathBuf::from(build_dir).join("provingKey").join("pilout.globalInfo.json");
+@@ -100,7 +111,11 @@
+     };
+ 
+     tracing::info!("Running compressed final setup (standalone) for '{}'", name);
+-    gen_compressed_final_setup(&config, &witness_tracker).context("Compressed final setup failed")?;
++    if frontend_only {
++        gen_compressed_final_frontend(&config, &witness_tracker).context("Compressed final frontend failed")?;
++    } else {
++        gen_compressed_final_setup(&config, &witness_tracker).context("Compressed final setup failed")?;
++    }
+     witness_tracker.await_all()?;
+     tracing::info!("Compressed final setup complete");
+     Ok(())
+diff --git a/setup/pil2-stark/src/main.rs b/setup/pil2-stark/src/main.rs
+--- a/setup/pil2-stark/src/main.rs
++++ b/setup/pil2-stark/src/main.rs
+@@ -193,6 +193,10 @@
+     /// Build directory containing `provingKey/<name>/vadcop_final/`.
+     #[arg(short = 'b', long)]
+     build_dir: String,
++
++    /// Export Circom, R1CS, and witness artifacts without compiling a compressed STARK.
++    #[arg(long)]
++    frontend_only: bool,
+ }
+ 
+ #[derive(Parser)]
+@@ -447,7 +451,11 @@
+             tracing::info!("proofman-setup setup-compressed-final: starting");
+             tracing::info!("  build_dir: {}", args.build_dir);
+             let opts = SetupCompressedFinalOptions { build_dir: args.build_dir };
+-            compressed_final_cmd::run_setup_compressed_final(&opts)
++            if args.frontend_only {
++                compressed_final_cmd::run_export_compressed_final(&opts)
++            } else {
++                compressed_final_cmd::run_setup_compressed_final(&opts)
++            }
+         }
+ 
+         Commands::RebuildWitnessLibs(args) => {

@@ -1,0 +1,33 @@
+{
+  "host": "peach48",
+  "machine": "Linux 6.17.0-41-generic x86_64",
+  "cpu": "AMD Ryzen 9 7950X 16-Core Processor",
+  "rustc": "rustc 1.94.1 (e408947bf 2026-03-25)\nbinary: rustc\ncommit-hash: e408947bfd200af42db322daf0fadfe7e26d3bd1\ncommit-date: 2026-03-25\nhost: x86_64-unknown-linux-gnu\nrelease: 1.94.1\nLLVM version: 21.1.8",
+  "cmake": "cmake version 3.31.6",
+  "perf": "perf version 6.17.13",
+  "perf_scope": "One wrapper prove invocation including input decoding, verifier preprocessing, and both sequential fresh proofs. Independent verification was outside perf capture.",
+  "perf_command": "perf record --no-buildid-cache -o <private-run>/perf.data -e cycles:u -F 99 --call-graph dwarf,4096 -- wrapper prove <r1cs> <raw-witness> <expected-statement> <profile> <fresh-output>",
+  "build_command": "cargo +1.94.1 build --release --locked --features profile-internals -j2",
+  "test_command": "cargo +1.94.1 test --release --locked --features profile-internals -j2",
+  "verifier_binary_sha256": "6ba54fa92d1620787c68577d2cf972ba61962f34a56ac9d2f529130af228d15a",
+  "verify_commands": [
+    "wrapper verify-and-test <public-only-dir> <manifest-sha-from-prover> <submission-0>",
+    "wrapper verify <public-only-dir> <manifest-sha-from-prover> <submission-1>"
+  ],
+  "gpu_used": false,
+  "gpu_transfer_seconds": 0,
+  "prove_run": "prove.IAUBzopa",
+  "verify_run": "verifier.RPv5VpG2",
+  "phase1_receipt_chain_checked_privately": true,
+  "soundness_ledger_matches_accepted_baseline": true,
+  "trusted_manifest_sha256": "211e904e3e78f087de4f2365194bea5a0060eba6f432c91f5571d9644cec23f4",
+  "file_sha256": {
+    "incoming/monad-profile-source.tar.gz": "694ebd4d3baa7aba7bfcddcea1d36fd2bae7df89940315738c8bc30e265e3e05",
+    "incoming/hypercat-profile-source.tar.gz": "e41a5d646a4159d21bcc43a1dbab1495fbfb23642408f28133d6087d2a131a3a",
+    "format.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "build.log": "ef5ee56bad6e0372e76a01a4cf366204f6a104eaea21eadc340f0428818399a8",
+    "test.log": "dde4d8ee84bff7db79ee966014604872ff9e10d2bf2eab36206cef033e6a9cc0",
+    "build-and-profile.sh": "b7b0ca060f7cf0af4e63dbc86ca4b8d605353a5be74f25d1d4ef0f6a9ef3b682",
+    "verify-and-summarize.sh": "4c74347f45fa87388d39279ad376d243e6bfdb9f335fe52d2d9c2c8406ca97fa"
+  }
+}

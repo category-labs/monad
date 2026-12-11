@@ -1,0 +1,35 @@
+{
+  "scope": "Conditional transfer under the bad-challenge and ideal-transcript premises, not a complete FS theorem.",
+  "baseline_coefficient_bits": 100.43332796790054,
+  "maximum_grinding_bits": 26,
+  "rows": [
+    {
+      "log2_total_queries": 32,
+      "normalized_bound_bits": 100.43332796790054,
+      "success_bound": 2.509086181129843e-21,
+      "key_bad_bound": 2.3896378666986784e-58,
+      "inverse_relative_correction": 2.117582368135751e-22
+    },
+    {
+      "log2_total_queries": 64,
+      "normalized_bound_bits": 100.43332796789923,
+      "success_bound": 1.077644309080801e-11,
+      "key_bad_bound": 4.408103815583578e-39,
+      "inverse_relative_correction": 9.094947017729282e-13
+    },
+    {
+      "log2_total_queries": 80,
+      "normalized_bound_bits": 100.43332788190921,
+      "success_bound": 7.062450164940347e-07,
+      "key_bad_bound": 1.8932661725304283e-29,
+      "inverse_relative_correction": 5.960464477539063e-08
+    },
+    {
+      "log2_total_queries": 100,
+      "normalized_bound_bits": 100.34586512127574,
+      "success_bound": 0.7868360038483113,
+      "key_bad_bound": 2.0816681711721685e-17,
+      "inverse_relative_correction": 0.0625
+    }
+  ]
+}

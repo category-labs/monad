@@ -1,0 +1,56 @@
+{
+  "format": "monad-zisk-phase3-acceptance-v1",
+  "date": "2026-12-01",
+  "phase": 3,
+  "complete": true,
+  "status": "research baseline accepted; size and latency targets missed",
+  "accepted_prove_run": "prove.J0bfYlcY",
+  "accepted_verifier_run": "verifier.TLKICu5o",
+  "trusted_manifest_sha256": "f8a9bdf4b5821276ece9f3f0a9ad63391c8d4bb8cac722f96ce344994dc3d7d5",
+  "binary_sha256": "6ba54fa92d1620787c68577d2cf972ba61962f34a56ac9d2f529130af228d15a",
+  "adapter_source_manifest_sha256": "a1b93dc1ffb054b45203009dc671475af449f3db08c0244fce8be3cd31f0949a",
+  "hypercat_source_manifest_sha256": "7d05fd9b19d46c437c9a1a3c320c9980339e049224ca91b0d6836b0f6c9baae4",
+  "root_audit": {
+    "exported_record_hashes_checked": 19,
+    "local_source_files_checked": 793,
+    "missing_source_files": 0,
+    "source_mismatches": 0,
+    "actual_raw_and_statement_match_phase2_receipt": true,
+    "both_separate_public_verifiers_accepted": true,
+    "both_verifier_ledgers_match_prover": true,
+    "canonical_roundtrip_passed": true,
+    "negative_checks_and_positive_replay_passed": true,
+    "repeated_proving_changed_witness_and_mask_roots": true,
+    "raw_witness_repeat_identical": true,
+    "linux_release_adapter_tests_passed": 22
+  },
+  "security": {
+    "profile": "monad-zisk-phase3-conditional-full-rate-v1",
+    "soundness_bits": 100.00485386787956,
+    "statistical_honest_verifier_privacy_bits": 126.999999999328,
+    "agreement_id": "rs-full-rate-acfy-conj-5.6-c111",
+    "aggregate_authentication_error_assumption": "at most 2^-128",
+    "noninteractive_security_theorem_established": false,
+    "outer_128_bit_profile_implemented": false
+  },
+  "submissions_bytes": [
+    290516,
+    289812
+  ],
+  "comparison_size_ceiling_bytes": 196608,
+  "comparison_size_ceiling_met": false,
+  "prover_seconds": [
+    390.461239834,
+    394.901231299
+  ],
+  "verify_seconds_after_loading": [
+    3.570149748,
+    3.631669
+  ],
+  "prover_peak_rss_kib": 44414992,
+  "verifier_peak_rss_kib": 3162468,
+  "measurements_are_benchmark_medians": false,
+  "concurrent_benchmarks_run": false,
+  "monad_integration_implemented": false,
+  "committed_or_pushed": false
+}

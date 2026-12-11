@@ -1,0 +1,81 @@
+{
+  "schema": "monad-zisk-upstream-provisioning-v1",
+  "zisk_commit": "306a9c934ba4947b1d586d69b67120f8b4c41466",
+  "proofman_commit": "8db05c95d94d40ddb08547afc6b96d36a541a869",
+  "artifacts": [
+    {
+      "id": "circuits",
+      "filename": "zisk-circuits-1.3.1-alpha.tar.gz",
+      "url": "https://storage.googleapis.com/zisk-setup/zisk-circuits-1.3.1-alpha.tar.gz",
+      "bytes": 7532744,
+      "max_bytes": 8000000,
+      "scope": "Published default circuits; hash mode and correspondence must be checked. Not yet accepted Poseidon2 metadata.",
+      "sha256": "d4b25b6daa6533f5efec91f2a7ad3ffada108b9fba87ea9797001e680688b756",
+      "sha256_source": "locally measured pinned download, 2026-12-03; see private receipt URL"
+    },
+    {
+      "id": "cpu-cli",
+      "filename": "cargo_zisk_linux_amd64-v1.3.1-alpha.tar.gz",
+      "url": "https://github.com/0xPolygonHermez/zisk/releases/download/v1.3.1-alpha/cargo_zisk_linux_amd64.tar.gz",
+      "bytes": 293105701,
+      "max_bytes": 294000000,
+      "sha256": "13e590784e79a195db7e85465eef75e0820be7148d12f829e478047542aadef8",
+      "sha256_source": "https://api.github.com/repos/0xPolygonHermez/zisk/releases/tags/v1.3.1-alpha"
+    },
+    {
+      "id": "guest-toolchain",
+      "filename": "rust-toolchain-x86_64-unknown-linux-gnu-zisk-4.0.0.tar.gz",
+      "url": "https://github.com/0xPolygonHermez/rust/releases/download/zisk-4.0.0/rust-toolchain-x86_64-unknown-linux-gnu.tar.gz",
+      "bytes": 371654211,
+      "max_bytes": 372000000,
+      "sha256": "c4c44b5612dd025f630c2f984ae5f8a862b885c4b14bfc57c980eb8073b8cf62",
+      "sha256_source": "https://api.github.com/repos/0xPolygonHermez/rust/releases/tags/zisk-4.0.0"
+    },
+    {
+      "id": "zisk-source",
+      "filename": "zisk-306a9c934ba4947b1d586d69b67120f8b4c41466.tar.gz",
+      "url": "https://codeload.github.com/0xPolygonHermez/zisk/tar.gz/306a9c934ba4947b1d586d69b67120f8b4c41466",
+      "max_bytes": 500000000,
+      "bytes": 16155448,
+      "sha256": "2c4a119ba19a4369a3b2694ac3dfef1c4d81f8c02b62d2eea228c4fb21aebfe7",
+      "sha256_source": "locally measured immutable-commit source archive, 2026-12-03"
+    },
+    {
+      "id": "proofman-source",
+      "filename": "pil2-proofman-8db05c95d94d40ddb08547afc6b96d36a541a869.tar.gz",
+      "url": "https://codeload.github.com/0xPolygonHermez/pil2-proofman/tar.gz/8db05c95d94d40ddb08547afc6b96d36a541a869",
+      "max_bytes": 500000000,
+      "bytes": 11875872,
+      "sha256": "ebfc939d3c9e19cb5058bbafc20eb39781db86786cfe7202f87c1f40013d2510",
+      "sha256_source": "locally measured immutable-commit source archive, 2026-12-03"
+    },
+    {
+      "id": "blst-source",
+      "filename": "blst-806515251de5cfb9761ad12eb2f2f151b1ad0277.tar.gz",
+      "url": "https://codeload.github.com/supranational/blst/tar.gz/806515251de5cfb9761ad12eb2f2f151b1ad0277",
+      "max_bytes": 20000000,
+      "bytes": 615117,
+      "sha256": "e2ef0e73f7c1c37d485c0d137bd249379f9b28d6e201cf83895739cf925f6a97",
+      "sha256_source": "locally measured pinned download, 2026-12-03; see private receipt URL"
+    },
+    {
+      "id": "sppark-source",
+      "filename": "sppark-a0c37757c9320823a0cba5922a7f5401599062e8.tar.gz",
+      "url": "https://codeload.github.com/0xPolygonHermez/sppark/tar.gz/a0c37757c9320823a0cba5922a7f5401599062e8",
+      "max_bytes": 20000000,
+      "bytes": 131510,
+      "sha256": "4ed656e2c2ccad576d11e496ead122982edc0de402ad3bcc60eeae11dc301f00",
+      "sha256_source": "locally measured pinned download, 2026-12-03; see private receipt URL"
+    },
+    {
+      "id": "pil2-compiler-source",
+      "filename": "pil2-compiler-503862ca92a7493623bca1bc331cdbfb9398e435.tar.gz",
+      "url": "https://codeload.github.com/0xPolygonHermez/pil2-compiler/tar.gz/503862ca92a7493623bca1bc331cdbfb9398e435",
+      "max_bytes": 50000000,
+      "scope": "Resolved develop-0.14.0 on 2026-12-03. Original Phase1 compiler commit is not preserved; output identity must pass registered hash checks.",
+      "bytes": 274136,
+      "sha256": "a2f0c53c213ddb20a3f84d0b5e16c403387b95995767c714f934ba1fe7202249",
+      "sha256_source": "locally measured pinned download, 2026-12-03; see private receipt URL"
+    }
+  ]
+}

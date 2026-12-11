@@ -1,0 +1,41 @@
+{
+  "baseline_files": 793,
+  "baseline_manifests": {
+    "hypercat-source-tree.sha256": "b31e3dfba614a8f0a078a980d6c2e24f147ffa9e2a9081ad46770adbdd1e420c",
+    "adapter-full-source-tree.sha256": "cb37c9e66813601c9f0e49b67b6e6938f3406470ba94d1a58aa08f8782bedff0"
+  },
+  "changed": [
+    "hypercat/hypercat/src/lib.rs",
+    "hypercat/hypercat/src/ml_plonk.rs",
+    "hypercat/hypercat/src/ml_plonk/hyper.rs",
+    "hypercat/hypercat/src/ml_plonk/hyper/mulperm.rs",
+    "hypercat/hypercat/src/ml_plonk/hyper/profiling.rs",
+    "hypercat/hypercat/src/ml_plonk/hyper/zk_snark.rs",
+    "hypercat/hypercat/src/ml_plonk/hyper/zk_snark/goldilocks_codec.rs",
+    "hypercat/hypercat/src/pcs/whir/zk.rs",
+    "hypercat/hypercat/src/pcs/whir/zk/base_case.rs",
+    "hypercat/hypercat/src/pcs/whir/zk/codec.rs",
+    "hypercat/hypercat/src/pcs/whir/zk/pcs.rs",
+    "hypercat/hypercat/src/pcs/whir/zk/verifier.rs",
+    "monad/zkvm/wrapper/adapter/src/bin/wrapper.rs",
+    "monad/zkvm/wrapper/adapter/src/lib.rs",
+    "monad/zkvm/wrapper/adapter/src/prover_parameters.rs"
+  ],
+  "source_overlay_files": 32,
+  "source_overlay_sha256": "7d71ea37b28cfbb6c935327eeb74f2e28c34613548bd965c3a77471ce00de0c8",
+  "local_sources_match_overlay": true,
+  "delta_from_compact_overlay": {
+    "changed": [
+      "hypercat/hypercat/src/ml_plonk/hyper/zk_snark.rs",
+      "hypercat/hypercat/src/ml_plonk/hyper/zk_snark/goldilocks_codec.rs",
+      "monad/zkvm/wrapper/adapter/src/bin/wrapper.rs",
+      "monad/zkvm/wrapper/adapter/src/prover_parameters.rs"
+    ],
+    "added": [
+      "hypercat/hypercat/src/ml_plonk/hyper/zk_snark/selectors.rs",
+      "monad/zkvm/wrapper/adapter/src/bin/selector_probe.rs",
+      "monad/zkvm/wrapper/adapter/src/lib.rs",
+      "monad/zkvm/wrapper/adapter/src/public_selectors.rs"
+    ]
+  }
+}

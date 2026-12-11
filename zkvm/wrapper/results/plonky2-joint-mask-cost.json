@@ -1,0 +1,89 @@
+{
+  "conditional_terminal_bounds_in_bytes": {
+    "4096": 37359,
+    "8192": 39433
+  },
+  "frozen_leaf_compact_bound_bytes": 182440,
+  "frozen_leaf_compact_bytes": 176130,
+  "frozen_leaf_padding_rows": 88223,
+  "frozen_submission_bytes": 36759,
+  "leaf_compact_bound_cases": {
+    "eight_chunks_with_ninth_terminal_coefficient": {
+      "breakdown": {
+        "commitment_caps": 1536,
+        "framing": 336,
+        "fri_commitment_caps": 2048,
+        "fri_fold_authentication": 25600,
+        "fri_fold_values": 26880,
+        "fri_initial_authentication": 61440,
+        "fri_initial_values": 60256,
+        "opening_values": 4112,
+        "pow_witness": 8,
+        "public_inputs": 544,
+        "terminal_polynomial": 144,
+        "total": 182904
+      },
+      "delta_bytes": 464
+    },
+    "nine_chunks_and_joined_fri_mask": {
+      "breakdown": {
+        "commitment_caps": 1536,
+        "framing": 336,
+        "fri_commitment_caps": 2048,
+        "fri_fold_authentication": 25600,
+        "fri_fold_values": 26880,
+        "fri_initial_authentication": 61440,
+        "fri_initial_values": 60704,
+        "opening_values": 4144,
+        "pow_witness": 8,
+        "public_inputs": 544,
+        "terminal_polynomial": 128,
+        "total": 183368
+      },
+      "delta_bytes": 928
+    },
+    "nine_chunks_and_joined_fri_mask_at_degree_bits_20": {
+      "breakdown": {
+        "commitment_caps": 1536,
+        "framing": 336,
+        "fri_commitment_caps": 2048,
+        "fri_fold_authentication": 29184,
+        "fri_fold_values": 26880,
+        "fri_initial_authentication": 65024,
+        "fri_initial_values": 60704,
+        "opening_values": 4144,
+        "pow_witness": 8,
+        "public_inputs": 544,
+        "terminal_polynomial": 256,
+        "total": 190664
+      },
+      "delta_bytes": 8224
+    },
+    "separate_fri_mask_oracle_only": {
+      "breakdown": {
+        "commitment_caps": 2048,
+        "framing": 364,
+        "fri_commitment_caps": 2048,
+        "fri_fold_authentication": 25600,
+        "fri_fold_values": 26880,
+        "fri_initial_authentication": 76800,
+        "fri_initial_values": 60256,
+        "opening_values": 4112,
+        "pow_witness": 8,
+        "public_inputs": 544,
+        "terminal_polynomial": 128,
+        "total": 198788
+      },
+      "delta_bytes": 16348
+    }
+  },
+  "leaf_raw_nine_chunks_and_joined_fri_mask": {
+    "delta_opening_values": 32,
+    "delta_query_values": 896,
+    "frozen_bytes": 190272,
+    "total_bytes": 191200
+  },
+  "report_sha256": "c907d5f0238add43fc407047349ac50ff9c02756b7e5ac2fcae798edc0785090",
+  "scope": "Size projections conditioned on the specified shape. The terminal projections hold all dimensions except degree and dependent tree heights and terminal coefficient count fixed.",
+  "status": "proposed protocol, unimplemented"
+}

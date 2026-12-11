@@ -1,0 +1,27 @@
+{
+  "schema": "small-wrapper-simulator-evidence-v1",
+  "recorded_at_utc": "2026-12-03T16:39:54.1870844Z",
+  "scope": "Local algebraic regression and separate manual proof audit; no backend proof, benchmark, or experimental security claim",
+  "algebraic_regression": {
+    "command": "python zkvm/wrapper/tools/simulator_coupling_model.py",
+    "working_directory": "C:\\Users\\peter\\repo\\monad",
+    "exit_code": 0,
+    "script": "zkvm/wrapper/tools/simulator_coupling_model.py",
+    "script_sha256": "ec6062f49d0fca4f0dbb3c27be02a6bf7a76c7ce2a45076c94230ce9bc4f0e3b",
+    "output": "zkvm/wrapper/results/small-wrapper-simulator/algebraic-regression.json",
+    "output_sha256": "252ebae90556b1b86eae041aaa2331d71df818d9ff433286dcc5f2f547493ab3"
+  },
+  "manual_proof_audit": {
+    "note": "zkvm/wrapper/SMALL_WRAPPER_SIMULATOR.md",
+    "note_sha256": "4e094d600eee344572cc2119d7a7db93c2e9a1c069f9b5b492dc920d09c090a4",
+    "status": "Explicit simulator and manual coupling proof under stated classical programmable-oracle, ideal-randomness, and exposure-budget interfaces; not machine checked",
+    "checks": [
+      "Public second-sumcheck dependency audit",
+      "Adaptive equal-preimage argument for five delayed claims",
+      "Joint source-seed and OOD-pad cancellation",
+      "Gamma-zero tree materialization",
+      "Terminal compression transcript and adaptive-query privacy review"
+    ]
+  },
+  "correction": "OOD pad follows the folded-source seed prefix: M+X^m R+X^(m+s)P. Scaled Vandermonde cancellation corrected in note and regression; no protocol, size, degree, or error-cost change."
+}

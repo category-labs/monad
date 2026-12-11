@@ -1,0 +1,72 @@
+{
+  "active_copy_cells": 50331648,
+  "active_copy_width": 3,
+  "binding_rows": 70,
+  "compiled_degree": 3,
+  "compiled_gate_and_copy_validation": true,
+  "copy_cells": 25765731,
+  "copy_cycles": 8963873,
+  "copy_density": 0.5119190812110901,
+  "custom_applications_checked": 18202,
+  "custom_rows": {
+    "CMul": {
+      "applications": 8524,
+      "rows": 187528
+    },
+    "CustPoseidon2_16": {
+      "applications": 2430,
+      "rows": 5185620
+    },
+    "EvPol4": {
+      "applications": 756,
+      "rows": 87696
+    },
+    "FFT4": {
+      "applications": 1536,
+      "rows": 53904
+    },
+    "Poseidon2_16": {
+      "applications": 1446,
+      "rows": 2874648
+    },
+    "SelectValueArity4": {
+      "applications": 2052,
+      "rows": 86184
+    },
+    "TreeSelector4": {
+      "applications": 1458,
+      "rows": 46656
+    }
+  },
+  "dense_index_bytes": 1476395008,
+  "dense_instance_bytes": 134217728,
+  "dense_witness_bytes": 402653184,
+  "domain_rows": 16777216,
+  "fixed_columns": 5,
+  "format": "monad-zisk-phase2-relation-v1",
+  "instance_columns": 1,
+  "lowered_wires": 9014953,
+  "negative_cases": [
+    "all_68_expected_public_values",
+    "constant",
+    "leaf_flag",
+    "Poseidon2_16_output_cell",
+    "CMul_output_cell",
+    "FFT4_output_cell",
+    "EvPol4_output_cell",
+    "TreeSelector4_output_cell",
+    "CustPoseidon2_16_output_cell",
+    "SelectValueArity4_output_cell",
+    "gate_preserving_copy_mutation"
+  ],
+  "ordinary_constraints_checked": 167454,
+  "ordinary_rows": 461089,
+  "outer_proof_generated": false,
+  "r1cs_sha256": "3e349d39d65704f43ea162f236b35e26614e5fc028183c17ed861a880b90fc4b",
+  "raw_wires": 336368,
+  "relation_sha256": "15f548b97be1711506a514c1feea4bf1b3714b4497e9935ea80f3f815b7e5da9",
+  "row_ir_logical_bytes": 503070120,
+  "rows": 8983395,
+  "wire_assignment_bytes": 72119624,
+  "witness_columns": 3
+}

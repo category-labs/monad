@@ -1,0 +1,112 @@
+{
+  "source_profile": "inner-3-affine-c16-p68",
+  "modeled_envelope_bytes": 269,
+  "reproduced_measured_codec_ceiling": {
+    "profile": {
+      "trace_rows": 8192,
+      "rate_bits": 3,
+      "queries": 13,
+      "folds": [
+        3,
+        3
+      ],
+      "domains": [
+        65536,
+        8192,
+        1024
+      ],
+      "degrees": [
+        8232,
+        1032,
+        132
+      ],
+      "fixed_columns": 56,
+      "fixed_coefficient_bytes": 3670016,
+      "private_initial_widths": [
+        139,
+        14,
+        24
+      ],
+      "transmitted_extension_openings": 165
+    },
+    "parts": {
+      "nonce_roots_openings_work": 2805,
+      "initial_values": 18408,
+      "initial_frontiers": 11925,
+      "fold_values": 2912,
+      "fold_frontiers": 5025,
+      "final_polynomial": 2112
+    },
+    "payload_upper_bound_bytes": 43187,
+    "with_modeled_envelope_bytes": 43456,
+    "measured_payload_bytes": 41937
+  },
+  "repriced_terminal_candidate": {
+    "profile": {
+      "trace_rows": 8192,
+      "rate_bits": 11,
+      "queries": 9,
+      "folds": [
+        4,
+        3
+      ],
+      "domains": [
+        16777216,
+        1048576,
+        131072
+      ],
+      "degrees": [
+        8256,
+        520,
+        68
+      ],
+      "fixed_columns": 56,
+      "fixed_coefficient_bytes": 3670016,
+      "private_initial_widths": [
+        139,
+        14,
+        24
+      ],
+      "transmitted_extension_openings": 165
+    },
+    "parts": {
+      "nonce_roots_openings_work": 2805,
+      "initial_values": 12744,
+      "initial_frontiers": 14025,
+      "fold_values": 3168,
+      "fold_frontiers": 6875,
+      "final_polynomial": 1088
+    },
+    "payload_upper_bound_bytes": 40705,
+    "with_modeled_envelope_bytes": 40974,
+    "historical_framed_envelope_bytes": 41055,
+    "historical_framing_difference_bytes": 81
+  },
+  "conditional_terminal_budget": {
+    "scope": "Conditional terminal coefficients before adaptive budgets, hash binding, and chain composition.",
+    "agreement": 0.006,
+    "threshold_loss_exact": "229/8388608",
+    "effective_agreement": 0.006027298927307129,
+    "work_bits": 36,
+    "proposed_list_cap": 256,
+    "necessary_list_floor": 181,
+    "affine_levels": [
+      10,
+      4,
+      3
+    ],
+    "proposed_per_level_numerator_over_Q": 1048576,
+    "fits_100_bit_terminal_coefficient_budget": true,
+    "negative_log2": {
+      "permutation": 100.790546634,
+      "quotient": 105.867821618,
+      "DEEP": 103.818867159,
+      "trial": 102.368454001,
+      "algebra_and_trial": 100.21798895,
+      "remaining_before_proximity": 102.834061792,
+      "proposed_proximity_sum": 103.912537158,
+      "total_with_proposed_proximity": 100.110652125
+    },
+    "fraction_of_target_remaining_after_proposed_proximity": 0.07383067837732046
+  }
+}

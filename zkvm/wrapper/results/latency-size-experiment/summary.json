@@ -1,0 +1,141 @@
+{
+  "format": "monad-zisk-latency-size-experiment-v1",
+  "scope": "Two sequential single-core wrapper proof calls, internally profiled; not benchmark medians. Source ZisK proof/witness supplied. Same logical proof encoded both ways.",
+  "compact_submission_bytes": [
+    138176,
+    138496
+  ],
+  "compact_submission_kib": [
+    134.9375,
+    135.25
+  ],
+  "paired_full_submission_bytes": [
+    144080,
+    144400
+  ],
+  "compact_codec_savings_bytes": [
+    5904,
+    5904
+  ],
+  "compact_codec_savings_percent_of_paired_full": 4.093178036605661,
+  "objective_128_kib_gap_bytes": [
+    7104,
+    7424
+  ],
+  "proving_seconds": [
+    157.984429131,
+    158.41661898
+  ],
+  "mean_proving_seconds": 158.2005240555,
+  "previous_mean_proving_seconds": 157.41830373099998,
+  "proving_change_percent_vs_previous": 0.49690557321511175,
+  "compact_verify_seconds": [
+    3.576905853,
+    3.576337514
+  ],
+  "mean_compact_verify_seconds": 3.5766216835,
+  "cold_verifier_load_seconds": [
+    17.561894838,
+    17.554561893
+  ],
+  "new_verifier_full_seconds_both": [
+    3.578721966,
+    3.576117923
+  ],
+  "first_compact_submission_elapsed_seconds": 198.957798239,
+  "cold_two_proof_process_wall_seconds": 359.1,
+  "peak_rss_kib": 38980540,
+  "new_verifier_accepts_both_encodings": true,
+  "frozen_verifier_accepts_original_baseline": true,
+  "security_threshold_preserved": true,
+  "conditional_interactive_soundness_bits": 100.13378395186186,
+  "honest_verifier_privacy_bits": 126.999999999328,
+  "rebuilt_default_replays_baseline": true,
+  "cross_profile_rejection_both_directions": true,
+  "selector_table_binding_included_in_aggregate_authentication_assumption": true,
+  "negative_checks": [
+    "changed_statement",
+    "changed_program_key",
+    "altered_proof_at_four_offsets",
+    "truncated_and_trailing_proof",
+    "wrong_registration",
+    "positive_replay_after_rejections"
+  ],
+  "package_sha256": "a2614112ec997a50b30f31ab2b9512ec5c6a27993efa9271831c2d597e916acd",
+  "stages": {
+    "lowering_and_placement_seconds": 0.407709143,
+    "outer_workspace_seconds": 3.463379552,
+    "pcs_preparation_seconds": 2.142678798,
+    "preflight_validation_seconds": 0.601245649,
+    "preprocessing_seconds": 30.082689384,
+    "relation_and_index_seconds": 3.376096591
+  },
+  "previous_compact_submission_bytes": [
+    148752,
+    148784
+  ],
+  "reduction_vs_previous_run_bytes": [
+    10576,
+    10288
+  ],
+  "mean_size_reduction_percent": 7.01226070122607,
+  "previous_preprocessing_seconds": 31.419298102,
+  "previous_first_submission_seconds": 199.640130668,
+  "profile_seconds": {
+    "hiding_fold_grinding": [
+      0.033667854,
+      0.031500838
+    ],
+    "hiding_query_grinding": [
+      0.091952539,
+      0.164825594
+    ],
+    "hiding_source_commit_encode": [
+      5.249041089,
+      5.322380392
+    ],
+    "hiding_source_commit_merkle": [
+      5.112040936,
+      5.1852877
+    ],
+    "hiding_destination_encode": [
+      21.540291657,
+      21.530486194
+    ],
+    "hiding_destination_merkle": [
+      0.377184795,
+      0.377001218
+    ],
+    "hiding_switch_mask_encode": [
+      0.042099577,
+      0.042083056
+    ],
+    "hiding_switch_mask_merkle": [
+      0.038594822,
+      0.0385987
+    ],
+    "hiding_base_fresh_main_encode": [
+      0.115366768,
+      0.115371405
+    ],
+    "hiding_base_fresh_main_merkle": [
+      0.004877728,
+      0.004865204
+    ],
+    "hiding_base_fresh_mask_encode": [
+      0.65575552,
+      0.654622149
+    ],
+    "hiding_base_fresh_mask_merkle": [
+      0.026901028,
+      0.026930734
+    ]
+  },
+  "mean_grinding_seconds": 0.16097341249999997,
+  "expected_submission_bytes": 137882.44321461118,
+  "actual_minus_expected_bytes": [
+    293.5567853888206,
+    613.5567853888206
+  ],
+  "peak_rss_gib": 37.174739837646484
+}

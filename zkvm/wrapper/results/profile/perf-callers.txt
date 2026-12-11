@@ -1,0 +1,756 @@
+# To display the perf.data header info, please use --header/--header-only options.
+#
+#
+# Total Lost Samples: 0
+#
+# Samples: 83K of event 'cycles:u'
+# Event count (approx.): 3727498313083
+#
+# Children      Self  Shared Object         Symbol                                                                                                                                                                                                                                                                      IPC   [IPC Coverage]
+# ........  ........  ....................  ..........................................................................................................................................................................................................................................................................  ....................
+#
+    29.16%    29.14%  wrapper               [.] hypercat::ml_plonk::hyper::mulperm::multiply_quadratic                                                                                                                                                                                                                  -      -            
+            |          
+            |--22.84%--<hypercat::ml_plonk::hyper::mulperm::SecondSumcheckKernel<Base,Extension,K> as hypercat::iop::sumcheck::SumcheckKernel<Extension>>::write_round_message
+            |          hypercat::ml_plonk::hyper::mulperm::multiply_quadratic
+            |          |          
+            |          |--18.66%--<hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as core::ops::arith::Mul>::mul (inlined)
+            |          |          |          
+            |          |          |--6.03%--<hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Mul>::mul (inlined)
+            |          |          |          hypercat::algebra::goldilocks::Goldilocks::multiply (inlined)
+            |          |          |          
+            |          |          |--5.19%--hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic::times_non_residue (inlined)
+            |          |          |          |          
+            |          |          |          |--3.67%--<hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Add>::add (inlined)
+            |          |          |          |          |          
+            |          |          |          |           --1.60%--core::num::<impl u64>::overflowing_add (inlined)
+            |          |          |          |          
+            |          |          |           --1.52%--<hypercat::algebra::goldilocks::Goldilocks as hypercat::algebra::field::Field>::double (inlined)
+            |          |          |                     <hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Add>::add (inlined)
+            |          |          |          
+            |          |          |--4.55%--<hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Sub>::sub (inlined)
+            |          |          |          |          
+            |          |          |           --2.10%--core::num::<impl u64>::overflowing_sub (inlined)
+            |          |          |          
+            |          |           --2.88%--<hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Add>::add (inlined)
+            |          |                     |          
+            |          |                      --1.39%--core::num::<impl u64>::overflowing_add (inlined)
+            |          |          
+            |           --2.12%--<hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as core::ops::arith::Add>::add (inlined)
+            |                     <hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Add>::add (inlined)
+            |                     |          
+            |                      --1.07%--core::num::<impl u64>::overflowing_add (inlined)
+            |          
+            |--4.21%--0xfffffffe
+            |          hypercat::ml_plonk::hyper::mulperm::multiply_quadratic
+            |          |          
+            |           --3.34%--<hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as core::ops::arith::Mul>::mul (inlined)
+            |                     |          
+            |                      --2.47%--<hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Mul>::mul (inlined)
+            |                                hypercat::algebra::goldilocks::Goldilocks::multiply (inlined)
+            |          
+             --1.21%--<hypercat::ml_plonk::hyper::mulperm::FirstSumcheckKernel<F,M,G,K> as hypercat::iop::sumcheck::SumcheckKernel<F>>::write_round_message
+                       hypercat::ml_plonk::hyper::mulperm::multiply_quadratic
+
+    24.08%     0.00%  wrapper               [.] <hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as core::ops::arith::Mul>::mul (inlined)                                                                                                                                                                  -      -            
+            |
+            ---<hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as core::ops::arith::Mul>::mul (inlined)
+               |          
+               |--9.33%--<hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Mul>::mul (inlined)
+               |          hypercat::algebra::goldilocks::Goldilocks::multiply (inlined)
+               |          
+               |--5.76%--hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic::times_non_residue (inlined)
+               |          |          
+               |          |--4.03%--<hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Add>::add (inlined)
+               |          |          |          
+               |          |           --1.81%--core::num::<impl u64>::overflowing_add (inlined)
+               |          |          
+               |           --1.74%--<hypercat::algebra::goldilocks::Goldilocks as hypercat::algebra::field::Field>::double (inlined)
+               |                     <hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Add>::add (inlined)
+               |          
+               |--5.43%--<hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Sub>::sub (inlined)
+               |          |          
+               |           --2.54%--core::num::<impl u64>::overflowing_sub (inlined)
+               |          
+                --3.42%--<hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Add>::add (inlined)
+                          |          
+                           --1.68%--core::num::<impl u64>::overflowing_add (inlined)
+
+    21.07%    21.05%  wrapper               [.] hypercat::ml_plonk::hyper::mulperm::multiply_linear                                                                                                                                                                                                                     -      -            
+            |          
+            |--6.64%--0x1
+            |          hypercat::ml_plonk::hyper::mulperm::multiply_linear
+            |          |          
+            |           --5.44%--<hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as core::ops::arith::Mul>::mul (inlined)
+            |                     |          
+            |                     |--2.46%--<hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Mul>::mul (inlined)
+            |                     |          hypercat::algebra::goldilocks::Goldilocks::multiply (inlined)
+            |                     |          
+            |                      --1.54%--hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic::times_non_residue (inlined)
+            |          
+            |--1.91%--hypercat::ml_plonk::hyper::mulperm::multiply_linear
+            |          |          
+            |           --1.27%--<hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as core::ops::arith::Mul>::mul (inlined)
+            |          
+             --1.28%--0x6
+                       hypercat::ml_plonk::hyper::mulperm::multiply_linear
+
+    20.50%     9.01%  wrapper               [.] <hypercat::ml_plonk::hyper::mulperm::SecondSumcheckKernel<Base,Extension,K> as hypercat::iop::sumcheck::SumcheckKernel<Extension>>::write_round_message                                                                                                                 -      -            
+            |
+            ---<hypercat::ml_plonk::hyper::mulperm::SecondSumcheckKernel<Base,Extension,K> as hypercat::iop::sumcheck::SumcheckKernel<Extension>>::write_round_message
+               |          
+               |--11.47%--hypercat::ml_plonk::hyper::mulperm::multiply_quadratic
+               |          |          
+               |          |--9.33%--<hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as core::ops::arith::Mul>::mul (inlined)
+               |          |          |          
+               |          |          |--3.03%--<hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Mul>::mul (inlined)
+               |          |          |          hypercat::algebra::goldilocks::Goldilocks::multiply (inlined)
+               |          |          |          
+               |          |          |--2.55%--hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic::times_non_residue (inlined)
+               |          |          |          |          
+               |          |          |           --1.82%--<hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Add>::add (inlined)
+               |          |          |          
+               |          |          |--2.27%--<hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Sub>::sub (inlined)
+               |          |          |          |          
+               |          |          |           --1.04%--core::num::<impl u64>::overflowing_sub (inlined)
+               |          |          |          
+               |          |           --1.49%--<hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Add>::add (inlined)
+               |          |          
+               |           --1.07%--<hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as core::ops::arith::Add>::add (inlined)
+               |                     <hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Add>::add (inlined)
+               |          
+               |--2.88%--<hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as core::ops::arith::Mul>::mul (inlined)
+               |          |          
+               |           --2.54%--<hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Mul>::mul (inlined)
+               |                     hypercat::algebra::goldilocks::Goldilocks::multiply (inlined)
+               |          
+               |--2.05%--hypercat::ml_plonk::hyper::mulperm::SecondSumcheckKernel<Base,Extension,K>::folded_sigma (inlined)
+               |          |          
+               |           --1.49%--core::cmp::PartialEq::ne (inlined)
+               |                     <hypercat::algebra::goldilocks::Goldilocks as core::cmp::PartialEq>::eq (inlined)
+               |                     |          
+               |                      --1.47%--hypercat::algebra::goldilocks::Goldilocks::as_canonical_u64 (inlined)
+               |          
+               |--1.32%--core::cmp::PartialEq::ne (inlined)
+               |          <hypercat::algebra::goldilocks::Goldilocks as core::cmp::PartialEq>::eq (inlined)
+               |          |          
+               |           --1.32%--hypercat::algebra::goldilocks::Goldilocks::as_canonical_u64 (inlined)
+               |          
+                --1.25%--hypercat::ml_plonk::hyper::mulperm::bit_equality (inlined)
+
+    20.36%     8.96%  wrapper               [.] <hypercat::ml_plonk::hyper::mulperm::SecondSumcheckKernel<Base,Extension,K> as hypercat::iop::sumcheck::SumcheckKernel<Extension>>::write_round_message                                                                                                                 -      -            
+            |
+            ---<hypercat::ml_plonk::hyper::mulperm::SecondSumcheckKernel<Base,Extension,K> as hypercat::iop::sumcheck::SumcheckKernel<Extension>>::write_round_message
+               |          
+               |--11.39%--hypercat::ml_plonk::hyper::mulperm::multiply_quadratic
+               |          |          
+               |          |--9.34%--<hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as core::ops::arith::Mul>::mul (inlined)
+               |          |          |          
+               |          |          |--3.00%--<hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Mul>::mul (inlined)
+               |          |          |          hypercat::algebra::goldilocks::Goldilocks::multiply (inlined)
+               |          |          |          
+               |          |          |--2.65%--hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic::times_non_residue (inlined)
+               |          |          |          |          
+               |          |          |           --1.85%--<hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Add>::add (inlined)
+               |          |          |          
+               |          |          |--2.29%--<hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Sub>::sub (inlined)
+               |          |          |          |          
+               |          |          |           --1.06%--core::num::<impl u64>::overflowing_sub (inlined)
+               |          |          |          
+               |          |           --1.40%--<hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Add>::add (inlined)
+               |          |          
+               |           --1.05%--<hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as core::ops::arith::Add>::add (inlined)
+               |                     <hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Add>::add (inlined)
+               |          
+               |--2.75%--<hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as core::ops::arith::Mul>::mul (inlined)
+               |          |          
+               |           --2.43%--<hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Mul>::mul (inlined)
+               |                     hypercat::algebra::goldilocks::Goldilocks::multiply (inlined)
+               |          
+               |--2.00%--hypercat::ml_plonk::hyper::mulperm::SecondSumcheckKernel<Base,Extension,K>::folded_sigma (inlined)
+               |          |          
+               |           --1.47%--core::cmp::PartialEq::ne (inlined)
+               |                     <hypercat::algebra::goldilocks::Goldilocks as core::cmp::PartialEq>::eq (inlined)
+               |                     |          
+               |                      --1.46%--hypercat::algebra::goldilocks::Goldilocks::as_canonical_u64 (inlined)
+               |          
+               |--1.36%--hypercat::ml_plonk::hyper::mulperm::bit_equality (inlined)
+               |          
+                --1.33%--core::cmp::PartialEq::ne (inlined)
+                          <hypercat::algebra::goldilocks::Goldilocks as core::cmp::PartialEq>::eq (inlined)
+                          |          
+                           --1.32%--hypercat::algebra::goldilocks::Goldilocks::as_canonical_u64 (inlined)
+
+    17.28%     0.00%  wrapper               [.] <hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as core::ops::arith::Mul>::mul (inlined)                                                                                                                                                                  -      -            
+            |
+            ---<hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as core::ops::arith::Mul>::mul (inlined)
+               |          
+               |--6.92%--<hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Mul>::mul (inlined)
+               |          hypercat::algebra::goldilocks::Goldilocks::multiply (inlined)
+               |          
+               |--4.58%--hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic::times_non_residue (inlined)
+               |          |          
+               |          |--3.26%--<hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Add>::add (inlined)
+               |          |          |          
+               |          |           --1.47%--core::num::<impl u64>::overflowing_add (inlined)
+               |          |          
+               |           --1.32%--<hypercat::algebra::goldilocks::Goldilocks as hypercat::algebra::field::Field>::double (inlined)
+               |                     <hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Add>::add (inlined)
+               |          
+               |--3.71%--<hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Sub>::sub (inlined)
+               |          |          
+               |           --2.49%--core::num::<impl u64>::overflowing_sub (inlined)
+               |          
+                --1.90%--<hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Add>::add (inlined)
+                          |          
+                           --1.11%--core::num::<impl u64>::overflowing_add (inlined)
+
+    11.50%     0.00%  wrapper               [.] <hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Add>::add (inlined)                                                                                                                                                                                     -      -            
+            |
+            ---<hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Add>::add (inlined)
+               |          
+                --4.90%--core::num::<impl u64>::overflowing_add (inlined)
+
+     9.33%     0.00%  wrapper               [.] <hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Mul>::mul (inlined)                                                                                                                                                                                     -      -            
+            |
+            ---<hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Mul>::mul (inlined)
+               hypercat::algebra::goldilocks::Goldilocks::multiply (inlined)
+
+     9.33%     0.00%  wrapper               [.] hypercat::algebra::goldilocks::Goldilocks::multiply (inlined)                                                                                                                                                                                                           -      -            
+            |
+            ---hypercat::algebra::goldilocks::Goldilocks::multiply (inlined)
+
+     8.29%     0.00%  [unknown]             [.] 0x00000000fffffffe                                                                                                                                                                                                                                                      -      -            
+            |
+            ---0xfffffffe
+               |          
+               |--4.21%--hypercat::ml_plonk::hyper::mulperm::multiply_quadratic
+               |          |          
+               |           --3.34%--<hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as core::ops::arith::Mul>::mul (inlined)
+               |                     |          
+               |                      --2.47%--<hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Mul>::mul (inlined)
+               |                                hypercat::algebra::goldilocks::Goldilocks::multiply (inlined)
+               |          
+                --4.05%--<hypercat::ml_plonk::hyper::mulperm::FirstSumcheckKernel<F,M,G,K> as hypercat::iop::sumcheck::SumcheckKernel<F>>::write_round_message
+                          |          
+                           --2.54%--<hypercat::ml_plonk::hyper::mulperm::gate::MaskedGatePolicy<Base,Extension> as hypercat::ml_plonk::hyper::mulperm::FirstGate<Extension>>::add_round_message
+                                     |          
+                                      --1.21%--<hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as core::ops::arith::MulAssign>::mul_assign (inlined)
+                                                |          
+                                                 --1.16%--<hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as core::ops::arith::Mul>::mul (inlined)
+
+     8.03%     0.00%  wrapper               [.] <hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Add>::add (inlined)                                                                                                                                                                                     -      -            
+            |
+            ---<hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Add>::add (inlined)
+               |          
+                --3.62%--core::num::<impl u64>::overflowing_add (inlined)
+
+     7.46%     0.00%  wrapper               [.] <hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as core::ops::arith::Mul>::mul (inlined)                                                                                                                                                                  -      -            
+            |
+            ---<hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as core::ops::arith::Mul>::mul (inlined)
+               |          
+                --5.91%--<hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Mul>::mul (inlined)
+                          hypercat::algebra::goldilocks::Goldilocks::multiply (inlined)
+
+     7.03%     0.00%  [unknown]             [.] 0x0000000000000001                                                                                                                                                                                                                                                      -      -            
+            |
+            ---0x1
+               |          
+                --6.64%--hypercat::ml_plonk::hyper::mulperm::multiply_linear
+                          |          
+                           --5.44%--<hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as core::ops::arith::Mul>::mul (inlined)
+                                     |          
+                                     |--2.46%--<hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Mul>::mul (inlined)
+                                     |          hypercat::algebra::goldilocks::Goldilocks::multiply (inlined)
+                                     |          
+                                      --1.54%--hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic::times_non_residue (inlined)
+
+     6.92%     0.00%  wrapper               [.] <hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Mul>::mul (inlined)                                                                                                                                                                                     -      -            
+            |
+            ---<hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Mul>::mul (inlined)
+               hypercat::algebra::goldilocks::Goldilocks::multiply (inlined)
+
+     6.92%     0.00%  wrapper               [.] hypercat::algebra::goldilocks::Goldilocks::multiply (inlined)                                                                                                                                                                                                           -      -            
+            |
+            ---hypercat::algebra::goldilocks::Goldilocks::multiply (inlined)
+
+     5.91%     0.00%  wrapper               [.] <hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Mul>::mul (inlined)                                                                                                                                                                                     -      -            
+            |
+            ---<hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Mul>::mul (inlined)
+               hypercat::algebra::goldilocks::Goldilocks::multiply (inlined)
+
+     5.91%     0.00%  wrapper               [.] hypercat::algebra::goldilocks::Goldilocks::multiply (inlined)                                                                                                                                                                                                           -      -            
+            |
+            ---hypercat::algebra::goldilocks::Goldilocks::multiply (inlined)
+
+     5.76%     0.00%  wrapper               [.] hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic::times_non_residue (inlined)                                                                                                                                                                               -      -            
+            |
+            ---hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic::times_non_residue (inlined)
+               |          
+               |--4.03%--<hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Add>::add (inlined)
+               |          |          
+               |           --1.81%--core::num::<impl u64>::overflowing_add (inlined)
+               |          
+                --1.74%--<hypercat::algebra::goldilocks::Goldilocks as hypercat::algebra::field::Field>::double (inlined)
+                          <hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Add>::add (inlined)
+
+     5.61%     0.00%  wrapper               [.] core::cmp::PartialEq::ne (inlined)                                                                                                                                                                                                                                      -      -            
+            |
+            ---core::cmp::PartialEq::ne (inlined)
+               <hypercat::algebra::goldilocks::Goldilocks as core::cmp::PartialEq>::eq (inlined)
+               |          
+                --5.57%--hypercat::algebra::goldilocks::Goldilocks::as_canonical_u64 (inlined)
+
+     5.61%     0.00%  wrapper               [.] <hypercat::algebra::goldilocks::Goldilocks as core::cmp::PartialEq>::eq (inlined)                                                                                                                                                                                       -      -            
+            |
+            ---<hypercat::algebra::goldilocks::Goldilocks as core::cmp::PartialEq>::eq (inlined)
+               |          
+                --5.57%--hypercat::algebra::goldilocks::Goldilocks::as_canonical_u64 (inlined)
+
+     5.59%     0.00%  wrapper               [.] hypercat::algebra::goldilocks::Goldilocks::as_canonical_u64 (inlined)                                                                                                                                                                                                   -      -            
+            |
+            ---hypercat::algebra::goldilocks::Goldilocks::as_canonical_u64 (inlined)
+
+     5.43%     0.00%  wrapper               [.] <hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Sub>::sub (inlined)                                                                                                                                                                                     -      -            
+            |
+            ---<hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Sub>::sub (inlined)
+               |          
+                --2.54%--core::num::<impl u64>::overflowing_sub (inlined)
+
+     5.35%     1.59%  wrapper               [.] <hypercat::ml_plonk::hyper::mulperm::FirstSumcheckKernel<F,M,G,K> as hypercat::iop::sumcheck::SumcheckKernel<F>>::write_round_message                                                                                                                                   -      -            
+            |          
+            |--3.78%--<hypercat::ml_plonk::hyper::mulperm::FirstSumcheckKernel<F,M,G,K> as hypercat::iop::sumcheck::SumcheckKernel<F>>::write_round_message
+            |          |          
+            |          |--2.54%--<hypercat::ml_plonk::hyper::mulperm::gate::MaskedGatePolicy<Base,Extension> as hypercat::ml_plonk::hyper::mulperm::FirstGate<Extension>>::add_round_message
+            |          |          |          
+            |          |           --1.21%--<hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as core::ops::arith::MulAssign>::mul_assign (inlined)
+            |          |                     |          
+            |          |                      --1.16%--<hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as core::ops::arith::Mul>::mul (inlined)
+            |          |          
+            |           --1.21%--hypercat::ml_plonk::hyper::mulperm::multiply_quadratic
+            |          
+             --1.51%--0xfffffffe
+                       <hypercat::ml_plonk::hyper::mulperm::FirstSumcheckKernel<F,M,G,K> as hypercat::iop::sumcheck::SumcheckKernel<F>>::write_round_message
+
+     4.90%     0.00%  wrapper               [.] core::num::<impl u64>::overflowing_add (inlined)                                                                                                                                                                                                                        -      -            
+            |
+            ---core::num::<impl u64>::overflowing_add (inlined)
+
+     4.76%     4.76%  wrapper               [.] hypercat::goldilocks::fft::radix8::transform_extension_with_direction                                                                                                                                                                                                   -      -            
+            |          
+             --2.98%--0x7
+                       hypercat::goldilocks::fft::radix8::transform_extension_with_direction
+                       |          
+                        --1.75%--<hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as hypercat::algebra::field::ExtensionField<hypercat::algebra::goldilocks::Goldilocks>>::mul_base (inlined)
+                                  <hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Mul>::mul (inlined)
+                                  hypercat::algebra::goldilocks::Goldilocks::multiply (inlined)
+
+     4.58%     0.00%  wrapper               [.] hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic::times_non_residue (inlined)                                                                                                                                                                               -      -            
+            |
+            ---hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic::times_non_residue (inlined)
+               |          
+               |--3.26%--<hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Add>::add (inlined)
+               |          |          
+               |           --1.47%--core::num::<impl u64>::overflowing_add (inlined)
+               |          
+                --1.32%--<hypercat::algebra::goldilocks::Goldilocks as hypercat::algebra::field::Field>::double (inlined)
+                          <hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Add>::add (inlined)
+
+     4.05%     0.00%  wrapper               [.] hypercat::ml_plonk::hyper::mulperm::SecondSumcheckKernel<Base,Extension,K>::folded_sigma (inlined)                                                                                                                                                                      -      -            
+            |
+            ---hypercat::ml_plonk::hyper::mulperm::SecondSumcheckKernel<Base,Extension,K>::folded_sigma (inlined)
+               |          
+                --2.97%--core::cmp::PartialEq::ne (inlined)
+                          <hypercat::algebra::goldilocks::Goldilocks as core::cmp::PartialEq>::eq (inlined)
+                          |          
+                           --2.93%--hypercat::algebra::goldilocks::Goldilocks::as_canonical_u64 (inlined)
+
+     3.71%     0.00%  wrapper               [.] <hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Sub>::sub (inlined)                                                                                                                                                                                     -      -            
+            |
+            ---<hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Sub>::sub (inlined)
+               |          
+                --2.49%--core::num::<impl u64>::overflowing_sub (inlined)
+
+     3.62%     0.00%  wrapper               [.] core::num::<impl u64>::overflowing_add (inlined)                                                                                                                                                                                                                        -      -            
+            |
+            ---core::num::<impl u64>::overflowing_add (inlined)
+
+     3.40%     3.36%  wrapper               [.] <hypercat::ml_plonk::hyper::mulperm::gate::MaskedGatePolicy<Base,Extension> as hypercat::ml_plonk::hyper::mulperm::FirstGate<Extension>>::add_round_message                                                                                                             -      -            
+            |          
+             --2.54%--0xfffffffe
+                       <hypercat::ml_plonk::hyper::mulperm::FirstSumcheckKernel<F,M,G,K> as hypercat::iop::sumcheck::SumcheckKernel<F>>::write_round_message
+                       <hypercat::ml_plonk::hyper::mulperm::gate::MaskedGatePolicy<Base,Extension> as hypercat::ml_plonk::hyper::mulperm::FirstGate<Extension>>::add_round_message
+                       |          
+                        --1.20%--<hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as core::ops::arith::MulAssign>::mul_assign (inlined)
+                                  |          
+                                   --1.15%--<hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as core::ops::arith::Mul>::mul (inlined)
+
+     3.40%     3.39%  wrapper               [.] hypercat::ml_plonk::hyper::mulperm::fold_prefix                                                                                                                                                                                                                         -      -            
+            |          
+             --1.83%--hypercat::crypto::transcript::Transcript::squeeze
+                       <hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as hypercat::crypto::random::Random>::random (inlined)
+                       <hypercat::algebra::goldilocks::Goldilocks as hypercat::crypto::random::Random>::random (inlined)
+                       <hypercat::crypto::transcript::Blake3Source as hypercat::crypto::random::RandomSource>::fill_bytes (inlined)
+                       hypercat::ml_plonk::hyper::mulperm::fold_prefix
+                       |          
+                        --1.05%--<hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as core::ops::arith::Mul>::mul (inlined)
+
+     3.13%     0.00%  [unknown]             [.] 0x0000000000000007                                                                                                                                                                                                                                                      -      -            
+            |
+            ---0x7
+               |          
+                --2.98%--hypercat::goldilocks::fft::radix8::transform_extension_with_direction
+                          |          
+                           --1.75%--<hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as hypercat::algebra::field::ExtensionField<hypercat::algebra::goldilocks::Goldilocks>>::mul_base (inlined)
+                                     <hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Mul>::mul (inlined)
+                                     hypercat::algebra::goldilocks::Goldilocks::multiply (inlined)
+
+     2.72%     0.00%  wrapper               [.] hypercat::algebra::goldilocks::Goldilocks::multiply (inlined)                                                                                                                                                                                                           -      -            
+            |
+            ---hypercat::algebra::goldilocks::Goldilocks::multiply (inlined)
+
+     2.66%     0.00%  wrapper               [.] <hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Mul>::mul (inlined)                                                                                                                                                                                     -      -            
+            |
+            ---<hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Mul>::mul (inlined)
+               hypercat::algebra::goldilocks::Goldilocks::multiply (inlined)
+
+     2.64%     1.25%  wrapper               [.] blake3::ChunkState::update                                                                                                                                                                                                                                              -      -            
+            |          
+             --2.20%--blake3::ChunkState::update
+                       |          
+                        --1.91%--blake3::ChunkState::fill_buf (inlined)
+                                  |          
+                                   --1.61%--core::slice::<impl [T]>::copy_from_slice (inlined)
+                                             core::slice::copy_from_slice_impl (inlined)
+                                             core::ptr::copy_nonoverlapping (inlined)
+                                             |          
+                                              --1.38%--__memcpy_avx512_unaligned_erms (inlined)
+
+     2.60%     0.00%  wrapper               [.] hypercat::ml_plonk::hyper::mulperm::bit_equality (inlined)                                                                                                                                                                                                              -      -            
+            |
+            ---hypercat::ml_plonk::hyper::mulperm::bit_equality (inlined)
+               |          
+                --1.83%--<hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as core::ops::arith::Mul>::mul (inlined)
+
+     2.58%     0.00%  [unknown]             [.] 0x000000000000000f                                                                                                                                                                                                                                                      -      -            
+            |
+            ---0xf
+               |          
+                --2.06%--hypercat::ml_plonk::hyper::mulperm::SecondSumcheckKernel<Base,Extension,K>::materialize_bound_x_tables
+                          |          
+                           --1.64%--core::cmp::PartialEq::ne (inlined)
+                                     <hypercat::algebra::goldilocks::Goldilocks as core::cmp::PartialEq>::eq (inlined)
+                                     |          
+                                      --1.63%--hypercat::algebra::goldilocks::Goldilocks::as_canonical_u64 (inlined)
+
+     2.54%     0.00%  wrapper               [.] core::num::<impl u64>::overflowing_sub (inlined)                                                                                                                                                                                                                        -      -            
+            |
+            ---core::num::<impl u64>::overflowing_sub (inlined)
+
+     2.54%     0.00%  wrapper               [.] <hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as core::ops::arith::Mul>::mul (inlined)                                                                                                                                                                  -      -            
+            |
+            ---<hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as core::ops::arith::Mul>::mul (inlined)
+               |          
+                --1.10%--<hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Mul>::mul (inlined)
+                          hypercat::algebra::goldilocks::Goldilocks::multiply (inlined)
+
+     2.49%     0.00%  wrapper               [.] core::num::<impl u64>::overflowing_sub (inlined)                                                                                                                                                                                                                        -      -            
+            |
+            ---core::num::<impl u64>::overflowing_sub (inlined)
+
+     2.32%     0.00%  wrapper               [.] <hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as core::ops::arith::Add>::add (inlined)                                                                                                                                                                  -      -            
+            |
+            ---<hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as core::ops::arith::Add>::add (inlined)
+               <hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Add>::add (inlined)
+               |          
+                --1.18%--core::num::<impl u64>::overflowing_add (inlined)
+
+     2.22%     0.00%  wrapper               [.] <hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as hypercat::algebra::field::ExtensionField<hypercat::algebra::goldilocks::Goldilocks>>::mul_base (inlined)                                                                                               -      -            
+            |
+            ---<hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as hypercat::algebra::field::ExtensionField<hypercat::algebra::goldilocks::Goldilocks>>::mul_base (inlined)
+               <hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Mul>::mul (inlined)
+               hypercat::algebra::goldilocks::Goldilocks::multiply (inlined)
+
+     2.17%     0.00%  wrapper               [.] blake3::ChunkState::fill_buf (inlined)                                                                                                                                                                                                                                  -      -            
+            |
+            ---blake3::ChunkState::fill_buf (inlined)
+               |          
+                --1.69%--core::slice::<impl [T]>::copy_from_slice (inlined)
+                          core::slice::copy_from_slice_impl (inlined)
+                          core::ptr::copy_nonoverlapping (inlined)
+                          |          
+                           --1.38%--__memcpy_avx512_unaligned_erms (inlined)
+
+     2.06%     2.06%  wrapper               [.] hypercat::ml_plonk::hyper::mulperm::SecondSumcheckKernel<Base,Extension,K>::materialize_bound_x_tables                                                                                                                                                                  -      -            
+            |
+            ---0xf
+               hypercat::ml_plonk::hyper::mulperm::SecondSumcheckKernel<Base,Extension,K>::materialize_bound_x_tables
+               |          
+                --1.64%--core::cmp::PartialEq::ne (inlined)
+                          <hypercat::algebra::goldilocks::Goldilocks as core::cmp::PartialEq>::eq (inlined)
+                          |          
+                           --1.63%--hypercat::algebra::goldilocks::Goldilocks::as_canonical_u64 (inlined)
+
+     1.96%     0.00%  [unknown]             [.] 0x0000000000000006                                                                                                                                                                                                                                                      -      -            
+            |
+            ---0x6
+               |          
+                --1.28%--hypercat::ml_plonk::hyper::mulperm::multiply_linear
+
+     1.86%     1.84%  wrapper               [.] hypercat::ml_plonk::hyper::mulperm::prove_fully_masked_gate_batched_mulperm_with_kernel                                                                                                                                                                                 -      -            
+            |
+            ---hypercat::ml_plonk::hyper::mulperm::prove_fully_masked_gate_batched_mulperm_with_kernel
+               hypercat::ml_plonk::hyper::mulperm::prove_mulperm_with_witness_mask (inlined)
+               |          
+                --1.84%--hypercat::ml_plonk::hyper::mulperm::prepare_first_tables (inlined)
+                          |          
+                           --1.83%--hypercat::ml_plonk::hyper::mulperm::MulPermIndex<F>::write_partial_products (inlined)
+                                     |          
+                                      --1.81%--<hypercat::algebra::goldilocks::Goldilocks as hypercat::algebra::field::Field>::is_zero (inlined)
+                                                |          
+                                                 --1.79%--hypercat::algebra::goldilocks::Goldilocks::as_canonical_u64 (inlined)
+
+     1.86%     0.00%  wrapper               [.] hypercat::ml_plonk::hyper::mulperm::prove_mulperm_with_witness_mask (inlined)                                                                                                                                                                                           -      -            
+            |
+            ---hypercat::ml_plonk::hyper::mulperm::prove_mulperm_with_witness_mask (inlined)
+               |          
+                --1.84%--hypercat::ml_plonk::hyper::mulperm::prepare_first_tables (inlined)
+                          |          
+                           --1.83%--hypercat::ml_plonk::hyper::mulperm::MulPermIndex<F>::write_partial_products (inlined)
+                                     |          
+                                      --1.81%--<hypercat::algebra::goldilocks::Goldilocks as hypercat::algebra::field::Field>::is_zero (inlined)
+                                                |          
+                                                 --1.79%--hypercat::algebra::goldilocks::Goldilocks::as_canonical_u64 (inlined)
+
+     1.84%     0.00%  wrapper               [.] hypercat::ml_plonk::hyper::mulperm::prepare_first_tables (inlined)                                                                                                                                                                                                      -      -            
+            |
+            ---hypercat::ml_plonk::hyper::mulperm::prepare_first_tables (inlined)
+               |          
+                --1.83%--hypercat::ml_plonk::hyper::mulperm::MulPermIndex<F>::write_partial_products (inlined)
+                          |          
+                           --1.81%--<hypercat::algebra::goldilocks::Goldilocks as hypercat::algebra::field::Field>::is_zero (inlined)
+                                     |          
+                                      --1.79%--hypercat::algebra::goldilocks::Goldilocks::as_canonical_u64 (inlined)
+
+     1.84%     0.00%  wrapper               [.] <hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as core::ops::arith::Mul>::mul (inlined)                                                                                                                                                                  -      -            
+            |
+            ---<hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as core::ops::arith::Mul>::mul (inlined)
+
+     1.83%     0.00%  wrapper               [.] hypercat::ml_plonk::hyper::mulperm::MulPermIndex<F>::write_partial_products (inlined)                                                                                                                                                                                   -      -            
+            |
+            ---hypercat::ml_plonk::hyper::mulperm::MulPermIndex<F>::write_partial_products (inlined)
+               |          
+                --1.81%--<hypercat::algebra::goldilocks::Goldilocks as hypercat::algebra::field::Field>::is_zero (inlined)
+                          |          
+                           --1.79%--hypercat::algebra::goldilocks::Goldilocks::as_canonical_u64 (inlined)
+
+     1.83%     0.00%  wrapper               [.] hypercat::crypto::transcript::Transcript::squeeze                                                                                                                                                                                                                       -      -            
+            |
+            ---hypercat::crypto::transcript::Transcript::squeeze
+               <hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as hypercat::crypto::random::Random>::random (inlined)
+               <hypercat::algebra::goldilocks::Goldilocks as hypercat::crypto::random::Random>::random (inlined)
+               <hypercat::crypto::transcript::Blake3Source as hypercat::crypto::random::RandomSource>::fill_bytes (inlined)
+               hypercat::ml_plonk::hyper::mulperm::fold_prefix
+               |          
+                --1.05%--<hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as core::ops::arith::Mul>::mul (inlined)
+
+     1.83%     0.00%  wrapper               [.] <hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as hypercat::crypto::random::Random>::random (inlined)                                                                                                                                                    -      -            
+            |
+            ---<hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as hypercat::crypto::random::Random>::random (inlined)
+               <hypercat::algebra::goldilocks::Goldilocks as hypercat::crypto::random::Random>::random (inlined)
+               <hypercat::crypto::transcript::Blake3Source as hypercat::crypto::random::RandomSource>::fill_bytes (inlined)
+               hypercat::ml_plonk::hyper::mulperm::fold_prefix
+               |          
+                --1.05%--<hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as core::ops::arith::Mul>::mul (inlined)
+
+     1.83%     0.00%  wrapper               [.] <hypercat::algebra::goldilocks::Goldilocks as hypercat::crypto::random::Random>::random (inlined)                                                                                                                                                                       -      -            
+            |
+            ---<hypercat::algebra::goldilocks::Goldilocks as hypercat::crypto::random::Random>::random (inlined)
+               <hypercat::crypto::transcript::Blake3Source as hypercat::crypto::random::RandomSource>::fill_bytes (inlined)
+               hypercat::ml_plonk::hyper::mulperm::fold_prefix
+               |          
+                --1.05%--<hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as core::ops::arith::Mul>::mul (inlined)
+
+     1.83%     0.00%  wrapper               [.] <hypercat::crypto::transcript::Blake3Source as hypercat::crypto::random::RandomSource>::fill_bytes (inlined)                                                                                                                                                            -      -            
+            |
+            ---<hypercat::crypto::transcript::Blake3Source as hypercat::crypto::random::RandomSource>::fill_bytes (inlined)
+               hypercat::ml_plonk::hyper::mulperm::fold_prefix
+               |          
+                --1.05%--<hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as core::ops::arith::Mul>::mul (inlined)
+
+     1.81%     0.00%  wrapper               [.] <hypercat::algebra::goldilocks::Goldilocks as hypercat::algebra::field::Field>::is_zero (inlined)                                                                                                                                                                       -      -            
+            |
+            ---<hypercat::algebra::goldilocks::Goldilocks as hypercat::algebra::field::Field>::is_zero (inlined)
+               |          
+                --1.79%--hypercat::algebra::goldilocks::Goldilocks::as_canonical_u64 (inlined)
+
+     1.79%     0.00%  wrapper               [.] hypercat::algebra::goldilocks::Goldilocks::as_canonical_u64 (inlined)                                                                                                                                                                                                   -      -            
+            |
+            ---hypercat::algebra::goldilocks::Goldilocks::as_canonical_u64 (inlined)
+
+     1.74%     1.74%  wrapper               [.] hypercat::util::equality::fill_equality_table                                                                                                                                                                                                                           -      -            
+            |          
+             --1.13%--hypercat::util::equality::fill_equality_table
+
+     1.74%     0.00%  wrapper               [.] <hypercat::algebra::goldilocks::Goldilocks as hypercat::algebra::field::Field>::double (inlined)                                                                                                                                                                        -      -            
+            |
+            ---<hypercat::algebra::goldilocks::Goldilocks as hypercat::algebra::field::Field>::double (inlined)
+               <hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Add>::add (inlined)
+
+     1.69%     0.00%  wrapper               [.] core::slice::<impl [T]>::copy_from_slice (inlined)                                                                                                                                                                                                                      -      -            
+            |
+            ---core::slice::<impl [T]>::copy_from_slice (inlined)
+               core::slice::copy_from_slice_impl (inlined)
+               core::ptr::copy_nonoverlapping (inlined)
+               |          
+                --1.38%--__memcpy_avx512_unaligned_erms (inlined)
+
+     1.69%     0.00%  wrapper               [.] core::slice::copy_from_slice_impl (inlined)                                                                                                                                                                                                                             -      -            
+            |
+            ---core::slice::copy_from_slice_impl (inlined)
+               core::ptr::copy_nonoverlapping (inlined)
+               |          
+                --1.38%--__memcpy_avx512_unaligned_erms (inlined)
+
+     1.69%     0.00%  wrapper               [.] core::ptr::copy_nonoverlapping (inlined)                                                                                                                                                                                                                                -      -            
+            |
+            ---core::ptr::copy_nonoverlapping (inlined)
+               |          
+                --1.38%--__memcpy_avx512_unaligned_erms (inlined)
+
+     1.68%     0.00%  wrapper               [.] <hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Add>::add (inlined)                                                                                                                                                                                     -      -            
+            |
+            ---<hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Add>::add (inlined)
+
+     1.64%     0.00%  wrapper               [.] core::cmp::PartialEq::ne (inlined)                                                                                                                                                                                                                                      -      -            
+            |
+            ---core::cmp::PartialEq::ne (inlined)
+               <hypercat::algebra::goldilocks::Goldilocks as core::cmp::PartialEq>::eq (inlined)
+               |          
+                --1.63%--hypercat::algebra::goldilocks::Goldilocks::as_canonical_u64 (inlined)
+
+     1.64%     0.00%  wrapper               [.] <hypercat::algebra::goldilocks::Goldilocks as core::cmp::PartialEq>::eq (inlined)                                                                                                                                                                                       -      -            
+            |
+            ---<hypercat::algebra::goldilocks::Goldilocks as core::cmp::PartialEq>::eq (inlined)
+               |          
+                --1.63%--hypercat::algebra::goldilocks::Goldilocks::as_canonical_u64 (inlined)
+
+     1.63%     0.00%  wrapper               [.] hypercat::algebra::goldilocks::Goldilocks::as_canonical_u64 (inlined)                                                                                                                                                                                                   -      -            
+            |
+            ---hypercat::algebra::goldilocks::Goldilocks::as_canonical_u64 (inlined)
+
+     1.60%     1.60%  wrapper               [.] hypercat::ml_plonk::hyper::mulperm::multiply_linear                                                                                                                                                                                                                     -      -            
+     1.54%     0.00%  wrapper               [.] <hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as core::ops::arith::Add>::add (inlined)                                                                                                                                                                  -      -            
+            |
+            ---<hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as core::ops::arith::Add>::add (inlined)
+               <hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Add>::add (inlined)
+
+     1.50%     0.00%  libc.so.6             [.] __memcpy_avx512_unaligned_erms (inlined)                                                                                                                                                                                                                                -      -            
+            |
+            ---__memcpy_avx512_unaligned_erms (inlined)
+
+     1.50%     1.50%  libc.so.6             [.] __memmove_avx512_unaligned_erms                                                                                                                                                                                                                                         -      -            
+     1.49%     0.00%  wrapper               [.] hypercat::ml_plonk::hyper::mulperm::multiply_quadratic (inlined)                                                                                                                                                                                                        -      -            
+            |
+            ---hypercat::ml_plonk::hyper::mulperm::multiply_quadratic (inlined)
+               |          
+                --1.18%--<hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as core::ops::arith::Mul>::mul (inlined)
+
+     1.38%     0.00%  wrapper               [.] <hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Sub>::sub (inlined)                                                                                                                                                                                     -      -            
+            |
+            ---<hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Sub>::sub (inlined)
+
+     1.36%     0.00%  wrapper               [.] <hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as core::ops::arith::Mul>::mul (inlined)                                                                                                                                                                  -      -            
+            |
+            ---<hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as core::ops::arith::Mul>::mul (inlined)
+
+     1.35%     0.00%  wrapper               [.] hypercat::reed_solomon::goldilocks::encode_randomized_goldilocks_batch (inlined)                                                                                                                                                                                        -      -            
+            |
+            ---hypercat::reed_solomon::goldilocks::encode_randomized_goldilocks_batch (inlined)
+               |          
+                --1.21%--core::iter::range::<impl core::iter::traits::iterator::Iterator for core::ops::range::Range<A>>::next (inlined)
+                          <core::ops::range::Range<T> as core::iter::range::RangeIteratorImpl>::spec_next (inlined)
+                          |          
+                           --1.12%--core::cmp::impls::<impl core::cmp::PartialOrd for usize>::lt (inlined)
+
+     1.34%     1.34%  wrapper               [.] _blake3_compress_in_place_avx512                                                                                                                                                                                                                                        -      -            
+     1.34%     0.00%  wrapper               [.] blake3_compress_in_place_avx512 (inlined)                                                                                                                                                                                                                               -      -            
+            |
+            ---blake3_compress_in_place_avx512 (inlined)
+
+     1.33%     0.00%  wrapper               [.] <hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as core::ops::arith::Mul>::mul (inlined)                                                                                                                                                                  -      -            
+            |
+            ---<hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as core::ops::arith::Mul>::mul (inlined)
+
+     1.32%     0.00%  wrapper               [.] <hypercat::algebra::goldilocks::Goldilocks as hypercat::algebra::field::Field>::double (inlined)                                                                                                                                                                        -      -            
+            |
+            ---<hypercat::algebra::goldilocks::Goldilocks as hypercat::algebra::field::Field>::double (inlined)
+               <hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Add>::add (inlined)
+
+     1.29%     0.00%  wrapper               [.] <hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as core::ops::arith::MulAssign>::mul_assign (inlined)                                                                                                                                                     -      -            
+            |
+            ---<hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as core::ops::arith::MulAssign>::mul_assign (inlined)
+               |          
+                --1.24%--<hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as core::ops::arith::Mul>::mul (inlined)
+
+     1.29%     0.00%  wrapper               [.] <hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as core::ops::arith::MulAssign>::mul_assign (inlined)                                                                                                                                                     -      -            
+            |
+            ---<hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as core::ops::arith::MulAssign>::mul_assign (inlined)
+               |          
+                --1.10%--<hypercat::algebra::goldilocks_quadratic::GoldilocksQuadratic as core::ops::arith::Mul>::mul (inlined)
+
+     1.24%     0.00%  [unknown]             [k] 0x0000000000000002                                                                                                                                                                                                                                                      -      -            
+            |
+            ---0x2
+
+     1.21%     0.00%  wrapper               [.] core::iter::range::<impl core::iter::traits::iterator::Iterator for core::ops::range::Range<A>>::next (inlined)                                                                                                                                                         -      -            
+            |
+            ---core::iter::range::<impl core::iter::traits::iterator::Iterator for core::ops::range::Range<A>>::next (inlined)
+               <core::ops::range::Range<T> as core::iter::range::RangeIteratorImpl>::spec_next (inlined)
+               |          
+                --1.12%--core::cmp::impls::<impl core::cmp::PartialOrd for usize>::lt (inlined)
+
+     1.21%     0.00%  wrapper               [.] <core::ops::range::Range<T> as core::iter::range::RangeIteratorImpl>::spec_next (inlined)                                                                                                                                                                               -      -            
+            |
+            ---<core::ops::range::Range<T> as core::iter::range::RangeIteratorImpl>::spec_next (inlined)
+               |          
+                --1.12%--core::cmp::impls::<impl core::cmp::PartialOrd for usize>::lt (inlined)
+
+     1.19%     1.19%  wrapper               [.] <hypercat::reed_solomon::goldilocks::GoldilocksReedSolomonKernel as hypercat::reed_solomon::portable::ReedSolomonKernel<hypercat::algebra::goldilocks::Goldilocks>>::encode_randomized_batch_bit_reversed                                                               -      -            
+     1.13%     0.00%  wrapper               [.] <hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Add>::add (inlined)                                                                                                                                                                                     -      -            
+            |
+            ---<hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Add>::add (inlined)
+
+     1.12%     0.00%  wrapper               [.] core::cmp::impls::<impl core::cmp::PartialOrd for usize>::lt (inlined)                                                                                                                                                                                                  -      -            
+            |
+            ---core::cmp::impls::<impl core::cmp::PartialOrd for usize>::lt (inlined)
+
+     1.10%     0.00%  wrapper               [.] <hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Mul>::mul (inlined)                                                                                                                                                                                     -      -            
+            |
+            ---<hypercat::algebra::goldilocks::Goldilocks as core::ops::arith::Mul>::mul (inlined)
+               hypercat::algebra::goldilocks::Goldilocks::multiply (inlined)
+
+     1.10%     0.00%  wrapper               [.] hypercat::algebra::goldilocks::Goldilocks::multiply (inlined)                                                                                                                                                                                                           -      -            
+            |
+            ---hypercat::algebra::goldilocks::Goldilocks::multiply (inlined)
+
+     1.10%     0.00%  wrapper               [.] <hypercat::reed_solomon::goldilocks::GoldilocksReedSolomonKernel as hypercat::reed_solomon::portable::ReedSolomonKernel<hypercat::algebra::goldilocks::Goldilocks>>::encode_bit_reversed                                                                                -      -            
+            |
+            ---<hypercat::reed_solomon::goldilocks::GoldilocksReedSolomonKernel as hypercat::reed_solomon::portable::ReedSolomonKernel<hypercat::algebra::goldilocks::Goldilocks>>::encode_bit_reversed
+               hypercat::reed_solomon::goldilocks::GoldilocksReedSolomonCode::encode_bit_reversed (inlined)
+               hypercat::reed_solomon::goldilocks::GoldilocksReedSolomonCode::encode_blocks (inlined)
+
+     1.10%     0.00%  wrapper               [.] hypercat::reed_solomon::goldilocks::GoldilocksReedSolomonCode::encode_bit_reversed (inlined)                                                                                                                                                                            -      -            
+            |
+            ---hypercat::reed_solomon::goldilocks::GoldilocksReedSolomonCode::encode_bit_reversed (inlined)
+               hypercat::reed_solomon::goldilocks::GoldilocksReedSolomonCode::encode_blocks (inlined)
+
+     1.10%     0.00%  wrapper               [.] hypercat::reed_solomon::goldilocks::GoldilocksReedSolomonCode::encode_blocks (inlined)                                                                                                                                                                                  -      -            
+            |
+            ---hypercat::reed_solomon::goldilocks::GoldilocksReedSolomonCode::encode_blocks (inlined)
+
+
+
+#
+# (Cannot load tips.txt file, please install perf!)
+#

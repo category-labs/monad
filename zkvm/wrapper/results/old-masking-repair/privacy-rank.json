@@ -1,0 +1,21 @@
+{
+  "scope": "algebra only; no emitted proof or Merkle attack",
+  "fresh_leaf_width_four": {
+    "query_rows": 3,
+    "exposed_rows": 12,
+    "random_image_rank": 3,
+    "total_image_rank": 12,
+    "unmasked_linear_dimensions": 9
+  },
+  "fresh_leaf_width_one": {
+    "exposed_rows": 3,
+    "random_image_rank": 3
+  },
+  "one_spare_seed": {
+    "new_unqueried_row_conditional_rank": 1
+  },
+  "two_spare_seeds": {
+    "two_unqueried_rows_conditional_rank": 2
+  },
+  "compiler_requirement": "Domain-separated node addresses avoid hidden-input equality across nodes; residual entropy alone is not a complete compiler proof."
+}

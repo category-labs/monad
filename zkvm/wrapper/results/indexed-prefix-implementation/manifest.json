@@ -1,0 +1,120 @@
+{
+  "scope": "Experimental packed private-common-point PCS, four independent weights, indexed trees, all PCS prefix tickets and first-outer tickets; no security certification",
+  "utc": "2026-12-03T09:38:09.416377+00:00",
+  "head": "75cf1cdbf640fc51c8947acfe895887140b14b47",
+  "dirty": true,
+  "commands": [
+    "cargo test --release -p hypercat --features experimental-native-zk --lib pcs::whir::zk -- --nocapture",
+    "cargo test --release -p hypercat --features experimental-native-zk --lib ml_plonk::hyper::zk_snark -- --nocapture",
+    "cargo check -p hypercat"
+  ],
+  "validation": {
+    "whir_passed": 58,
+    "outer_passed": 15,
+    "default_feature_check": "passed",
+    "benchmarks": 0,
+    "full_size_proofs": 0
+  },
+  "proofs": [
+    {
+      "direct_selectors": false,
+      "rows": 256,
+      "private_elements": 141,
+      "compact_bytes": 35590,
+      "canonical_bytes": 37638
+    },
+    {
+      "direct_selectors": true,
+      "rows": 256,
+      "private_elements": 157,
+      "compact_bytes": 36774,
+      "canonical_bytes": 38806
+    }
+  ],
+  "sha256": {
+    "C:\\Users\\peter\\repo\\hypercat\\hypercat\\src\\iop\\sumcheck\\masked.rs": "06f60a0c8bd83ec5b76cb7c21d82ce273fe56d6f15145ab5adf55347825604a2",
+    "C:\\Users\\peter\\repo\\hypercat\\hypercat\\src\\pcs\\mod.rs": "147621116ea15a309e1d40dd6db167d5f597ba3443fb5d4736aa8d425bad51a6",
+    "C:\\Users\\peter\\repo\\hypercat\\hypercat\\src\\merkle.rs": "12f26931a0e096969ef2fd7270e363d59f3f078c9932e25697c386558efcb246",
+    "C:\\Users\\peter\\repo\\hypercat\\hypercat\\src\\merkle\\indexed.rs": "097e708da5293246eaef2fa17b705fb32c9997dcf83292776a984de434c83840",
+    "C:\\Users\\peter\\repo\\hypercat\\hypercat\\src\\pcs\\whir\\zk.rs": "276dafc9137912883bc7037e9ee5604eb545df88f409989620ae0b7288440177",
+    "C:\\Users\\peter\\repo\\hypercat\\hypercat\\src\\pcs\\whir\\zk\\packed_masks.rs": "fdfc7fa46e80e674740b6ab33606550db01e2f7af661c9c94c440d39a795587d",
+    "C:\\Users\\peter\\repo\\hypercat\\hypercat\\src\\pcs\\whir\\zk\\private_linear.rs": "0bed596ed093643ce9747d3c4d2e6dd9b237a6928c34345b117d078441644746",
+    "C:\\Users\\peter\\repo\\hypercat\\hypercat\\src\\pcs\\whir\\zk\\prover.rs": "4da24cb6fc927070c94aab5c7b58d959f1fb6298786cd3050a42fdc0dad98844",
+    "C:\\Users\\peter\\repo\\hypercat\\hypercat\\src\\pcs\\whir\\zk\\verifier.rs": "e93b06de5d2c416857835db86502e1ada2b16536cd3f8a0b8288c369c525b4df",
+    "C:\\Users\\peter\\repo\\hypercat\\hypercat\\src\\pcs\\whir\\zk\\base_case.rs": "7af44d121f396e4ca5a62d7260e98c80ee53d5ef9c1fbd003b1b6e14ca097c88",
+    "C:\\Users\\peter\\repo\\hypercat\\hypercat\\src\\pcs\\whir\\zk\\codec.rs": "8a9cb94e2d37b1ed0fe7f416334121972d8839c12f2df24d06e2fa5ba37bd367",
+    "C:\\Users\\peter\\repo\\hypercat\\hypercat\\src\\pcs\\whir\\zk\\pcs.rs": "9b06b827ed665d7a4d3e608fcc827c564aba7821735ba8864be2f75671b94c55",
+    "C:\\Users\\peter\\repo\\hypercat\\hypercat\\src\\pcs\\whir\\zk\\soundness.rs": "a908f7893be6a58738dfae64e9af567358498ccdfa774725ac9939288ea21f0c",
+    "C:\\Users\\peter\\repo\\hypercat\\hypercat\\src\\ml_plonk\\hyper\\zk_snark.rs": "5acf7377c09b1f921b7f467ae2ecc0aa4acbd078a315780118c3a8008d191722",
+    "C:\\Users\\peter\\repo\\hypercat\\hypercat\\src\\ml_plonk\\hyper\\zk_snark\\goldilocks_codec.rs": "da5fec36a1a8829eaa7d8cc4747c20c63a3759f0a3ce74ece45552a94f9b5075",
+    "C:\\Users\\peter\\repo\\hypercat\\hypercat\\src\\ml_plonk\\hyper\\mulperm.rs": "3c04d4a1b90dbe431c20a60f70e6f1efeea44e327fefcd9f84eb08e8fb065665",
+    "C:\\Users\\peter\\repo\\monad\\zkvm\\wrapper\\PRIVATE_COMMON_POINT_IMPLEMENTATION.md": "4086523d2ee1fa668cea0fa7b35df9f416797383fa63343dc3e0b177b92f2647",
+    "C:\\Users\\peter\\repo\\monad\\zkvm\\wrapper\\results\\indexed-prefix-implementation\\indexed-prefix-default-check.log": "555b17e1d7740345132918d9754e655c20100e60e8055a8033f9764d9247e1c3",
+    "C:\\Users\\peter\\repo\\monad\\zkvm\\wrapper\\results\\indexed-prefix-implementation\\indexed-prefix-outer-regression.log": "8adc0b52842719c3917936b033e24e9e5ea8098d6c2347b25a2c3177c5578c66",
+    "C:\\Users\\peter\\repo\\monad\\zkvm\\wrapper\\results\\indexed-prefix-implementation\\indexed-prefix-whir-regression.log": "2a8bdbab0740bd255487144ed53c8484fcf952e7757ba1fc1a5671c49fe3c044",
+    "C:\\Users\\peter\\repo\\monad\\zkvm\\wrapper\\results\\indexed-prefix-implementation\\indexed-sixteen-outer-test.log": "97c4841081d4d26eae6fd56c0f7c60b9e9761e417e5cab75aaa0863c486c184c"
+  },
+  "medium_topology_proofs": [
+    {
+      "direct_selectors": false,
+      "rows": 65536,
+      "arity": 16,
+      "switches": 3,
+      "private_elements": 295,
+      "compact_bytes": 65627,
+      "canonical_bytes": 67995
+    },
+    {
+      "direct_selectors": true,
+      "rows": 65536,
+      "arity": 16,
+      "switches": 3,
+      "private_elements": 311,
+      "compact_bytes": 66747,
+      "canonical_bytes": 69115
+    }
+  ],
+  "checkpoint_note": "Final snapshot includes indexed G==A guard, BLAKE3 and AES medium arity16/four-stage fixtures, exact49 AES ticket assertion, and15 passing outer regression tests. No production change was required for AES conformance.",
+  "aes_medium_topology": {
+    "rows": 65536,
+    "arity": 16,
+    "switches": 3,
+    "permutation_columns": 3,
+    "outer_variables": 18,
+    "prefix_grinding_bits": 4,
+    "query_grinding_bits": 4,
+    "grinding_algorithm": "aes256-transcript-key-feedforward-v1",
+    "tickets": {
+      "sumcheck": 21,
+      "constraints": 3,
+      "gamma": 1,
+      "queries": 4,
+      "pcs": 29,
+      "outer": 20,
+      "total": 49
+    },
+    "proofs": [
+      {
+        "direct_selectors": false,
+        "private_elements": 369,
+        "compact_bytes": 67739,
+        "canonical_bytes": 70107
+      },
+      {
+        "direct_selectors": true,
+        "private_elements": 387,
+        "compact_bytes": 68507,
+        "canonical_bytes": 70875
+      }
+    ],
+    "verified_paths": [
+      "public verifier",
+      "canonical independent decode",
+      "compact independent decode",
+      "fresh repeated proving",
+      "instance nonce mutation rejection",
+      "ticket mutation rejection",
+      "invalid witness rejection"
+    ]
+  }
+}

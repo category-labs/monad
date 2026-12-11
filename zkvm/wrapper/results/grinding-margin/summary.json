@@ -1,0 +1,148 @@
+{
+  "format": "monad-zisk-grinding-margin-experiment-v1",
+  "scope": "Two sequential single-core wrapper proof calls, internally profiled; not benchmark medians. Source ZisK proof/witness supplied. Same logical proof encoded both ways.",
+  "compact_submission_bytes": [
+    127312,
+    127824
+  ],
+  "compact_submission_kib": [
+    124.328125,
+    124.828125
+  ],
+  "paired_full_submission_bytes": [
+    133136,
+    133648
+  ],
+  "compact_codec_savings_bytes": [
+    5824,
+    5824
+  ],
+  "compact_codec_savings_percent_of_paired_full": 4.366078925272876,
+  "objective_128_kib_gap_bytes": [
+    -3760,
+    -3248
+  ],
+  "proving_seconds": [
+    162.875195866,
+    165.139558286
+  ],
+  "mean_proving_seconds": 164.007377076,
+  "previous_mean_proving_seconds": 158.2005240555,
+  "proving_change_percent_vs_previous": 3.670564971366863,
+  "compact_verify_seconds": [
+    3.591467315,
+    3.61245915
+  ],
+  "mean_compact_verify_seconds": 3.6019632325,
+  "cold_verifier_load_seconds": [
+    17.888031089000002,
+    17.890622081
+  ],
+  "new_verifier_full_seconds_both": [
+    3.593823373,
+    3.616307658
+  ],
+  "first_compact_submission_elapsed_seconds": 204.907089729,
+  "cold_two_proof_process_wall_seconds": 371.81,
+  "peak_rss_kib": 38980672,
+  "new_verifier_accepts_both_encodings": true,
+  "frozen_verifier_accepts_original_baseline": true,
+  "security_threshold_preserved": true,
+  "conditional_interactive_soundness_bits": 100.43332796790054,
+  "honest_verifier_privacy_bits": 126.999999999328,
+  "rebuilt_latency_profile_replays_baseline": true,
+  "cross_profile_rejection_both_directions": true,
+  "selector_table_binding_included_in_aggregate_authentication_assumption": true,
+  "negative_checks": [
+    "changed_statement",
+    "changed_program_key",
+    "altered_proof_at_four_offsets",
+    "truncated_and_trailing_proof",
+    "wrong_registration",
+    "positive_replay_after_rejections"
+  ],
+  "package_sha256": "ce77a75b2e498c86ebb1712a26aa51b4a8ab75d3fbb5d77318949a11bc28cd75",
+  "stages": {
+    "lowering_and_placement_seconds": 0.403386485,
+    "outer_workspace_seconds": 3.468029023,
+    "pcs_preparation_seconds": 2.133448914,
+    "preflight_validation_seconds": 0.600661208,
+    "preprocessing_seconds": 31.155295406,
+    "relation_and_index_seconds": 3.3761335089999998
+  },
+  "previous_compact_submission_bytes": [
+    138176,
+    138496
+  ],
+  "reduction_vs_previous_run_bytes": [
+    10864,
+    10672
+  ],
+  "mean_size_reduction_percent": 7.783946333564651,
+  "previous_preprocessing_seconds": 30.082689384,
+  "previous_first_submission_seconds": 198.957798239,
+  "profile_seconds": {
+    "hiding_fold_grinding": [
+      0.460587141,
+      0.86658541
+    ],
+    "hiding_query_grinding": [
+      1.80334113,
+      1.358259518
+    ],
+    "hiding_source_commit_encode": [
+      5.235440862,
+      6.312699214
+    ],
+    "hiding_source_commit_merkle": [
+      5.327261263,
+      5.104863086
+    ],
+    "hiding_destination_encode": [
+      21.895986807,
+      22.049339659
+    ],
+    "hiding_destination_merkle": [
+      0.404429885,
+      0.424073329
+    ],
+    "hiding_switch_mask_encode": [
+      0.042613331,
+      0.042807337
+    ],
+    "hiding_switch_mask_merkle": [
+      0.038867879,
+      0.038916717
+    ],
+    "hiding_base_fresh_main_encode": [
+      0.115850708,
+      0.11591071
+    ],
+    "hiding_base_fresh_main_merkle": [
+      0.004924015,
+      0.004912063
+    ],
+    "hiding_base_fresh_mask_encode": [
+      0.680843545,
+      0.690013019
+    ],
+    "hiding_base_fresh_mask_merkle": [
+      0.029817243,
+      0.031297047
+    ]
+  },
+  "mean_grinding_seconds": 2.2443865995000003,
+  "expected_submission_bytes": 127857.51321024801,
+  "actual_minus_expected_bytes": [
+    -545.5132102480129,
+    -33.51321024801291
+  ],
+  "both_below_128_kib": true,
+  "headroom_below_128_kib_bytes": [
+    3760,
+    3248
+  ],
+  "peak_rss_gib": 37.17486572265625,
+  "pcs_workspace_bytes": 3861127223,
+  "previous_pcs_workspace_bytes": 3861134036
+}

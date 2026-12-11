@@ -1,0 +1,17 @@
+{
+  "algebra": {
+    "boundary_rank": 72,
+    "degree_bound": 128,
+    "divided_difference_degree_slack_identity": true,
+    "evaluation_coordinates": "one quadratic point and seven base points",
+    "field": 97,
+    "overlap_dimension": 9,
+    "reconstruction_cases": 32,
+    "required_kernel_dimension": 72
+  },
+  "all_six_frozen_ledgers_reproduced": true,
+  "new_backend_proof_generated": false,
+  "report_sha256": "c907d5f0238add43fc407047349ac50ff9c02756b7e5ac2fcae798edc0785090",
+  "security_certification": false,
+  "status": "passed"
+}

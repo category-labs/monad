@@ -1,0 +1,283 @@
+{
+  "status": "comparison_only_no_certified_profile",
+  "current_private_handoff_privacy_status": "source-level disclosure of terminal witness masks; see PRIVATE_MASK_HANDOFF_LEAK.md",
+  "scope": "pinned capacity profile; full-grid search and protocol implementation not performed",
+  "current_submission_expected_bytes": 127857.51321024801,
+  "current_mask_components": {
+    "groups": [
+      {
+        "group": 0,
+        "message_coefficients": 28,
+        "occupied_coefficients": 35,
+        "codeword_length": 262144,
+        "capacity": 64,
+        "actual_width": 24,
+        "storage_width": 32,
+        "unique_decoding_agreement": 0.5000686645507812,
+        "reveal_bytes": 13440,
+        "expected_compact_values": 3583.9589846357694,
+        "expected_siblings": 6454.846307563668
+      },
+      {
+        "group": 1,
+        "message_coefficients": 4,
+        "occupied_coefficients": 11,
+        "codeword_length": 65536,
+        "capacity": 16,
+        "actual_width": 4,
+        "storage_width": 4,
+        "unique_decoding_agreement": 0.500091552734375,
+        "reveal_bytes": 704,
+        "expected_compact_values": 447.9794927090327,
+        "expected_siblings": 2779.446224499996
+      },
+      {
+        "group": 2,
+        "message_coefficients": 28,
+        "occupied_coefficients": 35,
+        "codeword_length": 262144,
+        "capacity": 64,
+        "actual_width": 1,
+        "storage_width": 1,
+        "unique_decoding_agreement": 0.5000686645507812,
+        "reveal_bytes": 560,
+        "expected_compact_values": 111.9987182698678,
+        "expected_siblings": 3227.423153781834
+      },
+      {
+        "group": 3,
+        "message_coefficients": 4,
+        "occupied_coefficients": 11,
+        "codeword_length": 65536,
+        "capacity": 16,
+        "actual_width": 4,
+        "storage_width": 4,
+        "unique_decoding_agreement": 0.500091552734375,
+        "reveal_bytes": 704,
+        "expected_compact_values": 447.9794927090327,
+        "expected_siblings": 2779.446224499996
+      },
+      {
+        "group": 4,
+        "message_coefficients": 15,
+        "occupied_coefficients": 22,
+        "codeword_length": 131072,
+        "capacity": 32,
+        "actual_width": 1,
+        "storage_width": 1,
+        "unique_decoding_agreement": 0.5000877380371094,
+        "reveal_bytes": 352,
+        "expected_compact_values": 111.99743655603353,
+        "expected_siblings": 3003.430844096969
+      },
+      {
+        "group": 5,
+        "message_coefficients": 4,
+        "occupied_coefficients": 11,
+        "codeword_length": 65536,
+        "capacity": 16,
+        "actual_width": 4,
+        "storage_width": 4,
+        "unique_decoding_agreement": 0.500091552734375,
+        "reveal_bytes": 704,
+        "expected_compact_values": 447.9794927090327,
+        "expected_siblings": 2779.446224499996
+      },
+      {
+        "group": 6,
+        "message_coefficients": 11,
+        "occupied_coefficients": 18,
+        "codeword_length": 131072,
+        "capacity": 32,
+        "actual_width": 1,
+        "storage_width": 1,
+        "unique_decoding_agreement": 0.5000724792480469,
+        "reveal_bytes": 288,
+        "expected_compact_values": 111.99743655603353,
+        "expected_siblings": 3003.430844096969
+      },
+      {
+        "group": 7,
+        "message_coefficients": 4,
+        "occupied_coefficients": 11,
+        "codeword_length": 65536,
+        "capacity": 16,
+        "actual_width": 4,
+        "storage_width": 4,
+        "unique_decoding_agreement": 0.500091552734375,
+        "reveal_bytes": 704,
+        "expected_compact_values": 447.9794927090327,
+        "expected_siblings": 2779.446224499996
+      }
+    ],
+    "total_bytes": 49974.78659439326,
+    "scope": "mask reveals, compact values and sibling digests only; roots/framing unchanged"
+  },
+  "current_mask_component_bytes": 49974.78659438562,
+  "old_capacity_epsilon_product_screen": [
+    {
+      "stage": 0,
+      "live_mask_groups": 2,
+      "log2_main_list_bound": 47.64565614491571,
+      "log2_product_mask_list_bound": 67.45495831653254,
+      "uncapped_log2_error_formula": -12.899385537879738,
+      "raw_bound_bits": 12.899385537879738,
+      "explanation": "an upper-bound formula above one is vacuous; no attack follows"
+    },
+    {
+      "stage": 1,
+      "live_mask_groups": 4,
+      "log2_main_list_bound": 40.61003223518499,
+      "log2_product_mask_list_bound": 129.90991663306508,
+      "uncapped_log2_error_formula": 42.519948868922086,
+      "raw_bound_bits": 0.0,
+      "explanation": "an upper-bound formula above one is vacuous; no attack follows"
+    },
+    {
+      "stage": 2,
+      "live_mask_groups": 6,
+      "log2_main_list_bound": 38.40279962101955,
+      "log2_product_mask_list_bound": 191.83781083258464,
+      "uncapped_log2_error_formula": 102.24061045427618,
+      "raw_bound_bits": 0.0,
+      "explanation": "an upper-bound formula above one is vacuous; no attack follows"
+    },
+    {
+      "stage": 3,
+      "live_mask_groups": 8,
+      "log2_main_list_bound": 35.77118702699957,
+      "log2_product_mask_list_bound": 253.33828380836954,
+      "uncapped_log2_error_formula": 161.1094708360411,
+      "raw_bound_bits": 0.0,
+      "explanation": "an upper-bound formula above one is vacuous; no attack follows"
+    }
+  ],
+  "unique_decoding_repair_screen": {
+    "mask_queries": 82,
+    "mask_query_union_target_bits": 104.0,
+    "mask_query_union_bits": 104.97850793015412,
+    "components": {
+      "groups": [
+        {
+          "group": 0,
+          "message_coefficients": 28,
+          "occupied_coefficients": 110,
+          "codeword_length": 524288,
+          "capacity": 128,
+          "actual_width": 24,
+          "storage_width": 32,
+          "unique_decoding_agreement": 0.5001058578491211,
+          "reveal_bytes": 42240,
+          "expected_compact_values": 41980.75700088713,
+          "expected_siblings": 61724.053432939756
+        },
+        {
+          "group": 1,
+          "message_coefficients": 4,
+          "occupied_coefficients": 86,
+          "codeword_length": 524288,
+          "capacity": 128,
+          "actual_width": 4,
+          "storage_width": 4,
+          "unique_decoding_agreement": 0.5000829696655273,
+          "reveal_bytes": 5504,
+          "expected_compact_values": 5247.594625110892,
+          "expected_siblings": 30862.026716469878
+        },
+        {
+          "group": 2,
+          "message_coefficients": 28,
+          "occupied_coefficients": 110,
+          "codeword_length": 524288,
+          "capacity": 128,
+          "actual_width": 1,
+          "storage_width": 1,
+          "unique_decoding_agreement": 0.5001058578491211,
+          "reveal_bytes": 1760,
+          "expected_compact_values": 1311.898656277723,
+          "expected_siblings": 30862.026716469878
+        },
+        {
+          "group": 3,
+          "message_coefficients": 4,
+          "occupied_coefficients": 86,
+          "codeword_length": 524288,
+          "capacity": 128,
+          "actual_width": 4,
+          "storage_width": 4,
+          "unique_decoding_agreement": 0.5000829696655273,
+          "reveal_bytes": 5504,
+          "expected_compact_values": 5247.594625110892,
+          "expected_siblings": 30862.026716469878
+        },
+        {
+          "group": 4,
+          "message_coefficients": 15,
+          "occupied_coefficients": 97,
+          "codeword_length": 524288,
+          "capacity": 128,
+          "actual_width": 1,
+          "storage_width": 1,
+          "unique_decoding_agreement": 0.5000934600830078,
+          "reveal_bytes": 1552,
+          "expected_compact_values": 1311.898656277723,
+          "expected_siblings": 30862.026716469878
+        },
+        {
+          "group": 5,
+          "message_coefficients": 4,
+          "occupied_coefficients": 86,
+          "codeword_length": 524288,
+          "capacity": 128,
+          "actual_width": 4,
+          "storage_width": 4,
+          "unique_decoding_agreement": 0.5000829696655273,
+          "reveal_bytes": 5504,
+          "expected_compact_values": 5247.594625110892,
+          "expected_siblings": 30862.026716469878
+        },
+        {
+          "group": 6,
+          "message_coefficients": 11,
+          "occupied_coefficients": 93,
+          "codeword_length": 524288,
+          "capacity": 128,
+          "actual_width": 1,
+          "storage_width": 1,
+          "unique_decoding_agreement": 0.5000896453857422,
+          "reveal_bytes": 1488,
+          "expected_compact_values": 1311.898656277723,
+          "expected_siblings": 30862.026716469878
+        },
+        {
+          "group": 7,
+          "message_coefficients": 4,
+          "occupied_coefficients": 86,
+          "codeword_length": 524288,
+          "capacity": 128,
+          "actual_width": 4,
+          "storage_width": 4,
+          "unique_decoding_agreement": 0.5000829696655273,
+          "reveal_bytes": 5504,
+          "expected_compact_values": 5247.594625110892,
+          "expected_siblings": 30862.026716469878
+        }
+      ],
+      "total_bytes": 413721.07191839267,
+      "scope": "mask reveals, compact values and sibling digests only; roots/framing unchanged"
+    },
+    "mask_component_delta_bytes": 363746.28532400704,
+    "submission_subtotal_before_other_repairs": 491603.798534255,
+    "caveat": "Only masks are retuned. All other tickets, proof terms, and integration remain unpriced."
+  },
+  "integrated_port_structural_deltas": {
+    "removable_mask_component_bytes_if_all_masks_migrate": 49974.78659438562,
+    "extra_initial_source_opening_bytes_if_all_source_symbols_use_extension": 9983.98512269485,
+    "initial_codeword_bytes_current": 3221225472,
+    "initial_codeword_bytes_direct_extension_port": 6442450944,
+    "private_outer_field_elements": 659,
+    "private_reduction_wire_bytes": 10368,
+    "caveat": "Deltas only. A common-point auxiliary relation, fresh-input proof, auxiliary layout, query retuning, and tickets must be designed before a total is meaningful."
+  },
+  "source_sha256": "f686b31a747c5cb52d9fc0cb6c4cf17bcd64cc9d6972d104e1f346887c92218d"
+}

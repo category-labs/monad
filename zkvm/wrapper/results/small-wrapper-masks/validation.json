@@ -1,0 +1,24 @@
+{
+  "tests_passed": 8,
+  "tests_failed": 0,
+  "benchmarks_run": 0,
+  "repaired_full_proofs": 0,
+  "source_sha256": {
+    "zkvm/wrapper/SMALL_WRAPPER_SOUNDNESS.md": "3a0ee2bfdbf8ea7b0efd2f2d13147a788c4b0ec55f3c6bc1a4f9ace4785fdf99",
+    "zkvm/wrapper/SMALL_WRAPPER_OUTER_AUDIT.md": "f3137cd9840c1f897d10289c214ddbe1a0acbfbba37452df1308b178e6b7f490",
+    "zkvm/wrapper/SMALL_WRAPPER_RBR.md": "d56919c8ea3477482d52354e95e9f6c39122083b1047dc8b14cc220035a47b21",
+    "zkvm/wrapper/SMALL_WRAPPER_THEOREM.md": "719a89298b0dc6ee6b568f63b66df0c182a7abbc65c9d8fd6f5b9f32813e8847",
+    "zkvm/wrapper/SMALL_WRAPPER_TRANSCRIPT_AUDIT.md": "f74ec34af46fc959c9121b961ae9d2498663afab972fb88653ea7c2d4056c3de",
+    "zkvm/wrapper/SMALL_WRAPPER_WIRE_BOUND.md": "64a302653e69d59e121b61be7839af99edf2dfc827ee9ba7730b36a5e008a427",
+    "zkvm/wrapper/tools/small_wrapper_masks.py": "14d2eaae7f3c8b5428c5d2c4d88596c8675fe4dda7db9b1f12ffde8fc4caaf44",
+    "zkvm/wrapper/tools/test_small_wrapper_masks.py": "146574451594b4dc0efcb40680eae721e4a2a501aed2419fe7cc25a8a4adde97",
+    "zkvm/wrapper/tools/small_wrapper_wire_bound.py": "7af2dad030aada447c96ee691055a1e437c64f8b87280ebf404de5d6c7ec08bd",
+    "zkvm/wrapper/tools/test_small_wrapper_wire_bound.py": "99129f61f9fb0457fd1b0ac4d15bd9f6100f5b8a9fed0f37367e9f508a6aed73",
+    "zkvm/wrapper/results/small-wrapper-masks/cost.json": "5f791bb7f5c271d26b9562747f0441e7471baeae1770a9db82452a5864abd648",
+    "zkvm/wrapper/results/small-wrapper-masks/ledger.json": "7437d264c531b2b2130a8b292e58d40b9ae4dc9e7e3f7c59acb485718f1a3591",
+    "zkvm/wrapper/results/small-wrapper-masks/wire-bound.json": "1c025aa817bd70090e8aaa0c4292b6a46f89739556ad5487072a55e74660f5d8",
+    "zkvm/wrapper/SMALL_WRAPPER_CONFORMANCE.md": "ed3258c0e9b72acf49df5a35d8258f874d7329fd775bae8caf9f3769d064eb86"
+  },
+  "scope": "Soundness-agent Python checks only; Rust geometry/full proofs tracked in separate logs.",
+  "document_update_scope": "Clarified occupied-degree padding and the single-candidate backward induction; added source-conformance evidence. Eight model tests are unchanged."
+}

@@ -1,0 +1,9 @@
+[package]
+name = "monad-phase1-size-projection"
+version = "0.0.0"
+edition = "2024"
+
+[workspace]
+
+[dependencies]
+hypercat = { path = "../../../../../hypercat/hypercat" }

@@ -1,0 +1,39 @@
+{
+  "scope": "Arithmetic probe, fixed-challenge local privacy regression and structural cost screen. No repaired PCS proof or soundness certification.",
+  "repositories": {
+    "monad": {
+      "head": "3e01251d5df91144c1a8cd282bc3a53a44ed394a",
+      "branch": "rindal/zisk-wapper",
+      "dirty": true
+    },
+    "hypercat": {
+      "head": "75cf1cdbf640fc51c8947acfe895887140b14b47",
+      "branch": "rindal/zisk-wapper",
+      "dirty": true
+    }
+  },
+  "sha256": {
+    "C:\\Users\\peter\\repo\\monad\\zkvm\\wrapper\\OLD_MASKING_REPAIR.md": "c61c7b0f05483c675a0361c53395102363c1bb690a28b7e100a61ecfc00d697f",
+    "C:\\Users\\peter\\repo\\monad\\zkvm\\wrapper\\tools\\old_masking_repair.py": "51244279cc9c075529dcd9cc4f269a9b667175ab4443d47378135f2b8d8546b0",
+    "C:\\Users\\peter\\repo\\monad\\zkvm\\wrapper\\results\\old-masking-repair\\cost.json": "e3efe738763c4e5cc5101ed5f3d7329e78e49d9d9588ca862f34f33eb6221176",
+    "C:\\Users\\peter\\repo\\monad\\zkvm\\wrapper\\results\\old-masking-repair\\tests.log": "a81253667435ff8ca3e29aba8cc895a641489c6dff99d516e574edddacc4ad70",
+    "C:\\Users\\peter\\repo\\hypercat\\Cargo.lock": "5667ea5fedc72f0653dc0917f24abd9c23ff7820c78d0d69f3d9bdbaecbeb3ed",
+    "C:\\Users\\peter\\repo\\hypercat\\hypercat\\Cargo.toml": "cec26a9d06f0bea58b3d19adced22f88d33936b5dadea60ae813fe5ffeeae674",
+    "C:\\Users\\peter\\repo\\hypercat\\hypercat\\src\\iop\\sumcheck\\masked.rs": "907cd8bc9179f070d895c866a2779453a1fa61823b8abd0a46177fa03782942d",
+    "C:\\Users\\peter\\repo\\hypercat\\hypercat\\src\\iop\\sumcheck.rs": "04fc7a8ec69d684329f235d650cef4bafe44f0001989cfffa6d771e174b0e8d9",
+    "C:\\Users\\peter\\repo\\hypercat\\hypercat\\src\\crypto\\transcript.rs": "625bf75bb652ab8533ee906aae07c29bc65781f6469137e4ace25a67d413be97",
+    "C:\\Users\\peter\\repo\\hypercat\\hypercat\\src\\pcs\\whir\\zk.rs": "4eb36cffdb55951578c7dfc58317c0eb2e60202351428945a99b62dcdf72a51e",
+    "C:\\Users\\peter\\repo\\hypercat\\hypercat\\src\\pcs\\whir\\zk\\private_linear.rs": "beab3faa14167f1e2ec591172eb6c6b2c27fb6f40320bf69badec1e19f86fd33",
+    "C:\\Users\\peter\\repo\\hypercat\\hypercat\\src\\pcs\\whir\\zk\\verifier.rs": "d9527eb76f4d72dc9d7f2e6192b9cf47af10768c7dbd7652a8e5931e6ca5cbeb",
+    "C:\\Users\\peter\\repo\\hypercat\\hypercat\\src\\pcs\\whir\\zk\\base_case.rs": "b732fdfffbcf5038bcee7b9a374b0e5ee7853a2d2f13af885d185262f44ec144",
+    "C:\\Users\\peter\\repo\\hypercat\\hypercat\\src\\ml_plonk\\hyper\\zk_snark.rs": "449f290097b70ab1af8fffb7324dfbff2b2be610071378109ba60dec3508304d",
+    "C:\\Users\\peter\\repo\\hypercat\\hypercat\\src\\ml_plonk\\hyper\\native_zk_fixture.rs": "e275f96ffce3a7325f72f5140b200b5208b68efc03a0ffe2624e73197479d246",
+    "C:\\Users\\peter\\repo\\hypercat\\hypercat\\src\\ml_plonk\\hyper\\native_zk_repair_probe.rs": "7103b7c44e7a00a433b1e31baa0768e5b882f86c993b0bdf59f7f6743c23a69d",
+    "C:\\Users\\peter\\repo\\hypercat\\exploration\\november-zk-iop\\Cargo.toml": "665fa8905df70c13bbdd243ac5ddcbdd2916ad21aa092a4ba8dffb300c108c30",
+    "C:\\Users\\peter\\repo\\hypercat\\exploration\\november-zk-iop\\Cargo.lock": "c3d6a34aa258a9c8adf46cd99887587cc9ea282cf401b5d1930853373e50a2d2",
+    "C:\\Users\\peter\\repo\\hypercat\\exploration\\november-zk-iop\\src\\lib.rs": "d8a3e5c567ff979c2e83846f7e12e306545c2cb0c96f7a48d257cb0d87faa476",
+    "C:\\Users\\peter\\repo\\hypercat\\exploration\\november-zk-iop\\src\\algebra.rs": "ea297b97ce2a546247d69bc85f059ef630270ddae43d87eb09d811f952e4fb0e",
+    "C:\\Users\\peter\\repo\\hypercat\\exploration\\november-zk-iop\\src\\tests.rs": "a14491acf9b3076ded38a26fd1fe266f1a4013ef5c81f28eec9ed1b27c35fa72",
+    "C:\\Users\\peter\\repo\\hypercat\\exploration\\november-zk-iop\\src\\repair_tests.rs": "69ff45c4ccfa4f2c4ffb7393983c1a56b14fbdab8b957c6d71e3717d7de054f1"
+  }
+}

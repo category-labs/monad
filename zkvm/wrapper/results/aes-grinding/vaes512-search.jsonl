@@ -1,0 +1,8 @@
+{"backend":"vaes512","bits":24,"candidates_evaluated":14048512,"event":0,"kind":"search","nanoseconds":21335459,"nonce":14048416,"verified":true}
+{"backend":"vaes512","bits":24,"candidates_evaluated":7291520,"event":1,"kind":"search","nanoseconds":11056304,"nonce":7291474,"verified":true}
+{"backend":"vaes512","bits":24,"candidates_evaluated":2812928,"event":2,"kind":"search","nanoseconds":4266814,"nonce":2812809,"verified":true}
+{"backend":"vaes512","bits":24,"candidates_evaluated":1476992,"event":3,"kind":"search","nanoseconds":2234590,"nonce":1476969,"verified":true}
+{"backend":"vaes512","bits":26,"candidates_evaluated":54609280,"event":4,"kind":"search","nanoseconds":83037755,"nonce":54609238,"verified":true}
+{"backend":"vaes512","bits":26,"candidates_evaluated":125107200,"event":5,"kind":"search","nanoseconds":190851481,"nonce":125107184,"verified":true}
+{"backend":"vaes512","bits":26,"candidates_evaluated":136533632,"event":6,"kind":"search","nanoseconds":208317448,"nonce":136533612,"verified":true}
+{"backend":"vaes512","bits":26,"candidates_evaluated":94636800,"event":7,"kind":"search","nanoseconds":144858433,"nonce":94636727,"verified":true}

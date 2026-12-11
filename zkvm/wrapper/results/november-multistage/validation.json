@@ -1,0 +1,17 @@
+{
+  "release_tests_passed": 15,
+  "standalone_verifier_accepted": true,
+  "replay_digest": "4639280123f4ad917e1f1ff9a60681ee4e0317f6ecccb1b0b87de9b845822fc4",
+  "component_bytes_sum": 234592.0,
+  "fixed_coin_random_rank": 43,
+  "joint_claim_null_directions": 17,
+  "augmented_rank": 43,
+  "fixed_coin_variants": [
+    0,
+    5
+  ],
+  "outer_execution_proof": false,
+  "compiled_security_certified": false,
+  "production_wrapper_migrated": false,
+  "benchmark_run": false
+}

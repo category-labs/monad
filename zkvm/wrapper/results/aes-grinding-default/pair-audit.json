@@ -1,0 +1,23 @@
+{
+  "scope": "Structural comparison only; transcript-derived omission positions and authenticity are checked by cryptographic verification.",
+  "pairs": [
+    {
+      "compact_sha256": "8ea1099bd920589f4f617728c43d0ea79026b8021ba98df238a75f34e20b4ec9",
+      "full_sha256": "71cd907ca4a8afce1a8d37bc60460c56f1e2c32f5607a3c31f038579533697e8",
+      "same_outer_statement_and_proof": true,
+      "unchanged_nonfresh_pcs_fields_and_all_siblings": true,
+      "fresh_main_collateral_is_subsequence": true,
+      "all_fresh_mask_values_omitted": true,
+      "exact_bytes_removed": 5824
+    },
+    {
+      "compact_sha256": "c2073c56494531a90dc00f7575debf56076a3182616aa79b327db4825177fa83",
+      "full_sha256": "e7bd92932b4b128746645dd6b4e645e526d457cd38a09118a6dc70b730851613",
+      "same_outer_statement_and_proof": true,
+      "unchanged_nonfresh_pcs_fields_and_all_siblings": true,
+      "fresh_main_collateral_is_subsequence": true,
+      "all_fresh_mask_values_omitted": true,
+      "exact_bytes_removed": 5824
+    }
+  ]
+}

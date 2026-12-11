@@ -1,0 +1,33 @@
+{
+  "baseline_files": 793,
+  "baseline_manifests": {
+    "hypercat-source-tree.sha256": "b31e3dfba614a8f0a078a980d6c2e24f147ffa9e2a9081ad46770adbdd1e420c",
+    "adapter-full-source-tree.sha256": "cb37c9e66813601c9f0e49b67b6e6938f3406470ba94d1a58aa08f8782bedff0"
+  },
+  "changed": [
+    "hypercat/hypercat/src/lib.rs",
+    "hypercat/hypercat/src/ml_plonk.rs",
+    "hypercat/hypercat/src/ml_plonk/hyper.rs",
+    "hypercat/hypercat/src/ml_plonk/hyper/mulperm.rs",
+    "hypercat/hypercat/src/ml_plonk/hyper/zk_snark.rs",
+    "monad/zkvm/wrapper/adapter/src/bin/wrapper.rs",
+    "monad/zkvm/wrapper/adapter/src/prover_parameters.rs"
+  ],
+  "source_overlay_files": 18,
+  "source_overlay_sha256": "dc5ff6b32cfbd76e7d997152e33cfd8b779bf296c5b27b6217d09c775931b39a",
+  "local_sources_match_overlay": true,
+  "delta_from_contraction_overlay": {
+    "changed": [
+      "hypercat/hypercat/src/lib.rs",
+      "hypercat/hypercat/src/ml_plonk.rs",
+      "hypercat/hypercat/src/ml_plonk/hyper.rs",
+      "hypercat/hypercat/src/ml_plonk/hyper/mulperm.rs",
+      "hypercat/hypercat/src/ml_plonk/hyper/mulperm/seven_bit_actual.rs"
+    ],
+    "added": [
+      "hypercat/hypercat/src/ml_plonk/hyper/mulperm/x_messages.rs",
+      "hypercat/hypercat/src/ml_plonk/hyper/mulperm/x_actual.rs",
+      "hypercat/hypercat/examples/mulperm_x_actual.rs"
+    ]
+  }
+}

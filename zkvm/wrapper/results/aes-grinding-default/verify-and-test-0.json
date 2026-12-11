@@ -1,0 +1,100 @@
+{
+  "cold_load_seconds": 17.537948443,
+  "decode_seconds": 0.000548194,
+  "ledger": {
+    "achieved_honest_verifier_privacy_bits": 126.999999999328,
+    "achieved_soundness_bits": 100.43332796790054,
+    "agreement_id": "rs-full-rate-acfy-conj-5.6-c111",
+    "authentication_assumption": "aggregate BLAKE3 Merkle and selector-table binding error at most 2^-128",
+    "error_bound_bits": {
+      "authentication_binding": 128.0,
+      "base_case": 127.999999999328,
+      "code_switch_batching": 122.16710998516325,
+      "code_switch_zero_evader": 121.3275746573565,
+      "first_sumcheck": 120.4922053591293,
+      "gate_batching": 127.999999999328,
+      "group_batching": 126.999999999328,
+      "knowledge_without_hash_binding": 100.43332797515791,
+      "mask_code": 106.50727470476022,
+      "outer_knowledge": 117.8901693450492,
+      "outer_masked_sumcheck": 118.64244799470991,
+      "pcs_knowledge": 100.43333599457615,
+      "pcs_masked_sumcheck": 118.47643804327099,
+      "pcs_privacy": "zero probability",
+      "permutation_identity": 123.2995602811869,
+      "private_linear_batching_in_pcs": 125.999999999328,
+      "randomized_main_oracle": 101.49593303615322,
+      "retained_transparent": 101.41503890402849,
+      "second_sumcheck": 120.10518223602006,
+      "shared_oracle_mask_simulator_abort": 126.999999999328
+    },
+    "fiat_shamir": "conditional query-budget coefficient; grinding is computational, not unconditional interactive error; complete compiler premises remain required",
+    "grinding": {
+      "algorithm": "aes256-transcript-key-feedforward-v1",
+      "baseline_coefficient_bits": 100.43332796790054,
+      "maximum_grinding_bits": 26,
+      "model": "classical ideal cipher and independently domain-separated ideal transcript outputs",
+      "nonce_encoding": "LE64(nonce) || 0^64; first g output bits zero",
+      "query_bound": "Q*epsilon/(1-Q/2^128)*(1+Q*2^g_max/(4*2^128)) + 3*Q^2/(2*2^256); add inherited compiler/transcript failure terms",
+      "scope": "conditional transfer under inherited round-by-round/Fiat-Shamir compiler premises"
+    },
+    "privacy_model": "statistical honest-verifier zero knowledge under ideal primitives",
+    "profile": "monad-zisk-conditional-full-rate-direct-selectors-aes256-v1",
+    "requested_privacy_bits": 100,
+    "requested_soundness_bits": 100,
+    "schedule": {
+      "actual_claims": 5,
+      "destination_coset_shifts": [
+        2,
+        3,
+        4
+      ],
+      "final_log_dimension": 8,
+      "final_queries": 7,
+      "fixed_columns": 5,
+      "fold_arity": 16,
+      "fold_grinding_bits": 24,
+      "fresh_main_leaf_group_size": 4,
+      "gate_degree": 3,
+      "initial_coset_shift": 7,
+      "leaf_group_size": 16,
+      "log_blowup": 3,
+      "mask_log_blowup": 12,
+      "mask_queries": 7,
+      "mask_query_grinding_bits": 26,
+      "maximum_claims": 5,
+      "private_mask_elements": 659,
+      "query_grinding_bits": 26,
+      "round_queries": [
+        26,
+        13,
+        9
+      ],
+      "row_variables": 24,
+      "selector_mode": "direct-v1",
+      "source_commitment_groups": [
+        3
+      ],
+      "witness_columns": 3
+    }
+  },
+  "negative_checks": [
+    "changed_statement",
+    "changed_program_key",
+    "altered_proof_at_four_offsets",
+    "truncated_and_trailing_proof",
+    "wrong_registration",
+    "positive_replay_after_rejections"
+  ],
+  "package_sha256": "69fa3f495a3022c0059b9886bd2cfdd4e0014366bd226a05c43472e53c1c1ed4",
+  "pcs_verifier_workspace_bytes": 16834863,
+  "proof_bytes": 126915,
+  "proof_encoding": "compact",
+  "public_material_only": true,
+  "public_package_circuit_bytes": 12149019,
+  "submission_bytes": 127184,
+  "total_seconds": 42.689515742,
+  "verified": true,
+  "verifier_workspace_bytes": 538125112,
+  "verify_seconds": 3.584027145
+}

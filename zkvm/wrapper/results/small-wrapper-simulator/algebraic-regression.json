@@ -1,0 +1,23 @@
+{
+  "scope": "finite-field algebraic coupling regression, not backend or security evidence",
+  "prime": 101,
+  "nonaborting_transcripts": 100,
+  "witnesses_per_transcript": 3,
+  "adaptive_fiber_enumeration": {
+    "prime": 5,
+    "oracle_masks": 5,
+    "tapes_per_mask": 15625,
+    "transcripts_per_mask": 3125,
+    "preimages_per_transcript": 5,
+    "nonaborting_transcript_y_pairs": 9375
+  },
+  "checks": [
+    "nonlinear first-main polynomial",
+    "one compatible pool for all five claims",
+    "four-coin joint claim",
+    "common terminal Z and fresh claim",
+    "query rows chosen after public Z compression",
+    "seed translations at gamma=0,1,37",
+    "joint OOD/source-seed cancellation and dynamic-row preservation"
+  ]
+}

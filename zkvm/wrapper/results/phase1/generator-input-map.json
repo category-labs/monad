@@ -1,0 +1,9 @@
+{
+  "first_stark_input_name": "root1",
+  "first_stark_input_start_label": 138,
+  "input_map_contiguous": true,
+  "main_input_signal_start": 69,
+  "main_input_words": 46240,
+  "publics_start_label": 69,
+  "publics_word_count": 69
+}

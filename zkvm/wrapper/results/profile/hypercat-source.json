@@ -1,0 +1,58 @@
+{
+  "description": "Current local build inputs; Git index was not changed",
+  "repositories": {
+    "hypercat": {
+      "commit": "75cf1cdbf640fc51c8947acfe895887140b14b47",
+      "branch": "rindal/zisk-wapper",
+      "tracked_diff_full_sha256": "9b5e89671d246ab9957258ebae80d14433b137b0f5ef6789f41cb564d44d8b36",
+      "tracked_diff_included_sha256": "81be307f9f8d690a509c798e613a51de7064119f77b28f1ae8b3e5ec97e51fa8",
+      "modified_included_paths": [
+        "hypercat/native/spin/blake3_strided/strided.cpp",
+        "hypercat/src/crypto/blake3_many.rs",
+        "hypercat/src/lib.rs",
+        "hypercat/src/merkle.rs",
+        "hypercat/src/merkle/goldilocks.rs",
+        "hypercat/src/ml_plonk.rs",
+        "hypercat/src/ml_plonk/hyper.rs",
+        "hypercat/src/ml_plonk/hyper/mulperm.rs",
+        "hypercat/src/ml_plonk/hyper/zk_snark.rs",
+        "hypercat/src/pcs/brakedown.rs",
+        "hypercat/src/pcs/brakedown/packed.rs",
+        "hypercat/src/pcs/brakedown/packed/spin_layout.rs",
+        "hypercat/src/pcs/whir/zk/codec.rs"
+      ],
+      "untracked_included_paths": [
+        "hypercat/src/ml_plonk/hyper/zk_snark/goldilocks_codec.rs"
+      ],
+      "scope": [
+        "Cargo.toml",
+        "Cargo.lock",
+        "LICENSE",
+        "hypercat",
+        "hypercat-bench",
+        "shielded",
+        "shielded-demo"
+      ]
+    },
+    "hypercat/build/backends/blst": {
+      "commit": "bdfef2886ac865ee0574d85bbb2352fd11801c18",
+      "branch": null,
+      "tracked_diff_full_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "tracked_diff_included_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "modified_included_paths": [],
+      "untracked_included_paths": [],
+      "scope": [
+        "CMakeLists.txt",
+        "LICENSE",
+        "THIRD_PARTY_NOTICES",
+        "bindings",
+        "blst",
+        "BTE",
+        "build"
+      ]
+    }
+  },
+  "file_count": 774,
+  "file_bytes": 14859131,
+  "source_tree_manifest_sha256": "b31e3dfba614a8f0a078a980d6c2e24f147ffa9e2a9081ad46770adbdd1e420c"
+}

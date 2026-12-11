@@ -1,0 +1,15 @@
+{
+  "tests_passed": 9,
+  "standalone_verifier_accepted": true,
+  "replay_digest_match": true,
+  "format_check_passed": true,
+  "full_wrapper_migrated": false,
+  "compiled_security_certified": false,
+  "rank": {
+    "structured_mask": 5,
+    "full_view_randomness": 35,
+    "augmented_with_39_statement_null_directions": 35,
+    "fixed_coin_schedules": 2,
+    "invalid_auxiliary_as_mask_detected": true
+  }
+}

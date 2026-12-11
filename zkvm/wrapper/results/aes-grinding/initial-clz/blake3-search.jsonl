@@ -1,0 +1,8 @@
+{"backend":"blake3","bits":24,"candidates_evaluated":14797824,"event":0,"kind":"search","nanoseconds":124869623,"nonce":14797702,"verified":true}
+{"backend":"blake3","bits":24,"candidates_evaluated":16126336,"event":1,"kind":"search","nanoseconds":136081799,"nonce":16126316,"verified":true}
+{"backend":"blake3","bits":24,"candidates_evaluated":19660416,"event":2,"kind":"search","nanoseconds":165600709,"nonce":19660289,"verified":true}
+{"backend":"blake3","bits":24,"candidates_evaluated":4437888,"event":3,"kind":"search","nanoseconds":37372803,"nonce":4437836,"verified":true}
+{"backend":"blake3","bits":26,"candidates_evaluated":52964096,"event":4,"kind":"search","nanoseconds":446587724,"nonce":52964014,"verified":true}
+{"backend":"blake3","bits":26,"candidates_evaluated":25256448,"event":5,"kind":"search","nanoseconds":212871745,"nonce":25256364,"verified":true}
+{"backend":"blake3","bits":26,"candidates_evaluated":85017856,"event":6,"kind":"search","nanoseconds":716983250,"nonce":85017796,"verified":true}
+{"backend":"blake3","bits":26,"candidates_evaluated":29706368,"event":7,"kind":"search","nanoseconds":250481051,"nonce":29706284,"verified":true}

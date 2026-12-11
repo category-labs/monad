@@ -1,0 +1,93 @@
+--- accepted/hypercat/hypercat/src/pcs/whir/zk.rs
+
++++ candidate/hypercat/hypercat/src/pcs/whir/zk.rs
+
+@@ -4218,12 +4218,14 @@
+
+         &mut workspace.mask_covectors[fresh_covector_start..fresh_covector_end],
+         |round, transcript| {
+             if round == 0 && transparent.fold_grinding_bits != 0 {
+-                proof.fold_grinding_nonce = Some(grind_transcript(
+-                    transcript,
+-                    transparent.fold_grinding_bits,
+-                    FOLD_CHALLENGE_LABEL,
+-                    FOLD_NONCE_LABEL,
+-                )?);
++                proof.fold_grinding_nonce = Some(whir_profile_detail!(HidingFoldGrinding, {
++                    grind_transcript(
++                        transcript,
++                        transparent.fold_grinding_bits,
++                        FOLD_CHALLENGE_LABEL,
++                        FOLD_NONCE_LABEL,
++                    )
++                })?);
+             }
+             Ok(())
+         },
+@@ -4933,12 +4935,14 @@
+
+         return Err(Error::InvalidParameter);
+     }
+     if round.parameters.query_grinding_bits != 0 {
+-        round_proof.query_grinding_nonce = Some(grind_transcript(
+-            transcript,
+-            round.parameters.query_grinding_bits,
+-            QUERY_CHALLENGE_LABEL,
+-            QUERY_NONCE_LABEL,
+-        )?);
++        round_proof.query_grinding_nonce = Some(whir_profile_detail!(HidingQueryGrinding, {
++            grind_transcript(
++                transcript,
++                round.parameters.query_grinding_bits,
++                QUERY_CHALLENGE_LABEL,
++                QUERY_NONCE_LABEL,
++            )
++        })?);
+     }
+     derive_unique_group_slices(
+         &round.previous_query_schedule,
+@@ -5138,12 +5142,14 @@
+
+         return Err(Error::InvalidParameter);
+     }
+     if round.parameters.query_grinding_bits != 0 {
+-        round_proof.query_grinding_nonce = Some(grind_transcript(
+-            transcript,
+-            round.parameters.query_grinding_bits,
+-            QUERY_CHALLENGE_LABEL,
+-            QUERY_NONCE_LABEL,
+-        )?);
++        round_proof.query_grinding_nonce = Some(whir_profile_detail!(HidingQueryGrinding, {
++            grind_transcript(
++                transcript,
++                round.parameters.query_grinding_bits,
++                QUERY_CHALLENGE_LABEL,
++                QUERY_NONCE_LABEL,
++            )
++        })?);
+     }
+     derive_unique_group_slices(
+         &round.previous_query_schedule,
+@@ -5493,12 +5499,15 @@
+
+         &mut opening_workspace.mask_covectors[fresh_start..fresh_end],
+         |sumcheck_round, transcript| {
+             if sumcheck_round == 0 && round.parameters.fold_grinding_bits != 0 {
+-                sumcheck_proof.fold_grinding_nonce = Some(grind_transcript(
+-                    transcript,
+-                    round.parameters.fold_grinding_bits,
+-                    FOLD_CHALLENGE_LABEL,
+-                    FOLD_NONCE_LABEL,
+-                )?);
++                sumcheck_proof.fold_grinding_nonce =
++                    Some(whir_profile_detail!(HidingFoldGrinding, {
++                        grind_transcript(
++                            transcript,
++                            round.parameters.fold_grinding_bits,
++                            FOLD_CHALLENGE_LABEL,
++                            FOLD_NONCE_LABEL,
++                        )
++                    })?);
+             }
+             Ok(())
+         },

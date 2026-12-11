@@ -1,0 +1,8 @@
+{
+  "file": "hypercat/hypercat/src/pcs/whir/zk.rs",
+  "measured_sha256": "c64f7fc412c618420d0c96cacc70f10c1da65e1d9c308b9c906d39f71c63b791",
+  "current_sha256": "f9a7503a70db69e0be1ad614143107c3dd0b26e28dd76f25090309e5d14cc0f3",
+  "old_text": "Allocates exact retained storage for a group of one to three columns.",
+  "new_text": "Allocates exact retained storage for a group of one to five columns.",
+  "scope": "One doc-comment correction after measurement. No executable code changed. The archived source overlay and binary hashes describe the exact measured build."
+}

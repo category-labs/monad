@@ -1,0 +1,25 @@
+{
+  "recorded_utc": "2026-12-03T20:57:21.499499+00:00",
+  "repositories": {
+    "monad": {
+      "path": "C:\\Users\\peter\\repo\\monad",
+      "head": "3e01251d5df91144c1a8cd282bc3a53a44ed394a",
+      "branch": "rindal/zisk-wapper",
+      "status": "?? zkvm/ZK_WRAPPER_DESIGN.md\n?? zkvm/wrapper/"
+    },
+    "hypercat": {
+      "path": "C:\\Users\\peter\\repo\\hypercat",
+      "head": "75cf1cdbf640fc51c8947acfe895887140b14b47",
+      "branch": "rindal/zisk-wapper",
+      "status": "M Cargo.lock\n M README.md\n M exploration/haraka-commit-bench/README.md\n M exploration/haraka-commit-bench/build.rs\n M exploration/haraka-commit-bench/haraka_opt_soa16.h\n M exploration/haraka-commit-bench/run_spin_pipeline.py\n M exploration/haraka-commit-bench/src/bin/spin_pipeline.rs\n M hypercat/Cargo.toml\n M hypercat/native/spin/blake3_strided/strided.cpp\n M hypercat/src/crypto/blake3_many.rs\n M hypercat/src/crypto/grinding.rs\n M hypercat/src/crypto/mod.rs\n M hypercat/src/crypto/transcript.rs\n M hypercat/src/iop/sumcheck/masked.rs\n M hypercat/src/lib.rs\n M hypercat/src/merkle.rs\n M hypercat/src/merkle/goldilocks.rs\n M hypercat/src/ml_plonk.rs\n M hypercat/src/ml_plonk/hyper.rs\n M hypercat/src/ml_plonk/hyper/mulperm.rs\n M hypercat/src/ml_plonk/hyper/profiling.rs\n M hypercat/src/ml_plonk/hyper/zk_snark.rs\n M hypercat/src/pcs/brakedown.rs\n M hypercat/src/pcs/brakedown/packed.rs\n M hypercat/src/pcs/brakedown/packed/spin_layout.rs\n M hypercat/src/pcs/mod.rs\n M hypercat/src/pcs/stir/soundness.rs\n M hypercat/src/pcs/whir/profiling.rs\n M hypercat/src/pcs/whir/zk.rs\n M hypercat/src/pcs/whir/zk/base_case.rs\n M hypercat/src/pcs/whir/zk/codec.rs\n M hypercat/src/pcs/whir/zk/pcs.rs\n M hypercat/src/pcs/whir/zk/private_linear.rs\n M hypercat/src/pcs/whir/zk/prover.rs\n M hypercat/src/pcs/whir/zk/soundness.rs\n M hypercat/src/pcs/whir/zk/verifier.rs\n?? .codex-attachments/\n?? aes-component-regression.log\n?? docs/spin-haraka-roofline.md\n?? exploration/aes-grinding-bench/\n?? exploration/haraka-commit-bench/addressed_tree_bench.h\n?? exploration/haraka-commit-bench/column_tree_kernels.h\n?? exploration/haraka-commit-bench/haraka_opt_lanemix.h\n?? exploration/haraka-commit-bench/haraka_roofline.cpp\n?? exploration/haraka-commit-bench/node_schedule_bench.cpp\n?? exploration/haraka-commit-bench/position_tree_pcs.cpp\n?? exploration/haraka-commit-bench/run_wide_column.py\n?? exploration/haraka-commit-bench/wide_column_bench.cpp\n?? exploration/november-zk-iop/\n?? four-coin-check.log\n?? four-coin-test.log\n?? hypercat/examples/mulperm_first_actual.rs\n?? hypercat/examples/mulperm_seven_bit.rs\n?? hypercat/examples/mulperm_seven_bit_actual.rs\n?? hypercat/examples/mulperm_x_actual.rs\n?? hypercat/src/crypto/aes_grinding.rs\n?? hypercat/src/crypto/aes_grinding/\n?? hypercat/src/merkle/indexed.rs\n?? hypercat/src/ml_plonk/hyper/mulperm/codec_shape_tests.rs\n?? hypercat/src/ml_plonk/hyper/mulperm/first_actual.rs\n?? hypercat/src/ml_plonk/hyper/mulperm/first_messages.rs\n?? hypercat/src/ml_plonk/hyper/mulperm/seven_bit.rs\n?? hypercat/src/ml_plonk/hyper/mulperm/seven_bit_actual.rs\n?? hypercat/src/ml_plonk/hyper/mulperm/seven_bit_contraction.rs\n?? hypercat/src/ml_plonk/hyper/mulperm/seven_bit_fixture.rs\n?? hypercat/src/ml_plonk/hyper/mulperm/seven_bit_simd.rs\n?? hypercat/src/ml_plonk/hyper/mulperm/x_actual.rs\n?? hypercat/src/ml_plonk/hyper/mulperm/x_messages.rs\n?? hypercat/src/ml_plonk/hyper/native_zk_fixture.rs\n?? hypercat/src/ml_plonk/hyper/native_zk_repair_probe.rs\n?? hypercat/src/ml_plonk/hyper/zk_snark/\n?? hypercat/src/pcs/whir/zk/canopy_digest.rs\n?? hypercat/src/pcs/whir/zk/canopy_join.rs\n?? hypercat/src/pcs/whir/zk/codec_johnson_tests.rs\n?? hypercat/src/pcs/whir/zk/codec_shape_tests.rs\n?? hypercat/src/pcs/whir/zk/fold_conditioning_tests.rs\n?? hypercat/src/pcs/whir/zk/packed_masks.rs\n?? indexed-aes-sixteen-outer-test.log\n?? indexed-prefix-default-check.log\n?? indexed-prefix-outer-regression.log\n?? indexed-prefix-outer-test.log\n?? indexed-prefix-whir-regression.log\n?? indexed-sixteen-outer-test.log\n?? johnson-codec-regression.log\n?? packed-static-check.log\n?? packed-static-layout-test.log\n?? packed-static-outer-regression.log\n?? packed-static-test.log\n?? packed-static-whir-regression.log\n?? prefix-indexed-check.log\n?? prefix-indexed-whir-regression.log\n?? private-common-check.log\n?? private-common-outer-regression.log\n?? private-common-test.log\n?? private-common-whir-regression.log\n?? public-second-default-check.log\n?? public-second-outer-regression.log\n?? public-second-regression.log\n?? public-second-whir-regression.log\n?? synthetic-serialization-regression.log"
+    },
+    "plonky2": {
+      "path": "C:\\Users\\peter\\repo\\plonky2",
+      "head": "5d9da5a65bbcba2c66eb29c035090eb2e9ccb05f",
+      "branch": "codex/plonky2-size-eval",
+      "status": "?? plonky2/examples/size_probe.rs"
+    }
+  },
+  "monad_fixture_commit": "3e01251d5df91144c1a8cd282bc3a53a44ed394a",
+  "scope": "Local source identities and dirty status; snapshots contain selected trees and exclude compiled build/cache directories."
+}

@@ -1,0 +1,62 @@
+{
+  "status": "F3 arithmetic checked on the fixed F2 example",
+  "scope": "Public-coin algebraic implication; not a complete security level",
+  "parameter_search": false,
+  "backend_changes": false,
+  "f2_certificate_sha256": "f0a93112082492a627296c3f75e417a8840b2c0230120364b5ae05519a6bba9b",
+  "checker_sha256": "ac7c24a91fd00eb63f85f12ea39b5300dc65dcec57e3f616546e5b5b4e594736",
+  "base_field_order": 18446744069414584321,
+  "extension_field_order": 340282366762482138490186164457219031041,
+  "trace_rows": 8192,
+  "evaluation_points": 16777216,
+  "strict_initial_degree": 8256,
+  "strict_raw_degree": 8246,
+  "inclusive_raw_degree": 8245,
+  "raw_degree_slack_over_n_minus_one": 54,
+  "common_support": 420148,
+  "tuple_list_bound": 180,
+  "quotient_overlap": 15,
+  "quotient_offsets": [
+    0,
+    8177,
+    16354,
+    24531,
+    32708,
+    40885,
+    49062,
+    57239,
+    57344
+  ],
+  "constraint_degree_bound": 74205,
+  "reconstructed_quotient_degree_bound": 65589,
+  "residual_degree_bound": 74205,
+  "illustrative_gate_slots": 123,
+  "scalar_constraint_slots": 135,
+  "gate_slot_scope": "Explicit illustration only; actual application registration not certified",
+  "errors_exact": {
+    "permutation": "109117440/340282366762482138490186164457219031041",
+    "scalar_combination": "3232080/340282366762482138490186164457219031041",
+    "deep": "13356900/340282366762482138490186164457202245633"
+  },
+  "sum_error_exact": "42775678114838619943545507867446361715501179060/115792089129476408817739443160496917174358960580352603113852306274089533693953",
+  "errors_decimal_illustration": {
+    "permutation": 3.2066733588979713e-31,
+    "scalar_combination": 9.498229457937205e-33,
+    "deep": 3.9252401254523854e-32
+  },
+  "not_included": [
+    "F2 errors",
+    "F4 acceptance",
+    "F5 commitments and adaptive ROM trials",
+    "Poseidon public-input collision bound",
+    "F6 zero knowledge",
+    "F8 complete implementation correspondence",
+    "F9 application projection"
+  ],
+  "source_check": {
+    "performed": true,
+    "files_matched": 221,
+    "manifest_sha256": "da1b405d3873ca657e83a98dd1f143a417f876da10596a2af6e09506a8978ffa",
+    "archive_sha256": "55729763d68924e4d351b0c47c5ee7b510062b06d85311b53e1f191ed8358e49"
+  }
+}

@@ -1,0 +1,616 @@
+{
+  "format": "monad-zisk-profile-summary-v1",
+  "proof_calls": 2,
+  "mean_prove_seconds": 395.1755249775,
+  "scope": "Means of two sequential instrumented prover calls; not benchmark medians",
+  "accounting": "Outer phases are disjoint. Detail tables nest and overlap phases; never sum across categories.",
+  "sections": {
+    "outer_phases": [
+      {
+        "name": "zk_boundary_validation",
+        "seconds": [
+          1.61E-07,
+          1.51E-07
+        ],
+        "mean_seconds": 1.56E-07,
+        "mean_percent_of_prove": 3.947612899581322E-08,
+        "calls": [
+          1,
+          1
+        ]
+      },
+      {
+        "name": "zk_statement_transcript",
+        "seconds": [
+          0.21383334,
+          0.213972259
+        ],
+        "mean_seconds": 0.21390279950000002,
+        "mean_percent_of_prove": 0.054128554523253665,
+        "calls": [
+          1,
+          1
+        ]
+      },
+      {
+        "name": "zk_witness_commitment",
+        "seconds": [
+          11.32626112,
+          11.787469975
+        ],
+        "mean_seconds": 11.5568655475,
+        "mean_percent_of_prove": 2.9244891996178177,
+        "calls": [
+          1,
+          1
+        ]
+      },
+      {
+        "name": "zk_mask_sampling",
+        "seconds": [
+          3.2411E-05,
+          3.23E-05
+        ],
+        "mean_seconds": 3.23555E-05,
+        "mean_percent_of_prove": 8.187627511051504E-06,
+        "calls": [
+          1,
+          1
+        ]
+      },
+      {
+        "name": "zk_mask_precommitment",
+        "seconds": [
+          0.340262753,
+          0.340341882
+        ],
+        "mean_seconds": 0.34030231749999995,
+        "mean_percent_of_prove": 0.08611421912310376,
+        "calls": [
+          1,
+          1
+        ]
+      },
+      {
+        "name": "zk_mulperm",
+        "seconds": [
+          355.684021686,
+          355.424175093
+        ],
+        "mean_seconds": 355.5540983895,
+        "mean_percent_of_prove": 89.97371444239722,
+        "calls": [
+          1,
+          1
+        ]
+      },
+      {
+        "name": "zk_terminal_evaluations",
+        "seconds": [
+          1.833970566,
+          1.835739105
+        ],
+        "mean_seconds": 1.8348548355,
+        "mean_percent_of_prove": 0.4643138857358311,
+        "calls": [
+          1,
+          1
+        ]
+      },
+      {
+        "name": "zk_pcs_opening",
+        "seconds": [
+          25.674759579,
+          25.676167455
+        ],
+        "mean_seconds": 25.675463517,
+        "mean_percent_of_prove": 6.497230191181976,
+        "calls": [
+          1,
+          1
+        ]
+      }
+    ],
+    "mulperm_details": [
+      {
+        "name": "mulperm_gate_preparation",
+        "seconds": [
+          2.964472083,
+          2.965121109
+        ],
+        "mean_seconds": 2.9647965960000002,
+        "mean_percent_of_prove": 0.7502480312182305,
+        "calls": [
+          1,
+          1
+        ]
+      },
+      {
+        "name": "mulperm_first_preparation",
+        "seconds": [
+          9.799491122,
+          9.796371177
+        ],
+        "mean_seconds": 9.797931149499998,
+        "mean_percent_of_prove": 2.47938714070358,
+        "calls": [
+          1,
+          1
+        ]
+      },
+      {
+        "name": "mulperm_first_sumcheck",
+        "seconds": [
+          56.455899506,
+          56.433740474
+        ],
+        "mean_seconds": 56.44481999,
+        "mean_percent_of_prove": 14.28348073763267,
+        "calls": [
+          1,
+          1
+        ]
+      },
+      {
+        "name": "mulperm_first_messages",
+        "seconds": [
+          47.375837939,
+          47.354216135
+        ],
+        "mean_seconds": 47.365027037000004,
+        "mean_percent_of_prove": 11.985819982069184,
+        "calls": [
+          26,
+          26
+        ]
+      },
+      {
+        "name": "mulperm_first_bindings",
+        "seconds": [
+          9.079961669,
+          9.079424319
+        ],
+        "mean_seconds": 9.079692993999998,
+        "mean_percent_of_prove": 2.2976354607277276,
+        "calls": [
+          26,
+          26
+        ]
+      },
+      {
+        "name": "mulperm_second_preparation",
+        "seconds": [
+          2.106692794,
+          2.099147249
+        ],
+        "mean_seconds": 2.1029200215,
+        "mean_percent_of_prove": 0.5321483463885405,
+        "calls": [
+          1,
+          1
+        ]
+      },
+      {
+        "name": "mulperm_second_sumcheck",
+        "seconds": [
+          284.357436726,
+          284.129765981
+        ],
+        "mean_seconds": 284.2436013535,
+        "mean_percent_of_prove": 71.92844277734152,
+        "calls": [
+          1,
+          1
+        ]
+      },
+      {
+        "name": "mulperm_second_group_messages",
+        "seconds": [
+          196.822604061,
+          196.595095058
+        ],
+        "mean_seconds": 196.70884955949998,
+        "mean_percent_of_prove": 49.77758922967204,
+        "calls": [
+          2,
+          2
+        ]
+      },
+      {
+        "name": "mulperm_second_group_round_0",
+        "seconds": [
+          11.324604286,
+          11.336347623
+        ],
+        "mean_seconds": 11.330475954499999,
+        "mean_percent_of_prove": 2.8672008356653964,
+        "calls": [
+          1,
+          1
+        ]
+      },
+      {
+        "name": "mulperm_second_group_round_1",
+        "seconds": [
+          185.497999203,
+          185.258746734
+        ],
+        "mean_seconds": 185.3783729685,
+        "mean_percent_of_prove": 46.910388232938985,
+        "calls": [
+          1,
+          1
+        ]
+      },
+      {
+        "name": "mulperm_second_materialization",
+        "seconds": [
+          10.683427722,
+          10.676070121
+        ],
+        "mean_seconds": 10.6797489215,
+        "mean_percent_of_prove": 2.702532987615584,
+        "calls": [
+          1,
+          1
+        ]
+      },
+      {
+        "name": "mulperm_second_x_messages",
+        "seconds": [
+          69.226741237,
+          69.190035527
+        ],
+        "mean_seconds": 69.20838838200001,
+        "mean_percent_of_prove": 17.51332863692419,
+        "calls": [
+          26,
+          26
+        ]
+      },
+      {
+        "name": "mulperm_second_bindings",
+        "seconds": [
+          18.307961729,
+          18.344504039
+        ],
+        "mean_seconds": 18.326232884,
+        "mean_percent_of_prove": 4.637491880359604,
+        "calls": [
+          28,
+          28
+        ]
+      }
+    ],
+    "whir_details": [
+      {
+        "name": "hiding_source_commit_randomness",
+        "seconds": [
+          0.000135853,
+          0.000147155
+        ],
+        "mean_seconds": 0.00014150399999999998,
+        "mean_percent_of_prove": 3.580788562450996E-05,
+        "calls": [
+          3,
+          3
+        ]
+      },
+      {
+        "name": "hiding_source_commit_encode",
+        "seconds": [
+          5.284534493,
+          5.359496232
+        ],
+        "mean_seconds": 5.3220153625,
+        "mean_percent_of_prove": 1.3467472113317287,
+        "calls": [
+          3,
+          3
+        ]
+      },
+      {
+        "name": "hiding_source_commit_merkle",
+        "seconds": [
+          4.905953292,
+          5.065901768
+        ],
+        "mean_seconds": 4.98592753,
+        "mean_percent_of_prove": 1.2616994765260023,
+        "calls": [
+          1,
+          1
+        ]
+      },
+      {
+        "name": "constraint_weights",
+        "seconds": [
+          0.458770667,
+          0.464033041
+        ],
+        "mean_seconds": 0.461401854,
+        "mean_percent_of_prove": 0.11675871222699602,
+        "calls": [
+          2,
+          2
+        ]
+      },
+      {
+        "name": "initial_residuals",
+        "seconds": [
+          0.268747207,
+          0.267235006
+        ],
+        "mean_seconds": 0.2679911065,
+        "mean_percent_of_prove": 0.06781571467900462,
+        "calls": [
+          1,
+          1
+        ]
+      },
+      {
+        "name": "hiding_code_switch_commitments",
+        "seconds": [
+          20.060998713,
+          20.0682504
+        ],
+        "mean_seconds": 20.0646245565,
+        "mean_percent_of_prove": 5.077395559262536,
+        "calls": [
+          2,
+          2
+        ]
+      },
+      {
+        "name": "hiding_destination_encode",
+        "seconds": [
+          19.64702916,
+          19.654631573
+        ],
+        "mean_seconds": 19.6508303665,
+        "mean_percent_of_prove": 4.972684066812805,
+        "calls": [
+          2,
+          2
+        ]
+      },
+      {
+        "name": "hiding_destination_merkle",
+        "seconds": [
+          0.322931221,
+          0.322580378
+        ],
+        "mean_seconds": 0.3227557995,
+        "mean_percent_of_prove": 0.08167403573851813,
+        "calls": [
+          2,
+          2
+        ]
+      },
+      {
+        "name": "hiding_switch_mask_encode",
+        "seconds": [
+          0.037074537,
+          0.037104152
+        ],
+        "mean_seconds": 0.037089344499999996,
+        "mean_percent_of_prove": 0.009385536845206125,
+        "calls": [
+          4,
+          4
+        ]
+      },
+      {
+        "name": "hiding_switch_mask_merkle",
+        "seconds": [
+          0.019362545,
+          0.019372103
+        ],
+        "mean_seconds": 0.019367323999999998,
+        "mean_percent_of_prove": 0.004900942182869931,
+        "calls": [
+          2,
+          2
+        ]
+      },
+      {
+        "name": "hiding_code_switch_ood",
+        "seconds": [
+          0.034087661,
+          0.034048706
+        ],
+        "mean_seconds": 0.0340681835,
+        "mean_percent_of_prove": 0.008621025682686126,
+        "calls": [
+          2,
+          2
+        ]
+      },
+      {
+        "name": "hiding_code_switch_fold",
+        "seconds": [
+          0.784335588,
+          0.790577211
+        ],
+        "mean_seconds": 0.7874563995,
+        "mean_percent_of_prove": 0.19926750259769635,
+        "calls": [
+          2,
+          2
+        ]
+      },
+      {
+        "name": "hiding_base_case",
+        "seconds": [
+          0.679430224,
+          0.67947098
+        ],
+        "mean_seconds": 0.679450602,
+        "mean_percent_of_prove": 0.1719364077617625,
+        "calls": [
+          1,
+          1
+        ]
+      },
+      {
+        "name": "hiding_base_source_preparation",
+        "seconds": [
+          0.002028709,
+          0.002033296
+        ],
+        "mean_seconds": 0.0020310025000000002,
+        "mean_percent_of_prove": 0.000513949465902687,
+        "calls": [
+          1,
+          1
+        ]
+      },
+      {
+        "name": "hiding_base_fresh_main_encode",
+        "seconds": [
+          0.329791171,
+          0.329848038
+        ],
+        "mean_seconds": 0.32981960450000003,
+        "mean_percent_of_prove": 0.08346154649096219,
+        "calls": [
+          1,
+          1
+        ]
+      },
+      {
+        "name": "hiding_base_fresh_main_merkle",
+        "seconds": [
+          0.006721,
+          0.006751486
+        ],
+        "mean_seconds": 0.006736243,
+        "mean_percent_of_prove": 0.0017046204975329736,
+        "calls": [
+          1,
+          1
+        ]
+      },
+      {
+        "name": "hiding_base_fresh_mask_encode",
+        "seconds": [
+          0.326140014,
+          0.326179969
+        ],
+        "mean_seconds": 0.32615999149999997,
+        "mean_percent_of_prove": 0.0825354737033804,
+        "calls": [
+          1,
+          1
+        ]
+      },
+      {
+        "name": "hiding_base_fresh_mask_merkle",
+        "seconds": [
+          0.013761156,
+          0.0137696
+        ],
+        "mean_seconds": 0.013765378,
+        "mean_percent_of_prove": 0.003483357933359804,
+        "calls": [
+          1,
+          1
+        ]
+      },
+      {
+        "name": "hiding_base_reveals",
+        "seconds": [
+          0.00028878,
+          0.000287557
+        ],
+        "mean_seconds": 0.0002881685,
+        "mean_percent_of_prove": 7.292164665724361E-05,
+        "calls": [
+          1,
+          1
+        ]
+      },
+      {
+        "name": "hiding_base_main_authentication",
+        "seconds": [
+          0.000473404,
+          0.000382014
+        ],
+        "mean_seconds": 0.000427709,
+        "mean_percent_of_prove": 0.00010823266446583511,
+        "calls": [
+          1,
+          1
+        ]
+      },
+      {
+        "name": "hiding_base_mask_authentication",
+        "seconds": [
+          3.0858E-05,
+          3.0026E-05
+        ],
+        "mean_seconds": 3.0442E-05,
+        "mean_percent_of_prove": 7.703412300580423E-06,
+        "calls": [
+          1,
+          1
+        ]
+      },
+      {
+        "name": "initial_materialization",
+        "seconds": [
+          0.252394312,
+          0.252531822
+        ],
+        "mean_seconds": 0.252463067,
+        "mean_percent_of_prove": 0.0638863115357092,
+        "calls": [
+          1,
+          1
+        ]
+      },
+      {
+        "name": "sumcheck_message",
+        "seconds": [
+          0.015045512,
+          0.015041287
+        ],
+        "mean_seconds": 0.0150433995,
+        "mean_percent_of_prove": 0.003806763969215078,
+        "calls": [
+          12,
+          12
+        ]
+      },
+      {
+        "name": "sumcheck_bind",
+        "seconds": [
+          0.042917755,
+          0.043017062
+        ],
+        "mean_seconds": 0.0429674085,
+        "mean_percent_of_prove": 0.010872993336934625,
+        "calls": [
+          12,
+          12
+        ]
+      }
+    ]
+  },
+  "idealized_remaining_seconds_with_other_stages_fixed": {
+    "zero_cost_mulperm": 39.62142658800002,
+    "zero_cost_second_group_round_1": 209.797152009
+  },
+  "root_audit": {
+    "exported_record_hashes_checked": 26,
+    "local_source_files_checked": 793,
+    "source_mismatches": 0,
+    "both_original_binary_verifiers_accepted": true,
+    "ledger_byte_identical_to_phase3": true,
+    "feature_tests_passed": 22,
+    "default_build_check_passed": true,
+    "kernel_selection_unchanged": true,
+    "perf_samples": 83810,
+    "perf_lost_samples": 0
+  }
+}

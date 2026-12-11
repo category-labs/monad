@@ -1,0 +1,39 @@
+{
+  "format": "monad-zisk-public-selector-summary-v1",
+  "all_checks_passed": true,
+  "protocol_modified": false,
+  "selector_compile_seconds": 1.170833243,
+  "all_five_median_seconds": 0.00201368,
+  "dense_all_five_median_seconds": 0.852322366,
+  "dense_to_graph_time_ratio": 423.26604326407374,
+  "interpolation_operations": 75643,
+  "dense_interpolation_operations": 83886075,
+  "retained_program_bytes": 2129940,
+  "scratch_bytes": 1240704,
+  "program_and_scratch_mib": 3.214496612548828,
+  "existing_proof_component_accounting": [
+    {
+      "existing_submission_bytes": 182888,
+      "fixed_source_values_bytes": 17920,
+      "fixed_source_siblings_bytes": 15424,
+      "public_terminal_evaluations_bytes": 80,
+      "accounted_existing_payload_bytes": 33424,
+      "subtraction_only_remainder_bytes": 149464,
+      "subtraction_only_remainder_kib": 145.9609375,
+      "subtraction_only_128_kib_gap_bytes": 18392,
+      "is_new_proof_measurement": false
+    },
+    {
+      "existing_submission_bytes": 183560,
+      "fixed_source_values_bytes": 17920,
+      "fixed_source_siblings_bytes": 15424,
+      "public_terminal_evaluations_bytes": 80,
+      "accounted_existing_payload_bytes": 33424,
+      "subtraction_only_remainder_bytes": 150136,
+      "subtraction_only_remainder_kib": 146.6171875,
+      "subtraction_only_128_kib_gap_bytes": 19064,
+      "is_new_proof_measurement": false
+    }
+  ],
+  "caveat": "Subtraction accounts for existing fields only. New grouping, transcript, paths, framing and ledger require a complete integration and a new proof run."
+}

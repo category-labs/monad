@@ -1,0 +1,16 @@
+{
+  "baseline_files": 793,
+  "baseline_manifests": {
+    "hypercat-source-tree.sha256": "b31e3dfba614a8f0a078a980d6c2e24f147ffa9e2a9081ad46770adbdd1e420c",
+    "adapter-full-source-tree.sha256": "cb37c9e66813601c9f0e49b67b6e6938f3406470ba94d1a58aa08f8782bedff0"
+  },
+  "changed": [
+    "hypercat/hypercat/src/lib.rs",
+    "hypercat/hypercat/src/ml_plonk.rs",
+    "hypercat/hypercat/src/ml_plonk/hyper.rs",
+    "hypercat/hypercat/src/ml_plonk/hyper/mulperm.rs"
+  ],
+  "source_overlay_files": 12,
+  "source_overlay_sha256": "ac8e6b481cf3021bd37ae5726b700b4d77f877949d65b9dc6dfe9c0c8db42908",
+  "local_sources_match_overlay": true
+}

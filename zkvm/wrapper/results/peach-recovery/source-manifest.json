@@ -1,0 +1,19 @@
+{
+  "format": "peach-recovery-local-source-snapshot-v1",
+  "inventory_date": "2026-12-03",
+  "network_access": false,
+  "files": {
+    "sources/pil2-stark-setup-1.3.1-alpha.crate": {
+      "bytes": 229584,
+      "sha256": "9ae638a53a6e70019011a3cbb826a9e77791afb3c91f848e22ae023808e65cc5",
+      "original_local_path": "C:\\Users\\peter\\AppData\\Local\\Temp\\zisk-zk-source-review\\anne-1.3.1\\pil2-stark-setup-1.3.1-alpha.crate",
+      "vcs": {
+        "git": {
+          "sha1": "8db05c95d94d40ddb08547afc6b96d36a541a869"
+        },
+        "path_in_vcs": "setup/pil2-stark"
+      },
+      "scope": "Published setup crate source; not the full ProofMan checkout, compiler, templates, setup metadata, or generated artifacts."
+    }
+  }
+}

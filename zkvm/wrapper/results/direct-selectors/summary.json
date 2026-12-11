@@ -1,0 +1,81 @@
+{
+  "format": "monad-zisk-direct-selectors-full-v1",
+  "scope": "Two sequential single-core wrapper proof calls, internally profiled; not benchmark medians. Source ZisK proof/witness supplied. Same logical proof encoded both ways.",
+  "compact_submission_bytes": [
+    148752,
+    148784
+  ],
+  "compact_submission_kib": [
+    145.265625,
+    145.296875
+  ],
+  "paired_full_submission_bytes": [
+    155568,
+    155600
+  ],
+  "compact_codec_savings_bytes": [
+    6816,
+    6816
+  ],
+  "compact_codec_savings_percent_of_paired_full": 4.380913204442615,
+  "objective_128_kib_gap_bytes": [
+    17680,
+    17712
+  ],
+  "proving_seconds": [
+    157.334493883,
+    157.502113579
+  ],
+  "mean_proving_seconds": 157.41830373099998,
+  "previous_mean_proving_seconds": 158.33118716500002,
+  "proving_change_percent_vs_previous": -0.5765657735192109,
+  "compact_verify_seconds": [
+    3.65356223,
+    3.600968009
+  ],
+  "mean_compact_verify_seconds": 3.6272651194999996,
+  "cold_verifier_load_seconds": [
+    17.650538322,
+    17.606667211
+  ],
+  "new_verifier_full_seconds_both": [
+    3.6568959149999998,
+    3.604193131
+  ],
+  "new_verifier_full_seconds": 3.648022598,
+  "first_compact_submission_elapsed_seconds": 199.640130668,
+  "cold_two_proof_process_wall_seconds": 358.92,
+  "peak_rss_kib": 38771880,
+  "new_verifier_accepts_both_encodings": true,
+  "frozen_verifier_accepts_original_baseline": true,
+  "numeric_security_bounds_unchanged": true,
+  "selector_table_binding_included_in_aggregate_authentication_assumption": true,
+  "negative_checks": [
+    "changed_statement",
+    "changed_program_key",
+    "altered_proof_at_four_offsets",
+    "truncated_and_trailing_proof",
+    "wrong_registration",
+    "positive_replay_after_rejections"
+  ],
+  "package_sha256": "13a7d75460f231b4f8b5f6a9b8608cfeb003351b9553f6be324599427c185a28",
+  "stages": {
+    "lowering_and_placement_seconds": 0.411986616,
+    "outer_workspace_seconds": 3.461775669,
+    "pcs_preparation_seconds": 2.091441221,
+    "preflight_validation_seconds": 0.595266216,
+    "preprocessing_seconds": 31.419298102,
+    "relation_and_index_seconds": 3.428027619
+  },
+  "previous_compact_submission_bytes": [
+    182888,
+    183560
+  ],
+  "reduction_vs_previous_run_bytes": [
+    34136,
+    34776
+  ],
+  "mean_size_reduction_percent": 18.805396672924946,
+  "previous_preprocessing_seconds": 48.967249928,
+  "previous_first_submission_seconds": 217.982668922
+}

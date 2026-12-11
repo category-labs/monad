@@ -1,0 +1,21 @@
+{
+  "adapter-full-source-tree.sha256": {
+    "accepted_manifest_sha256": "a1b93dc1ffb054b45203009dc671475af449f3db08c0244fce8be3cd31f0949a",
+    "profile_manifest_sha256": "cb37c9e66813601c9f0e49b67b6e6938f3406470ba94d1a58aa08f8782bedff0",
+    "added": [],
+    "deleted": [],
+    "changed": [
+      "monad/zkvm/wrapper/adapter/Cargo.toml",
+      "monad/zkvm/wrapper/adapter/src/bin/wrapper.rs"
+    ]
+  },
+  "hypercat-source-tree.sha256": {
+    "accepted_manifest_sha256": "7d05fd9b19d46c437c9a1a3c320c9980339e049224ca91b0d6836b0f6c9baae4",
+    "profile_manifest_sha256": "b31e3dfba614a8f0a078a980d6c2e24f147ffa9e2a9081ad46770adbdd1e420c",
+    "added": [],
+    "deleted": [],
+    "changed": [
+      "hypercat/hypercat/src/lib.rs"
+    ]
+  }
+}

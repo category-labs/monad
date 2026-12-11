@@ -1,0 +1,39 @@
+{
+  "format": "monad-zisk-communication-summary-v1",
+  "scope": "Byte audit of two previously accepted proofs, not new proving runs. Receipt matching checks sizes and package IDs; hashes identify the audited binaries.",
+  "security_profile": "Existing conditional 100-bit comparison; not the planned 128-bit profile.",
+  "proofs": [
+    {
+      "submission_bytes": 290548,
+      "submission_sha256": "105905cda555a2cc37ebae00c540aefdee5b69e3a8b0a69de53a726b9bc4dbf0",
+      "package_sha256": "4d78da4b0778975da5d842a5a4f4d192fabe7f465b33066018e1672d4a3b259a",
+      "public_receipt": "../first-message-full/verify-and-test-0.json",
+      "category_bytes": {
+        "outer_and_submission": 10293,
+        "merkle_siblings": 116416.0,
+        "opened_values": 68608.0,
+        "terminal_disclosures": 83472.0,
+        "remaining_pcs": 11759.0
+      },
+      "comparison_128_kib_objective_gap_bytes": 159476,
+      "comparison_192_kib_ceiling_gap_bytes": 93940,
+      "hypothetical_zero_sibling_bytes": 174132.0
+    },
+    {
+      "submission_bytes": 288756,
+      "submission_sha256": "e6f258b50609db940717c623bbf8caee6aba744d3429bdab8e42905b1b780678",
+      "package_sha256": "4d78da4b0778975da5d842a5a4f4d192fabe7f465b33066018e1672d4a3b259a",
+      "public_receipt": "../first-message-full/verify-1.json",
+      "category_bytes": {
+        "outer_and_submission": 10293,
+        "merkle_siblings": 114624.0,
+        "opened_values": 68608.0,
+        "terminal_disclosures": 83472.0,
+        "remaining_pcs": 11759.0
+      },
+      "comparison_128_kib_objective_gap_bytes": 157684,
+      "comparison_192_kib_ceiling_gap_bytes": 92148,
+      "hypothetical_zero_sibling_bytes": 174132.0
+    }
+  ]
+}

@@ -1,0 +1,43 @@
+{
+  "scope": "Reduced-parameter toy circuits, not a full ZisK application proof or security certificate.",
+  "tests_passed": 13,
+  "test_log": "test-02.log",
+  "read_only_registration_api_compiled_and_saved_packets_verified": true,
+  "proofs": [
+    {
+      "directory": "smoke-001",
+      "mode": "affine",
+      "packet_bytes": 47952,
+      "packet_sha256": "c898112ea6ba30c0065bcbed5fd8e8e45338b98efd9fc04664b319970d21bd6d",
+      "registration_digest": "8fd55270de20662e1484cdf4e225ed83ee249d88cb8cde250af63aa109cede42",
+      "report_sha256": "8556059674244c81a7bb8a0d4a8348de2ff68b89b79577ebf975766195f84115",
+      "fresh_process_verified": true
+    },
+    {
+      "directory": "smoke-powers",
+      "mode": "powers",
+      "packet_bytes": 26118,
+      "packet_sha256": "ffb8e8f8c7fba1386d6f9119f0853a05b4a25264aa3fa51c278c8c3fdd7e300f",
+      "registration_digest": "27972e0f0b97133fcca74c72800f44e7acd20ca18899361cbb286de3ab54e333",
+      "report_sha256": "ec10eb4872b983480109a508a1eacf2ec2e8d3e67551789b4f7356821ef5ade5",
+      "fresh_process_verified": true
+    }
+  ],
+  "frozen_baseline_hashes_unchanged": true,
+  "vendor_files_copied_and_hash_verified": 5713,
+  "failed_setup_attempt": "powers-compatibility.log attempted replay before copied directory was ready; no packet loaded. Both subsequent replays passed.",
+  "clean_restore": {
+    "archive": "zisk-terminal-affine-prototype-20261208-01.zip",
+    "archive_sha256": "aadda3e4bcc2ec3674dbdbd8938a496ddf35fd2237414a17e75ae40adc9373d0",
+    "members_readback_verified": 6021,
+    "empty_target_at_start": true,
+    "cargo_offline_and_locked": true,
+    "tests_passed": 13,
+    "saved_proofs_verified": [
+      "affine",
+      "powers"
+    ],
+    "log": "clean-replay-01.log",
+    "log_sha256": "1118b4b3688d6137419c45b53985158d29d0905db3e2a3d0dea8364e37a699d1"
+  }
+}

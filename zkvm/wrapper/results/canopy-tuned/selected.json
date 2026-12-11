@@ -1,0 +1,140 @@
+{
+  "best": {
+    "bottom_paths": 14507.874590072915,
+    "cap_bits": 104.62617483696333,
+    "cap_compact": 26546.043481574336,
+    "config": {
+      "aligned": 0,
+      "arity": 4,
+      "blowup": 13,
+      "final_n": 1,
+      "fresh_width": 4,
+      "height": 21,
+      "mask_blowup": 14,
+      "packed": 1,
+      "scale": 0,
+      "target": 105,
+      "trees": 1
+    },
+    "first_source_value_bytes": 223.98974635451634,
+    "initial_query_count": 7,
+    "memory_screen_gib": 0.0059833526611328125,
+    "replaced_paths": 14507.946833291226,
+    "whole_wrapper": 154503.48444860405
+  },
+  "all-trees": {
+    "bottom_paths": 59356.109740569525,
+    "cap_bits": 104.2917374464526,
+    "cap_compact": 65936.71110268307,
+    "config": {
+      "aligned": 1,
+      "arity": 4,
+      "blowup": 12,
+      "final_n": 2,
+      "fresh_width": 4,
+      "height": 20,
+      "mask_blowup": 14,
+      "packed": 1,
+      "scale": 0,
+      "target": 106,
+      "trees": 14
+    },
+    "first_source_value_bytes": 3135.856448963229,
+    "initial_query_count": 7,
+    "memory_screen_gib": 0.08322334289550781,
+    "replaced_paths": 60385.676629435155,
+    "whole_wrapper": 192968.65742406546
+  },
+  "columns": {
+    "bottom_paths": 13700.23488939543,
+    "cap_bits": 104.2917374464526,
+    "cap_compact": 27715.002466992417,
+    "config": {
+      "aligned": 0,
+      "arity": 4,
+      "blowup": 12,
+      "final_n": 2,
+      "fresh_width": 4,
+      "height": 17,
+      "mask_blowup": 14,
+      "packed": 0,
+      "scale": 0,
+      "target": 106,
+      "trees": 1
+    },
+    "first_source_value_bytes": 1119.9487317725816,
+    "initial_query_count": 7,
+    "memory_screen_gib": 0.013721466064453125,
+    "replaced_paths": 14507.946833291226,
+    "whole_wrapper": 154864.80373334466
+  },
+  "columns-all-trees": {
+    "bottom_paths": 51948.373505692995,
+    "cap_bits": 104.2917374464526,
+    "cap_compact": 78935.1368985362,
+    "config": {
+      "aligned": 1,
+      "arity": 4,
+      "blowup": 12,
+      "final_n": 2,
+      "fresh_width": 4,
+      "height": 17,
+      "mask_blowup": 14,
+      "packed": 0,
+      "scale": 0,
+      "target": 106,
+      "trees": 14
+    },
+    "first_source_value_bytes": 15679.282244816144,
+    "initial_query_count": 7,
+    "memory_screen_gib": 0.19164466857910156,
+    "replaced_paths": 60385.676629435155,
+    "whole_wrapper": 198559.34698504207
+  },
+  "arity-8": {
+    "bottom_paths": 14420.356218058605,
+    "cap_bits": 104.13169911666574,
+    "cap_compact": 28433.98855229927,
+    "config": {
+      "aligned": 0,
+      "arity": 8,
+      "blowup": 12,
+      "final_n": 1,
+      "fresh_width": 4,
+      "height": 19,
+      "mask_blowup": 14,
+      "packed": 1,
+      "scale": 0,
+      "target": 105,
+      "trees": 1
+    },
+    "first_source_value_bytes": 447.9794927090327,
+    "initial_query_count": 7,
+    "memory_screen_gib": 0.00830841064453125,
+    "replaced_paths": 14507.946833291226,
+    "whole_wrapper": 156303.91114731465
+  },
+  "arity-16": {
+    "bottom_paths": 13079.629631119402,
+    "cap_bits": 104.34158585316793,
+    "cap_compact": 32780.68742847082,
+    "config": {
+      "aligned": 0,
+      "arity": 16,
+      "blowup": 10,
+      "final_n": 2,
+      "fresh_width": 4,
+      "height": 16,
+      "mask_blowup": 14,
+      "packed": 1,
+      "scale": 0,
+      "target": 105,
+      "trees": 1
+    },
+    "first_source_value_bytes": 1151.9296900033378,
+    "initial_query_count": 9,
+    "memory_screen_gib": 0.01568603515625,
+    "replaced_paths": 14507.946833291226,
+    "whole_wrapper": 159309.883436547
+  }
+}

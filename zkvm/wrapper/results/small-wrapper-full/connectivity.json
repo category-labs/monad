@@ -1,0 +1,39 @@
+{
+  "status": "full_size_execution_not_started",
+  "peach": {
+    "host": "peach48.devcore4.com",
+    "port": 9022,
+    "attempts": 4,
+    "tool": "connect-to-peach/scripts/connect-peach.ps1",
+    "exit_code": 1,
+    "error": "FATAL ERROR: Network error: Software caused connection abort"
+  },
+  "aws": {
+    "host": "13.58.237.236",
+    "attempts": 3,
+    "tool": "connect-to-aws/scripts/connect-ec2.ps1",
+    "exit_code": 1,
+    "error": "FATAL ERROR: Network error: Software caused connection abort"
+  },
+  "independent_tcp_check": {
+    "environment": "WSL Ubuntu-24.04",
+    "host": "peach48.devcore4.com",
+    "port": 9022,
+    "timeout_seconds": 8,
+    "error": "TimeoutError: timed out"
+  },
+  "scope": "Connection attempts only. No remote build, proof, benchmark, or filesystem change was performed.",
+  "blocking_audit": {
+    "consecutive_goal_turns": 3,
+    "latest_connection_sessions": {
+      "peach": 55212,
+      "aws": 83782
+    },
+    "both_sessions_terminal_exit_code": 1,
+    "full_size_summary_exists": false,
+    "source_package_sha256": "ee65c337c63cd1edbdc336fc67e0c79d13293d06d0ff1d0e47debfeb7bb76428",
+    "local_acceptance_audit": "No material local acceptance task remains before the accepted full-size run.",
+    "remaining_requirement": "Run and independently verify the accepted 2^24-row ZisK fixture on a capable host.",
+    "required_external_change": "Reachable accepted Phase1 cache and execution host."
+  }
+}

@@ -1,0 +1,34 @@
+[
+  {
+    "path": "zkvm/wrapper/adapter/src/bin/canopy_johnson_shapes.rs",
+    "sha256": "2a967bcf56ecff39d04a31ddf0870db3cf3a71795b4fff4ed912f09ba76f515c"
+  },
+  {
+    "path": "zkvm/wrapper/adapter/src/bin/size_sweep.rs",
+    "sha256": "aabc2becb9c3be76bd8e51847b2d39718214431641cc5dd1fa3cbf294e48da12"
+  },
+  {
+    "path": "zkvm/wrapper/tools/canopy_johnson.py",
+    "sha256": "95f29ae0c8021d4f7cc6e5267710ca50df4cf20ad2e71326483785453a13e34e"
+  },
+  {
+    "path": "zkvm/wrapper/tools/canopy_shared_mask.py",
+    "sha256": "72af74d0d1c61ac68723e5e2d0a29e0d8f0dbc9b382c28221e2e03bc8d8afd1b"
+  },
+  {
+    "path": "zkvm/wrapper/results/canopy-johnson/backend-shapes.json",
+    "sha256": "f5c7404967cff86758836aa95741b4dc61255e4bcc029aebc9255e13c12836d1"
+  },
+  {
+    "path": "zkvm/wrapper/results/canopy-johnson/accounting.json",
+    "sha256": "e9f270c26ad69d005f18017639e8b0ece010fb63006804d2a4a472f6299ff05d"
+  },
+  {
+    "path": "C:/Users/peter/repo/hypercat/hypercat/src/pcs/stir/soundness.rs",
+    "sha256": "fe6e1bef82a1a0696e294c14a0ddfa61417fee23550ecf4cd1e8a3b5d4ea6f83"
+  },
+  {
+    "path": "C:/Users/peter/repo/hypercat/hypercat/src/pcs/whir/soundness.rs",
+    "sha256": "e7b7ee6f92991e688082763e4562057f4b56eafaa9ff5e75686f6a78abddd53d"
+  }
+]

@@ -1,0 +1,17 @@
+{
+  "release_tests_passed": 23,
+  "larger_rows": 4096,
+  "private_pool": 261,
+  "switches": 5,
+  "actual_compact_bytes": 289700,
+  "expected_compact_bytes": 289243.6447857026,
+  "relative_size_difference": 0.0015777536430766897,
+  "full_and_compact_standalone_accepted": true,
+  "unexpected_profile_rejected": true,
+  "previous_64_row_artifact_still_verifies": true,
+  "digest": "c9af39cc4ec00254d7516c935f5e7916a769365bfc57d8b92fc9bbcebcecbfd9",
+  "full_wrapper_executed": false,
+  "shrinking_domains_implemented": false,
+  "security_certified": false,
+  "latency_benchmark_run": false
+}

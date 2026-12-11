@@ -1,0 +1,1161 @@
+{
+  "status": "conditional_event_ledger_not_a_complete_security_theorem",
+  "certification": false,
+  "target_query_budget": 1267650600228229401496703205376,
+  "field_size": 340282366762482138490186164457219031041,
+  "mask": {
+    "layout": "static_plus_dynamic",
+    "static_width": 4,
+    "log_rows": 16,
+    "agreement": 0.0625,
+    "queries": 20,
+    "seeds_per_lane": 22,
+    "strict_degree": 203,
+    "list_bound": 73.45283018867924,
+    "list_bits": 6.198746174784084,
+    "affine_union_raw_bits": 82.4951265813375,
+    "lanes": 7,
+    "roots": 4,
+    "reveal_bytes": 15024,
+    "expected_values": 2239.6753226946385,
+    "expected_siblings": 27711.544718890433,
+    "total_mask_bytes": 44975.22004158507,
+    "query_raw_bits": 80.0,
+    "query_grounded_bits": 110.0,
+    "ticket_bits": 30
+  },
+  "main_agreements": [
+    0.13500345706939698,
+    0.016,
+    0.0021,
+    0.0006
+  ],
+  "main_degrees": [
+    1048605,
+    65551,
+    4107,
+    266
+  ],
+  "main_queries": [
+    27,
+    13,
+    9,
+    8
+  ],
+  "main_list_bits": [
+    33.64385618977472,
+    37.39464642230394,
+    37.78558761707978,
+    35.49559571026265
+  ],
+  "events": [
+    {
+      "name": "outer_identity_block",
+      "raw_bits": 87.60125630739,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 116.60125630201554,
+      "coefficient": 7.934586901303903e-36,
+      "gate": "joint gate/permutation identity block sampled before first prover wire"
+    },
+    {
+      "name": "outer_first_epsilon",
+      "raw_bits": 86.15739763476938,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 115.15739762939492,
+      "coefficient": 2.1585846825140527e-35,
+      "gate": null
+    },
+    {
+      "name": "outer_first_round_0",
+      "raw_bits": 83.35004271271178,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 112.35004270733732,
+      "coefficient": 1.511009277759837e-34,
+      "gate": null
+    },
+    {
+      "name": "outer_first_round_1",
+      "raw_bits": 83.35004271271178,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 112.35004270733732,
+      "coefficient": 1.511009277759837e-34,
+      "gate": null
+    },
+    {
+      "name": "outer_first_round_2",
+      "raw_bits": 83.35004271271178,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 112.35004270733732,
+      "coefficient": 1.511009277759837e-34,
+      "gate": null
+    },
+    {
+      "name": "outer_first_round_3",
+      "raw_bits": 83.35004271271178,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 112.35004270733732,
+      "coefficient": 1.511009277759837e-34,
+      "gate": null
+    },
+    {
+      "name": "outer_first_round_4",
+      "raw_bits": 83.35004271271178,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 112.35004270733732,
+      "coefficient": 1.511009277759837e-34,
+      "gate": null
+    },
+    {
+      "name": "outer_first_round_5",
+      "raw_bits": 83.35004271271178,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 112.35004270733732,
+      "coefficient": 1.511009277759837e-34,
+      "gate": null
+    },
+    {
+      "name": "outer_first_round_6",
+      "raw_bits": 83.35004271271178,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 112.35004270733732,
+      "coefficient": 1.511009277759837e-34,
+      "gate": null
+    },
+    {
+      "name": "outer_first_round_7",
+      "raw_bits": 83.35004271271178,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 112.35004270733732,
+      "coefficient": 1.511009277759837e-34,
+      "gate": null
+    },
+    {
+      "name": "outer_first_round_8",
+      "raw_bits": 83.35004271271178,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 112.35004270733732,
+      "coefficient": 1.511009277759837e-34,
+      "gate": null
+    },
+    {
+      "name": "outer_first_round_9",
+      "raw_bits": 83.35004271271178,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 112.35004270733732,
+      "coefficient": 1.511009277759837e-34,
+      "gate": null
+    },
+    {
+      "name": "outer_first_round_10",
+      "raw_bits": 83.35004271271178,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 112.35004270733732,
+      "coefficient": 1.511009277759837e-34,
+      "gate": null
+    },
+    {
+      "name": "outer_first_round_11",
+      "raw_bits": 83.35004271271178,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 112.35004270733732,
+      "coefficient": 1.511009277759837e-34,
+      "gate": null
+    },
+    {
+      "name": "outer_first_round_12",
+      "raw_bits": 83.35004271271178,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 112.35004270733732,
+      "coefficient": 1.511009277759837e-34,
+      "gate": null
+    },
+    {
+      "name": "outer_first_round_13",
+      "raw_bits": 83.35004271271178,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 112.35004270733732,
+      "coefficient": 1.511009277759837e-34,
+      "gate": null
+    },
+    {
+      "name": "outer_first_round_14",
+      "raw_bits": 83.35004271271178,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 112.35004270733732,
+      "coefficient": 1.511009277759837e-34,
+      "gate": null
+    },
+    {
+      "name": "outer_first_round_15",
+      "raw_bits": 83.35004271271178,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 112.35004270733732,
+      "coefficient": 1.511009277759837e-34,
+      "gate": null
+    },
+    {
+      "name": "outer_first_round_16",
+      "raw_bits": 83.35004271271178,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 112.35004270733732,
+      "coefficient": 1.511009277759837e-34,
+      "gate": null
+    },
+    {
+      "name": "outer_first_round_17",
+      "raw_bits": 83.35004271271178,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 112.35004270733732,
+      "coefficient": 1.511009277759837e-34,
+      "gate": null
+    },
+    {
+      "name": "outer_first_round_18",
+      "raw_bits": 83.35004271271178,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 112.35004270733732,
+      "coefficient": 1.511009277759837e-34,
+      "gate": null
+    },
+    {
+      "name": "outer_first_round_19",
+      "raw_bits": 83.35004271271178,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 112.35004270733732,
+      "coefficient": 1.511009277759837e-34,
+      "gate": null
+    },
+    {
+      "name": "outer_first_round_20",
+      "raw_bits": 83.35004271271178,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 112.35004270733732,
+      "coefficient": 1.511009277759837e-34,
+      "gate": null
+    },
+    {
+      "name": "outer_first_round_21",
+      "raw_bits": 83.35004271271178,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 112.35004270733732,
+      "coefficient": 1.511009277759837e-34,
+      "gate": null
+    },
+    {
+      "name": "outer_first_round_22",
+      "raw_bits": 83.35004271271178,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 112.35004270733732,
+      "coefficient": 1.511009277759837e-34,
+      "gate": null
+    },
+    {
+      "name": "outer_first_round_23",
+      "raw_bits": 83.35004271271178,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 112.35004270733732,
+      "coefficient": 1.511009277759837e-34,
+      "gate": null
+    },
+    {
+      "name": "outer_first_round_24",
+      "raw_bits": 83.35004271271178,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 112.35004270733732,
+      "coefficient": 1.511009277759837e-34,
+      "gate": null
+    },
+    {
+      "name": "outer_first_round_25",
+      "raw_bits": 83.35004271271178,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 112.35004270733732,
+      "coefficient": 1.511009277759837e-34,
+      "gate": null
+    },
+    {
+      "name": "outer_public_group_batch",
+      "raw_bits": 126.9999999993282,
+      "ticket_bits": 0,
+      "normalized_coefficient_bits": 126.9999999993282,
+      "coefficient": 5.877471756848349e-39,
+      "gate": null
+    },
+    {
+      "name": "outer_second_epsilon",
+      "raw_bits": 121.8012538245441,
+      "ticket_bits": 0,
+      "normalized_coefficient_bits": 121.8012538245441,
+      "coefficient": 2.1585846744727e-37,
+      "gate": null
+    },
+    {
+      "name": "outer_second_round_0",
+      "raw_bits": 117.89436322893559,
+      "ticket_bits": 0,
+      "normalized_coefficient_bits": 117.89436322893559,
+      "coefficient": 3.23787701170905e-36,
+      "gate": "second main polynomial uses only public permutation index and points"
+    },
+    {
+      "name": "outer_second_round_1",
+      "raw_bits": 117.89436322893559,
+      "ticket_bits": 0,
+      "normalized_coefficient_bits": 117.89436322893559,
+      "coefficient": 3.23787701170905e-36,
+      "gate": "second main polynomial uses only public permutation index and points"
+    },
+    {
+      "name": "outer_second_round_2",
+      "raw_bits": 117.89436322893559,
+      "ticket_bits": 0,
+      "normalized_coefficient_bits": 117.89436322893559,
+      "coefficient": 3.23787701170905e-36,
+      "gate": "second main polynomial uses only public permutation index and points"
+    },
+    {
+      "name": "outer_second_round_3",
+      "raw_bits": 117.89436322893559,
+      "ticket_bits": 0,
+      "normalized_coefficient_bits": 117.89436322893559,
+      "coefficient": 3.23787701170905e-36,
+      "gate": "second main polynomial uses only public permutation index and points"
+    },
+    {
+      "name": "outer_second_round_4",
+      "raw_bits": 117.89436322893559,
+      "ticket_bits": 0,
+      "normalized_coefficient_bits": 117.89436322893559,
+      "coefficient": 3.23787701170905e-36,
+      "gate": "second main polynomial uses only public permutation index and points"
+    },
+    {
+      "name": "outer_second_round_5",
+      "raw_bits": 117.89436322893559,
+      "ticket_bits": 0,
+      "normalized_coefficient_bits": 117.89436322893559,
+      "coefficient": 3.23787701170905e-36,
+      "gate": "second main polynomial uses only public permutation index and points"
+    },
+    {
+      "name": "outer_second_round_6",
+      "raw_bits": 117.89436322893559,
+      "ticket_bits": 0,
+      "normalized_coefficient_bits": 117.89436322893559,
+      "coefficient": 3.23787701170905e-36,
+      "gate": "second main polynomial uses only public permutation index and points"
+    },
+    {
+      "name": "outer_second_round_7",
+      "raw_bits": 117.89436322893559,
+      "ticket_bits": 0,
+      "normalized_coefficient_bits": 117.89436322893559,
+      "coefficient": 3.23787701170905e-36,
+      "gate": "second main polynomial uses only public permutation index and points"
+    },
+    {
+      "name": "outer_second_round_8",
+      "raw_bits": 117.89436322893559,
+      "ticket_bits": 0,
+      "normalized_coefficient_bits": 117.89436322893559,
+      "coefficient": 3.23787701170905e-36,
+      "gate": "second main polynomial uses only public permutation index and points"
+    },
+    {
+      "name": "outer_second_round_9",
+      "raw_bits": 117.89436322893559,
+      "ticket_bits": 0,
+      "normalized_coefficient_bits": 117.89436322893559,
+      "coefficient": 3.23787701170905e-36,
+      "gate": "second main polynomial uses only public permutation index and points"
+    },
+    {
+      "name": "outer_second_round_10",
+      "raw_bits": 117.89436322893559,
+      "ticket_bits": 0,
+      "normalized_coefficient_bits": 117.89436322893559,
+      "coefficient": 3.23787701170905e-36,
+      "gate": "second main polynomial uses only public permutation index and points"
+    },
+    {
+      "name": "outer_second_round_11",
+      "raw_bits": 117.89436322893559,
+      "ticket_bits": 0,
+      "normalized_coefficient_bits": 117.89436322893559,
+      "coefficient": 3.23787701170905e-36,
+      "gate": "second main polynomial uses only public permutation index and points"
+    },
+    {
+      "name": "outer_second_round_12",
+      "raw_bits": 117.89436322893559,
+      "ticket_bits": 0,
+      "normalized_coefficient_bits": 117.89436322893559,
+      "coefficient": 3.23787701170905e-36,
+      "gate": "second main polynomial uses only public permutation index and points"
+    },
+    {
+      "name": "outer_second_round_13",
+      "raw_bits": 117.89436322893559,
+      "ticket_bits": 0,
+      "normalized_coefficient_bits": 117.89436322893559,
+      "coefficient": 3.23787701170905e-36,
+      "gate": "second main polynomial uses only public permutation index and points"
+    },
+    {
+      "name": "outer_second_round_14",
+      "raw_bits": 117.89436322893559,
+      "ticket_bits": 0,
+      "normalized_coefficient_bits": 117.89436322893559,
+      "coefficient": 3.23787701170905e-36,
+      "gate": "second main polynomial uses only public permutation index and points"
+    },
+    {
+      "name": "outer_second_round_15",
+      "raw_bits": 117.89436322893559,
+      "ticket_bits": 0,
+      "normalized_coefficient_bits": 117.89436322893559,
+      "coefficient": 3.23787701170905e-36,
+      "gate": "second main polynomial uses only public permutation index and points"
+    },
+    {
+      "name": "outer_second_round_16",
+      "raw_bits": 117.89436322893559,
+      "ticket_bits": 0,
+      "normalized_coefficient_bits": 117.89436322893559,
+      "coefficient": 3.23787701170905e-36,
+      "gate": "second main polynomial uses only public permutation index and points"
+    },
+    {
+      "name": "outer_second_round_17",
+      "raw_bits": 117.89436322893559,
+      "ticket_bits": 0,
+      "normalized_coefficient_bits": 117.89436322893559,
+      "coefficient": 3.23787701170905e-36,
+      "gate": "second main polynomial uses only public permutation index and points"
+    },
+    {
+      "name": "outer_second_round_18",
+      "raw_bits": 117.89436322893559,
+      "ticket_bits": 0,
+      "normalized_coefficient_bits": 117.89436322893559,
+      "coefficient": 3.23787701170905e-36,
+      "gate": "second main polynomial uses only public permutation index and points"
+    },
+    {
+      "name": "outer_second_round_19",
+      "raw_bits": 117.89436322893559,
+      "ticket_bits": 0,
+      "normalized_coefficient_bits": 117.89436322893559,
+      "coefficient": 3.23787701170905e-36,
+      "gate": "second main polynomial uses only public permutation index and points"
+    },
+    {
+      "name": "outer_second_round_20",
+      "raw_bits": 117.89436322893559,
+      "ticket_bits": 0,
+      "normalized_coefficient_bits": 117.89436322893559,
+      "coefficient": 3.23787701170905e-36,
+      "gate": "second main polynomial uses only public permutation index and points"
+    },
+    {
+      "name": "outer_second_round_21",
+      "raw_bits": 117.89436322893559,
+      "ticket_bits": 0,
+      "normalized_coefficient_bits": 117.89436322893559,
+      "coefficient": 3.23787701170905e-36,
+      "gate": "second main polynomial uses only public permutation index and points"
+    },
+    {
+      "name": "outer_second_round_22",
+      "raw_bits": 117.89436322893559,
+      "ticket_bits": 0,
+      "normalized_coefficient_bits": 117.89436322893559,
+      "coefficient": 3.23787701170905e-36,
+      "gate": "second main polynomial uses only public permutation index and points"
+    },
+    {
+      "name": "outer_second_round_23",
+      "raw_bits": 117.89436322893559,
+      "ticket_bits": 0,
+      "normalized_coefficient_bits": 117.89436322893559,
+      "coefficient": 3.23787701170905e-36,
+      "gate": "second main polynomial uses only public permutation index and points"
+    },
+    {
+      "name": "outer_second_round_24",
+      "raw_bits": 117.89436322893559,
+      "ticket_bits": 0,
+      "normalized_coefficient_bits": 117.89436322893559,
+      "coefficient": 3.23787701170905e-36,
+      "gate": "second main polynomial uses only public permutation index and points"
+    },
+    {
+      "name": "outer_second_round_25",
+      "raw_bits": 117.89436322893559,
+      "ticket_bits": 0,
+      "normalized_coefficient_bits": 117.89436322893559,
+      "coefficient": 3.23787701170905e-36,
+      "gate": "second main polynomial uses only public permutation index and points"
+    },
+    {
+      "name": "outer_second_round_26",
+      "raw_bits": 117.89436322893559,
+      "ticket_bits": 0,
+      "normalized_coefficient_bits": 117.89436322893559,
+      "coefficient": 3.23787701170905e-36,
+      "gate": "second main polynomial uses only public permutation index and points"
+    },
+    {
+      "name": "outer_second_round_27",
+      "raw_bits": 117.89436322893559,
+      "ticket_bits": 0,
+      "normalized_coefficient_bits": 117.89436322893559,
+      "coefficient": 3.23787701170905e-36,
+      "gate": "second main polynomial uses only public permutation index and points"
+    },
+    {
+      "name": "private_claim_batch",
+      "raw_bits": 86.0808998180037,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 115.08089981262926,
+      "coefficient": 2.276130867166384e-35,
+      "gate": "four-coin private batching and two conditional affine MCA steps"
+    },
+    {
+      "name": "epsilon_0",
+      "raw_bits": 88.15739763476938,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 117.15739762939492,
+      "coefficient": 5.396461706285132e-36,
+      "gate": null
+    },
+    {
+      "name": "fold_0_0",
+      "raw_bits": 86.5464825490863,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 115.54648254371185,
+      "coefficient": 1.6483250580486226e-35,
+      "gate": null
+    },
+    {
+      "name": "fold_0_1",
+      "raw_bits": 87.5464825490863,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 116.54648254371185,
+      "coefficient": 8.241625290243113e-36,
+      "gate": null
+    },
+    {
+      "name": "fold_0_2",
+      "raw_bits": 88.5464825490863,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 117.54648254371185,
+      "coefficient": 4.1208126451215566e-36,
+      "gate": null
+    },
+    {
+      "name": "fold_0_3",
+      "raw_bits": 89.5464825490863,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 118.54648254371185,
+      "coefficient": 2.0604063225607783e-36,
+      "gate": null
+    },
+    {
+      "name": "main_queries_0",
+      "raw_bits": 78.00115707890063,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 107.00115707352617,
+      "coefficient": 6.158034959894603e-33,
+      "gate": null
+    },
+    {
+      "name": "epsilon_1",
+      "raw_bits": 84.40660740224017,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 113.40660739686571,
+      "coefficient": 7.26456254221118e-35,
+      "gate": null
+    },
+    {
+      "name": "fold_1_0",
+      "raw_bits": 82.62606462299281,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 111.62606461761835,
+      "coefficient": 2.495779724206917e-34,
+      "gate": null
+    },
+    {
+      "name": "fold_1_1",
+      "raw_bits": 83.62606462299281,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 112.62606461761835,
+      "coefficient": 1.2478898621034586e-34,
+      "gate": null
+    },
+    {
+      "name": "fold_1_2",
+      "raw_bits": 84.62606462299281,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 113.62606461761835,
+      "coefficient": 6.239449310517293e-35,
+      "gate": null
+    },
+    {
+      "name": "fold_1_3",
+      "raw_bits": 85.62606462299281,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 114.62606461761835,
+      "coefficient": 3.1197246552586465e-35,
+      "gate": null
+    },
+    {
+      "name": "main_queries_1",
+      "raw_bits": 77.55519570060713,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 106.55519569523267,
+      "coefficient": 8.388608031250002e-33,
+      "gate": null
+    },
+    {
+      "name": "ood_tuple_1",
+      "raw_bits": 129.81246918405324,
+      "ticket_bits": 0,
+      "normalized_coefficient_bits": 129.81246918405324,
+      "coefficient": 8.366676253541084e-40,
+      "gate": "two points derived together before answers; tuple zero-evader"
+    },
+    {
+      "name": "constraint_batch_1",
+      "raw_bits": 79.5486264071126,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 108.54862640173813,
+      "coefficient": 2.106723137241242e-33,
+      "gate": "random linear combination zero-evader with fixed authenticated answers"
+    },
+    {
+      "name": "epsilon_2",
+      "raw_bits": 84.01566620746434,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 113.01566620208988,
+      "coefficient": 9.525647214270405e-35,
+      "gate": null
+    },
+    {
+      "name": "fold_2_0",
+      "raw_bits": 81.32058656438325,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 110.32058655900879,
+      "coefficient": 6.168709326490582e-34,
+      "gate": null
+    },
+    {
+      "name": "fold_2_1",
+      "raw_bits": 82.32058656438325,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 111.32058655900879,
+      "coefficient": 3.084354663245291e-34,
+      "gate": null
+    },
+    {
+      "name": "fold_2_2",
+      "raw_bits": 83.32058656438325,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 112.32058655900879,
+      "coefficient": 1.5421773316226456e-34,
+      "gate": null
+    },
+    {
+      "name": "fold_2_3",
+      "raw_bits": 84.32058656438325,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 113.32058655900879,
+      "coefficient": 7.710886658113228e-35,
+      "gate": null
+    },
+    {
+      "name": "main_queries_2",
+      "raw_bits": 80.0585546109362,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 109.05855460556174,
+      "coefficient": 1.4794618814064623e-33,
+      "gate": null
+    },
+    {
+      "name": "ood_tuple_2",
+      "raw_bits": 137.0228475836778,
+      "ticket_bits": 0,
+      "normalized_coefficient_bits": 137.0228475836778,
+      "coefficient": 5.6495360730843897e-42,
+      "gate": "two points derived together before answers; tuple zero-evader"
+    },
+    {
+      "name": "constraint_batch_2",
+      "raw_bits": 80.1087756118558,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 109.10877560648136,
+      "coefficient": 1.4288470821405608e-33,
+      "gate": "random linear combination zero-evader with fixed authenticated answers"
+    },
+    {
+      "name": "epsilon_3",
+      "raw_bits": 86.30565811428146,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 115.30565810890701,
+      "coefficient": 1.9477725429310048e-35,
+      "gate": null
+    },
+    {
+      "name": "fold_3_0",
+      "raw_bits": 81.40678953614425,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 110.40678953076979,
+      "coefficient": 5.81091638482221e-34,
+      "gate": null
+    },
+    {
+      "name": "fold_3_1",
+      "raw_bits": 82.40678953614425,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 111.40678953076979,
+      "coefficient": 2.905458192411105e-34,
+      "gate": null
+    },
+    {
+      "name": "fold_3_2",
+      "raw_bits": 83.40678953614425,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 112.40678953076979,
+      "coefficient": 1.4527290962055525e-34,
+      "gate": null
+    },
+    {
+      "name": "fold_3_3",
+      "raw_bits": 84.40678953614425,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 113.40678953076979,
+      "coefficient": 7.263645481027763e-35,
+      "gate": null
+    },
+    {
+      "name": "main_queries_3",
+      "raw_bits": 85.62199903062634,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 114.6219990252519,
+      "coefficient": 3.128528606625378e-35,
+      "gate": null
+    },
+    {
+      "name": "ood_tuple_3",
+      "raw_bits": 149.49195133406764,
+      "ticket_bits": 0,
+      "normalized_coefficient_bits": 149.49195133406764,
+      "coefficient": 9.964110568258053e-46,
+      "gate": "two points derived together before answers; tuple zero-evader"
+    },
+    {
+      "name": "constraint_batch_3",
+      "raw_bits": 82.84622649564416,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 111.8462264902697,
+      "coefficient": 2.142549797224105e-34,
+      "gate": "random linear combination zero-evader with fixed authenticated answers"
+    },
+    {
+      "name": "base_gamma",
+      "raw_bits": 82.17554548075519,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 111.17554547538073,
+      "coefficient": 3.4105626180736955e-34,
+      "gate": "joint common-row mask MCA and paired-pad chronology"
+    },
+    {
+      "name": "mask_queries",
+      "raw_bits": 80.0,
+      "ticket_bits": 30,
+      "normalized_coefficient_bits": 108.99999999462554,
+      "coefficient": 1.5407439612495072e-33,
+      "gate": null
+    },
+    {
+      "name": "aes_key_collision",
+      "raw_bits": 155.41503749927884,
+      "ticket_bits": 0,
+      "normalized_coefficient_bits": 155.41503749927884,
+      "coefficient": 1.642146637880645e-47,
+      "gate": null
+    },
+    {
+      "name": "indexed_hash_privacy",
+      "raw_bits": 127.9999999993282,
+      "ticket_bits": 0,
+      "normalized_coefficient_bits": 127.9999999993282,
+      "coefficient": 2.938735878424174e-39,
+      "gate": "addressed first-hit compiler; conditional full-view hidden-row entropy"
+    },
+    {
+      "name": "binding_reserve",
+      "raw_bits": 126.0,
+      "ticket_bits": 0,
+      "normalized_coefficient_bits": 126.0,
+      "coefficient": 1.1754943508222875e-38,
+      "gate": "conservative compiler/binding envelope; not independently established here"
+    }
+  ],
+  "event_union_coefficient_bits": 104.78071665709514,
+  "ticket_bits": 30,
+  "nonce_count": 57,
+  "optimized_ticket_schedules": [
+    {
+      "target_bits": 101,
+      "achieved_bits": 101.26030711044505,
+      "expected_ticket_trials": 1402994688,
+      "active_nonce_count": 57,
+      "difficulties": {
+        "outer_identity_block": 22,
+        "outer_first_epsilon": 23,
+        "outer_first_round_0": 24,
+        "outer_first_round_1": 24,
+        "outer_first_round_2": 24,
+        "outer_first_round_3": 24,
+        "outer_first_round_4": 24,
+        "outer_first_round_5": 24,
+        "outer_first_round_6": 24,
+        "outer_first_round_7": 24,
+        "outer_first_round_8": 24,
+        "outer_first_round_9": 24,
+        "outer_first_round_10": 24,
+        "outer_first_round_11": 24,
+        "outer_first_round_12": 24,
+        "outer_first_round_13": 24,
+        "outer_first_round_14": 24,
+        "outer_first_round_15": 24,
+        "outer_first_round_16": 24,
+        "outer_first_round_17": 24,
+        "outer_first_round_18": 24,
+        "outer_first_round_19": 24,
+        "outer_first_round_20": 24,
+        "outer_first_round_21": 24,
+        "outer_first_round_22": 24,
+        "outer_first_round_23": 24,
+        "outer_first_round_24": 24,
+        "outer_first_round_25": 24,
+        "private_claim_batch": 23,
+        "epsilon_0": 22,
+        "fold_0_0": 23,
+        "fold_0_1": 22,
+        "fold_0_2": 22,
+        "fold_0_3": 21,
+        "main_queries_0": 27,
+        "epsilon_1": 24,
+        "fold_1_0": 25,
+        "fold_1_1": 24,
+        "fold_1_2": 24,
+        "fold_1_3": 23,
+        "main_queries_1": 27,
+        "constraint_batch_1": 26,
+        "epsilon_2": 24,
+        "fold_2_0": 25,
+        "fold_2_1": 25,
+        "fold_2_2": 24,
+        "fold_2_3": 24,
+        "main_queries_2": 26,
+        "constraint_batch_2": 26,
+        "epsilon_3": 23,
+        "fold_3_0": 25,
+        "fold_3_1": 25,
+        "fold_3_2": 24,
+        "fold_3_3": 24,
+        "main_queries_3": 26,
+        "constraint_batch_3": 25,
+        "base_gamma": 25
+      }
+    },
+    {
+      "target_bits": 102,
+      "achieved_bits": 102.1985842963153,
+      "expected_ticket_trials": 2805989376,
+      "active_nonce_count": 57,
+      "difficulties": {
+        "outer_identity_block": 23,
+        "outer_first_epsilon": 24,
+        "outer_first_round_0": 25,
+        "outer_first_round_1": 25,
+        "outer_first_round_2": 25,
+        "outer_first_round_3": 25,
+        "outer_first_round_4": 25,
+        "outer_first_round_5": 25,
+        "outer_first_round_6": 25,
+        "outer_first_round_7": 25,
+        "outer_first_round_8": 25,
+        "outer_first_round_9": 25,
+        "outer_first_round_10": 25,
+        "outer_first_round_11": 25,
+        "outer_first_round_12": 25,
+        "outer_first_round_13": 25,
+        "outer_first_round_14": 25,
+        "outer_first_round_15": 25,
+        "outer_first_round_16": 25,
+        "outer_first_round_17": 25,
+        "outer_first_round_18": 25,
+        "outer_first_round_19": 25,
+        "outer_first_round_20": 25,
+        "outer_first_round_21": 25,
+        "outer_first_round_22": 25,
+        "outer_first_round_23": 25,
+        "outer_first_round_24": 25,
+        "outer_first_round_25": 25,
+        "private_claim_batch": 24,
+        "epsilon_0": 23,
+        "fold_0_0": 24,
+        "fold_0_1": 23,
+        "fold_0_2": 23,
+        "fold_0_3": 22,
+        "main_queries_0": 28,
+        "epsilon_1": 25,
+        "fold_1_0": 26,
+        "fold_1_1": 25,
+        "fold_1_2": 25,
+        "fold_1_3": 24,
+        "main_queries_1": 28,
+        "constraint_batch_1": 27,
+        "epsilon_2": 25,
+        "fold_2_0": 26,
+        "fold_2_1": 26,
+        "fold_2_2": 25,
+        "fold_2_3": 25,
+        "main_queries_2": 27,
+        "constraint_batch_2": 27,
+        "epsilon_3": 24,
+        "fold_3_0": 26,
+        "fold_3_1": 26,
+        "fold_3_2": 25,
+        "fold_3_3": 25,
+        "main_queries_3": 27,
+        "constraint_batch_3": 26,
+        "base_gamma": 26
+      }
+    },
+    {
+      "target_bits": 103,
+      "achieved_bits": 103.41776172798656,
+      "expected_ticket_trials": 7759462400,
+      "active_nonce_count": 57,
+      "difficulties": {
+        "outer_identity_block": 24,
+        "outer_first_epsilon": 25,
+        "outer_first_round_0": 27,
+        "outer_first_round_1": 27,
+        "outer_first_round_2": 27,
+        "outer_first_round_3": 27,
+        "outer_first_round_4": 27,
+        "outer_first_round_5": 27,
+        "outer_first_round_6": 27,
+        "outer_first_round_7": 27,
+        "outer_first_round_8": 27,
+        "outer_first_round_9": 27,
+        "outer_first_round_10": 27,
+        "outer_first_round_11": 27,
+        "outer_first_round_12": 27,
+        "outer_first_round_13": 27,
+        "outer_first_round_14": 27,
+        "outer_first_round_15": 27,
+        "outer_first_round_16": 27,
+        "outer_first_round_17": 27,
+        "outer_first_round_18": 27,
+        "outer_first_round_19": 27,
+        "outer_first_round_20": 27,
+        "outer_first_round_21": 27,
+        "outer_first_round_22": 27,
+        "outer_first_round_23": 27,
+        "outer_first_round_24": 27,
+        "outer_first_round_25": 27,
+        "private_claim_batch": 25,
+        "epsilon_0": 24,
+        "fold_0_0": 25,
+        "fold_0_1": 24,
+        "fold_0_2": 24,
+        "fold_0_3": 23,
+        "main_queries_0": 29,
+        "epsilon_1": 26,
+        "fold_1_0": 27,
+        "fold_1_1": 26,
+        "fold_1_2": 26,
+        "fold_1_3": 25,
+        "main_queries_1": 29,
+        "constraint_batch_1": 28,
+        "epsilon_2": 26,
+        "fold_2_0": 28,
+        "fold_2_1": 27,
+        "fold_2_2": 27,
+        "fold_2_3": 26,
+        "main_queries_2": 28,
+        "constraint_batch_2": 28,
+        "epsilon_3": 25,
+        "fold_3_0": 28,
+        "fold_3_1": 27,
+        "fold_3_2": 27,
+        "fold_3_3": 26,
+        "main_queries_3": 28,
+        "constraint_batch_3": 27,
+        "base_gamma": 27
+      }
+    }
+  ],
+  "exact_wire_bound": {
+    "status": "exact_shape_bound_requires_registered_codec_conformance",
+    "certification": false,
+    "tree_arity": 2,
+    "input_batch": 64,
+    "trees": [
+      {
+        "role": "initial_source",
+        "height": 23,
+        "queries": 27,
+        "serialized_value_bytes_per_leaf": 384,
+        "maximum_siblings": 491,
+        "expected_bytes": 25385.987134912943,
+        "maximum_bytes": 26080
+      },
+      {
+        "role": "destination_source_1",
+        "height": 22,
+        "queries": 13,
+        "serialized_value_bytes_per_leaf": 256,
+        "maximum_siblings": 237,
+        "expected_bytes": 10593.732989615351,
+        "maximum_bytes": 10912
+      },
+      {
+        "role": "destination_source_2",
+        "height": 21,
+        "queries": 9,
+        "serialized_value_bytes_per_leaf": 256,
+        "maximum_siblings": 160,
+        "expected_bytes": 7206.231063949857,
+        "maximum_bytes": 7424
+      },
+      {
+        "role": "terminal_source",
+        "height": 20,
+        "queries": 8,
+        "serialized_value_bytes_per_leaf": 256,
+        "maximum_siblings": 136,
+        "expected_bytes": 6195.704025302036,
+        "maximum_bytes": 6400
+      },
+      {
+        "role": "terminal_fresh_main",
+        "height": 20,
+        "queries": 8,
+        "serialized_value_bytes_per_leaf": 0,
+        "maximum_siblings": 136,
+        "expected_bytes": 4147.710861226497,
+        "maximum_bytes": 4352
+      },
+      {
+        "role": "static_paired_masks",
+        "height": 16,
+        "queries": 20,
+        "serialized_value_bytes_per_leaf": 64,
+        "maximum_siblings": 232,
+        "expected_bytes": 8207.70064983383,
+        "maximum_bytes": 8704
+      },
+      {
+        "role": "dynamic_paired_mask_0",
+        "height": 16,
+        "queries": 20,
+        "serialized_value_bytes_per_leaf": 16,
+        "maximum_siblings": 232,
+        "expected_bytes": 7247.8397972504135,
+        "maximum_bytes": 7744
+      },
+      {
+        "role": "dynamic_paired_mask_1",
+        "height": 16,
+        "queries": 20,
+        "serialized_value_bytes_per_leaf": 16,
+        "maximum_siblings": 232,
+        "expected_bytes": 7247.8397972504135,
+        "maximum_bytes": 7744
+      },
+      {
+        "role": "dynamic_paired_mask_2",
+        "height": 16,
+        "queries": 20,
+        "serialized_value_bytes_per_leaf": 16,
+        "maximum_siblings": 232,
+        "expected_bytes": 7247.8397972504135,
+        "maximum_bytes": 7744
+      }
+    ],
+    "pcs_fixed_payload": {
+      "sumcheck_roots": 160,
+      "sumcheck_auxiliaries": 80,
+      "sumcheck_wires": 768,
+      "prefix_nonces": 168,
+      "switch_roots": 192,
+      "ood_answers": 96,
+      "switch_query_nonces": 24,
+      "constraint_nonces": 24,
+      "fresh_main_root": 32,
+      "fresh_mask_roots": 0,
+      "base_claim": 16,
+      "main_reveal": 4096,
+      "main_seed_reveal": 160,
+      "mask_reveals": 15024,
+      "final_query_nonce": 8,
+      "gamma_nonce": 8
+    },
+    "pcs_fixed_payload_bytes": 20856,
+    "pcs_framing_bits": 2642,
+    "pcs_framing_bytes": 331,
+    "outer_prefix": {
+      "magic": 4,
+      "indexed_grouped_commitment": 68,
+      "tickets": 224,
+      "mulperm_fields": 9856,
+      "masked_witness_values": 48,
+      "public_gate_values": 0
+    },
+    "outer_prefix_bytes": 10200,
+    "submission_envelope": {
+      "header": 60,
+      "statement": 209
+    },
+    "submission_envelope_bytes": 269,
+    "expected_authentication_bytes": 83480.58611659176,
+    "maximum_authentication_bytes": 87104,
+    "expected_compact_pcs_bytes": 104667.58611659176,
+    "maximum_compact_pcs_bytes": 108291,
+    "expected_compact_proof_bytes": 114867.58611659176,
+    "maximum_compact_proof_bytes": 118491,
+    "expected_complete_submission_bytes": 115136.58611659176,
+    "maximum_complete_submission_bytes": 118760,
+    "maximum_complete_submission_kib": 115.9765625,
+    "margin_below_128kib": 12312,
+    "exact_padding_bits": 6
+  },
+  "retired_outer_bound": "117.89 bits assumes fixed messages; not a valid list-aware outer bound",
+  "byte_ledger": {
+    "common_point_shared_mask_subtotal": 112489.94665744746,
+    "initial_and_final_query_and_FG1_delta": 2206.639459111968,
+    "additional_nonce_bytes": 392,
+    "terminal_seed_delta": 48,
+    "indexed_instance_nonce_bytes": 32,
+    "unallocated_codec_reserve": 992,
+    "expected_submission_with_reserve": 116160.58611655943,
+    "kib": 113.43807237945256
+  },
+  "theorem_gates": [
+    "main capacity MCA and list hypotheses on actual degree subcodes",
+    "64th-power main cosets and required lifted domains",
+    "four-coin private claim batching uses two affine MCA transitions",
+    "outer candidate-aware identity, epsilon and every scalar challenge schedule",
+    "joint common-row candidate invariant across dynamic mask roots",
+    "paired terminal pad reordering and HVZK composition",
+    "OOD tuple and every new ticket prefix implemented",
+    "compiler/binding/hiding errors beyond the priced event union"
+  ]
+}

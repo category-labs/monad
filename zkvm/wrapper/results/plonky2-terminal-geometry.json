@@ -1,0 +1,112 @@
+{
+  "frozen": {
+    "configured_constants": 2,
+    "configured_quotient_factor": 8,
+    "constant_columns": 6,
+    "constants_and_sigmas_width": 43,
+    "degree_bits": 12,
+    "first_gate_name": "NoopGate",
+    "first_gate_tag": 9,
+    "fri": {
+      "cap_height": 0,
+      "folds": [
+        3,
+        3
+      ],
+      "queries": 7,
+      "rate_bits": 11,
+      "work_bits": 24
+    },
+    "fri_hiding": false,
+    "gate_constraints": 123,
+    "gate_count": 13,
+    "gates_before_build": 3270,
+    "lookup_polynomials": 0,
+    "lookup_selectors": 0,
+    "lookup_tables": 0,
+    "num_challenges": 2,
+    "oracle_widths": [
+      43,
+      135,
+      10,
+      16
+    ],
+    "partial_products": 4,
+    "public_inputs": 68,
+    "quotient_factor": 8,
+    "routed_wires": 37,
+    "rows": 4096,
+    "security_bits_parameter": 100,
+    "selector_groups": [
+      [
+        0,
+        6
+      ],
+      [
+        6,
+        10
+      ],
+      [
+        10,
+        12
+      ],
+      [
+        12,
+        13
+      ]
+    ],
+    "selector_indices": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      1,
+      1,
+      2,
+      2,
+      3
+    ],
+    "sigma_columns": 37,
+    "use_base_arithmetic_gate": true,
+    "wires": 135,
+    "zero_knowledge": false
+  },
+  "report_sha256": "c907d5f0238add43fc407047349ac50ff9c02756b7e5ac2fcae798edc0785090",
+  "terminal_only_projection": {
+    "added_rows": 512,
+    "adjacent_mask_pairs": 240,
+    "maximum_packet_upper_bound_bytes": 39915,
+    "oracle_widths": [
+      43,
+      139,
+      14,
+      24
+    ],
+    "ordinary_mask_rows": 32,
+    "padded_rows_upper_bound": 8192,
+    "pre_padding_rows_upper_bound": 4608,
+    "profiles": [
+      {
+        "complete_packet_upper_bound_bytes": 38319,
+        "degree_bits": 12,
+        "folds": [
+          3,
+          3
+        ]
+      },
+      {
+        "complete_packet_upper_bound_bytes": 39915,
+        "degree_bits": 13,
+        "folds": [
+          4,
+          3
+        ]
+      }
+    ]
+  },
+  "verifier_sha256": "3ec9ff731a7d95681ffef50edee8a3062afb8759409135c0d85e6d8f5e037716"
+}

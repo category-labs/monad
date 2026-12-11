@@ -1,0 +1,19 @@
+{
+  "zisk_revision": "306a9c934ba4947b1d586d69b67120f8b4c41466",
+  "copied_sources": {
+    "src/custom_rom.rs": ["state-machines/rom/src/custom_rom.rs", "db2c58944db668a9531833bd6ca93c64cd35a5a250adc69534dd4be7d4d3a43f"],
+    "src/error.rs": ["state-machines/rom/src/error.rs", "1356d6cd818ffaab67d12bc3a52ea4b21a786df6b9bc42e52cb9de57a272d518"],
+    "src/mem_constants.rs": ["state-machines/mem-common/src/mem_constants.rs", "6fdb3c052444cf3924536b336124047dfbca3bb55569633bf759350ae140134d"]
+  },
+  "native_sources": {
+    "proofman-starks-src": {
+      "src/api/starks_api.cpp": "746658019bf9d2925450ae1810e933fa349ede3ec41b140bf3303586ccb755b8",
+      "src/api/starks_backend.cpp": "fae56a18929b344c79090551eb5e85d99fbf96c6136d24f0eddf3b2d99ad078b"
+    },
+    "proofman-starks-lib-c": {
+      "build.rs": "014fe0f7086b6244573b4b64be2041f82e785eb95ce0966a92b50288ed2799c3",
+      "src/ffi_starks.rs": "7f90c2d77516fc9a182f6c19f9a7aa377d1dab86de6306068e583b665c12185e",
+      "bindings_starks.rs": "f644a219bd4d7e0d61e87db2550a30f092bfa9651f8915ef385f609ce00321dd"
+    }
+  }
+}

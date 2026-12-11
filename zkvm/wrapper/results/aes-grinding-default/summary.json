@@ -1,0 +1,152 @@
+{
+  "format": "monad-zisk-aes-default-v1",
+  "scope": "Two sequential single-core wrapper proof calls, internally profiled; not benchmark medians. Source ZisK proof/witness supplied. Same logical proof encoded both ways.",
+  "compact_submission_bytes": [
+    127184,
+    127696
+  ],
+  "compact_submission_kib": [
+    124.203125,
+    124.703125
+  ],
+  "paired_full_submission_bytes": [
+    133008,
+    133520
+  ],
+  "compact_codec_savings_bytes": [
+    5824,
+    5824
+  ],
+  "compact_codec_savings_percent_of_paired_full": 4.3702725417216985,
+  "objective_128_kib_gap_bytes": [
+    -3888,
+    -3376
+  ],
+  "proving_seconds": [
+    158.177670724,
+    158.32578721
+  ],
+  "mean_proving_seconds": 158.251728967,
+  "previous_mean_proving_seconds": 164.007377076,
+  "proving_change_percent_vs_previous": -3.509383670182642,
+  "compact_verify_seconds": [
+    3.584027145,
+    3.579608469
+  ],
+  "mean_compact_verify_seconds": 3.581817807,
+  "cold_verifier_load_seconds": [
+    17.537948443,
+    17.583594683
+  ],
+  "new_verifier_full_seconds_both": [
+    3.590112454,
+    3.581373363
+  ],
+  "first_compact_submission_elapsed_seconds": 199.351570743,
+  "cold_two_proof_process_wall_seconds": 359.41,
+  "peak_rss_kib": 38980624,
+  "new_verifier_accepts_both_encodings": true,
+  "frozen_verifier_accepts_original_baseline": true,
+  "conditional_ledger_threshold_preserved": true,
+  "aes_accounting_scope": "conditional transfer under inherited round-by-round/Fiat-Shamir compiler premises",
+  "conditional_baseline_coefficient_bits": 100.43332796790054,
+  "honest_verifier_privacy_bits": 126.999999999328,
+  "rebuilt_blake3_profile_replays_baseline": true,
+  "cross_profile_rejection_both_directions": true,
+  "selector_table_binding_included_in_aggregate_authentication_assumption": true,
+  "negative_checks": [
+    "changed_statement",
+    "changed_program_key",
+    "altered_proof_at_four_offsets",
+    "truncated_and_trailing_proof",
+    "wrong_registration",
+    "positive_replay_after_rejections"
+  ],
+  "package_sha256": "69fa3f495a3022c0059b9886bd2cfdd4e0014366bd226a05c43472e53c1c1ed4",
+  "stages": {
+    "lowering_and_placement_seconds": 0.408454287,
+    "outer_workspace_seconds": 3.458846715,
+    "pcs_preparation_seconds": 2.145265869,
+    "preflight_validation_seconds": 0.605509546,
+    "preprocessing_seconds": 30.276137455,
+    "relation_and_index_seconds": 3.383473016
+  },
+  "previous_compact_submission_bytes": [
+    127312,
+    127824
+  ],
+  "reduction_vs_previous_run_bytes": [
+    128,
+    128
+  ],
+  "mean_size_reduction_percent": 0.10033864291985051,
+  "previous_preprocessing_seconds": 31.155295406,
+  "previous_first_submission_seconds": 204.907089729,
+  "profile_seconds": {
+    "hiding_fold_grinding": [
+      0.075744901,
+      0.060387596
+    ],
+    "hiding_query_grinding": [
+      0.478750132,
+      0.261437817
+    ],
+    "hiding_source_commit_encode": [
+      5.25118599,
+      5.263260742
+    ],
+    "hiding_source_commit_merkle": [
+      5.057363794,
+      5.204736158
+    ],
+    "hiding_destination_encode": [
+      21.531366295,
+      21.530382192
+    ],
+    "hiding_destination_merkle": [
+      0.380630991,
+      0.380426812
+    ],
+    "hiding_switch_mask_encode": [
+      0.042101891,
+      0.042106936
+    ],
+    "hiding_switch_mask_merkle": [
+      0.038651009,
+      0.038588245
+    ],
+    "hiding_base_fresh_main_encode": [
+      0.115318166,
+      0.115253331
+    ],
+    "hiding_base_fresh_main_merkle": [
+      0.004949572,
+      0.004927783
+    ],
+    "hiding_base_fresh_mask_encode": [
+      0.65409414,
+      0.653793015
+    ],
+    "hiding_base_fresh_mask_merkle": [
+      0.025454647,
+      0.025475717
+    ]
+  },
+  "mean_grinding_seconds": 0.438160223,
+  "expected_submission_bytes": 127857.51321024801,
+  "actual_minus_expected_bytes": [
+    -673.5132102480129,
+    -161.5132102480129
+  ],
+  "both_below_128_kib": true,
+  "headroom_below_128_kib_bytes": [
+    3888,
+    3376
+  ],
+  "peak_rss_gib": 37.17481994628906,
+  "pcs_workspace_bytes": 3861127223,
+  "previous_pcs_workspace_bytes": 3861127223,
+  "previous_mean_grinding_seconds": 2.2443865995000003,
+  "observed_grinding_speedup": 5.1222965520081,
+  "grinding_sample_caveat": "Different nonces and randomness; this ratio is not an equal-work kernel benchmark."
+}

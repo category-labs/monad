@@ -1,0 +1,71 @@
+{
+  "scope": "Derived fixed-column encoding for existing powers and affine terminal protocols; reduced-parameter toy proofs. Not a full ZisK proof or a security certificate.",
+  "tests_passed": 16,
+  "test_log": "test-03.log",
+  "proofs": [
+    {
+      "directory": "smoke-affine",
+      "batching": "affine",
+      "fixed_columns": "derived",
+      "bytes": 39601,
+      "sha256": "fb94d6d73552cc2e650ded88b197322b18ce77ee4e2a2c90be68dab41c329796",
+      "registration_digest": "2e0babffa98a690ee6b48da1dd8fa33fcb475eb953e7682ca78db3a1c8b1b232",
+      "fresh_process_verified": true
+    },
+    {
+      "directory": "smoke-legacy-affine",
+      "batching": "affine",
+      "fixed_columns": "merkle",
+      "bytes": 47952,
+      "sha256": "c898112ea6ba30c0065bcbed5fd8e8e45338b98efd9fc04664b319970d21bd6d",
+      "registration_digest": "8fd55270de20662e1484cdf4e225ed83ee249d88cb8cde250af63aa109cede42",
+      "fresh_process_verified": true
+    },
+    {
+      "directory": "smoke-legacy-powers",
+      "batching": "powers",
+      "fixed_columns": "merkle",
+      "bytes": 26118,
+      "sha256": "ffb8e8f8c7fba1386d6f9119f0853a05b4a25264aa3fa51c278c8c3fdd7e300f",
+      "registration_digest": "27972e0f0b97133fcca74c72800f44e7acd20ca18899361cbb286de3ab54e333",
+      "fresh_process_verified": true
+    },
+    {
+      "directory": "smoke-powers",
+      "batching": "powers",
+      "fixed_columns": "derived",
+      "bytes": 21216,
+      "sha256": "4d75afd9f3ca9a1cfb4267fd74e10a2a74a7f6da03c7bfb618ffe57bbe11c402",
+      "registration_digest": "c0bb7734f579db15d4d55fcbe44b67536c8e42aa091391a3bc43c48504da447a",
+      "fresh_process_verified": true
+    }
+  ],
+  "independent_generator_implemented": false,
+  "independent_implementation_status": "Worker stopped by automatic review with possible cybersecurity risk flag; no independent.rs created; not retried.",
+  "vendor_source": "../terminal-affine-local-20261208-01/vendor",
+  "cargo_lock_matches_preserved_dependency_sources": true,
+  "preservation": "Full source, locked dependencies, scripts, docs, logs and all four packets are captured by the checkpoint manifest; no remote host dependency.",
+  "fold_checks": "Every supported arity 2 through 64 plus application fold schedules [4] and [4,3].",
+  "native_geometry_agrees_with_finite_screen": {
+    "n4096_full_bytes": 52453,
+    "n8192_full_bytes": 56446
+  },
+  "clean_restore": {
+    "archive": "zisk-terminal-derived-prototype-20261208-01.zip",
+    "archive_sha256": "c6685c17f1c5f582df395803fee7043633702a478c58d7d381b47438f81934df",
+    "members_readback_verified": 6029,
+    "empty_target_at_start": true,
+    "cargo_offline_and_locked": true,
+    "tests_passed": 16,
+    "saved_proof_count_verified": 4,
+    "log": "clean-replay-01.log",
+    "log_sha256": "4828edabda13e9a2040c964bc2205f109a1b7c2fab399c770b23e3616af12bf1"
+  },
+  "finite_profile_check": {
+    "profiles": 10,
+    "command": "python -B zkvm/wrapper/tools/plonky2_affine_derived_screen.py --check",
+    "log": "finite-profile-check.log",
+    "log_sha256": "79b704eb0d6896e185bbfaea9cb991a8eb90d9be0af9fd13780120fb45fbf346"
+  },
+  "frozen_baseline_hashes_unchanged": true
+}

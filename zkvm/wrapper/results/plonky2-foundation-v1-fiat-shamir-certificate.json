@@ -1,0 +1,76 @@
+{
+  "status": "F5 accounting and finite supporting checks passed",
+  "scope": "Classical ROM, one trusted well-formed registration; no complete security level",
+  "parameter_search": false,
+  "backend_changes": false,
+  "dependencies_sha256": {
+    "affine": "f0a93112082492a627296c3f75e417a8840b2c0230120364b5ae05519a6bba9b",
+    "algebra": "d3efbee3c2d67f016084740728e3aaf38c72d6dd622d6640985b534742c2c10e",
+    "acceptance": "8b3a1144e28bff5df65bb9cb2f55fd773ad01e3109a59a47afa6e6b7aa63f3ff"
+  },
+  "checker_sha256": "2e147fbf5cd21b7b874a4196580e4854cc1674df21857df751f2c9ca029625e2",
+  "fold_bits": [
+    4,
+    3
+  ],
+  "root_count": 5,
+  "target_bound": "T <= 2*M + (3+s)*G",
+  "merkle_error_bound": "(M*(M-1)/2 + M*T) / 2^200",
+  "per_group_errors_exact": {
+    "permutation": "109117440/340282366762482138490186164457219031041",
+    "scalar_combination": "3232080/340282366762482138490186164457219031041",
+    "deep": "13356900/340282366762482138490186164457202245633",
+    "batch": "668141353578526192986636905154584198921673482394272144380944275156854855780703355155640132328672311897837825841594896997/44155510026671836191026771620512606372091340855826557633445584320000558059426083262573460583416128433546573993572767598759185971849382387313635334772413409",
+    "fold_1": "7543994410616716666279081609501212149857028574332894419517607277/1177023508889312432507543434620167225789084608125352937324370976660494214842792504783235074555765625",
+    "fold_2": "881278847849148717226948147605667638658108332728/155541313277932199913101856948083131922239043026643331270710207439335381562117357361",
+    "trial": "9475737945857759312055018719560487993351838182859583173140681236554265399931669255494001319254375462789620405168177444590079948435382879439197897572089/26328072917139296674479506920917608079723773850137277813577744384000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "budget_rule": "Use prior deterministic group caps; sum each cap times its coefficient, plus Merkle and separate PI terms",
+  "actual_gate_slot_scope": "Explicit illustration only; actual application registration not certified",
+  "verification_caps": {
+    "field_coordinate_samplers": 122,
+    "field_raw_calls": 976,
+    "work_and_query_raw_calls": 14,
+    "structured_authentication_calls": 1482,
+    "byte_authentication_calls": 2964,
+    "structured_total_calls": 2472,
+    "byte_total_calls": 3954
+  },
+  "framing_checks": {
+    "canonical_addresses_checked": 1018,
+    "native_field_addresses": 976,
+    "addresses_by_type": {
+      "perm": 32,
+      "comb": 16,
+      "deep": 128,
+      "batch": 464,
+      "fold": 336,
+      "trial": 42
+    },
+    "off_branch_gamma_normalizes": true,
+    "trials_checked": 3,
+    "statement_arity_for_framing_only": 2,
+    "constant_columns_for_framing_only": 19
+  },
+  "sampler_checks": {
+    "base_raw_sequences": 16,
+    "deep_pair_outcome_patterns": 100,
+    "coordinate_and_DEEP_subprobabilities_uniform": true,
+    "native_coordinate_abort_exact": "115792089021636622262124715160334756877804245386980633020041035952359812890625/13407807929942597099574024998205846127479365820592393377723561443721764030073546976801874298166903427690031858186486050853753882811946569946433649006084096",
+    "soundness_rejection_surcharge": 0
+  },
+  "source_check": {
+    "files_matched": 221,
+    "manifest_sha256": "da1b405d3873ca657e83a98dd1f143a417f876da10596a2af6e09506a8978ffa",
+    "archive_sha256": "55729763d68924e4d351b0c47c5ee7b510062b06d85311b53e1f191ed8358e49"
+  },
+  "not_claimed": [
+    "Concrete Keccak security without ROM",
+    "Quantum random oracle security",
+    "Poseidon collision-resistance proof",
+    "ZK simulation",
+    "Approved total adversary budget",
+    "Whole-code formal verification",
+    "Direct ZisK application correspondence"
+  ]
+}

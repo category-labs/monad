@@ -1,0 +1,13 @@
+# Generated packets, private inputs, dependency bundles and cached papers.
+# Preserve reproduction artifacts in private storage, outside Git.
+*.bin
+*.wtns
+*.r1cs
+*.tar
+*.tar.gz
+*.zip
+*.crate
+*.pdf
+*.png
+target/
+__pycache__/

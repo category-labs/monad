@@ -1,0 +1,26 @@
+{
+  "zisk_revision": "306a9c934ba4947b1d586d69b67120f8b4c41466",
+  "proofman_revision": "8db05c95d94d40ddb08547afc6b96d36a541a869",
+  "zisk": {
+    "core/src/ops_core.rs": "66e56a57a17e5f53a737ddca5a152ff684cf49d83195044aff12d4aedc55926f",
+    "core/src/zisk_ops.rs": "6f76d34a37ade3080968a494c1bbc58f5afdd5037b0f936822aceeccf6ba1107",
+    "state-machines/arith/src/arith_frops.rs": "e9bbe6edf1cc74ae8db853494c3075698f14e74e79451d14a056c0b2d40b5d02",
+    "state-machines/arith/src/arith_frops_fixed_gen.rs": "c3d9e85e9f078da0bee4ffc42aa86ca6c370e999f953c7e3f34098c64e4b58fa",
+    "state-machines/binary/src/binary_basic_frops.rs": "9e3a7ece917e21395e31c506d9234c8eef939106e31e5abf411b804b36c4f70f",
+    "state-machines/binary/src/binary_basic_frops_fixed_gen.rs": "7d988679a089d5370d632f9aa2ce41ac649d962197d427855f9f4e6aac13cf0f",
+    "state-machines/binary/src/binary_extension_frops.rs": "255bdd2c9b0153b959aae0558bb70c800b600bcf7f9525ae0d2159fe14060c49",
+    "state-machines/binary/src/binary_extension_frops_fixed_gen.rs": "a5b85016e34f5854b9bd90cf827fba1f61ed5d60b5dcdecefe0db21836f864c3",
+    "state-machines/frequent-ops/src/frequent_ops_helpers.rs": "cfd26b5edba2120642053cb9773b616660f12229b1c1875e41860e8a570a8bd0",
+    "precompiles/helpers/src/jump_dest/table.rs": "2c5c4fe7267c3ce005b8599013b354c1376128c06534f0709496cdb52abaf60a",
+    "precompiles/evm/src/jump_dest_bitmap_table_gen.rs": "e3586e67b7cfd5532502748a9030b5a70b1a992cca4803b42c67d8565d8a0cba"
+  },
+  "proofman": {
+    "pil2-stark/src/starkpil/fixed_cols.hpp": "f06b10a8c057453457847a3f187bb1a5fe5c780e5cea7ec809bcee912b5172d7",
+    "pil2-stark/src/rapidsnark/binfile_writer.cpp": "ea247be0cec14cc36d08ba578b66a190e23363d882574dc6a3a591abae8fc4e3",
+    "pil2-stark/src/rapidsnark/binfile_writer.hpp": "186f9a9af68dd0c54659f7131977c17cc1619b1681f596264b6d9b7aabaa422b",
+    "pil2-stark/src/rapidsnark/thread_utils.hpp": "85258ae378990d5d66f067c87966d6da3b6c3563c46074c26e3119b09d538360",
+    "fields/src/goldilocks.rs": "06f3d9bb5c0075046f976c8f72821cd638b105cc6fff78fbcac833c89842b5eb",
+    "fields/src/field.rs": "9bc8da339bf8c41a5a87ce34e875f33f9a93e4df96b8f976297166b87226f4ee",
+    "common/src/fixed_cols.rs": "727b8e8c6815a590031a9e4e29eee3b218e046e078e735148ae9e960c0bdd1b8"
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "scope": "Historical packed and four-coin replay logs; source has since changed; no exact historical source snapshot recorded here",
+  "log_sha256": {
+    "four-coin-test.log": "abf020d101211b9b6136f4271bffbd7e98ad055d51caa81035f2c8be7995cc5e",
+    "packed-static-outer-regression.log": "820bb31dda916c2c4193f155796c3e5cb54fd99f1110f952907ccdd7afeb2942",
+    "packed-static-test.log": "d3717d3aa22f139bd1535bea96a90eab6f7b636d9c5950891855250388c22dac",
+    "packed-static-whir-regression.log": "766a2f16bdd86b6c5b274d568016ddf4ce25600d50f735bb9857dacf933c0ca9"
+  }
+}

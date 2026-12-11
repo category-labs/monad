@@ -1,0 +1,34 @@
+{
+  "captured_utc": "2026-12-03T16:04:06.336680+00:00",
+  "scope": "Test-only serialization accounting plus actual AES 65536-row proof regression",
+  "synthetic_is_cryptographic_proof": false,
+  "full_2pow24_proof_generated": false,
+  "production_codec_changed": false,
+  "source_note": "Hashes capture the isolated test helpers and evidence. Concurrent production work means this is not a frozen full-workspace snapshot.",
+  "commands": [
+    "cargo test --release -p hypercat --features experimental-native-zk --lib synthetic_registered -- --nocapture",
+    "cargo test --release -p hypercat --features experimental-native-zk --lib indexed_aes_sixteen_arity_four_stages_round_trip -- --nocapture --test-threads=1",
+    "cargo test --release --features small-wrapper-v2 --lib synthetic_maximum_wrapper_payload_has_exact_submission_framing -- --nocapture"
+  ],
+  "results": {
+    "synthetic_codec_tests_passed": 2,
+    "actual_aes_test_passed": 1,
+    "actual_aes_selector_variants": 2,
+    "synthetic_envelope_tests_passed": 1
+  },
+  "source_sha256": {
+    "C:\\Users\\peter\\repo\\hypercat\\hypercat\\src\\pcs\\whir\\zk\\codec_shape_tests.rs": "01bb229547ac58039aaf1478214b5933ca44677c3dea4757778c965218a7c241",
+    "C:\\Users\\peter\\repo\\hypercat\\hypercat\\src\\ml_plonk\\hyper\\mulperm\\codec_shape_tests.rs": "86f2bb1c013eb852f1e66f22f6a00970ef122f12dcde4c3bffbac5efef521371",
+    "C:\\Users\\peter\\repo\\hypercat\\hypercat\\src\\ml_plonk\\hyper\\zk_snark\\codec_shape_tests.rs": "1fda9fa577357fc3971290c496805c1f77c1c62ba486b86e6934a4393778e9c6",
+    "C:\\Users\\peter\\repo\\monad\\zkvm\\wrapper\\adapter\\src\\submission.rs": "2fc3eef74388e536c773a4ed223b9d1c950f47d8032ce6964fa89ad83b2d1ea7",
+    "C:\\Users\\peter\\repo\\monad\\zkvm\\wrapper\\SMALL_WRAPPER_SERIALIZATION.md": "d66e3f24c81eb0abe395156e96330f3d421b1f40c610e6961388677c6690dac1",
+    "C:\\Users\\peter\\repo\\monad\\zkvm\\wrapper\\results\\small-wrapper-masks\\wire-bound.json": "1c025aa817bd70090e8aaa0c4292b6a46f89739556ad5487072a55e74660f5d8",
+    "C:\\Users\\peter\\repo\\monad\\zkvm\\wrapper\\results\\small-wrapper-serialization\\collect.py": "b03aef9b8e0db5ea4bfcdbec9eab0be6877d0fabcafc4d6fce0fb82446647c6a"
+  },
+  "evidence_sha256": {
+    "actual-aes-components.log": "3c1450d9c0723e1fbe572958503154edb274533196b7ba79dbdb85de0489193a",
+    "components.json": "73cebd63ec9aafd68c49a0d32bb7ccec6ef8c4d86d6220d44ede1d93e9ddebb4",
+    "synthetic-codec.log": "7bf588f41fb6865db33dd653a70cdacce9f75e636e2fab555a297306a2726411",
+    "synthetic-envelope.log": "913c651a0f28ec2fbdd1a0a5542f6b6c8b0bb4e4af9da902ebee66b2870ec842"
+  }
+}

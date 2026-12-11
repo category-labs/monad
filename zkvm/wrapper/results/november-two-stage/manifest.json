@@ -1,0 +1,38 @@
+{
+  "scope": "Two-stage prototype, not application wrapper; dirty dependency trees require source hashes",
+  "repositories": {
+    "monad": {
+      "head": "3e01251d5df91144c1a8cd282bc3a53a44ed394a",
+      "branch": "rindal/zisk-wapper"
+    },
+    "hypercat": {
+      "head": "75cf1cdbf640fc51c8947acfe895887140b14b47",
+      "branch": "rindal/zisk-wapper"
+    }
+  },
+  "sha256": {
+    "C:\\Users\\peter\\repo\\hypercat\\exploration\\november-zk-iop\\src\\algebra.rs": "ea297b97ce2a546247d69bc85f059ef630270ddae43d87eb09d811f952e4fb0e",
+    "C:\\Users\\peter\\repo\\hypercat\\exploration\\november-zk-iop\\src\\codec.rs": "86660a9b5371eecb0dd543ffb8cae49ac687b7e6a36452b70852539b7c479dbb",
+    "C:\\Users\\peter\\repo\\hypercat\\exploration\\november-zk-iop\\src\\commitment.rs": "dc9b86f222f1754ede7d06d2d1a66a7e640433b949a638b352b34b28174b6207",
+    "C:\\Users\\peter\\repo\\hypercat\\exploration\\november-zk-iop\\src\\ledger.rs": "d2ccdf6ed94bf819e982d6c4c5bc230016f4035414e64a12b3bac3207b0a029c",
+    "C:\\Users\\peter\\repo\\hypercat\\exploration\\november-zk-iop\\src\\lib.rs": "3e0b64cb4706b80ea5f0cc75ea90693da770f9f55196785173f69e1f92837c94",
+    "C:\\Users\\peter\\repo\\hypercat\\exploration\\november-zk-iop\\src\\main.rs": "900ab1c6f82d69c714e382549cd4389fb1dfcfdf274e52a94cbe8402be903205",
+    "C:\\Users\\peter\\repo\\hypercat\\exploration\\november-zk-iop\\src\\protocol.rs": "dcf1958d7140618f0fa85524d26e1347776a5ab1906a2ae15ed0d289d52ae4c2",
+    "C:\\Users\\peter\\repo\\hypercat\\exploration\\november-zk-iop\\src\\tests.rs": "e66b42d923020278cafd0e534e7a50dd78d2ab234eb1e06b152cf99c8dbbd433",
+    "C:\\Users\\peter\\repo\\hypercat\\exploration\\november-zk-iop\\Cargo.toml": "5300ed2e99b0d1cff3b94c71127386c3be3c8f5cddad70f4068ac2795f00b941",
+    "C:\\Users\\peter\\repo\\hypercat\\exploration\\november-zk-iop\\Cargo.lock": "c3d6a34aa258a9c8adf46cd99887587cc9ea282cf401b5d1930853373e50a2d2",
+    "C:\\Users\\peter\\repo\\hypercat\\exploration\\november-zk-iop\\README.md": "affc883e08210c2e09f7ddf3e8246c76859e3ef326290ad07c6e7dd80879ba52",
+    "C:\\Users\\peter\\repo\\hypercat\\exploration\\november-zk-iop\\.gitignore": "bbbc73fb932f0a251502513b59bdc7d700f35aef40d2ca31a7607f6ba529dad3",
+    "C:\\Users\\peter\\repo\\monad\\zkvm\\wrapper\\NOVEMBER_TWO_STAGE_PROTOTYPE.md": "6d2f94cffe6c0fdceabfe947588237f26ddb5e83809154e9ac5203c373a37e23",
+    "C:\\Users\\peter\\repo\\monad\\zkvm\\wrapper\\results\\scalar-fold-accounting\\sources\\zk-iopp-2026-11.pdf": "472f52b29d65d898c6b0dc9854ff4a25928467a14133eb77be5ca60357c2a0b1",
+    "C:\\Users\\peter\\repo\\monad\\zkvm\\wrapper\\results\\november-two-stage\\proof.bin": "02743e2ea4e53b643b11348e8fd59422ec182eca52dd3b457805fd2a6dc7e4aa",
+    "C:\\Users\\peter\\repo\\monad\\zkvm\\wrapper\\results\\november-two-stage\\prover.log": "70cd6e8a3888d2aac9fc69852c6fc5b1eda0326b889d9c5154d1974c1e9ab6b9",
+    "C:\\Users\\peter\\repo\\monad\\zkvm\\wrapper\\results\\november-two-stage\\README.md": "2d9019472de6051fbc9bf859d0434761a46d3760a0bdbf220296e7e348be3b41",
+    "C:\\Users\\peter\\repo\\monad\\zkvm\\wrapper\\results\\november-two-stage\\report.json": "d7ac10b2b2bd4e2880ea46857d64855cfb020c280d84fa5bf6c21ba3039ecce1",
+    "C:\\Users\\peter\\repo\\monad\\zkvm\\wrapper\\results\\november-two-stage\\standalone-verifier.log": "87dcebfca7064d6be895b38ecfeda1a3c8d5e7f8d0b98159afaa2b0b021aa657",
+    "C:\\Users\\peter\\repo\\monad\\zkvm\\wrapper\\results\\november-two-stage\\statement.bin": "ead742193f11f59015dfa2ecbcfebf60be40fa57d4633ab26e1d3581a5591f39",
+    "C:\\Users\\peter\\repo\\monad\\zkvm\\wrapper\\results\\november-two-stage\\tests.log": "75dedefaaf3dc8091dc88b7b95f4bc1fbb2b648635dbf99a86cb59cbcbc6ccb4",
+    "C:\\Users\\peter\\repo\\monad\\zkvm\\wrapper\\results\\november-two-stage\\validation.json": "6965b7bd11ae185643dd5e99c3a848b0b511f9f4016c00f4b8d4d83b4146a3c4"
+  },
+  "hypercat_rust_source_tree_sha256": "6ef2e25fbb545b7a1edd12fdc89af1766e8b4f37302504052a5147f7a58bfaf8"
+}

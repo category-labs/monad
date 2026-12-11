@@ -1,0 +1,1358 @@
+{
+  "scope": "Shape-only expected sizes, including 10293 non-PCS bytes but excluding PCS count/flag framing and final byte padding. No new proof, latency, or peak-memory measurement. The search is finite, not an optimality claim.",
+  "rows": 4320,
+  "projected": 855,
+  "rejected": 3465,
+  "baseline_shape_bound_matches_acceptance_receipt": true,
+  "baseline": {
+    "projection": {
+      "bytes": {
+        "expected_authentication_by_role": {
+          "base_case_source_siblings": 18524.24932193185,
+          "base_case_source_values": 9983.90954643488,
+          "code_switch_source_siblings": 62328.89781412057,
+          "code_switch_source_values": 36863.93005371094,
+          "fresh_main_siblings": 13532.75808669428,
+          "fresh_main_values": 9982.552870545536,
+          "mask_siblings": 22122.286196615918,
+          "mask_values": 11775.43947669724
+        },
+        "expected_authentication_siblings": 116508.19141936264,
+        "expected_authentication_values": 68605.8319473886,
+        "expected_pcs_before_codec_framing": 280042.02336675127,
+        "expected_submission_before_pcs_codec_framing": 290335.02336675127,
+        "fixed_breakdown": {
+          "base_case_claim": 16,
+          "base_case_roots": 64,
+          "code_switch_ood_answers": 64,
+          "code_switch_roots": 128,
+          "grinding_nonces": 48,
+          "main_message_reveal": 65536,
+          "main_randomness_reveal": 624,
+          "mask_reveals": 17312,
+          "masked_sumcheck_auxiliaries": 64,
+          "masked_sumcheck_roots": 128,
+          "masked_sumcheck_wires": 10944
+        },
+        "fixed_non_pcs": 10293,
+        "fixed_protocol": 94928
+      },
+      "destination_coset_shifts": [
+        2,
+        3
+      ],
+      "digest_bytes": 32,
+      "fold_arity": 16,
+      "geometry": {
+        "fresh_main_tree_bytes": 8388576,
+        "goldilocks_maximum_log": 32,
+        "main": [
+          {
+            "codeword_bytes_per_polynomial": 1073741824,
+            "codeword_row_log": 23,
+            "folding_width": 16,
+            "interleaved_element_log": 27
+          },
+          {
+            "codeword_bytes_per_polynomial": 1073741824,
+            "codeword_row_log": 22,
+            "folding_width": 16,
+            "interleaved_element_log": 26
+          },
+          {
+            "codeword_bytes_per_polynomial": 536870912,
+            "codeword_row_log": 21,
+            "folding_width": 16,
+            "interleaved_element_log": 25
+          }
+        ],
+        "mask_retained_state_bytes": 195078752,
+        "masks": [
+          {
+            "codeword_bytes": 67108864,
+            "codeword_row_log": 17,
+            "storage_width": 32,
+            "width": 24
+          },
+          {
+            "codeword_bytes": 2097152,
+            "codeword_row_log": 15,
+            "storage_width": 4,
+            "width": 4
+          },
+          {
+            "codeword_bytes": 2097152,
+            "codeword_row_log": 17,
+            "storage_width": 1,
+            "width": 1
+          },
+          {
+            "codeword_bytes": 2097152,
+            "codeword_row_log": 15,
+            "storage_width": 4,
+            "width": 4
+          },
+          {
+            "codeword_bytes": 2097152,
+            "codeword_row_log": 17,
+            "storage_width": 1,
+            "width": 1
+          },
+          {
+            "codeword_bytes": 2097152,
+            "codeword_row_log": 15,
+            "storage_width": 4,
+            "width": 4
+          }
+        ],
+        "maximum_checked_log": 27,
+        "scope": "Shape only. Codeword and tree byte counts are not total workspace or peak RSS."
+      },
+      "hypothetical_source_grouping": {
+        "expected_authentication_siblings": 99970.03855292196,
+        "expected_authentication_values": 68605.8319473886,
+        "expected_bytes_saved": 16538.15286644071,
+        "expected_submission_before_pcs_codec_framing": 273796.87050031056,
+        "requires": "Grouped width-five backend and package support, absent from the current wrapper.",
+        "source_commitment_groups": [
+          3,
+          5
+        ]
+      },
+      "initial_coset_shift": 7,
+      "maximum_claims": 10,
+      "private_mask_elements": 659,
+      "queries": {
+        "final": 39,
+        "fold_grinding_bits": 12,
+        "mask": 8,
+        "mask_query_grinding_bits": 16,
+        "query_grinding_bits": 16,
+        "rounds": [
+          30,
+          24
+        ]
+      },
+      "row_log": 24,
+      "security": {
+        "authentication_assumption_bits": 128.0,
+        "outer_knowledge_bits": 117.8901693450492,
+        "pcs_knowledge_bits": 100.0048598320747,
+        "pcs_privacy_bits": "zero probability",
+        "private_linear_batching_bits_included_in_pcs": 124.83007499788569,
+        "projected_complete_honest_verifier_privacy_bits": 126.999999999328,
+        "projected_complete_interactive_knowledge_bits": 100.00485386787956,
+        "scope": "Conditional PCS model and shape-level outer union bound for the pinned circuit. No proof or verifier calibration was run.",
+        "target_pcs_bits": 100,
+        "transparent_target_bits": 101
+      },
+      "source_commitment_groups": [
+        3,
+        3,
+        2
+      ],
+      "source_leaf_group_size": 16
+    },
+    "schedule": {
+      "final_log_dimension": 12,
+      "fold_arity": 16,
+      "fold_grinding_bits": 12,
+      "fresh_main_leaf_group_size": 16,
+      "joint_final_round_commitment": false,
+      "log_blowup": 3,
+      "mask_log_blowup": 11,
+      "query_grinding_bits": 16
+    },
+    "status": "projected"
+  },
+  "best_per_grinding_budget": {
+    "fold12_query16": {
+      "projection": {
+        "bytes": {
+          "expected_authentication_by_role": {
+            "base_case_source_siblings": 8847.642668957586,
+            "base_case_source_values": 2559.953613810241,
+            "code_switch_source_siblings": 99567.26609708075,
+            "code_switch_source_values": 29823.90963755548,
+            "fresh_main_siblings": 7567.747034429336,
+            "fresh_main_values": 1279.907230809331,
+            "mask_siblings": 36921.078379060564,
+            "mask_values": 14335.596689127386
+          },
+          "expected_authentication_siblings": 152903.73417952826,
+          "expected_authentication_values": 47999.36717130244,
+          "expected_pcs_before_codec_framing": 240295.1013508307,
+          "expected_submission_before_pcs_codec_framing": 250588.1013508307,
+          "fixed_breakdown": {
+            "base_case_claim": 16,
+            "base_case_roots": 64,
+            "code_switch_ood_answers": 128,
+            "code_switch_roots": 256,
+            "grinding_nonces": 80,
+            "main_message_reveal": 8192,
+            "main_randomness_reveal": 320,
+            "mask_reveals": 18960,
+            "masked_sumcheck_auxiliaries": 96,
+            "masked_sumcheck_roots": 192,
+            "masked_sumcheck_wires": 11088
+          },
+          "fixed_non_pcs": 10293,
+          "fixed_protocol": 39392
+        },
+        "destination_coset_shifts": [
+          2,
+          3,
+          4,
+          5
+        ],
+        "digest_bytes": 32,
+        "fold_arity": 8,
+        "geometry": {
+          "fresh_main_tree_bytes": 8388576,
+          "goldilocks_maximum_log": 32,
+          "main": [
+            {
+              "codeword_bytes_per_polynomial": 536870912,
+              "codeword_row_log": 23,
+              "folding_width": 8,
+              "interleaved_element_log": 26
+            },
+            {
+              "codeword_bytes_per_polynomial": 536870912,
+              "codeword_row_log": 22,
+              "folding_width": 8,
+              "interleaved_element_log": 25
+            },
+            {
+              "codeword_bytes_per_polynomial": 268435456,
+              "codeword_row_log": 21,
+              "folding_width": 8,
+              "interleaved_element_log": 24
+            },
+            {
+              "codeword_bytes_per_polynomial": 134217728,
+              "codeword_row_log": 20,
+              "folding_width": 8,
+              "interleaved_element_log": 23
+            },
+            {
+              "codeword_bytes_per_polynomial": 67108864,
+              "codeword_row_log": 19,
+              "folding_width": 8,
+              "interleaved_element_log": 22
+            }
+          ],
+          "mask_retained_state_bytes": 440450624,
+          "masks": [
+            {
+              "codeword_bytes": 134217728,
+              "codeword_row_log": 18,
+              "storage_width": 32,
+              "width": 24
+            },
+            {
+              "codeword_bytes": 4194304,
+              "codeword_row_log": 16,
+              "storage_width": 4,
+              "width": 3
+            },
+            {
+              "codeword_bytes": 4194304,
+              "codeword_row_log": 18,
+              "storage_width": 1,
+              "width": 1
+            },
+            {
+              "codeword_bytes": 4194304,
+              "codeword_row_log": 16,
+              "storage_width": 4,
+              "width": 3
+            },
+            {
+              "codeword_bytes": 4194304,
+              "codeword_row_log": 18,
+              "storage_width": 1,
+              "width": 1
+            },
+            {
+              "codeword_bytes": 4194304,
+              "codeword_row_log": 16,
+              "storage_width": 4,
+              "width": 3
+            },
+            {
+              "codeword_bytes": 2097152,
+              "codeword_row_log": 17,
+              "storage_width": 1,
+              "width": 1
+            },
+            {
+              "codeword_bytes": 4194304,
+              "codeword_row_log": 16,
+              "storage_width": 4,
+              "width": 3
+            },
+            {
+              "codeword_bytes": 2097152,
+              "codeword_row_log": 17,
+              "storage_width": 1,
+              "width": 1
+            },
+            {
+              "codeword_bytes": 4194304,
+              "codeword_row_log": 16,
+              "storage_width": 4,
+              "width": 3
+            }
+          ],
+          "maximum_checked_log": 26,
+          "scope": "Shape only. Codeword and tree byte counts are not total workspace or peak RSS."
+        },
+        "hypothetical_source_grouping": {
+          "expected_authentication_siblings": 129436.62499911487,
+          "expected_authentication_values": 47999.36717130244,
+          "expected_bytes_saved": 23467.10918041339,
+          "expected_submission_before_pcs_codec_framing": 227120.9921704173,
+          "requires": "Grouped width-five backend and package support, absent from the current wrapper.",
+          "source_commitment_groups": [
+            3,
+            5
+          ]
+        },
+        "initial_coset_shift": 7,
+        "maximum_claims": 10,
+        "private_mask_elements": 659,
+        "queries": {
+          "final": 20,
+          "fold_grinding_bits": 12,
+          "mask": 8,
+          "mask_query_grinding_bits": 16,
+          "query_grinding_bits": 16,
+          "rounds": [
+            44,
+            23,
+            17,
+            17
+          ]
+        },
+        "row_log": 24,
+        "security": {
+          "authentication_assumption_bits": 128.0,
+          "outer_knowledge_bits": 117.8901693450492,
+          "pcs_knowledge_bits": 100.11098184748087,
+          "pcs_privacy_bits": "zero probability",
+          "private_linear_batching_bits_included_in_pcs": 124.83007499788569,
+          "projected_complete_honest_verifier_privacy_bits": 126.999999999328,
+          "projected_complete_interactive_knowledge_bits": 100.11097542803284,
+          "scope": "Conditional PCS model and shape-level outer union bound for the pinned circuit. No proof or verifier calibration was run.",
+          "target_pcs_bits": 100,
+          "transparent_target_bits": 101
+        },
+        "source_commitment_groups": [
+          3,
+          3,
+          2
+        ],
+        "source_leaf_group_size": 8
+      },
+      "schedule": {
+        "final_log_dimension": 9,
+        "fold_arity": 8,
+        "fold_grinding_bits": 12,
+        "fresh_main_leaf_group_size": 4,
+        "joint_final_round_commitment": false,
+        "log_blowup": 2,
+        "mask_log_blowup": 12,
+        "query_grinding_bits": 16
+      },
+      "status": "projected"
+    },
+    "fold16_query16": {
+      "projection": {
+        "bytes": {
+          "expected_authentication_by_role": {
+            "base_case_source_siblings": 13658.187713431953,
+            "base_case_source_values": 3839.9468998908997,
+            "code_switch_source_siblings": 84129.28082431621,
+            "code_switch_source_values": 22783.96508795023,
+            "fresh_main_siblings": 11738.30718561524,
+            "fresh_main_values": 1919.8938026092947,
+            "mask_siblings": 36665.088632784275,
+            "mask_values": 14335.593271236867
+          },
+          "expected_authentication_siblings": 146190.86435614768,
+          "expected_authentication_values": 42879.39906168729,
+          "expected_pcs_before_codec_framing": 228462.26341783497,
+          "expected_submission_before_pcs_codec_framing": 238755.26341783497,
+          "fixed_breakdown": {
+            "base_case_claim": 16,
+            "base_case_roots": 64,
+            "code_switch_ood_answers": 128,
+            "code_switch_roots": 256,
+            "grinding_nonces": 80,
+            "main_message_reveal": 8192,
+            "main_randomness_reveal": 480,
+            "mask_reveals": 18800,
+            "masked_sumcheck_auxiliaries": 96,
+            "masked_sumcheck_roots": 192,
+            "masked_sumcheck_wires": 11088
+          },
+          "fixed_non_pcs": 10293,
+          "fixed_protocol": 39392
+        },
+        "destination_coset_shifts": [
+          2,
+          3,
+          4,
+          5
+        ],
+        "digest_bytes": 32,
+        "fold_arity": 8,
+        "geometry": {
+          "fresh_main_tree_bytes": 16777184,
+          "goldilocks_maximum_log": 32,
+          "main": [
+            {
+              "codeword_bytes_per_polynomial": 1073741824,
+              "codeword_row_log": 24,
+              "folding_width": 8,
+              "interleaved_element_log": 27
+            },
+            {
+              "codeword_bytes_per_polynomial": 1073741824,
+              "codeword_row_log": 23,
+              "folding_width": 8,
+              "interleaved_element_log": 26
+            },
+            {
+              "codeword_bytes_per_polynomial": 536870912,
+              "codeword_row_log": 22,
+              "folding_width": 8,
+              "interleaved_element_log": 25
+            },
+            {
+              "codeword_bytes_per_polynomial": 268435456,
+              "codeword_row_log": 21,
+              "folding_width": 8,
+              "interleaved_element_log": 24
+            },
+            {
+              "codeword_bytes_per_polynomial": 134217728,
+              "codeword_row_log": 20,
+              "folding_width": 8,
+              "interleaved_element_log": 23
+            }
+          ],
+          "mask_retained_state_bytes": 427867392,
+          "masks": [
+            {
+              "codeword_bytes": 134217728,
+              "codeword_row_log": 18,
+              "storage_width": 32,
+              "width": 24
+            },
+            {
+              "codeword_bytes": 4194304,
+              "codeword_row_log": 16,
+              "storage_width": 4,
+              "width": 3
+            },
+            {
+              "codeword_bytes": 4194304,
+              "codeword_row_log": 18,
+              "storage_width": 1,
+              "width": 1
+            },
+            {
+              "codeword_bytes": 4194304,
+              "codeword_row_log": 16,
+              "storage_width": 4,
+              "width": 3
+            },
+            {
+              "codeword_bytes": 2097152,
+              "codeword_row_log": 17,
+              "storage_width": 1,
+              "width": 1
+            },
+            {
+              "codeword_bytes": 4194304,
+              "codeword_row_log": 16,
+              "storage_width": 4,
+              "width": 3
+            },
+            {
+              "codeword_bytes": 2097152,
+              "codeword_row_log": 17,
+              "storage_width": 1,
+              "width": 1
+            },
+            {
+              "codeword_bytes": 4194304,
+              "codeword_row_log": 16,
+              "storage_width": 4,
+              "width": 3
+            },
+            {
+              "codeword_bytes": 2097152,
+              "codeword_row_log": 17,
+              "storage_width": 1,
+              "width": 1
+            },
+            {
+              "codeword_bytes": 4194304,
+              "codeword_row_log": 16,
+              "storage_width": 4,
+              "width": 3
+            }
+          ],
+          "maximum_checked_log": 27,
+          "scope": "Shape only. Codeword and tree byte counts are not total workspace or peak RSS."
+        },
+        "hypothetical_source_grouping": {
+          "expected_authentication_siblings": 129229.81942574841,
+          "expected_authentication_values": 42879.39906168729,
+          "expected_bytes_saved": 16961.04493039925,
+          "expected_submission_before_pcs_codec_framing": 221794.21848743572,
+          "requires": "Grouped width-five backend and package support, absent from the current wrapper.",
+          "source_commitment_groups": [
+            3,
+            5
+          ]
+        },
+        "initial_coset_shift": 7,
+        "maximum_claims": 10,
+        "private_mask_elements": 659,
+        "queries": {
+          "final": 30,
+          "fold_grinding_bits": 16,
+          "mask": 8,
+          "mask_query_grinding_bits": 16,
+          "query_grinding_bits": 16,
+          "rounds": [
+            29,
+            21,
+            19,
+            22
+          ]
+        },
+        "row_log": 24,
+        "security": {
+          "authentication_assumption_bits": 128.0,
+          "outer_knowledge_bits": 117.8901693450492,
+          "pcs_knowledge_bits": 100.16272652156776,
+          "pcs_privacy_bits": "zero probability",
+          "private_linear_batching_bits_included_in_pcs": 124.83007499788569,
+          "projected_complete_honest_verifier_privacy_bits": 126.999999999328,
+          "projected_complete_interactive_knowledge_bits": 100.16271986769718,
+          "scope": "Conditional PCS model and shape-level outer union bound for the pinned circuit. No proof or verifier calibration was run.",
+          "target_pcs_bits": 100,
+          "transparent_target_bits": 101
+        },
+        "source_commitment_groups": [
+          3,
+          3,
+          2
+        ],
+        "source_leaf_group_size": 8
+      },
+      "schedule": {
+        "final_log_dimension": 9,
+        "fold_arity": 8,
+        "fold_grinding_bits": 16,
+        "fresh_main_leaf_group_size": 4,
+        "joint_final_round_commitment": false,
+        "log_blowup": 3,
+        "mask_log_blowup": 12,
+        "query_grinding_bits": 16
+      },
+      "status": "projected"
+    },
+    "fold16_query20": {
+      "projection": {
+        "bytes": {
+          "expected_authentication_by_role": {
+            "base_case_source_siblings": 9204.75700133584,
+            "base_case_source_values": 2303.990661650896,
+            "code_switch_source_siblings": 65565.08545343092,
+            "code_switch_source_values": 16383.991401672363,
+            "fresh_main_siblings": 8052.77801248349,
+            "fresh_main_values": 1151.9813234321773,
+            "mask_siblings": 33593.4064858078,
+            "mask_values": 14335.179725883063
+          },
+          "expected_authentication_siblings": 116416.02695305803,
+          "expected_authentication_values": 34175.1431126385,
+          "expected_pcs_before_codec_framing": 189375.17006569653,
+          "expected_submission_before_pcs_codec_framing": 199668.17006569653,
+          "fixed_breakdown": {
+            "base_case_claim": 16,
+            "base_case_roots": 64,
+            "code_switch_ood_answers": 128,
+            "code_switch_roots": 256,
+            "grinding_nonces": 80,
+            "main_message_reveal": 8192,
+            "main_randomness_reveal": 288,
+            "mask_reveals": 18384,
+            "masked_sumcheck_auxiliaries": 96,
+            "masked_sumcheck_roots": 192,
+            "masked_sumcheck_wires": 11088
+          },
+          "fixed_non_pcs": 10293,
+          "fixed_protocol": 38784
+        },
+        "destination_coset_shifts": [
+          2,
+          3,
+          4,
+          5
+        ],
+        "digest_bytes": 32,
+        "fold_arity": 8,
+        "geometry": {
+          "fresh_main_tree_bytes": 33554400,
+          "goldilocks_maximum_log": 32,
+          "main": [
+            {
+              "codeword_bytes_per_polynomial": 2147483648,
+              "codeword_row_log": 25,
+              "folding_width": 8,
+              "interleaved_element_log": 28
+            },
+            {
+              "codeword_bytes_per_polynomial": 2147483648,
+              "codeword_row_log": 24,
+              "folding_width": 8,
+              "interleaved_element_log": 27
+            },
+            {
+              "codeword_bytes_per_polynomial": 1073741824,
+              "codeword_row_log": 23,
+              "folding_width": 8,
+              "interleaved_element_log": 26
+            },
+            {
+              "codeword_bytes_per_polynomial": 536870912,
+              "codeword_row_log": 22,
+              "folding_width": 8,
+              "interleaved_element_log": 25
+            },
+            {
+              "codeword_bytes_per_polynomial": 268435456,
+              "codeword_row_log": 21,
+              "folding_width": 8,
+              "interleaved_element_log": 24
+            }
+          ],
+          "mask_retained_state_bytes": 207665600,
+          "masks": [
+            {
+              "codeword_bytes": 67108864,
+              "codeword_row_log": 17,
+              "storage_width": 32,
+              "width": 24
+            },
+            {
+              "codeword_bytes": 2097152,
+              "codeword_row_log": 15,
+              "storage_width": 4,
+              "width": 3
+            },
+            {
+              "codeword_bytes": 1048576,
+              "codeword_row_log": 16,
+              "storage_width": 1,
+              "width": 1
+            },
+            {
+              "codeword_bytes": 2097152,
+              "codeword_row_log": 15,
+              "storage_width": 4,
+              "width": 3
+            },
+            {
+              "codeword_bytes": 1048576,
+              "codeword_row_log": 16,
+              "storage_width": 1,
+              "width": 1
+            },
+            {
+              "codeword_bytes": 2097152,
+              "codeword_row_log": 15,
+              "storage_width": 4,
+              "width": 3
+            },
+            {
+              "codeword_bytes": 1048576,
+              "codeword_row_log": 16,
+              "storage_width": 1,
+              "width": 1
+            },
+            {
+              "codeword_bytes": 2097152,
+              "codeword_row_log": 15,
+              "storage_width": 4,
+              "width": 3
+            },
+            {
+              "codeword_bytes": 1048576,
+              "codeword_row_log": 16,
+              "storage_width": 1,
+              "width": 1
+            },
+            {
+              "codeword_bytes": 2097152,
+              "codeword_row_log": 15,
+              "storage_width": 4,
+              "width": 3
+            }
+          ],
+          "maximum_checked_log": 28,
+          "scope": "Shape only. Codeword and tree byte counts are not total workspace or peak RSS."
+        },
+        "hypothetical_source_grouping": {
+          "expected_authentication_siblings": 103142.51250056928,
+          "expected_authentication_values": 34175.1431126385,
+          "expected_bytes_saved": 13273.514452488744,
+          "expected_submission_before_pcs_codec_framing": 186394.65561320778,
+          "requires": "Grouped width-five backend and package support, absent from the current wrapper.",
+          "source_commitment_groups": [
+            3,
+            5
+          ]
+        },
+        "initial_coset_shift": 7,
+        "maximum_claims": 10,
+        "private_mask_elements": 659,
+        "queries": {
+          "final": 18,
+          "fold_grinding_bits": 16,
+          "mask": 8,
+          "mask_query_grinding_bits": 20,
+          "query_grinding_bits": 20,
+          "rounds": [
+            21,
+            15,
+            14,
+            15
+          ]
+        },
+        "row_log": 24,
+        "security": {
+          "authentication_assumption_bits": 128.0,
+          "outer_knowledge_bits": 117.8901693450492,
+          "pcs_knowledge_bits": 100.71570501741871,
+          "pcs_privacy_bits": "zero probability",
+          "private_linear_batching_bits_included_in_pcs": 124.83007499788569,
+          "projected_complete_honest_verifier_privacy_bits": 126.999999999328,
+          "projected_complete_interactive_knowledge_bits": 100.71569525545932,
+          "scope": "Conditional PCS model and shape-level outer union bound for the pinned circuit. No proof or verifier calibration was run.",
+          "target_pcs_bits": 100,
+          "transparent_target_bits": 101
+        },
+        "source_commitment_groups": [
+          3,
+          3,
+          2
+        ],
+        "source_leaf_group_size": 8
+      },
+      "schedule": {
+        "final_log_dimension": 9,
+        "fold_arity": 8,
+        "fold_grinding_bits": 16,
+        "fresh_main_leaf_group_size": 4,
+        "joint_final_round_commitment": false,
+        "log_blowup": 4,
+        "mask_log_blowup": 11,
+        "query_grinding_bits": 20
+      },
+      "status": "projected"
+    },
+    "fold20_query20": {
+      "projection": {
+        "bytes": {
+          "expected_authentication_by_role": {
+            "base_case_source_siblings": 7800.813233838321,
+            "base_case_source_values": 1919.9935913085938,
+            "code_switch_source_siblings": 64008.82699366847,
+            "code_switch_source_values": 15999.99242401123,
+            "fresh_main_siblings": 6840.827653274776,
+            "fresh_main_values": 959.9871827214956,
+            "mask_siblings": 33593.4064858078,
+            "mask_values": 14335.179725883063
+          },
+          "expected_authentication_siblings": 112243.87436658936,
+          "expected_authentication_values": 33215.15292392438,
+          "expected_pcs_before_codec_framing": 184147.02729051374,
+          "expected_submission_before_pcs_codec_framing": 194440.02729051374,
+          "fixed_breakdown": {
+            "base_case_claim": 16,
+            "base_case_roots": 64,
+            "code_switch_ood_answers": 128,
+            "code_switch_roots": 256,
+            "grinding_nonces": 80,
+            "main_message_reveal": 8192,
+            "main_randomness_reveal": 240,
+            "mask_reveals": 18336,
+            "masked_sumcheck_auxiliaries": 96,
+            "masked_sumcheck_roots": 192,
+            "masked_sumcheck_wires": 11088
+          },
+          "fixed_non_pcs": 10293,
+          "fixed_protocol": 38688
+        },
+        "destination_coset_shifts": [
+          2,
+          3,
+          4,
+          5
+        ],
+        "digest_bytes": 32,
+        "fold_arity": 8,
+        "geometry": {
+          "fresh_main_tree_bytes": 33554400,
+          "goldilocks_maximum_log": 32,
+          "main": [
+            {
+              "codeword_bytes_per_polynomial": 2147483648,
+              "codeword_row_log": 25,
+              "folding_width": 8,
+              "interleaved_element_log": 28
+            },
+            {
+              "codeword_bytes_per_polynomial": 2147483648,
+              "codeword_row_log": 24,
+              "folding_width": 8,
+              "interleaved_element_log": 27
+            },
+            {
+              "codeword_bytes_per_polynomial": 1073741824,
+              "codeword_row_log": 23,
+              "folding_width": 8,
+              "interleaved_element_log": 26
+            },
+            {
+              "codeword_bytes_per_polynomial": 536870912,
+              "codeword_row_log": 22,
+              "folding_width": 8,
+              "interleaved_element_log": 25
+            },
+            {
+              "codeword_bytes_per_polynomial": 268435456,
+              "codeword_row_log": 21,
+              "folding_width": 8,
+              "interleaved_element_log": 24
+            }
+          ],
+          "mask_retained_state_bytes": 207665504,
+          "masks": [
+            {
+              "codeword_bytes": 67108864,
+              "codeword_row_log": 17,
+              "storage_width": 32,
+              "width": 24
+            },
+            {
+              "codeword_bytes": 2097152,
+              "codeword_row_log": 15,
+              "storage_width": 4,
+              "width": 3
+            },
+            {
+              "codeword_bytes": 1048576,
+              "codeword_row_log": 16,
+              "storage_width": 1,
+              "width": 1
+            },
+            {
+              "codeword_bytes": 2097152,
+              "codeword_row_log": 15,
+              "storage_width": 4,
+              "width": 3
+            },
+            {
+              "codeword_bytes": 1048576,
+              "codeword_row_log": 16,
+              "storage_width": 1,
+              "width": 1
+            },
+            {
+              "codeword_bytes": 2097152,
+              "codeword_row_log": 15,
+              "storage_width": 4,
+              "width": 3
+            },
+            {
+              "codeword_bytes": 1048576,
+              "codeword_row_log": 16,
+              "storage_width": 1,
+              "width": 1
+            },
+            {
+              "codeword_bytes": 2097152,
+              "codeword_row_log": 15,
+              "storage_width": 4,
+              "width": 3
+            },
+            {
+              "codeword_bytes": 1048576,
+              "codeword_row_log": 16,
+              "storage_width": 1,
+              "width": 1
+            },
+            {
+              "codeword_bytes": 2097152,
+              "codeword_row_log": 15,
+              "storage_width": 4,
+              "width": 3
+            }
+          ],
+          "maximum_checked_log": 28,
+          "scope": "Shape only. Codeword and tree byte counts are not total workspace or peak RSS."
+        },
+        "hypothetical_source_grouping": {
+          "expected_authentication_siblings": 98970.35991410061,
+          "expected_authentication_values": 33215.15292392438,
+          "expected_bytes_saved": 13273.514452488744,
+          "expected_submission_before_pcs_codec_framing": 181166.512838025,
+          "requires": "Grouped width-five backend and package support, absent from the current wrapper.",
+          "source_commitment_groups": [
+            3,
+            5
+          ]
+        },
+        "initial_coset_shift": 7,
+        "maximum_claims": 10,
+        "private_mask_elements": 659,
+        "queries": {
+          "final": 15,
+          "fold_grinding_bits": 20,
+          "mask": 8,
+          "mask_query_grinding_bits": 20,
+          "query_grinding_bits": 20,
+          "rounds": [
+            21,
+            15,
+            13,
+            13
+          ]
+        },
+        "row_log": 24,
+        "security": {
+          "authentication_assumption_bits": 128.0,
+          "outer_knowledge_bits": 117.8901693450492,
+          "pcs_knowledge_bits": 100.71570483028265,
+          "pcs_privacy_bits": "zero probability",
+          "private_linear_batching_bits_included_in_pcs": 124.83007499788569,
+          "projected_complete_honest_verifier_privacy_bits": 126.999999999328,
+          "projected_complete_interactive_knowledge_bits": 100.71569506832452,
+          "scope": "Conditional PCS model and shape-level outer union bound for the pinned circuit. No proof or verifier calibration was run.",
+          "target_pcs_bits": 100,
+          "transparent_target_bits": 101
+        },
+        "source_commitment_groups": [
+          3,
+          3,
+          2
+        ],
+        "source_leaf_group_size": 8
+      },
+      "schedule": {
+        "final_log_dimension": 9,
+        "fold_arity": 8,
+        "fold_grinding_bits": 20,
+        "fresh_main_leaf_group_size": 4,
+        "joint_final_round_commitment": false,
+        "log_blowup": 4,
+        "mask_log_blowup": 11,
+        "query_grinding_bits": 20
+      },
+      "status": "projected"
+    }
+  },
+  "width_five_integration_candidates": {
+    "fold8": {
+      "projection": {
+        "bytes": {
+          "expected_authentication_by_role": {
+            "base_case_source_siblings": 6433.743106173437,
+            "base_case_source_values": 1663.9904785454273,
+            "code_switch_source_siblings": 72729.32531134729,
+            "code_switch_source_values": 19711.97998046875,
+            "fresh_main_siblings": 5601.764529220845,
+            "fresh_main_values": 831.9809572976083,
+            "mask_siblings": 33849.385978725455,
+            "mask_values": 14335.186561507639
+          },
+          "expected_authentication_siblings": 118614.21892546702,
+          "expected_authentication_values": 36543.137977819424,
+          "expected_pcs_before_codec_framing": 193941.35690328645,
+          "expected_submission_before_pcs_codec_framing": 204234.35690328645,
+          "fixed_breakdown": {
+            "base_case_claim": 16,
+            "base_case_roots": 64,
+            "code_switch_ood_answers": 128,
+            "code_switch_roots": 256,
+            "grinding_nonces": 80,
+            "main_message_reveal": 8192,
+            "main_randomness_reveal": 208,
+            "mask_reveals": 18464,
+            "masked_sumcheck_auxiliaries": 96,
+            "masked_sumcheck_roots": 192,
+            "masked_sumcheck_wires": 11088
+          },
+          "fixed_non_pcs": 10293,
+          "fixed_protocol": 38784
+        },
+        "destination_coset_shifts": [
+          2,
+          3,
+          4,
+          5
+        ],
+        "digest_bytes": 32,
+        "fold_arity": 8,
+        "geometry": {
+          "fresh_main_tree_bytes": 16777184,
+          "goldilocks_maximum_log": 32,
+          "main": [
+            {
+              "codeword_bytes_per_polynomial": 1073741824,
+              "codeword_row_log": 24,
+              "folding_width": 8,
+              "interleaved_element_log": 27
+            },
+            {
+              "codeword_bytes_per_polynomial": 1073741824,
+              "codeword_row_log": 23,
+              "folding_width": 8,
+              "interleaved_element_log": 26
+            },
+            {
+              "codeword_bytes_per_polynomial": 536870912,
+              "codeword_row_log": 22,
+              "folding_width": 8,
+              "interleaved_element_log": 25
+            },
+            {
+              "codeword_bytes_per_polynomial": 268435456,
+              "codeword_row_log": 21,
+              "folding_width": 8,
+              "interleaved_element_log": 24
+            },
+            {
+              "codeword_bytes_per_polynomial": 134217728,
+              "codeword_row_log": 20,
+              "folding_width": 8,
+              "interleaved_element_log": 23
+            }
+          ],
+          "mask_retained_state_bytes": 213957216,
+          "masks": [
+            {
+              "codeword_bytes": 67108864,
+              "codeword_row_log": 17,
+              "storage_width": 32,
+              "width": 24
+            },
+            {
+              "codeword_bytes": 2097152,
+              "codeword_row_log": 15,
+              "storage_width": 4,
+              "width": 3
+            },
+            {
+              "codeword_bytes": 2097152,
+              "codeword_row_log": 17,
+              "storage_width": 1,
+              "width": 1
+            },
+            {
+              "codeword_bytes": 2097152,
+              "codeword_row_log": 15,
+              "storage_width": 4,
+              "width": 3
+            },
+            {
+              "codeword_bytes": 1048576,
+              "codeword_row_log": 16,
+              "storage_width": 1,
+              "width": 1
+            },
+            {
+              "codeword_bytes": 2097152,
+              "codeword_row_log": 15,
+              "storage_width": 4,
+              "width": 3
+            },
+            {
+              "codeword_bytes": 1048576,
+              "codeword_row_log": 16,
+              "storage_width": 1,
+              "width": 1
+            },
+            {
+              "codeword_bytes": 2097152,
+              "codeword_row_log": 15,
+              "storage_width": 4,
+              "width": 3
+            },
+            {
+              "codeword_bytes": 1048576,
+              "codeword_row_log": 16,
+              "storage_width": 1,
+              "width": 1
+            },
+            {
+              "codeword_bytes": 2097152,
+              "codeword_row_log": 15,
+              "storage_width": 4,
+              "width": 3
+            }
+          ],
+          "maximum_checked_log": 27,
+          "scope": "Shape only. Codeword and tree byte counts are not total workspace or peak RSS."
+        },
+        "hypothetical_source_grouping": {
+          "expected_authentication_siblings": 102191.87143534934,
+          "expected_authentication_values": 36543.137977819424,
+          "expected_bytes_saved": 16422.34749011768,
+          "expected_submission_before_pcs_codec_framing": 187812.00941316877,
+          "requires": "Grouped width-five backend and package support, absent from the current wrapper.",
+          "source_commitment_groups": [
+            3,
+            5
+          ]
+        },
+        "initial_coset_shift": 7,
+        "maximum_claims": 10,
+        "private_mask_elements": 659,
+        "queries": {
+          "final": 13,
+          "fold_grinding_bits": 16,
+          "mask": 8,
+          "mask_query_grinding_bits": 20,
+          "query_grinding_bits": 20,
+          "rounds": [
+            28,
+            17,
+            13,
+            12
+          ]
+        },
+        "row_log": 24,
+        "security": {
+          "authentication_assumption_bits": 128.0,
+          "outer_knowledge_bits": 117.8901693450492,
+          "pcs_knowledge_bits": 100.41417968168086,
+          "pcs_privacy_bits": "zero probability",
+          "private_linear_batching_bits_included_in_pcs": 124.83007499788569,
+          "projected_complete_honest_verifier_privacy_bits": 126.999999999328,
+          "projected_complete_interactive_knowledge_bits": 100.41417176087985,
+          "scope": "Conditional PCS model and shape-level outer union bound for the pinned circuit. No proof or verifier calibration was run.",
+          "target_pcs_bits": 100,
+          "transparent_target_bits": 101
+        },
+        "source_commitment_groups": [
+          3,
+          3,
+          2
+        ],
+        "source_leaf_group_size": 8
+      },
+      "schedule": {
+        "final_log_dimension": 9,
+        "fold_arity": 8,
+        "fold_grinding_bits": 16,
+        "fresh_main_leaf_group_size": 4,
+        "joint_final_round_commitment": false,
+        "log_blowup": 3,
+        "mask_log_blowup": 11,
+        "query_grinding_bits": 20
+      },
+      "status": "projected"
+    },
+    "fold16": {
+      "projection": {
+        "bytes": {
+          "expected_authentication_by_role": {
+            "base_case_source_siblings": 8628.764005082767,
+            "base_case_source_values": 4607.962646663189,
+            "code_switch_source_siblings": 61709.5993253639,
+            "code_switch_source_values": 35839.937927246094,
+            "fresh_main_siblings": 7476.806026955244,
+            "fresh_main_values": 1151.9626472443342,
+            "mask_siblings": 27857.846341211858,
+            "mask_values": 13055.309601290151
+          },
+          "expected_authentication_siblings": 105673.01569861376,
+          "expected_authentication_values": 54655.17282244377,
+          "expected_pcs_before_codec_framing": 194792.18852105754,
+          "expected_submission_before_pcs_codec_framing": 205085.18852105754,
+          "fixed_breakdown": {
+            "base_case_claim": 16,
+            "base_case_roots": 64,
+            "code_switch_ood_answers": 96,
+            "code_switch_roots": 192,
+            "grinding_nonces": 64,
+            "main_message_reveal": 4096,
+            "main_randomness_reveal": 288,
+            "mask_reveals": 18272,
+            "masked_sumcheck_auxiliaries": 80,
+            "masked_sumcheck_roots": 160,
+            "masked_sumcheck_wires": 11136
+          },
+          "fixed_non_pcs": 10293,
+          "fixed_protocol": 34464
+        },
+        "destination_coset_shifts": [
+          2,
+          3,
+          4
+        ],
+        "digest_bytes": 32,
+        "fold_arity": 16,
+        "geometry": {
+          "fresh_main_tree_bytes": 16777184,
+          "goldilocks_maximum_log": 32,
+          "main": [
+            {
+              "codeword_bytes_per_polynomial": 1073741824,
+              "codeword_row_log": 23,
+              "folding_width": 16,
+              "interleaved_element_log": 27
+            },
+            {
+              "codeword_bytes_per_polynomial": 1073741824,
+              "codeword_row_log": 22,
+              "folding_width": 16,
+              "interleaved_element_log": 26
+            },
+            {
+              "codeword_bytes_per_polynomial": 536870912,
+              "codeword_row_log": 21,
+              "folding_width": 16,
+              "interleaved_element_log": 25
+            },
+            {
+              "codeword_bytes_per_polynomial": 268435456,
+              "codeword_row_log": 20,
+              "folding_width": 16,
+              "interleaved_element_log": 24
+            }
+          ],
+          "mask_retained_state_bytes": 201372064,
+          "masks": [
+            {
+              "codeword_bytes": 67108864,
+              "codeword_row_log": 17,
+              "storage_width": 32,
+              "width": 24
+            },
+            {
+              "codeword_bytes": 2097152,
+              "codeword_row_log": 15,
+              "storage_width": 4,
+              "width": 4
+            },
+            {
+              "codeword_bytes": 2097152,
+              "codeword_row_log": 17,
+              "storage_width": 1,
+              "width": 1
+            },
+            {
+              "codeword_bytes": 2097152,
+              "codeword_row_log": 15,
+              "storage_width": 4,
+              "width": 4
+            },
+            {
+              "codeword_bytes": 1048576,
+              "codeword_row_log": 16,
+              "storage_width": 1,
+              "width": 1
+            },
+            {
+              "codeword_bytes": 2097152,
+              "codeword_row_log": 15,
+              "storage_width": 4,
+              "width": 4
+            },
+            {
+              "codeword_bytes": 1048576,
+              "codeword_row_log": 16,
+              "storage_width": 1,
+              "width": 1
+            },
+            {
+              "codeword_bytes": 2097152,
+              "codeword_row_log": 15,
+              "storage_width": 4,
+              "width": 4
+            }
+          ],
+          "maximum_checked_log": 27,
+          "scope": "Shape only. Codeword and tree byte counts are not total workspace or peak RSS."
+        },
+        "hypothetical_source_grouping": {
+          "expected_authentication_siblings": 90146.66604556271,
+          "expected_authentication_values": 54655.17282244377,
+          "expected_bytes_saved": 15526.34965305106,
+          "expected_submission_before_pcs_codec_framing": 189558.83886800648,
+          "requires": "Grouped width-five backend and package support, absent from the current wrapper.",
+          "source_commitment_groups": [
+            3,
+            5
+          ]
+        },
+        "initial_coset_shift": 7,
+        "maximum_claims": 10,
+        "private_mask_elements": 659,
+        "queries": {
+          "final": 18,
+          "fold_grinding_bits": 16,
+          "mask": 8,
+          "mask_query_grinding_bits": 20,
+          "query_grinding_bits": 20,
+          "rounds": [
+            28,
+            15,
+            13
+          ]
+        },
+        "row_log": 24,
+        "security": {
+          "authentication_assumption_bits": 128.0,
+          "outer_knowledge_bits": 117.8901693450492,
+          "pcs_knowledge_bits": 100.5812119272257,
+          "pcs_privacy_bits": "zero probability",
+          "private_linear_batching_bits_included_in_pcs": 124.83007499788569,
+          "projected_complete_honest_verifier_privacy_bits": 126.999999999328,
+          "projected_complete_interactive_knowledge_bits": 100.58120303417695,
+          "scope": "Conditional PCS model and shape-level outer union bound for the pinned circuit. No proof or verifier calibration was run.",
+          "target_pcs_bits": 100,
+          "transparent_target_bits": 101
+        },
+        "source_commitment_groups": [
+          3,
+          3,
+          2
+        ],
+        "source_leaf_group_size": 16
+      },
+      "schedule": {
+        "final_log_dimension": 8,
+        "fold_arity": 16,
+        "fold_grinding_bits": 16,
+        "fresh_main_leaf_group_size": 4,
+        "joint_final_round_commitment": false,
+        "log_blowup": 3,
+        "mask_log_blowup": 11,
+        "query_grinding_bits": 20
+      },
+      "status": "projected"
+    }
+  }
+}

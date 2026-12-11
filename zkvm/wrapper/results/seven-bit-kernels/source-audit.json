@@ -1,0 +1,18 @@
+{
+  "baseline_manifest_sha256": "b31e3dfba614a8f0a078a980d6c2e24f147ffa9e2a9081ad46770adbdd1e420c",
+  "baseline_files": 774,
+  "changed": [
+    "hypercat/hypercat/src/lib.rs",
+    "hypercat/hypercat/src/ml_plonk.rs",
+    "hypercat/hypercat/src/ml_plonk/hyper.rs",
+    "hypercat/hypercat/src/ml_plonk/hyper/mulperm.rs"
+  ],
+  "added": [
+    "hypercat/src/ml_plonk/hyper/mulperm/seven_bit.rs",
+    "hypercat/src/ml_plonk/hyper/mulperm/seven_bit_fixture.rs",
+    "hypercat/src/ml_plonk/hyper/mulperm/seven_bit_simd.rs",
+    "hypercat/examples/mulperm_seven_bit.rs"
+  ],
+  "missing": [],
+  "local_overlay_matches_measured_archive": true
+}

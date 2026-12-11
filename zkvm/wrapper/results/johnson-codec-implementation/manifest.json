@@ -1,0 +1,90 @@
+{
+  "captured_utc": "2026-12-03T16:48:36.447406+00:00",
+  "status": "synthetic_parameter_and_codec_conformance_only",
+  "tests_passed": 3,
+  "cryptographic_proof_generated": false,
+  "benchmark_run": false,
+  "production_protocol_changed": false,
+  "security_status": "ExplicitlyUncalibrated",
+  "command": "cargo test --release -p hypercat --features experimental-native-zk --lib public_second_johnson -- --nocapture --test-threads=1",
+  "summaries": {
+    "johnson-comparable-margin": {
+      "kind": "johnson_synthetic_serialization_not_a_proof",
+      "fixture": "johnson-comparable-margin",
+      "main_queries": [
+        57,
+        29,
+        20,
+        15
+      ],
+      "mask_queries": 17,
+      "grinding_bits": 30,
+      "fixed": 14376,
+      "framing": 331,
+      "authentication": 139184,
+      "pcs": 153891,
+      "outer": 10200,
+      "envelope": 269,
+      "complete_submission": 164360
+    },
+    "johnson-rational-fallback": {
+      "kind": "johnson_synthetic_serialization_not_a_proof",
+      "fixture": "johnson-rational-fallback",
+      "main_queries": [
+        58,
+        28,
+        19,
+        15
+      ],
+      "mask_queries": 18,
+      "grinding_bits": 30,
+      "fixed": 14472,
+      "framing": 331,
+      "authentication": 139968,
+      "pcs": 154771,
+      "outer": 10200,
+      "envelope": 269,
+      "complete_submission": 165240
+    },
+    "johnson-target102": {
+      "kind": "johnson_synthetic_serialization_not_a_proof",
+      "fixture": "johnson-target102",
+      "main_queries": [
+        54,
+        27,
+        18,
+        14
+      ],
+      "mask_queries": 16,
+      "grinding_bits": 30,
+      "fixed": 14136,
+      "framing": 331,
+      "authentication": 130880,
+      "pcs": 145347,
+      "outer": 10200,
+      "envelope": 269,
+      "complete_submission": 155816
+    }
+  },
+  "source_sha256": {
+    "C:\\Users\\peter\\repo\\hypercat\\hypercat\\src\\pcs\\whir\\zk\\codec.rs": "0d7f08283fecfba503611724d310be1671197d0c0ac56f67314054e9aab1a07a",
+    "C:\\Users\\peter\\repo\\hypercat\\hypercat\\src\\pcs\\whir\\zk\\codec_johnson_tests.rs": "8b944be47448bfb251087ca5fdd7a7ebb385972d2968a85541ac7b1a7dcd6273",
+    "C:\\Users\\peter\\repo\\hypercat\\hypercat\\src\\pcs\\whir\\zk\\codec_shape_tests.rs": "d8cb4caa0e13a2b2a8755171cca8d03128e42a6d19c2b39fc41652bfaa70c5e7",
+    "C:\\Users\\peter\\repo\\hypercat\\hypercat\\src\\pcs\\whir\\zk.rs": "276dafc9137912883bc7037e9ee5604eb545df88f409989620ae0b7288440177",
+    "C:\\Users\\peter\\repo\\hypercat\\hypercat\\src\\pcs\\whir\\zk\\soundness.rs": "a908f7893be6a58738dfae64e9af567358498ccdfa774725ac9939288ea21f0c",
+    "C:\\Users\\peter\\repo\\monad\\zkvm\\wrapper\\results\\small-wrapper-johnson\\johnson.json": "354f37f85df5e0869002bcf78ca92a3cd6b5f24bd4b88a6bc05c0a3f91c4fc95",
+    "C:\\Users\\peter\\repo\\monad\\zkvm\\wrapper\\results\\johnson-codec-implementation\\README.md": "2b835db86187adaae0d86a174ab421b049b5402271f5fdfde82c7d20a5e19bd8",
+    "C:\\Users\\peter\\repo\\monad\\zkvm\\wrapper\\results\\johnson-codec-implementation\\collect.py": "773222b95417f76d8eebf0aca8772294312c298479a3bc021856bdc296798d40"
+  },
+  "evidence_sha256": {
+    "codec.log": "d96d54ec77f52e01e5e751d2660cf51df79bbcf0c93a0e0ca4bfe65e3bcee69c",
+    "components.json": "25a60fbc80b115d334ca9a12d3ddb5fc121897beaf7b7063f81c59f54bddc512"
+  },
+  "metadata_refresh": {
+    "updated_utc": "2026-12-03T16:50:57.317895+00:00",
+    "file": "C:\\Users\\peter\\repo\\monad\\zkvm\\wrapper\\results\\small-wrapper-johnson\\johnson.json",
+    "previous_sha256": "18de2830d9fcea56b171b55970b4b06e5c41ba1505dc2b7c2f399d6a6d845b6e",
+    "current_sha256": "354f37f85df5e0869002bcf78ca92a3cd6b5f24bd4b88a6bc05c0a3f91c4fc95",
+    "note": "Model metadata only: explicit pool211/public-second/future64/arity16; numerical profiles unchanged. Existing structural test log and results retained; no build or test rerun."
+  }
+}

@@ -1,0 +1,145 @@
+{
+  "agreement": 0.6,
+  "application_scope": "actual masked MulPerm kernels on fixed 64-row multiplication/copy circuit",
+  "capacity_assumptions": false,
+  "claims": 5,
+  "code_stages": 3,
+  "compact_inner_bytes": 86288,
+  "compact_inner_components_bytes": {
+    "fold_messages_roots_ood": 288,
+    "header": 32,
+    "merkle_siblings": 55872,
+    "queried_field_values": 22144,
+    "query_indices": 2304,
+    "terminal_blinded_message_and_seed": 5600,
+    "terminal_root_and_blind_claim": 48
+  },
+  "compact_proof_bytes": 88484,
+  "dense_covectors_transmitted": false,
+  "events": [
+    {
+      "bits": 125.99999999,
+      "error": 1.1754943589701883e-38,
+      "event": "private-claim-batching",
+      "stage": 0
+    },
+    {
+      "bits": 127.99999999,
+      "error": 2.938735897425471e-39,
+      "event": "epsilon",
+      "stage": 0
+    },
+    {
+      "bits": 102.80634784537868,
+      "error": 1.1277310909710674e-31,
+      "event": "fold-0",
+      "stage": 0
+    },
+    {
+      "bits": 103.80634777018878,
+      "error": 5.638655748728927e-32,
+      "event": "fold-1",
+      "stage": 0
+    },
+    {
+      "bits": 241.2965018971679,
+      "error": 2.304172983284573e-73,
+      "event": "ood-tuple",
+      "stage": 0
+    },
+    {
+      "bits": 106.12299087097352,
+      "error": 1.1318699194204649e-32,
+      "event": "source-query-and-batching",
+      "stage": 0
+    },
+    {
+      "bits": 127.99999999,
+      "error": 2.938735897425471e-39,
+      "event": "epsilon",
+      "stage": 1
+    },
+    {
+      "bits": 102.5456193412367,
+      "error": 1.3511160541088138e-31,
+      "event": "fold-0",
+      "stage": 1
+    },
+    {
+      "bits": 103.54561927847821,
+      "error": 6.755580564417659e-32,
+      "event": "fold-1",
+      "stage": 1
+    },
+    {
+      "bits": 241.64103978098913,
+      "error": 1.8146749427959408e-73,
+      "event": "ood-tuple",
+      "stage": 1
+    },
+    {
+      "bits": 106.12299087097352,
+      "error": 1.1318699194204649e-32,
+      "event": "source-query-and-batching",
+      "stage": 1
+    },
+    {
+      "bits": 104.71782872395704,
+      "error": 2.9977297177776975e-32,
+      "event": "base-gamma",
+      "stage": 2
+    },
+    {
+      "bits": 106.1230455599337,
+      "error": 1.1318270138763625e-32,
+      "event": "base-query",
+      "stage": 2
+    }
+  ],
+  "fold_switch_iterations": 2,
+  "full_inner_bytes": 234064,
+  "full_proof_bytes": 236260,
+  "grinding_bits": 0,
+  "interactive_union_bits": 100.85623696733788,
+  "layouts": [
+    {
+      "auxiliary_per_column": 36,
+      "fresh_ood_padding": 0,
+      "main_per_column": 48,
+      "mask_per_column": 2,
+      "occupied_degree": 230,
+      "seed_per_column": 144,
+      "stage": 0,
+      "width": 4
+    },
+    {
+      "auxiliary_per_column": 46,
+      "fresh_ood_padding": 2,
+      "main_per_column": 12,
+      "mask_per_column": 2,
+      "occupied_degree": 204,
+      "seed_per_column": 144,
+      "stage": 1,
+      "width": 4
+    },
+    {
+      "auxiliary_per_column": 194,
+      "fresh_ood_padding": 2,
+      "main_per_column": 12,
+      "mask_per_column": 0,
+      "occupied_degree": 350,
+      "seed_per_column": 144,
+      "stage": 2,
+      "width": 1
+    }
+  ],
+  "outer_framing_and_source_root_bytes": 68,
+  "outer_payload_bytes": 2128,
+  "polynomial_elements": 64,
+  "polynomials": 3,
+  "private_elements": 141,
+  "queries": 144,
+  "replay_digest": "921dba83f6db457e1a875192c8deedc441a7574f6040f6a855dfeaa6a02def41",
+  "rows": 2048,
+  "status": "inner interactive ledger only; outer composition and compiled ZK not certified"
+}

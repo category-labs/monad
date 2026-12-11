@@ -1,0 +1,2 @@
+[ perf record: Woken up 1389 times to write data ]
+[ perf record: Captured and wrote 347.278 MB /home/prindal/.cache/zisk-wrapper-phase3-profile/runs/prove.IAUBzopa/perf.data (83810 samples) ]

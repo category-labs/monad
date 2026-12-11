@@ -1,0 +1,49 @@
+{
+  "description": "Current local build inputs; Git index was not changed",
+  "repositories": {
+    "hypercat": {
+      "commit": "75cf1cdbf640fc51c8947acfe895887140b14b47",
+      "branch": "rindal/zisk-wapper",
+      "tracked_diff_full_sha256": "f1cf301522f5abb171b2038e0fabaa0cbad2f162a48d93a9331dd859b3767b2f",
+      "tracked_diff_included_sha256": "9990876a73dda8d8de5366a2c0d5504e65c91c97b36d2bf9ed826965f00e6894",
+      "modified_included_paths": [
+        "hypercat/native/spin/blake3_strided/strided.cpp",
+        "hypercat/src/crypto/blake3_many.rs",
+        "hypercat/src/merkle.rs",
+        "hypercat/src/pcs/brakedown.rs",
+        "hypercat/src/pcs/brakedown/packed.rs",
+        "hypercat/src/pcs/brakedown/packed/spin_layout.rs"
+      ],
+      "untracked_included_paths": [],
+      "scope": [
+        "Cargo.toml",
+        "Cargo.lock",
+        "LICENSE",
+        "hypercat",
+        "hypercat-bench",
+        "shielded",
+        "shielded-demo"
+      ]
+    },
+    "hypercat/build/backends/blst": {
+      "commit": "bdfef2886ac865ee0574d85bbb2352fd11801c18",
+      "branch": null,
+      "tracked_diff_full_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "tracked_diff_included_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "modified_included_paths": [],
+      "untracked_included_paths": [],
+      "scope": [
+        "CMakeLists.txt",
+        "LICENSE",
+        "THIRD_PARTY_NOTICES",
+        "bindings",
+        "blst",
+        "BTE",
+        "build"
+      ]
+    }
+  },
+  "file_count": 773,
+  "file_bytes": 14829745,
+  "source_tree_manifest_sha256": "741acb812fc646424ebb7552aa257858a3cf214a3cd3111878195d07fd43d522"
+}

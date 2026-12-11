@@ -1,0 +1,634 @@
+{
+  "scope": "Finite affine terminal coefficients only, before adaptive group counts, Merkle, statement binding or recursion",
+  "method": "Reuses verify_candidate from the archived affine screen with a fresh grid and native derived-fixed framing correction",
+  "tool_sha256": "09d3f6177fed4aefd3dafa16da8fb48d5c6812983a2b2faef25f426a46074a94",
+  "grid": {
+    "trace_rows": [
+      4096,
+      8192
+    ],
+    "rate_bits": [
+      1,
+      11
+    ],
+    "rate_caps": [
+      9,
+      10,
+      11
+    ],
+    "work_bits": [
+      32,
+      36
+    ],
+    "max_queries": 15,
+    "fold_count": [
+      1,
+      3
+    ],
+    "fold_bits": [
+      1,
+      6
+    ],
+    "max_sum_fold_bits": 11,
+    "agreement_multiplier": "1.001+0.008*i, 0<=i<=250; round agreement to 9 decimals",
+    "ranking": "Smallest native-derived ceiling among screened valid profiles; arithmetic margin as a tie-breaker"
+  },
+  "application_envelope_bytes": 269,
+  "profiles": [
+    {
+      "trace_rows": 4096,
+      "rate_bits": 10,
+      "lde_points": 4194304,
+      "fold_bits": [
+        4
+      ],
+      "queries": 14,
+      "work_bits": 32,
+      "expected_unbounded_work_trials": 4294967296,
+      "agreement": "0.033342134",
+      "final_agreement": "0.033359776974853515625",
+      "initial_strict_degree": 4112,
+      "final_strict_degree": 261,
+      "list_bound": 246,
+      "affine_parameters": [
+        {
+          "domain": 4194304,
+          "largest_degree": 4111,
+          "levels": 10,
+          "agreement": 139838,
+          "multiplicity": 10,
+          "interpolation_cap": 4028
+        },
+        {
+          "domain": 262144,
+          "largest_degree": 260,
+          "levels": 4,
+          "agreement": 8741,
+          "multiplicity": 80,
+          "interpolation_cap": 14911
+        }
+      ],
+      "field_and_trial_coefficients": {
+        "permutation": "2.191226795246947081715984345019954789615567286744482391290230069973271087600043686356285E-31",
+        "quotient": "1.298091359251418054505787284205365425805569250184224748535399438359112900157912281996062E-32",
+        "deep": "2.675343446859948092175076299097156995480588473905161927301068633281853757321101610561729E-32",
+        "batch": "2.151154663010738161130430767927525987510918913654302801745960028991090435400396131219843E-35",
+        "fold_1": "9.850642664727491224408443445059697845005938689830584644151466152273542612208165015731220E-36",
+        "work_and_query": "4.922254651416454222805170284401118996638431108938286712533155887820565265948247922461149E-31"
+      },
+      "coefficient_bits": 100.07073933140661,
+      "full_bytes": 66389,
+      "derived_fixed_bytes": 54521,
+      "dense_wire_gib": 4.21875,
+      "maximum_rate_bits": 10,
+      "native_derived_payload_bytes": 54140,
+      "native_derived_envelope_bytes": 54409,
+      "native_framing_bytes_removed": 112,
+      "strict_degree_schedule": [
+        4112,
+        261
+      ]
+    },
+    {
+      "trace_rows": 4096,
+      "rate_bits": 11,
+      "lde_points": 8388608,
+      "fold_bits": [
+        4
+      ],
+      "queries": 13,
+      "work_bits": 32,
+      "expected_unbounded_work_trials": 4294967296,
+      "agreement": "0.024284849",
+      "final_agreement": "0.0242936704874267578125",
+      "initial_strict_degree": 4112,
+      "final_strict_degree": 261,
+      "list_bound": 238,
+      "affine_parameters": [
+        {
+          "domain": 8388608,
+          "largest_degree": 4111,
+          "levels": 10,
+          "agreement": 203707,
+          "multiplicity": 6,
+          "interpolation_cap": 3474
+        },
+        {
+          "domain": 524288,
+          "largest_degree": 260,
+          "levels": 4,
+          "agreement": 12733,
+          "multiplicity": 13,
+          "interpolation_cap": 4129
+        }
+      ],
+      "field_and_trial_coefficients": {
+        "permutation": "2.119967387271436607513838512661582276132134204248726866370222588022920808328497550214617E-31",
+        "quotient": "1.255877006105030475497468998540150290007014152617258090046443359062881586331638711849849E-32",
+        "deep": "2.588340407937673357470195769045248834345632309989486148590039035773321667962744634080115E-32",
+        "batch": "2.074747530169328947823855919551861575918365709457793533110649586782651957042214104817539E-35",
+        "fold_1": "9.051306505546705124829966837001804123407991158350310358615176813180854764982210481308600E-36",
+        "work_and_query": "2.390291757031466109355588129652637573086569848479108393967466754044929011960312932141977E-31"
+      },
+      "coefficient_bits": 100.68846830826274,
+      "full_bytes": 63980,
+      "derived_fixed_bytes": 52557,
+      "dense_wire_gib": 8.4375,
+      "maximum_rate_bits": 11,
+      "native_derived_payload_bytes": 52184,
+      "native_derived_envelope_bytes": 52453,
+      "native_framing_bytes_removed": 104,
+      "strict_degree_schedule": [
+        4112,
+        261
+      ]
+    },
+    {
+      "trace_rows": 4096,
+      "rate_bits": 9,
+      "lde_points": 2097152,
+      "fold_bits": [
+        4
+      ],
+      "queries": 15,
+      "work_bits": 36,
+      "expected_unbounded_work_trials": 68719476736,
+      "agreement": "0.047152898",
+      "final_agreement": "0.04718818394970703125",
+      "initial_strict_degree": 4112,
+      "final_strict_degree": 261,
+      "list_bound": 172,
+      "affine_parameters": [
+        {
+          "domain": 2097152,
+          "largest_degree": 4111,
+          "levels": 10,
+          "agreement": 98877,
+          "multiplicity": 9,
+          "interpolation_cap": 5286
+        },
+        {
+          "domain": 131072,
+          "largest_degree": 260,
+          "levels": 4,
+          "agreement": 6181,
+          "multiplicity": 80,
+          "interpolation_cap": 10044
+        }
+      ],
+      "field_and_trial_coefficients": {
+        "permutation": "1.532077271473475195346135395705009039893811273658743785780160861932531004338241927045858E-31",
+        "quotient": "9.076085926473329486788431418021254196689345976897831575125557048689732472648817581435883E-33",
+        "deep": "1.870565336828906796154931396116699866965120200545449785209126742667516669256423638323797E-32",
+        "batch": "1.501694033876684129201058012638079020955481233517939466524211931224638527736887330622499E-35",
+        "fold_1": "6.864887012017947575213688253558227399549635690805905379018637423359327861303700424267064E-36",
+        "work_and_query": "1.863884994191335019262290349164336471568809531883124074907409333329641976350353381961684E-31"
+      },
+      "coefficient_bits": 101.10241991315084,
+      "full_bytes": 68548,
+      "derived_fixed_bytes": 56285,
+      "dense_wire_gib": 2.109375,
+      "maximum_rate_bits": 9,
+      "native_derived_payload_bytes": 55896,
+      "native_derived_envelope_bytes": 56165,
+      "native_framing_bytes_removed": 120,
+      "strict_degree_schedule": [
+        4112,
+        261
+      ]
+    },
+    {
+      "trace_rows": 4096,
+      "rate_bits": 10,
+      "lde_points": 4194304,
+      "fold_bits": [
+        4
+      ],
+      "queries": 14,
+      "work_bits": 36,
+      "expected_unbounded_work_trials": 68719476736,
+      "agreement": "0.03559625",
+      "final_agreement": "0.035613892974853515625",
+      "initial_strict_degree": 4112,
+      "final_strict_degree": 261,
+      "list_bound": 120,
+      "affine_parameters": [
+        {
+          "domain": 4194304,
+          "largest_degree": 4111,
+          "levels": 10,
+          "agreement": 149292,
+          "multiplicity": 4,
+          "interpolation_cap": 1359
+        },
+        {
+          "domain": 262144,
+          "largest_degree": 260,
+          "levels": 4,
+          "agreement": 9332,
+          "multiplicity": 7,
+          "interpolation_cap": 986
+        }
+      ],
+      "field_and_trial_coefficients": {
+        "permutation": "1.068891119632657113032187485375587702251496237436332873800112229255254189073192042125017E-31",
+        "quotient": "6.332152971958136851247742849782270369783264635044998773343411894434697073941035521932011E-33",
+        "deep": "1.305045583834121020573207950779100973405165109222030208439545674771635979181025175883770E-32",
+        "batch": "1.040312500962164315246039915323635195750326472093024695271195519566756865025564375399710E-35",
+        "fold_1": "4.419858761149958278894667567570208064419900024436038933361792260113649256029133391329408E-36",
+        "work_and_query": "7.684090046589007681733553301129517283698451481659292777784687218003874549846692704084303E-32"
+      },
+      "coefficient_bits": 101.95738576849203,
+      "full_bytes": 66389,
+      "derived_fixed_bytes": 54521,
+      "dense_wire_gib": 4.21875,
+      "maximum_rate_bits": 10,
+      "native_derived_payload_bytes": 54140,
+      "native_derived_envelope_bytes": 54409,
+      "native_framing_bytes_removed": 112,
+      "strict_degree_schedule": [
+        4112,
+        261
+      ]
+    },
+    {
+      "trace_rows": 4096,
+      "rate_bits": 11,
+      "lde_points": 8388608,
+      "fold_bits": [
+        4
+      ],
+      "queries": 13,
+      "work_bits": 36,
+      "expected_unbounded_work_trials": 68719476736,
+      "agreement": "0.026587151",
+      "final_agreement": "0.0265959724874267578125",
+      "initial_strict_degree": 4112,
+      "final_strict_degree": 261,
+      "list_bound": 120,
+      "affine_parameters": [
+        {
+          "domain": 8388608,
+          "largest_degree": 4111,
+          "levels": 10,
+          "agreement": 223020,
+          "multiplicity": 3,
+          "interpolation_cap": 681
+        },
+        {
+          "domain": 524288,
+          "largest_degree": 260,
+          "levels": 4,
+          "agreement": 13940,
+          "multiplicity": 4,
+          "interpolation_cap": 664
+        }
+      ],
+      "field_and_trial_coefficients": {
+        "permutation": "1.068891119632657113032187485375587702251496237436332873800112229255254189073192042125017E-31",
+        "quotient": "6.332152971958136851247742849782270369783264635044998773343411894434697073941035521932011E-33",
+        "deep": "1.305045583834121020573207950779117059333932257137556041305902034843691597292140151637033E-32",
+        "batch": "1.031496293326886157904777404944065049664821926680276669897514001910623674347522264755509E-35",
+        "fold_1": "4.290554382499294506476353078050519657358502824069183556512817147308171029242125748063276E-36",
+        "work_and_query": "4.847597259994293496992569745922668174715107906060878290389610925262408360238957426405858E-32"
+      },
+      "coefficient_bits": 102.17437695272048,
+      "full_bytes": 63980,
+      "derived_fixed_bytes": 52557,
+      "dense_wire_gib": 8.4375,
+      "maximum_rate_bits": 11,
+      "native_derived_payload_bytes": 52184,
+      "native_derived_envelope_bytes": 52453,
+      "native_framing_bytes_removed": 104,
+      "strict_degree_schedule": [
+        4112,
+        261
+      ]
+    },
+    {
+      "trace_rows": 8192,
+      "rate_bits": 10,
+      "lde_points": 8388608,
+      "fold_bits": [
+        3,
+        3
+      ],
+      "queries": 15,
+      "work_bits": 32,
+      "expected_unbounded_work_trials": 4294967296,
+      "agreement": "0.036868699",
+      "final_agreement": "0.0368956402994384765625",
+      "initial_strict_degree": 8232,
+      "final_strict_degree": 132,
+      "list_bound": 94,
+      "affine_parameters": [
+        {
+          "domain": 8388608,
+          "largest_degree": 8231,
+          "levels": 10,
+          "agreement": 309268,
+          "multiplicity": 3,
+          "interpolation_cap": 829
+        },
+        {
+          "domain": 1048576,
+          "largest_degree": 1031,
+          "levels": 3,
+          "agreement": 38660,
+          "multiplicity": 4,
+          "interpolation_cap": 506
+        },
+        {
+          "domain": 131072,
+          "largest_degree": 131,
+          "levels": 3,
+          "agreement": 4833,
+          "multiplicity": 6,
+          "interpolation_cap": 664
+        }
+      ],
+      "field_and_trial_coefficients": {
+        "permutation": "1.674596087424496143750427060421754066860677438650254835620175825833231562881334199329193E-31",
+        "quotient": "4.960186494700540533477398565662778456330223964118582372452339317307179374587144492180075E-33",
+        "deep": "2.046587975233230933970483557219131964546739944231124635215683584080155594504075731776727E-32",
+        "batch": "8.110911024450742843754617747562317007658819031953132050276561090503422454150702602738050E-36",
+        "fold_1": "2.459721930241033932161564275926584642371439390256131588798705456360200060579960558908564E-36",
+        "fold_2": "2.636046082946484352084787614123663245834578957473667604174926757941388329731560335708718E-36",
+        "work_and_query": "7.441592994970730338824214272149620691394879733007511560164539965619085990730586667461977E-32"
+      },
+      "coefficient_bits": 101.56123116357503,
+      "full_bytes": 75309,
+      "derived_fixed_bytes": 62296,
+      "dense_wire_gib": 8.4375,
+      "maximum_rate_bits": 10,
+      "native_derived_payload_bytes": 61892,
+      "native_derived_envelope_bytes": 62161,
+      "native_framing_bytes_removed": 135,
+      "strict_degree_schedule": [
+        8232,
+        1032,
+        132
+      ]
+    },
+    {
+      "trace_rows": 8192,
+      "rate_bits": 11,
+      "lde_points": 16777216,
+      "fold_bits": [
+        4,
+        3
+      ],
+      "queries": 13,
+      "work_bits": 32,
+      "expected_unbounded_work_trials": 4294967296,
+      "agreement": "0.025043356",
+      "final_agreement": "0.02507065492730712890625",
+      "initial_strict_degree": 8256,
+      "final_strict_degree": 68,
+      "list_bound": 181,
+      "affine_parameters": [
+        {
+          "domain": 16777216,
+          "largest_degree": 8255,
+          "levels": 10,
+          "agreement": 420148,
+          "multiplicity": 4,
+          "interpolation_cap": 3306
+        },
+        {
+          "domain": 1048576,
+          "largest_degree": 519,
+          "levels": 4,
+          "agreement": 26260,
+          "multiplicity": 6,
+          "interpolation_cap": 1538
+        },
+        {
+          "domain": 131072,
+          "largest_degree": 67,
+          "levels": 3,
+          "agreement": 3283,
+          "multiplicity": 256,
+          "interpolation_cap": 39060
+        }
+      ],
+      "field_and_trial_coefficients": {
+        "permutation": "3.224488210891848957647098914216356235125346982932937502630338558253350137037462660410468E-31",
+        "quotient": "9.550997399370189750632012131754924474423090824526206483126312940772334753194395245580784E-33",
+        "deep": "3.952259744739380758750336363476393181274593458247079240699466058362929076491730580026598E-32",
+        "batch": "1.569284959080222124483525588724845853416092829588573405950988493713844967233348426143503E-35",
+        "fold_1": "6.476973876046886395585366479049751735450937431820708522970418176276531820166748303669628E-36",
+        "fold_2": "6.056734648093950460893240073914541812717206184462908993387642844302659155540642665455443E-36",
+        "work_and_query": "3.599100464238365980166816980625153579304229408462018471340298100638200994841760805384407E-31"
+      },
+      "coefficient_bits": 100.10899061019596,
+      "full_bytes": 68311,
+      "derived_fixed_bytes": 56563,
+      "dense_wire_gib": 16.875,
+      "maximum_rate_bits": 11,
+      "native_derived_payload_bytes": 56177,
+      "native_derived_envelope_bytes": 56446,
+      "native_framing_bytes_removed": 117,
+      "strict_degree_schedule": [
+        8256,
+        520,
+        68
+      ]
+    },
+    {
+      "trace_rows": 8192,
+      "rate_bits": 9,
+      "lde_points": 4194304,
+      "fold_bits": [
+        3,
+        3
+      ],
+      "queries": 15,
+      "work_bits": 36,
+      "expected_unbounded_work_trials": 68719476736,
+      "agreement": "0.04824188",
+      "final_agreement": "0.048295762598876953125",
+      "initial_strict_degree": 8232,
+      "final_strict_degree": 132,
+      "list_bound": 126,
+      "affine_parameters": [
+        {
+          "domain": 4194304,
+          "largest_degree": 8231,
+          "levels": 10,
+          "agreement": 202332,
+          "multiplicity": 6,
+          "interpolation_cap": 2520
+        },
+        {
+          "domain": 524288,
+          "largest_degree": 1031,
+          "levels": 3,
+          "agreement": 25293,
+          "multiplicity": 8,
+          "interpolation_cap": 1616
+        },
+        {
+          "domain": 65536,
+          "largest_degree": 131,
+          "levels": 3,
+          "agreement": 3162,
+          "multiplicity": 96,
+          "interpolation_cap": 9560
+        }
+      ],
+      "field_and_trial_coefficients": {
+        "permutation": "2.244671351228579937367593719288734174728142098616299034980235681436033797053703288462535E-31",
+        "quotient": "6.648760620556043693810129992271383888272427866797248712010582489156431927638087298028612E-33",
+        "deep": "2.743298775312628698726392853293696266369053991242732540663739696106208131136720976931836E-32",
+        "batch": "1.099087218530849667563957848720039043229055205245343594249974555972880372451987915273622E-35",
+        "fold_1": "3.358975109038835831313570759502175422019053737720417225702240663855040057701015839273484E-36",
+        "fold_2": "3.923212397698770208317660376415197615890998146188903255942248861570685306316931986097814E-36",
+        "work_and_query": "2.639706104723476854473426281073198823984846122537462923883642167265067102636585078261055E-31"
+      },
+      "coefficient_bits": 100.59423562807402,
+      "full_bytes": 73059,
+      "derived_fixed_bytes": 60421,
+      "dense_wire_gib": 4.21875,
+      "maximum_rate_bits": 9,
+      "native_derived_payload_bytes": 60017,
+      "native_derived_envelope_bytes": 60286,
+      "native_framing_bytes_removed": 135,
+      "strict_degree_schedule": [
+        8232,
+        1032,
+        132
+      ]
+    },
+    {
+      "trace_rows": 8192,
+      "rate_bits": 10,
+      "lde_points": 8388608,
+      "fold_bits": [
+        3,
+        3
+      ],
+      "queries": 14,
+      "work_bits": 36,
+      "expected_unbounded_work_trials": 68719476736,
+      "agreement": "0.03636751",
+      "final_agreement": "0.0363944512994384765625",
+      "initial_strict_degree": 8232,
+      "final_strict_degree": 132,
+      "list_bound": 103,
+      "affine_parameters": [
+        {
+          "domain": 8388608,
+          "largest_degree": 8231,
+          "levels": 10,
+          "agreement": 305063,
+          "multiplicity": 3,
+          "interpolation_cap": 2583
+        },
+        {
+          "domain": 1048576,
+          "largest_degree": 1031,
+          "levels": 3,
+          "agreement": 38135,
+          "multiplicity": 4,
+          "interpolation_cap": 698
+        },
+        {
+          "domain": 131072,
+          "largest_degree": 131,
+          "levels": 3,
+          "agreement": 4767,
+          "multiplicity": 7,
+          "interpolation_cap": 871
+        }
+      ],
+      "field_and_trial_coefficients": {
+        "permutation": "1.834929755369394710705255183228092222198401874265704766690192660221519691242313005647946E-31",
+        "quotient": "5.435097967597400797320979279396448734063968811746957280453095209389781655132722156324976E-33",
+        "deep": "2.242537887755561555308083046740112684556534194210700398161866054896340704616168089074498E-32",
+        "batch": "8.904369711626016001149003912508611045772164329044000217472325087002513068292655434181288E-36",
+        "fold_1": "2.697759536393392137788501468896129588611656999885887853852972127224760376434925511334953E-36",
+        "fold_2": "2.918164727275205094292784748033577367501954272510788391287518879540163874615651577019202E-36",
+        "work_and_query": "1.040908660417589356138692754727028233383523561606549618839937446775518292612120865034426E-31"
+      },
+      "coefficient_bits": 101.32231916784296,
+      "full_bytes": 70840,
+      "derived_fixed_bytes": 58622,
+      "dense_wire_gib": 8.4375,
+      "maximum_rate_bits": 10,
+      "native_derived_payload_bytes": 58227,
+      "native_derived_envelope_bytes": 58496,
+      "native_framing_bytes_removed": 126,
+      "strict_degree_schedule": [
+        8232,
+        1032,
+        132
+      ]
+    },
+    {
+      "trace_rows": 8192,
+      "rate_bits": 11,
+      "lde_points": 16777216,
+      "fold_bits": [
+        4,
+        3
+      ],
+      "queries": 13,
+      "work_bits": 36,
+      "expected_unbounded_work_trials": 68719476736,
+      "agreement": "0.027350273",
+      "final_agreement": "0.02737757192730712890625",
+      "initial_strict_degree": 8256,
+      "final_strict_degree": 68,
+      "list_bound": 104,
+      "affine_parameters": [
+        {
+          "domain": 16777216,
+          "largest_degree": 8255,
+          "levels": 10,
+          "agreement": 458852,
+          "multiplicity": 2,
+          "interpolation_cap": 2068
+        },
+        {
+          "domain": 1048576,
+          "largest_degree": 519,
+          "levels": 4,
+          "agreement": 28679,
+          "multiplicity": 3,
+          "interpolation_cap": 482
+        },
+        {
+          "domain": 131072,
+          "largest_degree": 67,
+          "levels": 3,
+          "agreement": 3585,
+          "multiplicity": 5,
+          "interpolation_cap": 790
+        }
+      ],
+      "field_and_trial_coefficients": {
+        "permutation": "1.852744607363272329255791641317685350569260144889643647920194530709107261060199539683363E-31",
+        "quotient": "5.487865909030385271081377136477967653812162683705665603564290308510070797415564119007743E-33",
+        "deep": "2.270911676535334800607928076251629231229600661092244425595273315302456485939999891286001E-32",
+        "batch": "8.933757070409867183072557955321589846918154960300488686770018698313821229082240223547915E-36",
+        "fold_1": "3.644032489245976151255995128387219810166069594640522892544351306290733957799333097023823E-36",
+        "fold_2": "3.041591634169020404855234460643377041339961242938826197945138931105819529248410027020240E-36",
+        "work_and_query": "7.064057542583293491038054625653963133299299785061772927332092591111670945708322916253367E-32"
+      },
+      "coefficient_bits": 101.47323176650919,
+      "full_bytes": 68311,
+      "derived_fixed_bytes": 56563,
+      "dense_wire_gib": 16.875,
+      "maximum_rate_bits": 11,
+      "native_derived_payload_bytes": 56177,
+      "native_derived_envelope_bytes": 56446,
+      "native_framing_bytes_removed": 117,
+      "strict_degree_schedule": [
+        8256,
+        520,
+        68
+      ]
+    }
+  ]
+}

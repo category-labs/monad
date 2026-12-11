@@ -1,0 +1,22 @@
+{
+  "tests_passed": 26,
+  "tests_failed": 0,
+  "new_tests": 3,
+  "rank_checks": [
+    {
+      "variant": 0,
+      "random_rank": 58,
+      "rank_with_all_23_witness_directions": 58
+    },
+    {
+      "variant": 5,
+      "random_rank": 58,
+      "rank_with_all_23_witness_directions": 58
+    }
+  ],
+  "synthetic_disclosure_negative_control": "passed",
+  "actual_masked_kernel_real_transcript_replay": "passed",
+  "new_rust_files_rustfmt": "passed",
+  "benchmarks_run": 0,
+  "repaired_full_proofs_emitted": 0
+}

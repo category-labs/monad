@@ -1,0 +1,21 @@
+{
+  "format": "peach-recovery-frontend-inputs-v1",
+  "source_profile": "results/phase1/profile.json",
+  "files": {
+    "frontend-inputs/provingKey/zisk/vadcop_final/vadcop_final.verkey.json": {
+      "bytes": 104,
+      "sha256": "207e2555f4e92f3a7b49f38247ecb6b49dddc17fbdcd58da95b22cecdc3d26ad",
+      "status": "exact_registered_bytes"
+    },
+    "frontend-inputs/provingKey/pilout.globalInfo.json": {
+      "bytes": 44,
+      "sha256": "cf0d371f3e09c04d6b076d65d2f1c72055d8cbbe598b181352c0da8a3f7a13cd",
+      "status": "minimal_frontend_only_stub_not_original_global_info"
+    }
+  },
+  "missing": [
+    "vadcop_final.starkinfo.json",
+    "vadcop_final.verifierinfo.json"
+  ],
+  "scope": "Not a proving key. The minimal globalInfo is sufficient only for the inspected standalone frontend command; it cannot replace full recursive setup metadata."
+}

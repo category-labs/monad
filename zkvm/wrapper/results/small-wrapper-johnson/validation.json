@@ -1,0 +1,19 @@
+{
+  "model_tests_passed": 5,
+  "model_tests_failed": 0,
+  "decimal_precision": 80,
+  "selected_profile_multiplicity_and_johnson_slack_checked": true,
+  "codec_geometry_tests_passed": 3,
+  "codec_validation": "../johnson-codec-implementation/manifest.json",
+  "benchmarks_run": 0,
+  "proofs_emitted": 0,
+  "production_profile_edits": false,
+  "source_sha256": {
+    "SMALL_WRAPPER_JOHNSON.md": "184086e39e6ecc50b5f93741ad7d6e635c885d45ac0190d13e349224ac12ac70",
+    "SMALL_WRAPPER_JOHNSON_PROOF.md": "94830cded9d75f2d23c5dd4fe7de07235f0cc0eb21d7399a9da9c10e765bbffc",
+    "tools/small_wrapper_johnson.py": "d20fd904807b1c1e0ff280c3768034a44ec8842cdffc6516d9f4a4e36ca45ea9",
+    "tools/test_small_wrapper_johnson.py": "75023fbe87946807c22d45455a5d696cb0cf8d1cd822d51ece43c7f562a32f93",
+    "results/small-wrapper-johnson/johnson.json": "354f37f85df5e0869002bcf78ca92a3cd6b5f24bd4b88a6bc05c0a3f91c4fc95",
+    "results/small-wrapper-johnson/current-margin-extra-query.json": "8f21e7e4f0866432be09b9c14973691979570a6de01ac805e5c2e7cc1f08e8a7"
+  }
+}

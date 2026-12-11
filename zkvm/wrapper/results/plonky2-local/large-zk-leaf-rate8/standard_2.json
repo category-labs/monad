@@ -1,0 +1,109 @@
+{
+  "checks": {
+    "compact_roundtrip": true,
+    "decompression_identity": true,
+    "mutated_public_inputs_rejected": 4,
+    "public_verifier_roundtrip": true,
+    "raw_roundtrip": true
+  },
+  "compact_breakdown": {
+    "commitment_caps": 1536,
+    "framing": 276,
+    "fri_commitment_caps": 1024,
+    "fri_fold_authentication": 6368,
+    "fri_fold_values": 12480,
+    "fri_initial_authentication": 33408,
+    "fri_initial_values": 57344,
+    "opening_values": 4128,
+    "pow_witness": 8,
+    "public_inputs": 32,
+    "terminal_polynomial": 256,
+    "total": 116860
+  },
+  "compact_bytes": 116860,
+  "config": {
+    "fri_config": {
+      "cap_height": 4,
+      "num_query_rounds": 28,
+      "proof_of_work_bits": 16,
+      "rate_bits": 3,
+      "reduction_strategy": {
+        "ConstantArityBits": [
+          4,
+          5
+        ]
+      }
+    },
+    "max_quotient_degree_factor": 8,
+    "num_challenges": 2,
+    "num_constants": 2,
+    "num_routed_wires": 80,
+    "num_wires": 135,
+    "security_bits": 100,
+    "use_base_arithmetic_gate": true,
+    "zero_knowledge": false
+  },
+  "degree_bits": 12,
+  "fri_hiding": false,
+  "gates_before_build": 3966,
+  "hash_bytes": 32,
+  "hash_config": "plonky2::plonk::config::PoseidonGoldilocksConfig",
+  "num_constants": 5,
+  "num_partial_products": 9,
+  "opening_vector_lengths": {
+    "constants": 5,
+    "lookup_zs": 0,
+    "lookup_zs_next": 0,
+    "partial_products": 18,
+    "quotient": 16,
+    "sigmas": 80,
+    "wires": 135,
+    "zs": 2,
+    "zs_next": 2
+  },
+  "public_inputs": [
+    49,
+    8316312762727821935,
+    1,
+    20261203
+  ],
+  "public_verifier_data_bytes": 1897,
+  "quotient_degree_factor": 8,
+  "raw_breakdown": {
+    "commitment_caps": 1536,
+    "framing": 176,
+    "fri_commitment_caps": 1024,
+    "fri_fold_authentication": 8960,
+    "fri_fold_values": 14336,
+    "fri_initial_authentication": 39424,
+    "fri_initial_values": 57344,
+    "opening_values": 4128,
+    "pow_witness": 8,
+    "public_inputs": 32,
+    "terminal_polynomial": 256,
+    "total": 127224
+  },
+  "raw_bytes": 127224,
+  "reduction_arity_bits": [
+    4,
+    4
+  ],
+  "rows": 4096,
+  "seconds": {
+    "build": 0.5465143,
+    "compress": 0.0004035,
+    "construct": 0.0884503,
+    "decode_compact": 0.000357,
+    "decode_raw": 0.0004261,
+    "decompress": 0.0145536,
+    "prove": 0.8526325,
+    "serialize_compact": 0.0001989,
+    "serialize_raw": 0.0002855,
+    "verify": 0.0141783,
+    "verify_compact": 0.0113614,
+    "verify_raw_roundtrip": 0.0091542
+  },
+  "security_status": "upstream target 100 bits; conjectured FRI; not certified; recursive Poseidon assumptions remain",
+  "stage": "standard_2",
+  "terminal_coefficients": 16
+}

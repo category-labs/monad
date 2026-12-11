@@ -1,0 +1,54 @@
+[
+  {
+    "path": "zkvm/wrapper/CANOPY_SHARED_MASK.md",
+    "sha256": "e687b61d043acfb7b35a2fc123466b9954590c47b73aa1c865bb038d913c0fa7"
+  },
+  {
+    "path": "zkvm/wrapper/tools/canopy_shared_mask.py",
+    "sha256": "960476c2afc5d9af52aad1414f8351b78e04fa7d80435bf346017674d20b1bc7"
+  },
+  {
+    "path": "zkvm/wrapper/adapter/src/bin/canopy_shared_mask_shapes.rs",
+    "sha256": "d61a93d2af5e5b1869a50abdd2f180623c81d57c9a58f27d588d34e0fc407e55"
+  },
+  {
+    "path": "zkvm/wrapper/adapter/src/bin/size_sweep.rs",
+    "sha256": "c5266d416ba714b3c6cf58c7988c1465c2551953a257d9fea15f7c2172a8d338"
+  },
+  {
+    "path": "zkvm/wrapper/results/canopy-shared-mask/backend-shapes.json",
+    "sha256": "0e60280dae855fceb8dbad26514c65ab2064906dba7884f11be07d554c6c5161"
+  },
+  {
+    "path": "zkvm/wrapper/results/canopy-shared-mask/accounting.json",
+    "sha256": "62010604351cd22a1e13a0312ae79be867b45a94ba3f5351373fc6a9b77b8822"
+  },
+  {
+    "path": "zkvm/wrapper/results/canopy-shared-mask/kernel-tests.log",
+    "sha256": "0e74831726ca668d66040eba036206add6828a4daa18839fa8010257d861b52d"
+  },
+  {
+    "path": "C:/Users/peter/repo/hypercat/hypercat/src/pcs/whir/zk/canopy_join.rs",
+    "sha256": "b690b47342dabe8fb4092098941bcc356fe62d5185b458c681ff02774e082fa2"
+  },
+  {
+    "path": "C:/Users/peter/repo/hypercat/hypercat/src/pcs/whir/zk/canopy_digest.rs",
+    "sha256": "887fc7cd7b0ac97dc18956ead5314b31ef950e6ebc89e616d470ca7e8f9ba7e7"
+  },
+  {
+    "path": "C:/Users/peter/repo/hypercat/hypercat/src/pcs/whir/zk.rs",
+    "sha256": "4eb36cffdb55951578c7dfc58317c0eb2e60202351428945a99b62dcdf72a51e"
+  },
+  {
+    "path": "C:/Users/peter/repo/hypercat/hypercat/src/pcs/whir/zk/base_case.rs",
+    "sha256": "b732fdfffbcf5038bcee7b9a374b0e5ee7853a2d2f13af885d185262f44ec144"
+  },
+  {
+    "path": "C:/Users/peter/repo/hypercat/hypercat/src/pcs/whir/zk/codec.rs",
+    "sha256": "706522ab646dc73d8d704dc73d01b3fa817eb729130569cb2ea562387e3fc26e"
+  },
+  {
+    "path": "C:/Users/peter/repo/hypercat/hypercat/src/pcs/whir/zk/soundness.rs",
+    "sha256": "af600f6284a41ab509d9cdb85adffb59c3de56d9910989474a78d2d0e420920d"
+  }
+]

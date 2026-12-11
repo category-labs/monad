@@ -1,0 +1,30 @@
+[package]
+name = "monad-zisk-relation"
+version = "0.0.0"
+edition = "2024"
+
+[workspace]
+
+[features]
+default = ["aes-grinding"]
+# AES-256 grinding is the registered default on the fixed-storage 24/26 schedule.
+# Use --no-default-features with a legacy feature to replay BLAKE3 profiles.
+aes-grinding = ["grinding-margin-experiment"]
+profile-internals = ["hypercat/profile-internals"]
+# Explicit repaired candidate. Its conditional ledger is independent of v1 calibration.
+small-wrapper-v2 = ["aes-grinding", "hypercat/experimental-native-zk"]
+# Legacy BLAKE3 schedules remain selectable with --no-default-features.
+latency-size-experiment = []
+# Stronger grinding on the same source and mask domains.
+grinding-margin-experiment = ["latency-size-experiment"]
+
+[dependencies]
+hypercat = { path = "../../../../hypercat/hypercat" }
+sha2 = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+getrandom = "0.3"
+
+[profile.release]
+debug = 1
+

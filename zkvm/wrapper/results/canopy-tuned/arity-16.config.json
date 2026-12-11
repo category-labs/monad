@@ -1,0 +1,13 @@
+{
+  "aligned": 0,
+  "arity": 16,
+  "blowup": 10,
+  "final_n": 2,
+  "fresh_width": 4,
+  "height": 16,
+  "mask_blowup": 14,
+  "packed": 1,
+  "scale": 0,
+  "target": 105,
+  "trees": 1
+}

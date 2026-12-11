@@ -1,5 +1,11 @@
 # monad zkVM guest
 
+The experimental [ZisK compression wrapper](wrapper/RECURSION_PLAN.md) has
+produced a genuine-input **36,759-byte complete submission**. Its
+[frozen baseline](wrapper/PLONKY2_BASELINE_FREEZE.md) includes offline verifier
+recovery evidence. The [implementation audit](wrapper/PLONKY2_SECURITY_AUDIT.md)
+records the remaining ZK, recursive soundness, and deployment obligations.
+
 Executes monad witnesses inside a zero-knowledge VM: the guest ingests a
 reth-format execution witness, rebuilds the partial state trie, runs the block
 it carries, and commits the block hash -- and on the L2 arm the message anchor

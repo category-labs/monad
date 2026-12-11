@@ -1,0 +1,19 @@
+{
+  "alternative_heuristic_at_16_work_bits": 95.24209995961525,
+  "alternative_heuristic_at_21_work_bits": 100.24209995961525,
+  "evaluation_coordinates": "one quadratic point plus one base point",
+  "frozen_denominator_upper_bound_bits": 37.678071904776736,
+  "full_extension_translation_support": 625,
+  "independent_boundary_mask_rank": 24,
+  "lifted_base_translation_support": 25,
+  "new_backend_proof_generated": false,
+  "proposed_ideal_evaluation_error_upper_bound_bits": 102.5242665683618,
+  "quadratic_denominator_upper_bound_bits": 102.67807190444083,
+  "quotient_reconstruction_cases": 64,
+  "reused_boundary_mask_rank": 3,
+  "scope": "Algebra/rank checks of proposed masks; no backend proofs",
+  "security_certification": false,
+  "shifted_cancellation_roots": 1,
+  "status": "passed",
+  "unshifted_cancellation_roots": 7
+}

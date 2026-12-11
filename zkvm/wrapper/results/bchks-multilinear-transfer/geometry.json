@@ -1,0 +1,1978 @@
+{
+  "field_bits_lower_bound": 127.999999999328,
+  "fold_grinding_bits": 24,
+  "geometries": [
+    {
+      "final_log_dimension": 1,
+      "fold_arity": 4,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 1
+    },
+    {
+      "final_log_dimension": 2,
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "stages": [
+        {
+          "log_degree": 24,
+          "log_domain": 25,
+          "log_inverse_rate": 1
+        },
+        {
+          "log_degree": 22,
+          "log_domain": 24,
+          "log_inverse_rate": 2
+        },
+        {
+          "log_degree": 20,
+          "log_domain": 23,
+          "log_inverse_rate": 3
+        },
+        {
+          "log_degree": 18,
+          "log_domain": 22,
+          "log_inverse_rate": 4
+        },
+        {
+          "log_degree": 16,
+          "log_domain": 21,
+          "log_inverse_rate": 5
+        },
+        {
+          "log_degree": 14,
+          "log_domain": 20,
+          "log_inverse_rate": 6
+        },
+        {
+          "log_degree": 12,
+          "log_domain": 19,
+          "log_inverse_rate": 7
+        },
+        {
+          "log_degree": 10,
+          "log_domain": 18,
+          "log_inverse_rate": 8
+        },
+        {
+          "log_degree": 8,
+          "log_domain": 17,
+          "log_inverse_rate": 9
+        },
+        {
+          "log_degree": 6,
+          "log_domain": 16,
+          "log_inverse_rate": 10
+        },
+        {
+          "log_degree": 4,
+          "log_domain": 15,
+          "log_inverse_rate": 11
+        }
+      ]
+    },
+    {
+      "final_log_dimension": 3,
+      "fold_arity": 4,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 1
+    },
+    {
+      "final_log_dimension": 4,
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "stages": [
+        {
+          "log_degree": 24,
+          "log_domain": 25,
+          "log_inverse_rate": 1
+        },
+        {
+          "log_degree": 22,
+          "log_domain": 24,
+          "log_inverse_rate": 2
+        },
+        {
+          "log_degree": 20,
+          "log_domain": 23,
+          "log_inverse_rate": 3
+        },
+        {
+          "log_degree": 18,
+          "log_domain": 22,
+          "log_inverse_rate": 4
+        },
+        {
+          "log_degree": 16,
+          "log_domain": 21,
+          "log_inverse_rate": 5
+        },
+        {
+          "log_degree": 14,
+          "log_domain": 20,
+          "log_inverse_rate": 6
+        },
+        {
+          "log_degree": 12,
+          "log_domain": 19,
+          "log_inverse_rate": 7
+        },
+        {
+          "log_degree": 10,
+          "log_domain": 18,
+          "log_inverse_rate": 8
+        },
+        {
+          "log_degree": 8,
+          "log_domain": 17,
+          "log_inverse_rate": 9
+        },
+        {
+          "log_degree": 6,
+          "log_domain": 16,
+          "log_inverse_rate": 10
+        }
+      ]
+    },
+    {
+      "final_log_dimension": 5,
+      "fold_arity": 4,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 1
+    },
+    {
+      "final_log_dimension": 6,
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "stages": [
+        {
+          "log_degree": 24,
+          "log_domain": 25,
+          "log_inverse_rate": 1
+        },
+        {
+          "log_degree": 22,
+          "log_domain": 24,
+          "log_inverse_rate": 2
+        },
+        {
+          "log_degree": 20,
+          "log_domain": 23,
+          "log_inverse_rate": 3
+        },
+        {
+          "log_degree": 18,
+          "log_domain": 22,
+          "log_inverse_rate": 4
+        },
+        {
+          "log_degree": 16,
+          "log_domain": 21,
+          "log_inverse_rate": 5
+        },
+        {
+          "log_degree": 14,
+          "log_domain": 20,
+          "log_inverse_rate": 6
+        },
+        {
+          "log_degree": 12,
+          "log_domain": 19,
+          "log_inverse_rate": 7
+        },
+        {
+          "log_degree": 10,
+          "log_domain": 18,
+          "log_inverse_rate": 8
+        },
+        {
+          "log_degree": 8,
+          "log_domain": 17,
+          "log_inverse_rate": 9
+        }
+      ]
+    },
+    {
+      "final_log_dimension": 7,
+      "fold_arity": 4,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 1
+    },
+    {
+      "final_log_dimension": 8,
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "stages": [
+        {
+          "log_degree": 24,
+          "log_domain": 25,
+          "log_inverse_rate": 1
+        },
+        {
+          "log_degree": 22,
+          "log_domain": 24,
+          "log_inverse_rate": 2
+        },
+        {
+          "log_degree": 20,
+          "log_domain": 23,
+          "log_inverse_rate": 3
+        },
+        {
+          "log_degree": 18,
+          "log_domain": 22,
+          "log_inverse_rate": 4
+        },
+        {
+          "log_degree": 16,
+          "log_domain": 21,
+          "log_inverse_rate": 5
+        },
+        {
+          "log_degree": 14,
+          "log_domain": 20,
+          "log_inverse_rate": 6
+        },
+        {
+          "log_degree": 12,
+          "log_domain": 19,
+          "log_inverse_rate": 7
+        },
+        {
+          "log_degree": 10,
+          "log_domain": 18,
+          "log_inverse_rate": 8
+        }
+      ]
+    },
+    {
+      "final_log_dimension": 9,
+      "fold_arity": 4,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 1
+    },
+    {
+      "final_log_dimension": 10,
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "stages": [
+        {
+          "log_degree": 24,
+          "log_domain": 25,
+          "log_inverse_rate": 1
+        },
+        {
+          "log_degree": 22,
+          "log_domain": 24,
+          "log_inverse_rate": 2
+        },
+        {
+          "log_degree": 20,
+          "log_domain": 23,
+          "log_inverse_rate": 3
+        },
+        {
+          "log_degree": 18,
+          "log_domain": 22,
+          "log_inverse_rate": 4
+        },
+        {
+          "log_degree": 16,
+          "log_domain": 21,
+          "log_inverse_rate": 5
+        },
+        {
+          "log_degree": 14,
+          "log_domain": 20,
+          "log_inverse_rate": 6
+        },
+        {
+          "log_degree": 12,
+          "log_domain": 19,
+          "log_inverse_rate": 7
+        }
+      ]
+    },
+    {
+      "final_log_dimension": 11,
+      "fold_arity": 4,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 1
+    },
+    {
+      "final_log_dimension": 12,
+      "fold_arity": 4,
+      "log_blowup": 1,
+      "stages": [
+        {
+          "log_degree": 24,
+          "log_domain": 25,
+          "log_inverse_rate": 1
+        },
+        {
+          "log_degree": 22,
+          "log_domain": 24,
+          "log_inverse_rate": 2
+        },
+        {
+          "log_degree": 20,
+          "log_domain": 23,
+          "log_inverse_rate": 3
+        },
+        {
+          "log_degree": 18,
+          "log_domain": 22,
+          "log_inverse_rate": 4
+        },
+        {
+          "log_degree": 16,
+          "log_domain": 21,
+          "log_inverse_rate": 5
+        },
+        {
+          "log_degree": 14,
+          "log_domain": 20,
+          "log_inverse_rate": 6
+        }
+      ]
+    },
+    {
+      "final_log_dimension": 1,
+      "fold_arity": 4,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 2
+    },
+    {
+      "final_log_dimension": 2,
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "stages": [
+        {
+          "log_degree": 24,
+          "log_domain": 26,
+          "log_inverse_rate": 2
+        },
+        {
+          "log_degree": 22,
+          "log_domain": 25,
+          "log_inverse_rate": 3
+        },
+        {
+          "log_degree": 20,
+          "log_domain": 24,
+          "log_inverse_rate": 4
+        },
+        {
+          "log_degree": 18,
+          "log_domain": 23,
+          "log_inverse_rate": 5
+        },
+        {
+          "log_degree": 16,
+          "log_domain": 22,
+          "log_inverse_rate": 6
+        },
+        {
+          "log_degree": 14,
+          "log_domain": 21,
+          "log_inverse_rate": 7
+        },
+        {
+          "log_degree": 12,
+          "log_domain": 20,
+          "log_inverse_rate": 8
+        },
+        {
+          "log_degree": 10,
+          "log_domain": 19,
+          "log_inverse_rate": 9
+        },
+        {
+          "log_degree": 8,
+          "log_domain": 18,
+          "log_inverse_rate": 10
+        },
+        {
+          "log_degree": 6,
+          "log_domain": 17,
+          "log_inverse_rate": 11
+        },
+        {
+          "log_degree": 4,
+          "log_domain": 16,
+          "log_inverse_rate": 12
+        }
+      ]
+    },
+    {
+      "final_log_dimension": 3,
+      "fold_arity": 4,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 2
+    },
+    {
+      "final_log_dimension": 4,
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "stages": [
+        {
+          "log_degree": 24,
+          "log_domain": 26,
+          "log_inverse_rate": 2
+        },
+        {
+          "log_degree": 22,
+          "log_domain": 25,
+          "log_inverse_rate": 3
+        },
+        {
+          "log_degree": 20,
+          "log_domain": 24,
+          "log_inverse_rate": 4
+        },
+        {
+          "log_degree": 18,
+          "log_domain": 23,
+          "log_inverse_rate": 5
+        },
+        {
+          "log_degree": 16,
+          "log_domain": 22,
+          "log_inverse_rate": 6
+        },
+        {
+          "log_degree": 14,
+          "log_domain": 21,
+          "log_inverse_rate": 7
+        },
+        {
+          "log_degree": 12,
+          "log_domain": 20,
+          "log_inverse_rate": 8
+        },
+        {
+          "log_degree": 10,
+          "log_domain": 19,
+          "log_inverse_rate": 9
+        },
+        {
+          "log_degree": 8,
+          "log_domain": 18,
+          "log_inverse_rate": 10
+        },
+        {
+          "log_degree": 6,
+          "log_domain": 17,
+          "log_inverse_rate": 11
+        }
+      ]
+    },
+    {
+      "final_log_dimension": 5,
+      "fold_arity": 4,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 2
+    },
+    {
+      "final_log_dimension": 6,
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "stages": [
+        {
+          "log_degree": 24,
+          "log_domain": 26,
+          "log_inverse_rate": 2
+        },
+        {
+          "log_degree": 22,
+          "log_domain": 25,
+          "log_inverse_rate": 3
+        },
+        {
+          "log_degree": 20,
+          "log_domain": 24,
+          "log_inverse_rate": 4
+        },
+        {
+          "log_degree": 18,
+          "log_domain": 23,
+          "log_inverse_rate": 5
+        },
+        {
+          "log_degree": 16,
+          "log_domain": 22,
+          "log_inverse_rate": 6
+        },
+        {
+          "log_degree": 14,
+          "log_domain": 21,
+          "log_inverse_rate": 7
+        },
+        {
+          "log_degree": 12,
+          "log_domain": 20,
+          "log_inverse_rate": 8
+        },
+        {
+          "log_degree": 10,
+          "log_domain": 19,
+          "log_inverse_rate": 9
+        },
+        {
+          "log_degree": 8,
+          "log_domain": 18,
+          "log_inverse_rate": 10
+        }
+      ]
+    },
+    {
+      "final_log_dimension": 7,
+      "fold_arity": 4,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 2
+    },
+    {
+      "final_log_dimension": 8,
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "stages": [
+        {
+          "log_degree": 24,
+          "log_domain": 26,
+          "log_inverse_rate": 2
+        },
+        {
+          "log_degree": 22,
+          "log_domain": 25,
+          "log_inverse_rate": 3
+        },
+        {
+          "log_degree": 20,
+          "log_domain": 24,
+          "log_inverse_rate": 4
+        },
+        {
+          "log_degree": 18,
+          "log_domain": 23,
+          "log_inverse_rate": 5
+        },
+        {
+          "log_degree": 16,
+          "log_domain": 22,
+          "log_inverse_rate": 6
+        },
+        {
+          "log_degree": 14,
+          "log_domain": 21,
+          "log_inverse_rate": 7
+        },
+        {
+          "log_degree": 12,
+          "log_domain": 20,
+          "log_inverse_rate": 8
+        },
+        {
+          "log_degree": 10,
+          "log_domain": 19,
+          "log_inverse_rate": 9
+        }
+      ]
+    },
+    {
+      "final_log_dimension": 9,
+      "fold_arity": 4,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 2
+    },
+    {
+      "final_log_dimension": 10,
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "stages": [
+        {
+          "log_degree": 24,
+          "log_domain": 26,
+          "log_inverse_rate": 2
+        },
+        {
+          "log_degree": 22,
+          "log_domain": 25,
+          "log_inverse_rate": 3
+        },
+        {
+          "log_degree": 20,
+          "log_domain": 24,
+          "log_inverse_rate": 4
+        },
+        {
+          "log_degree": 18,
+          "log_domain": 23,
+          "log_inverse_rate": 5
+        },
+        {
+          "log_degree": 16,
+          "log_domain": 22,
+          "log_inverse_rate": 6
+        },
+        {
+          "log_degree": 14,
+          "log_domain": 21,
+          "log_inverse_rate": 7
+        },
+        {
+          "log_degree": 12,
+          "log_domain": 20,
+          "log_inverse_rate": 8
+        }
+      ]
+    },
+    {
+      "final_log_dimension": 11,
+      "fold_arity": 4,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 2
+    },
+    {
+      "final_log_dimension": 12,
+      "fold_arity": 4,
+      "log_blowup": 2,
+      "stages": [
+        {
+          "log_degree": 24,
+          "log_domain": 26,
+          "log_inverse_rate": 2
+        },
+        {
+          "log_degree": 22,
+          "log_domain": 25,
+          "log_inverse_rate": 3
+        },
+        {
+          "log_degree": 20,
+          "log_domain": 24,
+          "log_inverse_rate": 4
+        },
+        {
+          "log_degree": 18,
+          "log_domain": 23,
+          "log_inverse_rate": 5
+        },
+        {
+          "log_degree": 16,
+          "log_domain": 22,
+          "log_inverse_rate": 6
+        },
+        {
+          "log_degree": 14,
+          "log_domain": 21,
+          "log_inverse_rate": 7
+        }
+      ]
+    },
+    {
+      "final_log_dimension": 1,
+      "fold_arity": 4,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 3
+    },
+    {
+      "final_log_dimension": 2,
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "stages": [
+        {
+          "log_degree": 24,
+          "log_domain": 27,
+          "log_inverse_rate": 3
+        },
+        {
+          "log_degree": 22,
+          "log_domain": 26,
+          "log_inverse_rate": 4
+        },
+        {
+          "log_degree": 20,
+          "log_domain": 25,
+          "log_inverse_rate": 5
+        },
+        {
+          "log_degree": 18,
+          "log_domain": 24,
+          "log_inverse_rate": 6
+        },
+        {
+          "log_degree": 16,
+          "log_domain": 23,
+          "log_inverse_rate": 7
+        },
+        {
+          "log_degree": 14,
+          "log_domain": 22,
+          "log_inverse_rate": 8
+        },
+        {
+          "log_degree": 12,
+          "log_domain": 21,
+          "log_inverse_rate": 9
+        },
+        {
+          "log_degree": 10,
+          "log_domain": 20,
+          "log_inverse_rate": 10
+        },
+        {
+          "log_degree": 8,
+          "log_domain": 19,
+          "log_inverse_rate": 11
+        },
+        {
+          "log_degree": 6,
+          "log_domain": 18,
+          "log_inverse_rate": 12
+        },
+        {
+          "log_degree": 4,
+          "log_domain": 17,
+          "log_inverse_rate": 13
+        }
+      ]
+    },
+    {
+      "final_log_dimension": 3,
+      "fold_arity": 4,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 3
+    },
+    {
+      "final_log_dimension": 4,
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "stages": [
+        {
+          "log_degree": 24,
+          "log_domain": 27,
+          "log_inverse_rate": 3
+        },
+        {
+          "log_degree": 22,
+          "log_domain": 26,
+          "log_inverse_rate": 4
+        },
+        {
+          "log_degree": 20,
+          "log_domain": 25,
+          "log_inverse_rate": 5
+        },
+        {
+          "log_degree": 18,
+          "log_domain": 24,
+          "log_inverse_rate": 6
+        },
+        {
+          "log_degree": 16,
+          "log_domain": 23,
+          "log_inverse_rate": 7
+        },
+        {
+          "log_degree": 14,
+          "log_domain": 22,
+          "log_inverse_rate": 8
+        },
+        {
+          "log_degree": 12,
+          "log_domain": 21,
+          "log_inverse_rate": 9
+        },
+        {
+          "log_degree": 10,
+          "log_domain": 20,
+          "log_inverse_rate": 10
+        },
+        {
+          "log_degree": 8,
+          "log_domain": 19,
+          "log_inverse_rate": 11
+        },
+        {
+          "log_degree": 6,
+          "log_domain": 18,
+          "log_inverse_rate": 12
+        }
+      ]
+    },
+    {
+      "final_log_dimension": 5,
+      "fold_arity": 4,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 3
+    },
+    {
+      "final_log_dimension": 6,
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "stages": [
+        {
+          "log_degree": 24,
+          "log_domain": 27,
+          "log_inverse_rate": 3
+        },
+        {
+          "log_degree": 22,
+          "log_domain": 26,
+          "log_inverse_rate": 4
+        },
+        {
+          "log_degree": 20,
+          "log_domain": 25,
+          "log_inverse_rate": 5
+        },
+        {
+          "log_degree": 18,
+          "log_domain": 24,
+          "log_inverse_rate": 6
+        },
+        {
+          "log_degree": 16,
+          "log_domain": 23,
+          "log_inverse_rate": 7
+        },
+        {
+          "log_degree": 14,
+          "log_domain": 22,
+          "log_inverse_rate": 8
+        },
+        {
+          "log_degree": 12,
+          "log_domain": 21,
+          "log_inverse_rate": 9
+        },
+        {
+          "log_degree": 10,
+          "log_domain": 20,
+          "log_inverse_rate": 10
+        },
+        {
+          "log_degree": 8,
+          "log_domain": 19,
+          "log_inverse_rate": 11
+        }
+      ]
+    },
+    {
+      "final_log_dimension": 7,
+      "fold_arity": 4,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 3
+    },
+    {
+      "final_log_dimension": 8,
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "stages": [
+        {
+          "log_degree": 24,
+          "log_domain": 27,
+          "log_inverse_rate": 3
+        },
+        {
+          "log_degree": 22,
+          "log_domain": 26,
+          "log_inverse_rate": 4
+        },
+        {
+          "log_degree": 20,
+          "log_domain": 25,
+          "log_inverse_rate": 5
+        },
+        {
+          "log_degree": 18,
+          "log_domain": 24,
+          "log_inverse_rate": 6
+        },
+        {
+          "log_degree": 16,
+          "log_domain": 23,
+          "log_inverse_rate": 7
+        },
+        {
+          "log_degree": 14,
+          "log_domain": 22,
+          "log_inverse_rate": 8
+        },
+        {
+          "log_degree": 12,
+          "log_domain": 21,
+          "log_inverse_rate": 9
+        },
+        {
+          "log_degree": 10,
+          "log_domain": 20,
+          "log_inverse_rate": 10
+        }
+      ]
+    },
+    {
+      "final_log_dimension": 9,
+      "fold_arity": 4,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 3
+    },
+    {
+      "final_log_dimension": 10,
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "stages": [
+        {
+          "log_degree": 24,
+          "log_domain": 27,
+          "log_inverse_rate": 3
+        },
+        {
+          "log_degree": 22,
+          "log_domain": 26,
+          "log_inverse_rate": 4
+        },
+        {
+          "log_degree": 20,
+          "log_domain": 25,
+          "log_inverse_rate": 5
+        },
+        {
+          "log_degree": 18,
+          "log_domain": 24,
+          "log_inverse_rate": 6
+        },
+        {
+          "log_degree": 16,
+          "log_domain": 23,
+          "log_inverse_rate": 7
+        },
+        {
+          "log_degree": 14,
+          "log_domain": 22,
+          "log_inverse_rate": 8
+        },
+        {
+          "log_degree": 12,
+          "log_domain": 21,
+          "log_inverse_rate": 9
+        }
+      ]
+    },
+    {
+      "final_log_dimension": 11,
+      "fold_arity": 4,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 3
+    },
+    {
+      "final_log_dimension": 12,
+      "fold_arity": 4,
+      "log_blowup": 3,
+      "stages": [
+        {
+          "log_degree": 24,
+          "log_domain": 27,
+          "log_inverse_rate": 3
+        },
+        {
+          "log_degree": 22,
+          "log_domain": 26,
+          "log_inverse_rate": 4
+        },
+        {
+          "log_degree": 20,
+          "log_domain": 25,
+          "log_inverse_rate": 5
+        },
+        {
+          "log_degree": 18,
+          "log_domain": 24,
+          "log_inverse_rate": 6
+        },
+        {
+          "log_degree": 16,
+          "log_domain": 23,
+          "log_inverse_rate": 7
+        },
+        {
+          "log_degree": 14,
+          "log_domain": 22,
+          "log_inverse_rate": 8
+        }
+      ]
+    },
+    {
+      "final_log_dimension": 1,
+      "fold_arity": 8,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 1
+    },
+    {
+      "final_log_dimension": 2,
+      "fold_arity": 8,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 1
+    },
+    {
+      "final_log_dimension": 3,
+      "fold_arity": 8,
+      "log_blowup": 1,
+      "stages": [
+        {
+          "log_degree": 24,
+          "log_domain": 25,
+          "log_inverse_rate": 1
+        },
+        {
+          "log_degree": 21,
+          "log_domain": 24,
+          "log_inverse_rate": 3
+        },
+        {
+          "log_degree": 18,
+          "log_domain": 23,
+          "log_inverse_rate": 5
+        },
+        {
+          "log_degree": 15,
+          "log_domain": 22,
+          "log_inverse_rate": 7
+        },
+        {
+          "log_degree": 12,
+          "log_domain": 21,
+          "log_inverse_rate": 9
+        },
+        {
+          "log_degree": 9,
+          "log_domain": 20,
+          "log_inverse_rate": 11
+        },
+        {
+          "log_degree": 6,
+          "log_domain": 19,
+          "log_inverse_rate": 13
+        }
+      ]
+    },
+    {
+      "final_log_dimension": 4,
+      "fold_arity": 8,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 1
+    },
+    {
+      "final_log_dimension": 5,
+      "fold_arity": 8,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 1
+    },
+    {
+      "final_log_dimension": 6,
+      "fold_arity": 8,
+      "log_blowup": 1,
+      "stages": [
+        {
+          "log_degree": 24,
+          "log_domain": 25,
+          "log_inverse_rate": 1
+        },
+        {
+          "log_degree": 21,
+          "log_domain": 24,
+          "log_inverse_rate": 3
+        },
+        {
+          "log_degree": 18,
+          "log_domain": 23,
+          "log_inverse_rate": 5
+        },
+        {
+          "log_degree": 15,
+          "log_domain": 22,
+          "log_inverse_rate": 7
+        },
+        {
+          "log_degree": 12,
+          "log_domain": 21,
+          "log_inverse_rate": 9
+        },
+        {
+          "log_degree": 9,
+          "log_domain": 20,
+          "log_inverse_rate": 11
+        }
+      ]
+    },
+    {
+      "final_log_dimension": 7,
+      "fold_arity": 8,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 1
+    },
+    {
+      "final_log_dimension": 8,
+      "fold_arity": 8,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 1
+    },
+    {
+      "final_log_dimension": 9,
+      "fold_arity": 8,
+      "log_blowup": 1,
+      "stages": [
+        {
+          "log_degree": 24,
+          "log_domain": 25,
+          "log_inverse_rate": 1
+        },
+        {
+          "log_degree": 21,
+          "log_domain": 24,
+          "log_inverse_rate": 3
+        },
+        {
+          "log_degree": 18,
+          "log_domain": 23,
+          "log_inverse_rate": 5
+        },
+        {
+          "log_degree": 15,
+          "log_domain": 22,
+          "log_inverse_rate": 7
+        },
+        {
+          "log_degree": 12,
+          "log_domain": 21,
+          "log_inverse_rate": 9
+        }
+      ]
+    },
+    {
+      "final_log_dimension": 10,
+      "fold_arity": 8,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 1
+    },
+    {
+      "final_log_dimension": 11,
+      "fold_arity": 8,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 1
+    },
+    {
+      "final_log_dimension": 12,
+      "fold_arity": 8,
+      "log_blowup": 1,
+      "stages": [
+        {
+          "log_degree": 24,
+          "log_domain": 25,
+          "log_inverse_rate": 1
+        },
+        {
+          "log_degree": 21,
+          "log_domain": 24,
+          "log_inverse_rate": 3
+        },
+        {
+          "log_degree": 18,
+          "log_domain": 23,
+          "log_inverse_rate": 5
+        },
+        {
+          "log_degree": 15,
+          "log_domain": 22,
+          "log_inverse_rate": 7
+        }
+      ]
+    },
+    {
+      "final_log_dimension": 1,
+      "fold_arity": 8,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 2
+    },
+    {
+      "final_log_dimension": 2,
+      "fold_arity": 8,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 2
+    },
+    {
+      "final_log_dimension": 3,
+      "fold_arity": 8,
+      "log_blowup": 2,
+      "stages": [
+        {
+          "log_degree": 24,
+          "log_domain": 26,
+          "log_inverse_rate": 2
+        },
+        {
+          "log_degree": 21,
+          "log_domain": 25,
+          "log_inverse_rate": 4
+        },
+        {
+          "log_degree": 18,
+          "log_domain": 24,
+          "log_inverse_rate": 6
+        },
+        {
+          "log_degree": 15,
+          "log_domain": 23,
+          "log_inverse_rate": 8
+        },
+        {
+          "log_degree": 12,
+          "log_domain": 22,
+          "log_inverse_rate": 10
+        },
+        {
+          "log_degree": 9,
+          "log_domain": 21,
+          "log_inverse_rate": 12
+        },
+        {
+          "log_degree": 6,
+          "log_domain": 20,
+          "log_inverse_rate": 14
+        }
+      ]
+    },
+    {
+      "final_log_dimension": 4,
+      "fold_arity": 8,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 2
+    },
+    {
+      "final_log_dimension": 5,
+      "fold_arity": 8,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 2
+    },
+    {
+      "final_log_dimension": 6,
+      "fold_arity": 8,
+      "log_blowup": 2,
+      "stages": [
+        {
+          "log_degree": 24,
+          "log_domain": 26,
+          "log_inverse_rate": 2
+        },
+        {
+          "log_degree": 21,
+          "log_domain": 25,
+          "log_inverse_rate": 4
+        },
+        {
+          "log_degree": 18,
+          "log_domain": 24,
+          "log_inverse_rate": 6
+        },
+        {
+          "log_degree": 15,
+          "log_domain": 23,
+          "log_inverse_rate": 8
+        },
+        {
+          "log_degree": 12,
+          "log_domain": 22,
+          "log_inverse_rate": 10
+        },
+        {
+          "log_degree": 9,
+          "log_domain": 21,
+          "log_inverse_rate": 12
+        }
+      ]
+    },
+    {
+      "final_log_dimension": 7,
+      "fold_arity": 8,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 2
+    },
+    {
+      "final_log_dimension": 8,
+      "fold_arity": 8,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 2
+    },
+    {
+      "final_log_dimension": 9,
+      "fold_arity": 8,
+      "log_blowup": 2,
+      "stages": [
+        {
+          "log_degree": 24,
+          "log_domain": 26,
+          "log_inverse_rate": 2
+        },
+        {
+          "log_degree": 21,
+          "log_domain": 25,
+          "log_inverse_rate": 4
+        },
+        {
+          "log_degree": 18,
+          "log_domain": 24,
+          "log_inverse_rate": 6
+        },
+        {
+          "log_degree": 15,
+          "log_domain": 23,
+          "log_inverse_rate": 8
+        },
+        {
+          "log_degree": 12,
+          "log_domain": 22,
+          "log_inverse_rate": 10
+        }
+      ]
+    },
+    {
+      "final_log_dimension": 10,
+      "fold_arity": 8,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 2
+    },
+    {
+      "final_log_dimension": 11,
+      "fold_arity": 8,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 2
+    },
+    {
+      "final_log_dimension": 12,
+      "fold_arity": 8,
+      "log_blowup": 2,
+      "stages": [
+        {
+          "log_degree": 24,
+          "log_domain": 26,
+          "log_inverse_rate": 2
+        },
+        {
+          "log_degree": 21,
+          "log_domain": 25,
+          "log_inverse_rate": 4
+        },
+        {
+          "log_degree": 18,
+          "log_domain": 24,
+          "log_inverse_rate": 6
+        },
+        {
+          "log_degree": 15,
+          "log_domain": 23,
+          "log_inverse_rate": 8
+        }
+      ]
+    },
+    {
+      "final_log_dimension": 1,
+      "fold_arity": 8,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 3
+    },
+    {
+      "final_log_dimension": 2,
+      "fold_arity": 8,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 3
+    },
+    {
+      "final_log_dimension": 3,
+      "fold_arity": 8,
+      "log_blowup": 3,
+      "stages": [
+        {
+          "log_degree": 24,
+          "log_domain": 27,
+          "log_inverse_rate": 3
+        },
+        {
+          "log_degree": 21,
+          "log_domain": 26,
+          "log_inverse_rate": 5
+        },
+        {
+          "log_degree": 18,
+          "log_domain": 25,
+          "log_inverse_rate": 7
+        },
+        {
+          "log_degree": 15,
+          "log_domain": 24,
+          "log_inverse_rate": 9
+        },
+        {
+          "log_degree": 12,
+          "log_domain": 23,
+          "log_inverse_rate": 11
+        },
+        {
+          "log_degree": 9,
+          "log_domain": 22,
+          "log_inverse_rate": 13
+        },
+        {
+          "log_degree": 6,
+          "log_domain": 21,
+          "log_inverse_rate": 15
+        }
+      ]
+    },
+    {
+      "final_log_dimension": 4,
+      "fold_arity": 8,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 3
+    },
+    {
+      "final_log_dimension": 5,
+      "fold_arity": 8,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 3
+    },
+    {
+      "final_log_dimension": 6,
+      "fold_arity": 8,
+      "log_blowup": 3,
+      "stages": [
+        {
+          "log_degree": 24,
+          "log_domain": 27,
+          "log_inverse_rate": 3
+        },
+        {
+          "log_degree": 21,
+          "log_domain": 26,
+          "log_inverse_rate": 5
+        },
+        {
+          "log_degree": 18,
+          "log_domain": 25,
+          "log_inverse_rate": 7
+        },
+        {
+          "log_degree": 15,
+          "log_domain": 24,
+          "log_inverse_rate": 9
+        },
+        {
+          "log_degree": 12,
+          "log_domain": 23,
+          "log_inverse_rate": 11
+        },
+        {
+          "log_degree": 9,
+          "log_domain": 22,
+          "log_inverse_rate": 13
+        }
+      ]
+    },
+    {
+      "final_log_dimension": 7,
+      "fold_arity": 8,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 3
+    },
+    {
+      "final_log_dimension": 8,
+      "fold_arity": 8,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 3
+    },
+    {
+      "final_log_dimension": 9,
+      "fold_arity": 8,
+      "log_blowup": 3,
+      "stages": [
+        {
+          "log_degree": 24,
+          "log_domain": 27,
+          "log_inverse_rate": 3
+        },
+        {
+          "log_degree": 21,
+          "log_domain": 26,
+          "log_inverse_rate": 5
+        },
+        {
+          "log_degree": 18,
+          "log_domain": 25,
+          "log_inverse_rate": 7
+        },
+        {
+          "log_degree": 15,
+          "log_domain": 24,
+          "log_inverse_rate": 9
+        },
+        {
+          "log_degree": 12,
+          "log_domain": 23,
+          "log_inverse_rate": 11
+        }
+      ]
+    },
+    {
+      "final_log_dimension": 10,
+      "fold_arity": 8,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 3
+    },
+    {
+      "final_log_dimension": 11,
+      "fold_arity": 8,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 3
+    },
+    {
+      "final_log_dimension": 12,
+      "fold_arity": 8,
+      "log_blowup": 3,
+      "stages": [
+        {
+          "log_degree": 24,
+          "log_domain": 27,
+          "log_inverse_rate": 3
+        },
+        {
+          "log_degree": 21,
+          "log_domain": 26,
+          "log_inverse_rate": 5
+        },
+        {
+          "log_degree": 18,
+          "log_domain": 25,
+          "log_inverse_rate": 7
+        },
+        {
+          "log_degree": 15,
+          "log_domain": 24,
+          "log_inverse_rate": 9
+        }
+      ]
+    },
+    {
+      "final_log_dimension": 1,
+      "fold_arity": 16,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 1
+    },
+    {
+      "final_log_dimension": 2,
+      "fold_arity": 16,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 1
+    },
+    {
+      "final_log_dimension": 3,
+      "fold_arity": 16,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 1
+    },
+    {
+      "final_log_dimension": 4,
+      "fold_arity": 16,
+      "log_blowup": 1,
+      "stages": [
+        {
+          "log_degree": 24,
+          "log_domain": 25,
+          "log_inverse_rate": 1
+        },
+        {
+          "log_degree": 20,
+          "log_domain": 24,
+          "log_inverse_rate": 4
+        },
+        {
+          "log_degree": 16,
+          "log_domain": 23,
+          "log_inverse_rate": 7
+        },
+        {
+          "log_degree": 12,
+          "log_domain": 22,
+          "log_inverse_rate": 10
+        },
+        {
+          "log_degree": 8,
+          "log_domain": 21,
+          "log_inverse_rate": 13
+        }
+      ]
+    },
+    {
+      "final_log_dimension": 5,
+      "fold_arity": 16,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 1
+    },
+    {
+      "final_log_dimension": 6,
+      "fold_arity": 16,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 1
+    },
+    {
+      "final_log_dimension": 7,
+      "fold_arity": 16,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 1
+    },
+    {
+      "final_log_dimension": 8,
+      "fold_arity": 16,
+      "log_blowup": 1,
+      "stages": [
+        {
+          "log_degree": 24,
+          "log_domain": 25,
+          "log_inverse_rate": 1
+        },
+        {
+          "log_degree": 20,
+          "log_domain": 24,
+          "log_inverse_rate": 4
+        },
+        {
+          "log_degree": 16,
+          "log_domain": 23,
+          "log_inverse_rate": 7
+        },
+        {
+          "log_degree": 12,
+          "log_domain": 22,
+          "log_inverse_rate": 10
+        }
+      ]
+    },
+    {
+      "final_log_dimension": 9,
+      "fold_arity": 16,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 1
+    },
+    {
+      "final_log_dimension": 10,
+      "fold_arity": 16,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 1
+    },
+    {
+      "final_log_dimension": 11,
+      "fold_arity": 16,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 1
+    },
+    {
+      "final_log_dimension": 12,
+      "fold_arity": 16,
+      "log_blowup": 1,
+      "stages": [
+        {
+          "log_degree": 24,
+          "log_domain": 25,
+          "log_inverse_rate": 1
+        },
+        {
+          "log_degree": 20,
+          "log_domain": 24,
+          "log_inverse_rate": 4
+        },
+        {
+          "log_degree": 16,
+          "log_domain": 23,
+          "log_inverse_rate": 7
+        }
+      ]
+    },
+    {
+      "final_log_dimension": 1,
+      "fold_arity": 16,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 2
+    },
+    {
+      "final_log_dimension": 2,
+      "fold_arity": 16,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 2
+    },
+    {
+      "final_log_dimension": 3,
+      "fold_arity": 16,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 2
+    },
+    {
+      "final_log_dimension": 4,
+      "fold_arity": 16,
+      "log_blowup": 2,
+      "stages": [
+        {
+          "log_degree": 24,
+          "log_domain": 26,
+          "log_inverse_rate": 2
+        },
+        {
+          "log_degree": 20,
+          "log_domain": 25,
+          "log_inverse_rate": 5
+        },
+        {
+          "log_degree": 16,
+          "log_domain": 24,
+          "log_inverse_rate": 8
+        },
+        {
+          "log_degree": 12,
+          "log_domain": 23,
+          "log_inverse_rate": 11
+        },
+        {
+          "log_degree": 8,
+          "log_domain": 22,
+          "log_inverse_rate": 14
+        }
+      ]
+    },
+    {
+      "final_log_dimension": 5,
+      "fold_arity": 16,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 2
+    },
+    {
+      "final_log_dimension": 6,
+      "fold_arity": 16,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 2
+    },
+    {
+      "final_log_dimension": 7,
+      "fold_arity": 16,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 2
+    },
+    {
+      "final_log_dimension": 8,
+      "fold_arity": 16,
+      "log_blowup": 2,
+      "stages": [
+        {
+          "log_degree": 24,
+          "log_domain": 26,
+          "log_inverse_rate": 2
+        },
+        {
+          "log_degree": 20,
+          "log_domain": 25,
+          "log_inverse_rate": 5
+        },
+        {
+          "log_degree": 16,
+          "log_domain": 24,
+          "log_inverse_rate": 8
+        },
+        {
+          "log_degree": 12,
+          "log_domain": 23,
+          "log_inverse_rate": 11
+        }
+      ]
+    },
+    {
+      "final_log_dimension": 9,
+      "fold_arity": 16,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 2
+    },
+    {
+      "final_log_dimension": 10,
+      "fold_arity": 16,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 2
+    },
+    {
+      "final_log_dimension": 11,
+      "fold_arity": 16,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 2
+    },
+    {
+      "final_log_dimension": 12,
+      "fold_arity": 16,
+      "log_blowup": 2,
+      "stages": [
+        {
+          "log_degree": 24,
+          "log_domain": 26,
+          "log_inverse_rate": 2
+        },
+        {
+          "log_degree": 20,
+          "log_domain": 25,
+          "log_inverse_rate": 5
+        },
+        {
+          "log_degree": 16,
+          "log_domain": 24,
+          "log_inverse_rate": 8
+        }
+      ]
+    },
+    {
+      "final_log_dimension": 1,
+      "fold_arity": 16,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 3
+    },
+    {
+      "final_log_dimension": 2,
+      "fold_arity": 16,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 3
+    },
+    {
+      "final_log_dimension": 3,
+      "fold_arity": 16,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 3
+    },
+    {
+      "final_log_dimension": 4,
+      "fold_arity": 16,
+      "log_blowup": 3,
+      "stages": [
+        {
+          "log_degree": 24,
+          "log_domain": 27,
+          "log_inverse_rate": 3
+        },
+        {
+          "log_degree": 20,
+          "log_domain": 26,
+          "log_inverse_rate": 6
+        },
+        {
+          "log_degree": 16,
+          "log_domain": 25,
+          "log_inverse_rate": 9
+        },
+        {
+          "log_degree": 12,
+          "log_domain": 24,
+          "log_inverse_rate": 12
+        },
+        {
+          "log_degree": 8,
+          "log_domain": 23,
+          "log_inverse_rate": 15
+        }
+      ]
+    },
+    {
+      "final_log_dimension": 5,
+      "fold_arity": 16,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 3
+    },
+    {
+      "final_log_dimension": 6,
+      "fold_arity": 16,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 3
+    },
+    {
+      "final_log_dimension": 7,
+      "fold_arity": 16,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 3
+    },
+    {
+      "final_log_dimension": 8,
+      "fold_arity": 16,
+      "log_blowup": 3,
+      "stages": [
+        {
+          "log_degree": 24,
+          "log_domain": 27,
+          "log_inverse_rate": 3
+        },
+        {
+          "log_degree": 20,
+          "log_domain": 26,
+          "log_inverse_rate": 6
+        },
+        {
+          "log_degree": 16,
+          "log_domain": 25,
+          "log_inverse_rate": 9
+        },
+        {
+          "log_degree": 12,
+          "log_domain": 24,
+          "log_inverse_rate": 12
+        }
+      ]
+    },
+    {
+      "final_log_dimension": 9,
+      "fold_arity": 16,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 3
+    },
+    {
+      "final_log_dimension": 10,
+      "fold_arity": 16,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 3
+    },
+    {
+      "final_log_dimension": 11,
+      "fold_arity": 16,
+      "geometry_error": "invalid parameter",
+      "log_blowup": 3
+    },
+    {
+      "final_log_dimension": 12,
+      "fold_arity": 16,
+      "log_blowup": 3,
+      "stages": [
+        {
+          "log_degree": 24,
+          "log_domain": 27,
+          "log_inverse_rate": 3
+        },
+        {
+          "log_degree": 20,
+          "log_domain": 26,
+          "log_inverse_rate": 6
+        },
+        {
+          "log_degree": 16,
+          "log_domain": 25,
+          "log_inverse_rate": 9
+        }
+      ]
+    }
+  ],
+  "log_rows": 24,
+  "mask_log_blowups": [
+    11,
+    12,
+    13,
+    14
+  ],
+  "outer_target_bits": 100,
+  "query_grinding_bits": 26,
+  "transparent_target_bits": 101
+}

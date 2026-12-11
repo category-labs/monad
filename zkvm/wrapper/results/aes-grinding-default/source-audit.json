@@ -1,0 +1,21 @@
+{
+  "baseline_files": 811,
+  "changed": [
+    "hypercat/Cargo.lock",
+    "hypercat/hypercat/Cargo.toml",
+    "hypercat/hypercat/src/crypto/grinding.rs",
+    "hypercat/hypercat/src/crypto/mod.rs",
+    "hypercat/hypercat/src/crypto/transcript.rs",
+    "hypercat/hypercat/src/lib.rs",
+    "hypercat/hypercat/src/ml_plonk/hyper/zk_snark/goldilocks_codec.rs",
+    "monad/zkvm/wrapper/adapter/Cargo.lock",
+    "monad/zkvm/wrapper/adapter/Cargo.toml",
+    "monad/zkvm/wrapper/adapter/src/bin/wrapper.rs",
+    "monad/zkvm/wrapper/adapter/src/prover_parameters.rs"
+  ],
+  "added": [
+    "hypercat/hypercat/src/crypto/aes_grinding.rs",
+    "hypercat/hypercat/src/crypto/aes_grinding/x86.rs"
+  ],
+  "base": "accepted grinding-margin sources plus exact overlay"
+}

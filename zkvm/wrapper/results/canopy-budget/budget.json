@@ -1,0 +1,610 @@
+{
+  "format": "monad-zisk-canopy-budget-v1",
+  "scope": "Expected byte budget; cap protocol unspecified; not a verified proof or soundness estimate",
+  "input_sha256": {
+    "results\\grinding-margin\\selected.json": "5e80bb7e9d19dc456d43ced745afd1b690f12d5200f9584f9af0def0d66a0634",
+    "results\\aes-grinding-default\\wire-audit.json": "7e0473568d6183dc11b6f8a23b67e55cc5aef0f9f966610abb5d8dd9846c7009",
+    "results\\aes-grinding-default\\ledger.json": "842e6beb35d5321657f2b4aa1da1471f4c50625de663101c0a6eb560551e5d6a"
+  },
+  "reference_commit": "912805679047e1a53fb1df6ed3af2b31674c12db",
+  "measured_submission_bytes": [
+    127184,
+    127696
+  ],
+  "baseline_expected_bytes": 127857.51321024801,
+  "baseline_expected_path_bytes": 60385.67662943513,
+  "baseline_expected_non_path_bytes": 67471.83658081287,
+  "validation": "exhaustive small-tree frontier check and exact reconciliation to pinned shape",
+  "trees": [
+    {
+      "name": "main_0",
+      "log_leaves": 23,
+      "queries": 26,
+      "expected_full_path_bytes": 14507.946833289305
+    },
+    {
+      "name": "main_1",
+      "log_leaves": 22,
+      "queries": 13,
+      "expected_full_path_bytes": 7265.737750353376
+    },
+    {
+      "name": "main_2",
+      "log_leaves": 21,
+      "queries": 9,
+      "expected_full_path_bytes": 4902.235458476218
+    },
+    {
+      "name": "main_3",
+      "log_leaves": 20,
+      "queries": 7,
+      "expected_full_path_bytes": 3675.4173859949606
+    },
+    {
+      "name": "fresh_main",
+      "log_leaves": 18,
+      "queries": 7,
+      "expected_full_path_bytes": 3227.423153781836
+    },
+    {
+      "name": "mask_0_carried",
+      "log_leaves": 18,
+      "queries": 7,
+      "expected_full_path_bytes": 3227.423153781836
+    },
+    {
+      "name": "mask_0_fresh",
+      "log_leaves": 18,
+      "queries": 7,
+      "expected_full_path_bytes": 3227.423153781836
+    },
+    {
+      "name": "mask_1_carried",
+      "log_leaves": 16,
+      "queries": 7,
+      "expected_full_path_bytes": 2779.4462244999977
+    },
+    {
+      "name": "mask_2_carried",
+      "log_leaves": 18,
+      "queries": 7,
+      "expected_full_path_bytes": 3227.423153781836
+    },
+    {
+      "name": "mask_3_carried",
+      "log_leaves": 16,
+      "queries": 7,
+      "expected_full_path_bytes": 2779.4462244999977
+    },
+    {
+      "name": "mask_4_carried",
+      "log_leaves": 17,
+      "queries": 7,
+      "expected_full_path_bytes": 3003.4308440969708
+    },
+    {
+      "name": "mask_5_carried",
+      "log_leaves": 16,
+      "queries": 7,
+      "expected_full_path_bytes": 2779.4462244999977
+    },
+    {
+      "name": "mask_6_carried",
+      "log_leaves": 17,
+      "queries": 7,
+      "expected_full_path_bytes": 3003.4308440969708
+    },
+    {
+      "name": "mask_7_carried",
+      "log_leaves": 16,
+      "queries": 7,
+      "expected_full_path_bytes": 2779.4462244999977
+    }
+  ],
+  "rows": [
+    {
+      "scope": "source_only",
+      "bottom_height": 2,
+      "replaced_trees": 1,
+      "bottom_path_bytes": 1663.9888420552015,
+      "eliminated_path_bytes": 12843.957991234103,
+      "submission_before_cap_protocol_bytes": 115013.55521901391,
+      "cap_protocol_budget_for_100_KiB": -12613.555219013913,
+      "cap_protocol_budget_for_112_KiB": -325.5552190139133,
+      "cap_entries": 2097152,
+      "expected_opened_cap_entries": 25.999845028622076,
+      "goldilocks_five_limb_message_bytes": 83886080,
+      "binary_128_two_limb_message_bytes": 67108864,
+      "goldilocks_rate_1_over_16_codeword_bytes": 1342177280,
+      "sensitivity_total_KiB": {
+        "8": 120.31792501856827,
+        "16": 128.31792501856827,
+        "24": 136.31792501856827,
+        "32": 144.31792501856827
+      }
+    },
+    {
+      "scope": "source_only",
+      "bottom_height": 3,
+      "replaced_trees": 1,
+      "bottom_path_bytes": 2495.9739648625255,
+      "eliminated_path_bytes": 12011.97286842678,
+      "submission_before_cap_protocol_bytes": 115845.54034182124,
+      "cap_protocol_budget_for_100_KiB": -13445.540341821237,
+      "cap_protocol_budget_for_112_KiB": -1157.5403418212372,
+      "cap_entries": 1048576,
+      "expected_opened_cap_entries": 25.999690058175474,
+      "goldilocks_five_limb_message_bytes": 41943040,
+      "binary_128_two_limb_message_bytes": 33554432,
+      "goldilocks_rate_1_over_16_codeword_bytes": 671088640,
+      "sensitivity_total_KiB": {
+        "8": 121.1304104900598,
+        "16": 129.1304104900598,
+        "24": 137.1304104900598,
+        "32": 145.1304104900598
+      }
+    },
+    {
+      "scope": "source_only",
+      "bottom_height": 4,
+      "replaced_trees": 1,
+      "bottom_path_bytes": 3327.944210752845,
+      "eliminated_path_bytes": 11180.00262253646,
+      "submission_before_cap_protocol_bytes": 116677.51058771156,
+      "cap_protocol_budget_for_100_KiB": -14277.510587711557,
+      "cap_protocol_budget_for_112_KiB": -1989.5105877115566,
+      "cap_entries": 524288,
+      "expected_opened_cap_entries": 25.999380121123977,
+      "goldilocks_five_limb_message_bytes": 20971520,
+      "binary_128_two_limb_message_bytes": 16777216,
+      "goldilocks_rate_1_over_16_codeword_bytes": 335544320,
+      "sensitivity_total_KiB": {
+        "8": 121.94288143331207,
+        "16": 129.94288143331207,
+        "24": 137.94288143331207,
+        "32": 145.94288143331207
+      }
+    },
+    {
+      "scope": "source_only",
+      "bottom_height": 6,
+      "replaced_trees": 1,
+      "bottom_path_bytes": 4991.765693515539,
+      "eliminated_path_bytes": 9516.181139773766,
+      "submission_before_cap_protocol_bytes": 118341.33207047425,
+      "cap_protocol_budget_for_100_KiB": -15941.332070474251,
+      "cap_protocol_budget_for_112_KiB": -3653.332070474251,
+      "cap_entries": 131072,
+      "expected_opened_cap_entries": 25.997520598117262,
+      "goldilocks_five_limb_message_bytes": 5242880,
+      "binary_128_two_limb_message_bytes": 4194304,
+      "goldilocks_rate_1_over_16_codeword_bytes": 83886080,
+      "sensitivity_total_KiB": {
+        "8": 123.56770710007251,
+        "16": 131.5677071000725,
+        "24": 139.5677071000725,
+        "32": 147.5677071000725
+      }
+    },
+    {
+      "scope": "source_only",
+      "bottom_height": 8,
+      "replaced_trees": 1,
+      "bottom_path_bytes": 6655.051751659252,
+      "eliminated_path_bytes": 7852.895081630053,
+      "submission_before_cap_protocol_bytes": 120004.61812861796,
+      "cap_protocol_budget_for_100_KiB": -17604.618128617964,
+      "cap_protocol_budget_for_112_KiB": -5316.6181286179635,
+      "cap_entries": 32768,
+      "expected_opened_cap_entries": 25.990084208122425,
+      "goldilocks_five_limb_message_bytes": 1310720,
+      "binary_128_two_limb_message_bytes": 1048576,
+      "goldilocks_rate_1_over_16_codeword_bytes": 20971520,
+      "sensitivity_total_KiB": {
+        "8": 125.19200989122848,
+        "16": 133.19200989122848,
+        "24": 141.19200989122848,
+        "32": 149.19200989122848
+      }
+    },
+    {
+      "scope": "source_only",
+      "bottom_height": 10,
+      "replaced_trees": 1,
+      "bottom_path_bytes": 8316.1980165235,
+      "eliminated_path_bytes": 6191.748816765805,
+      "submission_before_cap_protocol_bytes": 121665.76439348221,
+      "cap_protocol_budget_for_100_KiB": -19265.76439348221,
+      "cap_protocol_budget_for_112_KiB": -6977.764393482212,
+      "cap_entries": 8192,
+      "expected_opened_cap_entries": 25.960365864277264,
+      "goldilocks_five_limb_message_bytes": 327680,
+      "binary_128_two_limb_message_bytes": 262144,
+      "goldilocks_rate_1_over_16_codeword_bytes": 5242880,
+      "sensitivity_total_KiB": {
+        "8": 126.81422304050997,
+        "16": 134.81422304050997,
+        "24": 142.81422304050997,
+        "32": 150.81422304050997
+      }
+    },
+    {
+      "scope": "main",
+      "bottom_height": 2,
+      "replaced_trees": 4,
+      "bottom_path_bytes": 3519.972774622962,
+      "eliminated_path_bytes": 26831.3646534909,
+      "submission_before_cap_protocol_bytes": 101026.1485567571,
+      "cap_protocol_budget_for_100_KiB": 1373.8514432428929,
+      "cap_protocol_budget_for_112_KiB": 13661.851443242893,
+      "cap_entries": 3932160,
+      "expected_opened_cap_entries": 54.99962186985067,
+      "goldilocks_five_limb_message_bytes": 157286400,
+      "binary_128_two_limb_message_bytes": 125829120,
+      "goldilocks_rate_1_over_16_codeword_bytes": 2516582400,
+      "sensitivity_total_KiB": {
+        "8": 106.65834819995811,
+        "16": 114.65834819995811,
+        "24": 122.65834819995811,
+        "32": 130.6583481999581
+      }
+    },
+    {
+      "scope": "main",
+      "bottom_height": 3,
+      "replaced_trees": 4,
+      "bottom_path_bytes": 5279.936474333517,
+      "eliminated_path_bytes": 25071.400953780343,
+      "submission_before_cap_protocol_bytes": 102786.11225646766,
+      "cap_protocol_budget_for_100_KiB": -386.1122564676625,
+      "cap_protocol_budget_for_112_KiB": 11901.887743532337,
+      "cap_entries": 1966080,
+      "expected_opened_cap_entries": 54.99924374290276,
+      "goldilocks_five_limb_message_bytes": 78643200,
+      "binary_128_two_limb_message_bytes": 62914560,
+      "goldilocks_rate_1_over_16_codeword_bytes": 1258291200,
+      "sensitivity_total_KiB": {
+        "8": 108.3770627504567,
+        "16": 116.3770627504567,
+        "24": 124.3770627504567,
+        "32": 132.3770627504567
+      }
+    },
+    {
+      "scope": "main",
+      "bottom_height": 4,
+      "replaced_trees": 4,
+      "bottom_path_bytes": 7039.863874507137,
+      "eliminated_path_bytes": 23311.473553606724,
+      "submission_before_cap_protocol_bytes": 104546.03965664128,
+      "cap_protocol_budget_for_100_KiB": -2146.039656641282,
+      "cap_protocol_budget_for_112_KiB": 10141.960343358718,
+      "cap_entries": 983040,
+      "expected_opened_cap_entries": 54.998487499164185,
+      "goldilocks_five_limb_message_bytes": 39321600,
+      "binary_128_two_limb_message_bytes": 31457280,
+      "goldilocks_rate_1_over_16_codeword_bytes": 629145600,
+      "sensitivity_total_KiB": {
+        "8": 110.09574185218875,
+        "16": 118.09574185218875,
+        "24": 126.09574185218875,
+        "32": 134.09574185218875
+      }
+    },
+    {
+      "scope": "main",
+      "bottom_height": 6,
+      "replaced_trees": 4,
+      "bottom_path_bytes": 10559.428296455415,
+      "eliminated_path_bytes": 19791.909131658445,
+      "submission_before_cap_protocol_bytes": 108065.60407858956,
+      "cap_protocol_budget_for_100_KiB": -5665.60407858956,
+      "cap_protocol_budget_for_112_KiB": 6622.39592141044,
+      "cap_entries": 245760,
+      "expected_opened_cap_entries": 54.993950316671544,
+      "goldilocks_five_limb_message_bytes": 9830400,
+      "binary_128_two_limb_message_bytes": 7864320,
+      "goldilocks_rate_1_over_16_codeword_bytes": 157286400,
+      "sensitivity_total_KiB": {
+        "8": 113.53281648299762,
+        "16": 121.53281648299762,
+        "24": 129.53281648299762,
+        "32": 137.53281648299762
+      }
+    },
+    {
+      "scope": "main",
+      "bottom_height": 8,
+      "replaced_trees": 4,
+      "bottom_path_bytes": 14077.686342456203,
+      "eliminated_path_bytes": 16273.651085657657,
+      "submission_before_cap_protocol_bytes": 111583.86212459035,
+      "cap_protocol_budget_for_100_KiB": -9183.862124590349,
+      "cap_protocol_budget_for_112_KiB": 3104.1378754096513,
+      "cap_entries": 61440,
+      "expected_opened_cap_entries": 54.97580638395266,
+      "goldilocks_five_limb_message_bytes": 2457600,
+      "binary_128_two_limb_message_bytes": 1966080,
+      "goldilocks_rate_1_over_16_codeword_bytes": 39321600,
+      "sensitivity_total_KiB": {
+        "8": 116.96861535604526,
+        "16": 124.96861535604526,
+        "24": 132.96861535604526,
+        "32": 140.96861535604526
+      }
+    },
+    {
+      "scope": "main",
+      "bottom_height": 10,
+      "replaced_trees": 4,
+      "bottom_path_bytes": 17590.72425386808,
+      "eliminated_path_bytes": 12760.61317424578,
+      "submission_before_cap_protocol_bytes": 115096.90003600222,
+      "cap_protocol_budget_for_100_KiB": -12696.900036002218,
+      "cap_protocol_budget_for_112_KiB": -408.90003600221826,
+      "cap_entries": 15360,
+      "expected_opened_cap_entries": 54.903307353078844,
+      "goldilocks_five_limb_message_bytes": 614400,
+      "binary_128_two_limb_message_bytes": 491520,
+      "goldilocks_rate_1_over_16_codeword_bytes": 9830400,
+      "sensitivity_total_KiB": {
+        "8": 120.39931644140842,
+        "16": 128.39931644140842,
+        "24": 136.39931644140842,
+        "32": 144.39931644140842
+      }
+    },
+    {
+      "scope": "masks",
+      "bottom_height": 2,
+      "replaced_trees": 9,
+      "bottom_path_bytes": 4031.4694031337276,
+      "eliminated_path_bytes": 22775.44664440571,
+      "submission_before_cap_protocol_bytes": 105082.06656584231,
+      "cap_protocol_budget_for_100_KiB": -2682.0665658423095,
+      "cap_protocol_budget_for_112_KiB": 9605.93343415769,
+      "cap_entries": 327680,
+      "expected_opened_cap_entries": 62.99263061603415,
+      "goldilocks_five_limb_message_bytes": 13107200,
+      "binary_128_two_limb_message_bytes": 10485760,
+      "goldilocks_rate_1_over_16_codeword_bytes": 209715200,
+      "sensitivity_total_KiB": {
+        "8": 110.61920563070538,
+        "16": 118.61920563070538,
+        "24": 126.61920563070538,
+        "32": 134.61920563070538
+      }
+    },
+    {
+      "scope": "masks",
+      "bottom_height": 3,
+      "replaced_trees": 9,
+      "bottom_path_bytes": 6046.762020490598,
+      "eliminated_path_bytes": 20760.15402704884,
+      "submission_before_cap_protocol_bytes": 107097.35918319918,
+      "cap_protocol_budget_for_100_KiB": -4697.35918319918,
+      "cap_protocol_budget_for_112_KiB": 7590.64081680082,
+      "cap_entries": 163840,
+      "expected_opened_cap_entries": 62.98526245421817,
+      "goldilocks_five_limb_message_bytes": 6553600,
+      "binary_128_two_limb_message_bytes": 5242880,
+      "goldilocks_rate_1_over_16_codeword_bytes": 104857600,
+      "sensitivity_total_KiB": {
+        "8": 112.58726482734295,
+        "16": 120.58726482734295,
+        "24": 128.58726482734295,
+        "32": 136.58726482734295
+      }
+    },
+    {
+      "scope": "masks",
+      "bottom_height": 4,
+      "replaced_trees": 9,
+      "bottom_path_bytes": 8061.347528914455,
+      "eliminated_path_bytes": 18745.568518624983,
+      "submission_before_cap_protocol_bytes": 109111.94469162304,
+      "cap_protocol_budget_for_100_KiB": -6711.944691623037,
+      "cap_protocol_budget_for_112_KiB": 5576.055308376963,
+      "cap_entries": 81920,
+      "expected_opened_cap_entries": 62.97052979623186,
+      "goldilocks_five_limb_message_bytes": 3276800,
+      "binary_128_two_limb_message_bytes": 2621440,
+      "goldilocks_rate_1_over_16_codeword_bytes": 52428800,
+      "sensitivity_total_KiB": {
+        "8": 114.55463348791312,
+        "16": 122.55463348791312,
+        "24": 130.55463348791312,
+        "32": 138.55463348791312
+      }
+    },
+    {
+      "scope": "masks",
+      "bottom_height": 6,
+      "replaced_trees": 9,
+      "bottom_path_bytes": 12084.86823744385,
+      "eliminated_path_bytes": 14722.047810095588,
+      "submission_before_cap_protocol_bytes": 113135.46540015243,
+      "cap_protocol_budget_for_100_KiB": -10735.465400152432,
+      "cap_protocol_budget_for_112_KiB": 1552.5345998475677,
+      "cap_entries": 20480,
+      "expected_opened_cap_entries": 62.88223640033402,
+      "goldilocks_five_limb_message_bytes": 819200,
+      "binary_128_two_limb_message_bytes": 655360,
+      "goldilocks_rate_1_over_16_codeword_bytes": 13107200,
+      "sensitivity_total_KiB": {
+        "8": 118.48385292983636,
+        "16": 126.48385292983636,
+        "24": 134.48385292983636,
+        "32": 142.48385292983636
+      }
+    },
+    {
+      "scope": "masks",
+      "bottom_height": 8,
+      "replaced_trees": 9,
+      "bottom_path_bytes": 16083.081933861591,
+      "eliminated_path_bytes": 10723.834113677847,
+      "submission_before_cap_protocol_bytes": 117133.67909657018,
+      "cap_protocol_budget_for_100_KiB": -14733.67909657018,
+      "cap_protocol_budget_for_112_KiB": -2445.6790965701803,
+      "cap_entries": 5120,
+      "expected_opened_cap_entries": 62.53081476380123,
+      "goldilocks_five_limb_message_bytes": 204800,
+      "binary_128_two_limb_message_bytes": 163840,
+      "goldilocks_rate_1_over_16_codeword_bytes": 3276800,
+      "sensitivity_total_KiB": {
+        "8": 122.38835849274432,
+        "16": 130.38835849274432,
+        "24": 138.38835849274432,
+        "32": 146.38835849274432
+      }
+    },
+    {
+      "scope": "masks",
+      "bottom_height": 10,
+      "replaced_trees": 9,
+      "bottom_path_bytes": 19982.003601336575,
+      "eliminated_path_bytes": 6824.912446202863,
+      "submission_before_cap_protocol_bytes": 121032.60076404516,
+      "cap_protocol_budget_for_100_KiB": -18632.600764045157,
+      "cap_protocol_budget_for_112_KiB": -6344.600764045157,
+      "cap_entries": 1280,
+      "expected_opened_cap_entries": 61.15276702805886,
+      "goldilocks_five_limb_message_bytes": 51200,
+      "binary_128_two_limb_message_bytes": 40960,
+      "goldilocks_rate_1_over_16_codeword_bytes": 819200,
+      "sensitivity_total_KiB": {
+        "8": 126.19589918363785,
+        "16": 134.19589918363783,
+        "24": 142.19589918363783,
+        "32": 150.19589918363783
+      }
+    },
+    {
+      "scope": "all",
+      "bottom_height": 2,
+      "replaced_trees": 14,
+      "bottom_path_bytes": 7999.419107038528,
+      "eliminated_path_bytes": 52386.257522396605,
+      "submission_before_cap_protocol_bytes": 75471.2556878514,
+      "cap_protocol_budget_for_100_KiB": 26928.7443121486,
+      "cap_protocol_budget_for_112_KiB": 39216.7443121486,
+      "cap_entries": 4325376,
+      "expected_opened_cap_entries": 124.99193205946358,
+      "goldilocks_five_limb_message_bytes": 173015040,
+      "binary_128_two_limb_message_bytes": 138412032,
+      "goldilocks_rate_1_over_16_codeword_bytes": 2768240640,
+      "sensitivity_total_KiB": {
+        "8": 81.70239813266738,
+        "16": 89.70239813266738,
+        "24": 97.70239813266738,
+        "32": 105.70239813266738
+      }
+    },
+    {
+      "scope": "all",
+      "bottom_height": 3,
+      "replaced_trees": 14,
+      "bottom_path_bytes": 11998.644664212596,
+      "eliminated_path_bytes": 48387.03196522254,
+      "submission_before_cap_protocol_bytes": 79470.48124502547,
+      "cap_protocol_budget_for_100_KiB": 22929.51875497453,
+      "cap_protocol_budget_for_112_KiB": 35217.51875497453,
+      "cap_entries": 2162688,
+      "expected_opened_cap_entries": 124.9838653605766,
+      "goldilocks_five_limb_message_bytes": 86507520,
+      "binary_128_two_limb_message_bytes": 69206016,
+      "goldilocks_rate_1_over_16_codeword_bytes": 1384120320,
+      "sensitivity_total_KiB": {
+        "8": 85.60789184084518,
+        "16": 93.60789184084518,
+        "24": 101.60789184084518,
+        "32": 109.60789184084518
+      }
+    },
+    {
+      "scope": "all",
+      "bottom_height": 4,
+      "replaced_trees": 14,
+      "bottom_path_bytes": 15997.096056673676,
+      "eliminated_path_bytes": 44388.58057276146,
+      "submission_before_cap_protocol_bytes": 83468.93263748655,
+      "cap_protocol_budget_for_100_KiB": 18931.06736251345,
+      "cap_protocol_budget_for_112_KiB": 31219.06736251345,
+      "cap_entries": 1081344,
+      "expected_opened_cap_entries": 124.96773568749268,
+      "goldilocks_five_limb_message_bytes": 43253760,
+      "binary_128_two_limb_message_bytes": 34603008,
+      "goldilocks_rate_1_over_16_codeword_bytes": 692060160,
+      "sensitivity_total_KiB": {
+        "8": 89.51262952879546,
+        "16": 97.51262952879546,
+        "24": 105.51262952879546,
+        "32": 113.51262952879546
+      }
+    },
+    {
+      "scope": "all",
+      "bottom_height": 6,
+      "replaced_trees": 14,
+      "bottom_path_bytes": 23987.812192523328,
+      "eliminated_path_bytes": 36397.864436911805,
+      "submission_before_cap_protocol_bytes": 91459.6487733362,
+      "cap_protocol_budget_for_100_KiB": 10940.351226663799,
+      "cap_protocol_budget_for_112_KiB": 23228.3512266638,
+      "cap_entries": 270336,
+      "expected_opened_cap_entries": 124.87106184953382,
+      "goldilocks_five_limb_message_bytes": 10813440,
+      "binary_128_two_limb_message_bytes": 8650752,
+      "goldilocks_rate_1_over_16_codeword_bytes": 173015040,
+      "sensitivity_total_KiB": {
+        "8": 97.31606325521113,
+        "16": 105.31606325521113,
+        "24": 113.31606325521113,
+        "32": 121.31606325521113
+      }
+    },
+    {
+      "scope": "all",
+      "bottom_height": 8,
+      "replaced_trees": 14,
+      "bottom_path_bytes": 31950.80970674494,
+      "eliminated_path_bytes": 28434.86692269019,
+      "submission_before_cap_protocol_bytes": 99422.64628755781,
+      "cap_protocol_budget_for_100_KiB": 2977.3537124421855,
+      "cap_protocol_budget_for_112_KiB": 15265.353712442185,
+      "cap_entries": 67584,
+      "expected_opened_cap_entries": 124.48614668127777,
+      "goldilocks_five_limb_message_bytes": 2703360,
+      "binary_128_two_limb_message_bytes": 2162688,
+      "goldilocks_rate_1_over_16_codeword_bytes": 43253760,
+      "sensitivity_total_KiB": {
+        "8": 105.09242801519318,
+        "16": 113.09242801519318,
+        "24": 121.09242801519318,
+        "32": 129.09242801519318
+      }
+    },
+    {
+      "scope": "all",
+      "bottom_height": 10,
+      "replaced_trees": 14,
+      "bottom_path_bytes": 39804.90027917072,
+      "eliminated_path_bytes": 20580.776350264416,
+      "submission_before_cap_protocol_bytes": 107276.73685998359,
+      "cap_protocol_budget_for_100_KiB": -4876.73685998359,
+      "cap_protocol_budget_for_112_KiB": 7411.26314001641,
+      "cap_entries": 16896,
+      "expected_opened_cap_entries": 122.9745751074754,
+      "goldilocks_five_limb_message_bytes": 675840,
+      "binary_128_two_limb_message_bytes": 540672,
+      "goldilocks_rate_1_over_16_codeword_bytes": 10813440,
+      "sensitivity_total_KiB": {
+        "8": 112.76243833982772,
+        "16": 120.76243833982772,
+        "24": 128.76243833982772,
+        "32": 136.76243833982772
+      }
+    }
+  ]
+}

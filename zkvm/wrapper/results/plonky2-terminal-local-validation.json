@@ -1,0 +1,62 @@
+{
+  "affine_screen_rows_recomputed": 32,
+  "application_size": {
+    "emitted": false,
+    "n4096_complete_bound": 38249,
+    "n8192_complete_bound": 39845
+  },
+  "branch": "codex/zisk-terminal-zk",
+  "frozen_baseline_unchanged": {
+    "BASELINE.json": "47cadef207b932f183585d80023a50237c9fc524cf5f5170540b234aa7c6809a",
+    "MANIFEST.json": "c9fc3425e1c3463dc7c1252ca369b91441cd9fe76284325578cfdb037a618914"
+  },
+  "offline_restore": {
+    "archive_sha256": "cece1979a4e48a0fd1485b7a75221760f7948d1321905ebb32074c5ea54f6245",
+    "clean_rebuild": true,
+    "members_verified": 6007,
+    "saved_packet_verified": true,
+    "seven_tests_passed": true,
+    "vendored_dependencies": true
+  },
+  "remaining": [
+    "actual ZisK terminal bridge and full packet",
+    "stronger soundness parameter certificate",
+    "concrete recursive extraction model transfer"
+  ],
+  "saved_smoke": {
+    "constants": 4,
+    "openings": 206,
+    "packet_sha256": "ffb8e8f8c7fba1386d6f9119f0853a05b4a25264aa3fa51c278c8c3fdd7e300f",
+    "parameters": {
+      "folds": [
+        3,
+        3
+      ],
+      "queries": 7,
+      "rate_bits": 3,
+      "work_bits": 4
+    },
+    "payload_bytes": 26118,
+    "payload_upper_bound_bytes": 26568,
+    "registration_digest": "27972e0f0b97133fcca74c72800f44e7acd20ca18899361cbb286de3ab54e333",
+    "rows": 1024,
+    "scope": "Toy multiplication with reduced security parameters. No ZisK proof is used.",
+    "statement": 42
+  },
+  "source_base": "5d9da5a65bbcba2c66eb29c035090eb2e9ccb05f",
+  "source_files": {
+    "Cargo.lock": "533e29ff1882cec0aab847f69c9e294acb70843f001350549fcfe0cfc07dc072",
+    "plonky2/Cargo.toml": "da7978327e6a4a72d8f8a44500402e4c2af7f77e7f7b032d06fbefb77c663af3",
+    "plonky2/examples/terminal_zk_smoke.rs": "9193ac1dafb90ca2557a6c52122c28c4eca8e9629d68e79cb9ecece3a775ba5a",
+    "plonky2/src/plonk/circuit_builder.rs": "c86e2ce176222f499a3cc5bfb327bef4c3af63c2df5c5b1e9cd098ac009e7e9d",
+    "plonky2/src/terminal_zk/algebra.rs": "ba1f50109a7af30dc9bbe5069b8beb3a1f410847e9a15e3d355a6e363d897bcc",
+    "plonky2/src/terminal_zk/codec.rs": "8cbcdaa44805a0079fab3e21962f0887ac0bbff1e4cd6c3131607b90ccd30a73",
+    "plonky2/src/terminal_zk/fri.rs": "d294cbc5ef030fc2dfe9b945e44d5068f6ef4d2de4af3c9818741b66f75cbd3c",
+    "plonky2/src/terminal_zk/hash.rs": "2ade233e0189b8bc49aeddf2613ca0d22d9aa5c8b588d6568b83c0b0b2da6b2d",
+    "plonky2/src/terminal_zk/mod.rs": "3d946a02235a773f366c441cb62bceee8456455050dd26f37ab5451987162ef3",
+    "plonky2/src/terminal_zk/tests.rs": "dc209284d95befd02d5b12a2201f03844a6ce6f630f8f7c49abe12d81e19c003"
+  },
+  "status": "prototype verified; full security goal active",
+  "terminal_tests_passed": 7,
+  "test_scope": "native algebra/proof/codec/malformed inputs; not a proof of security"
+}

@@ -1,0 +1,468 @@
+{
+  "format": "monad-zisk-contraction-full-summary-v1",
+  "scope": "Two sequential proofs, one core, internal profiling enabled; not benchmark medians. Existing ZisK proof/witness supplied; no source ZisK proving time included.",
+  "proving_seconds": [
+    209.740317302,
+    210.066939176
+  ],
+  "mean_proving_seconds": 209.903628239,
+  "baseline_uninstrumented_mean_seconds": 392.68123556650005,
+  "speedup_vs_uninstrumented": 1.8707691661212555,
+  "reduction_percent_vs_uninstrumented": 46.54605078437646,
+  "baseline_instrumented_mean_seconds": 395.17552897999997,
+  "speedup_vs_instrumented": 1.882652207088322,
+  "first_submission_elapsed_seconds": 267.106331319,
+  "cold_two_proof_process_wall_seconds": 479.27,
+  "peak_rss_kib": 44717400,
+  "verify_seconds": [
+    3.565479942,
+    3.585474095
+  ],
+  "normal_cold_verifier_wall_seconds": 19.45,
+  "first_submission_plus_separate_cold_verifier_seconds": 286.556331319,
+  "submission_bytes": [
+    291348,
+    290484
+  ],
+  "stages": {
+    "lowering_and_placement_seconds": 0.410663957,
+    "outer_workspace_seconds": 3.481035339,
+    "pcs_preparation_seconds": 2.029209296,
+    "preflight_validation_seconds": 0.592301327,
+    "preprocessing_seconds": 46.543237613,
+    "relation_and_index_seconds": 3.428981001
+  },
+  "ledger_unchanged": true,
+  "existing_verifier_accepted": 2,
+  "negative_checks": [
+    "changed_statement",
+    "changed_program_key",
+    "altered_proof_at_four_offsets",
+    "truncated_and_trailing_proof",
+    "wrong_registration",
+    "positive_replay_after_rejections"
+  ],
+  "accounting": "Phases are disjoint; details nest and overlap phases. Do not sum categories. First-submission plus verifier is a sum of separately measured intervals, not one orchestration timer.",
+  "sections": {
+    "phases": [
+      {
+        "name": "boundary_validation",
+        "seconds": [
+          0.0,
+          0.0
+        ],
+        "mean_seconds": 0.0,
+        "baseline_mean_seconds": 0.0,
+        "calls": [
+          0,
+          0
+        ]
+      },
+      {
+        "name": "witness_commitments",
+        "seconds": [
+          0.0,
+          0.0
+        ],
+        "mean_seconds": 0.0,
+        "baseline_mean_seconds": 0.0,
+        "calls": [
+          0,
+          0
+        ]
+      },
+      {
+        "name": "statement_transcript",
+        "seconds": [
+          0.0,
+          0.0
+        ],
+        "mean_seconds": 0.0,
+        "baseline_mean_seconds": 0.0,
+        "calls": [
+          0,
+          0
+        ]
+      },
+      {
+        "name": "permutation_witness",
+        "seconds": [
+          0.0,
+          0.0
+        ],
+        "mean_seconds": 0.0,
+        "baseline_mean_seconds": 0.0,
+        "calls": [
+          0,
+          0
+        ]
+      },
+      {
+        "name": "auxiliary_commitments",
+        "seconds": [
+          0.0,
+          0.0
+        ],
+        "mean_seconds": 0.0,
+        "baseline_mean_seconds": 0.0,
+        "calls": [
+          0,
+          0
+        ]
+      },
+      {
+        "name": "sumcheck_preparation",
+        "seconds": [
+          0.0,
+          0.0
+        ],
+        "mean_seconds": 0.0,
+        "baseline_mean_seconds": 0.0,
+        "calls": [
+          0,
+          0
+        ]
+      },
+      {
+        "name": "sumcheck_prove",
+        "seconds": [
+          0.0,
+          0.0
+        ],
+        "mean_seconds": 0.0,
+        "baseline_mean_seconds": 0.0,
+        "calls": [
+          0,
+          0
+        ]
+      },
+      {
+        "name": "opening_evaluations",
+        "seconds": [
+          0.0,
+          0.0
+        ],
+        "mean_seconds": 0.0,
+        "baseline_mean_seconds": 0.0,
+        "calls": [
+          0,
+          0
+        ]
+      },
+      {
+        "name": "pcs_opening",
+        "seconds": [
+          0.0,
+          0.0
+        ],
+        "mean_seconds": 0.0,
+        "baseline_mean_seconds": 0.0,
+        "calls": [
+          0,
+          0
+        ]
+      },
+      {
+        "name": "zk_boundary_validation",
+        "seconds": [
+          1.7e-07,
+          1.7e-07
+        ],
+        "mean_seconds": 1.7e-07,
+        "baseline_mean_seconds": 1.56e-07,
+        "calls": [
+          1,
+          1
+        ]
+      },
+      {
+        "name": "zk_statement_transcript",
+        "seconds": [
+          0.213641719,
+          0.214718343
+        ],
+        "mean_seconds": 0.214180031,
+        "baseline_mean_seconds": 0.21390279950000002,
+        "calls": [
+          1,
+          1
+        ]
+      },
+      {
+        "name": "zk_witness_commitment",
+        "seconds": [
+          11.546510767,
+          11.858581706
+        ],
+        "mean_seconds": 11.7025462365,
+        "baseline_mean_seconds": 11.5568655475,
+        "calls": [
+          1,
+          1
+        ]
+      },
+      {
+        "name": "zk_mask_sampling",
+        "seconds": [
+          3.3463e-05,
+          3.201e-05
+        ],
+        "mean_seconds": 3.27365e-05,
+        "baseline_mean_seconds": 3.23555e-05,
+        "calls": [
+          1,
+          1
+        ]
+      },
+      {
+        "name": "zk_mask_precommitment",
+        "seconds": [
+          0.339923808,
+          0.339971035
+        ],
+        "mean_seconds": 0.3399474215,
+        "baseline_mean_seconds": 0.34030231749999995,
+        "calls": [
+          1,
+          1
+        ]
+      },
+      {
+        "name": "zk_mulperm",
+        "seconds": [
+          170.218920502,
+          170.223481457
+        ],
+        "mean_seconds": 170.2212009795,
+        "baseline_mean_seconds": 355.5540983895,
+        "calls": [
+          1,
+          1
+        ]
+      },
+      {
+        "name": "zk_terminal_evaluations",
+        "seconds": [
+          1.840682609,
+          1.83962963
+        ],
+        "mean_seconds": 1.8401561195,
+        "baseline_mean_seconds": 1.8348548355,
+        "calls": [
+          1,
+          1
+        ]
+      },
+      {
+        "name": "zk_pcs_opening",
+        "seconds": [
+          25.580594095,
+          25.59051665
+        ],
+        "mean_seconds": 25.5855553725,
+        "baseline_mean_seconds": 25.675463517,
+        "calls": [
+          1,
+          1
+        ]
+      }
+    ],
+    "details": [
+      {
+        "name": "mulperm_gate_preparation",
+        "seconds": [
+          2.938347081,
+          2.938756597
+        ],
+        "mean_seconds": 2.9385518389999996,
+        "baseline_mean_seconds": 2.9647965960000002,
+        "calls": [
+          1,
+          1
+        ]
+      },
+      {
+        "name": "mulperm_first_preparation",
+        "seconds": [
+          9.820811687,
+          9.820596101
+        ],
+        "mean_seconds": 9.820703894000001,
+        "baseline_mean_seconds": 9.797931149499998,
+        "calls": [
+          1,
+          1
+        ]
+      },
+      {
+        "name": "mulperm_first_sumcheck",
+        "seconds": [
+          55.861225448,
+          55.913861768
+        ],
+        "mean_seconds": 55.887543608,
+        "baseline_mean_seconds": 56.44481999,
+        "calls": [
+          1,
+          1
+        ]
+      },
+      {
+        "name": "mulperm_first_messages",
+        "seconds": [
+          47.051407618,
+          47.058001005
+        ],
+        "mean_seconds": 47.054704311500004,
+        "baseline_mean_seconds": 47.365027037000004,
+        "calls": [
+          26,
+          26
+        ]
+      },
+      {
+        "name": "mulperm_first_bindings",
+        "seconds": [
+          8.809718456,
+          8.855764347
+        ],
+        "mean_seconds": 8.8327414015,
+        "baseline_mean_seconds": 9.079692993999998,
+        "calls": [
+          26,
+          26
+        ]
+      },
+      {
+        "name": "mulperm_second_preparation",
+        "seconds": [
+          2.109254092,
+          2.108673235
+        ],
+        "mean_seconds": 2.1089636635,
+        "baseline_mean_seconds": 2.1029200215,
+        "calls": [
+          1,
+          1
+        ]
+      },
+      {
+        "name": "mulperm_second_sumcheck",
+        "seconds": [
+          99.489252128,
+          99.441564711
+        ],
+        "mean_seconds": 99.4654084195,
+        "baseline_mean_seconds": 284.2436013535,
+        "calls": [
+          1,
+          1
+        ]
+      },
+      {
+        "name": "mulperm_second_group_messages",
+        "seconds": [
+          11.517228046,
+          11.508466387
+        ],
+        "mean_seconds": 11.512847216499999,
+        "baseline_mean_seconds": 196.70884955949998,
+        "calls": [
+          2,
+          2
+        ]
+      },
+      {
+        "name": "mulperm_second_group_round_0",
+        "seconds": [
+          10.465138248,
+          10.457118117
+        ],
+        "mean_seconds": 10.461128182500001,
+        "baseline_mean_seconds": 11.330475954499999,
+        "calls": [
+          1,
+          1
+        ]
+      },
+      {
+        "name": "mulperm_second_group_round_1",
+        "seconds": [
+          1.052089187,
+          1.05134762
+        ],
+        "mean_seconds": 1.0517184035,
+        "baseline_mean_seconds": 185.3783729685,
+        "calls": [
+          1,
+          1
+        ]
+      },
+      {
+        "name": "mulperm_second_group_round_1_precompute",
+        "seconds": [
+          1.9427e-05,
+          1.9456e-05
+        ],
+        "mean_seconds": 1.94415e-05,
+        "baseline_mean_seconds": 0.0,
+        "calls": [
+          1,
+          1
+        ]
+      },
+      {
+        "name": "mulperm_second_group_round_1_cells",
+        "seconds": [
+          1.052068859,
+          1.051327072
+        ],
+        "mean_seconds": 1.0516979655,
+        "baseline_mean_seconds": 0.0,
+        "calls": [
+          1,
+          1
+        ]
+      },
+      {
+        "name": "mulperm_second_materialization",
+        "seconds": [
+          10.717185925,
+          10.722076929
+        ],
+        "mean_seconds": 10.719631427,
+        "baseline_mean_seconds": 10.6797489215,
+        "calls": [
+          1,
+          1
+        ]
+      },
+      {
+        "name": "mulperm_second_x_messages",
+        "seconds": [
+          69.796252808,
+          69.784048808
+        ],
+        "mean_seconds": 69.79015080799999,
+        "baseline_mean_seconds": 69.20838838200001,
+        "calls": [
+          26,
+          26
+        ]
+      },
+      {
+        "name": "mulperm_second_bindings",
+        "seconds": [
+          18.175641142,
+          18.14891581
+        ],
+        "mean_seconds": 18.162278475999997,
+        "baseline_mean_seconds": 18.326232884,
+        "calls": [
+          28,
+          28
+        ]
+      }
+    ]
+  }
+}

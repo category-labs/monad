@@ -1,0 +1,70 @@
+{
+  "date": "2026-12-01",
+  "scope": "Synthetic affine index, actual [7,7,6,6] round algebra; no full proof",
+  "execution": "Sequential candidates and samples; one pinned CPU; boost disabled",
+  "reduced": {
+    "setup": {
+      "cells": 1048576,
+      "setup_s": 0.118354046,
+      "bitplane_bytes": 218103808,
+      "weight_bytes": 16777216,
+      "packed_pattern_bytes": 4194304
+    },
+    "sample_count": 3,
+    "median_seconds": {
+      "scalar_s": 3.16836625,
+      "extraction_s": 0.014177352,
+      "preparation_s": 0.000798752,
+      "coefficient_s": 1.727662021,
+      "evaluations_s": 1.5243752640000001,
+      "grouped_s": 1.165003424,
+      "simd_preparation_s": 2.5698e-05,
+      "simd_s": 0.250420402
+    },
+    "candidate_seconds_including_extraction_preparation": {
+      "coefficient_s": 1.7427380409999997,
+      "evaluations_s": 1.5399377719999998,
+      "grouped_s": 1.1803757369999999,
+      "simd_s": 0.265398267
+    },
+    "speedup_including_extraction_preparation": {
+      "coefficient_s": 1.8180393010655584,
+      "evaluations_s": 2.057463819388671,
+      "grouped_s": 2.684201437461435,
+      "simd_s": 11.93815726762074
+    }
+  },
+  "full": {
+    "setup": {
+      "cells": 67108864,
+      "setup_s": 7.594965527,
+      "bitplane_bytes": 13958643712,
+      "weight_bytes": 1073741824,
+      "packed_pattern_bytes": 268435456
+    },
+    "sample_count": 2,
+    "median_seconds": {
+      "scalar_s": 210.533590442,
+      "extraction_s": 1.0202607284999998,
+      "preparation_s": 0.0009220815,
+      "coefficient_s": 110.5985190365,
+      "evaluations_s": 97.50165192099999,
+      "grouped_s": 74.55452295750001,
+      "simd_preparation_s": 2.60235e-05,
+      "simd_s": 16.026855544500002
+    },
+    "candidate_seconds_including_extraction_preparation": {
+      "coefficient_s": 111.61970184649999,
+      "evaluations_s": 98.52283473099999,
+      "grouped_s": 75.57570576750001,
+      "simd_s": 17.048064378
+    },
+    "speedup_including_extraction_preparation": {
+      "coefficient_s": 1.8861687225390273,
+      "evaluations_s": 2.136901470779099,
+      "grouped_s": 2.7857310534377597,
+      "simd_s": 12.349413151776169
+    }
+  },
+  "source_overlay_sha256": "6fe1907bf77551b5206fd13ad499d591b5b4555b8c83743f70fea4d52edb2c73"
+}

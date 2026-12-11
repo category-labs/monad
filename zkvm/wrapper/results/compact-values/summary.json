@@ -1,0 +1,64 @@
+{
+  "format": "monad-zisk-compact-values-full-v1",
+  "scope": "Two sequential single-core wrapper proof calls, internally profiled; not benchmark medians. Source ZisK proof/witness supplied. Same logical proof encoded both ways.",
+  "compact_submission_bytes": [
+    182888,
+    183560
+  ],
+  "compact_submission_kib": [
+    178.6015625,
+    179.2578125
+  ],
+  "paired_full_submission_bytes": [
+    189704,
+    190376
+  ],
+  "exact_savings_bytes": [
+    6816,
+    6816
+  ],
+  "mean_savings_percent_of_paired_full": 3.586613344559042,
+  "objective_128_kib_gap_bytes": [
+    51816,
+    52488
+  ],
+  "proving_seconds": [
+    158.16569228,
+    158.49668205
+  ],
+  "mean_proving_seconds": 158.33118716500002,
+  "previous_mean_proving_seconds": 158.33019122299999,
+  "proving_change_percent_vs_previous": 0.0006290284830345882,
+  "compact_verify_seconds": [
+    3.571175283,
+    3.6067277779999998
+  ],
+  "frozen_verifier_full_seconds": [
+    3.546717936,
+    3.580236262
+  ],
+  "new_verifier_full_seconds": 3.569265363,
+  "first_compact_submission_elapsed_seconds": 217.982668922,
+  "cold_two_proof_process_wall_seconds": 378.55,
+  "peak_rss_kib": 44536036,
+  "new_verifier_accepts_both_encodings": true,
+  "frozen_verifier_accepts_both_full_controls": true,
+  "ledger_unchanged": true,
+  "negative_checks": [
+    "changed_statement",
+    "changed_program_key",
+    "altered_proof_at_four_offsets",
+    "truncated_and_trailing_proof",
+    "wrong_registration",
+    "positive_replay_after_rejections"
+  ],
+  "package_sha256": "9abcc0676d1fb330432cbe4a764de0221eb841412c3032e18286c602821de613",
+  "stages": {
+    "lowering_and_placement_seconds": 0.408157364,
+    "outer_workspace_seconds": 3.469416935,
+    "pcs_preparation_seconds": 2.081043147,
+    "preflight_validation_seconds": 0.600112107,
+    "preprocessing_seconds": 48.967249928,
+    "relation_and_index_seconds": 3.3931562250000002
+  }
+}

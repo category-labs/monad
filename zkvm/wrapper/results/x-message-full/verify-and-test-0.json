@@ -1,0 +1,83 @@
+{
+  "cold_load_seconds": 15.650131213,
+  "decode_seconds": 0.001641926,
+  "ledger": {
+    "achieved_honest_verifier_privacy_bits": 126.999999999328,
+    "achieved_soundness_bits": 100.00485386787956,
+    "agreement_id": "rs-full-rate-acfy-conj-5.6-c111",
+    "authentication_assumption": "aggregate BLAKE3 Merkle binding error at most 2^-128",
+    "error_bound_bits": {
+      "authentication_binding": 128.0,
+      "base_case": 127.999999999328,
+      "code_switch_batching": 122.09310940371948,
+      "code_switch_zero_evader": 121.1926450772704,
+      "first_sumcheck": 120.4922053591293,
+      "gate_batching": 127.999999999328,
+      "group_batching": 126.999999999328,
+      "knowledge_without_hash_binding": 100.00485387327213,
+      "mask_code": 100.85192287614765,
+      "outer_knowledge": 117.8901693450492,
+      "outer_masked_sumcheck": 118.64244799470991,
+      "pcs_knowledge": 100.0048598320747,
+      "pcs_masked_sumcheck": 118.50814690299832,
+      "pcs_privacy": "zero probability",
+      "permutation_identity": 123.2995602811869,
+      "private_linear_batching_in_pcs": 124.83007499788569,
+      "randomized_main_oracle": 103.88708190588518,
+      "retained_transparent": 101.41503890402849,
+      "second_sumcheck": 120.10518223602006,
+      "shared_oracle_mask_simulator_abort": 126.999999999328
+    },
+    "fiat_shamir": "uses the Fiat-Shamir transform; the ledger is for the interactive model",
+    "privacy_model": "statistical honest-verifier zero knowledge under ideal primitives",
+    "profile": "monad-zisk-phase3-conditional-full-rate-v1",
+    "requested_privacy_bits": 100,
+    "requested_soundness_bits": 100,
+    "schedule": {
+      "destination_coset_shifts": [
+        2,
+        3
+      ],
+      "final_log_dimension": 12,
+      "final_queries": 39,
+      "fixed_columns": 5,
+      "fold_arity": 16,
+      "fold_grinding_bits": 12,
+      "fresh_main_leaf_group_size": 16,
+      "gate_degree": 3,
+      "initial_coset_shift": 7,
+      "leaf_group_size": 16,
+      "log_blowup": 3,
+      "mask_log_blowup": 11,
+      "mask_queries": 8,
+      "mask_query_grinding_bits": 16,
+      "maximum_claims": 10,
+      "private_mask_elements": 659,
+      "query_grinding_bits": 16,
+      "round_queries": [
+        30,
+        24
+      ],
+      "row_variables": 24,
+      "witness_columns": 3
+    }
+  },
+  "negative_checks": [
+    "changed_statement",
+    "changed_program_key",
+    "altered_proof_at_four_offsets",
+    "truncated_and_trailing_proof",
+    "wrong_registration",
+    "positive_replay_after_rejections"
+  ],
+  "package_sha256": "f73f8446563809e92369ec409f1a5eb68014bc9a46ee420eac0b7deae731600a",
+  "pcs_verifier_workspace_bytes": 16837243,
+  "proof_bytes": 289607,
+  "public_material_only": true,
+  "public_package_circuit_bytes": 12149019,
+  "submission_bytes": 289876,
+  "total_seconds": 40.938457844,
+  "verified": true,
+  "verifier_workspace_bytes": 536884328,
+  "verify_seconds": 3.61741689
+}

@@ -1,0 +1,7 @@
+{"backend":"vaes512","candidates":16777216,"checksum":14222756818512040920,"hits":0,"kind":"controlled","nanoseconds":22902720,"ns_per_candidate":1.3651084899902344,"sample":0,"setup_ns":140}
+{"backend":"vaes512","candidates":16777216,"checksum":15261895858028038279,"hits":0,"kind":"controlled","nanoseconds":22949467,"ns_per_candidate":1.3678948283195496,"sample":1,"setup_ns":60}
+{"backend":"vaes512","candidates":16777216,"checksum":6446272315313146244,"hits":0,"kind":"controlled","nanoseconds":22957523,"ns_per_candidate":1.36837500333786,"sample":2,"setup_ns":50}
+{"backend":"vaes512","candidates":16777216,"checksum":15941817478966250108,"hits":1,"kind":"controlled","nanoseconds":22910935,"ns_per_candidate":1.3655981421470642,"sample":3,"setup_ns":50}
+{"backend":"vaes512","candidates":16777216,"checksum":6920606071798422400,"hits":0,"kind":"controlled","nanoseconds":22926946,"ns_per_candidate":1.366552472114563,"sample":4,"setup_ns":60}
+{"backend":"vaes512","candidates":16777216,"checksum":3984054709627766742,"hits":0,"kind":"controlled","nanoseconds":22928709,"ns_per_candidate":1.366657555103302,"sample":5,"setup_ns":50}
+{"backend":"vaes512","candidates":16777216,"checksum":16936667507766488420,"hits":0,"kind":"controlled","nanoseconds":22816339,"ns_per_candidate":1.3599597811698914,"sample":6,"setup_ns":60}

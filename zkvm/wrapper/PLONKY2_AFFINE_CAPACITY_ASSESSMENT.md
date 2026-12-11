@@ -1,0 +1,25 @@
+# Finite assumptions for the compact affine terminal
+
+The 8,192-row terminal projection at rate \(2^{-11}\), folds [4,3], and nine queries has a 40,974-byte ceiling with the modeled envelope and preinstalled fixed coefficients. Its proposed 100-bit terminal coefficient depends on a list cap of 256 and a per-level affine inversion error of \(2^{20}/Q\). Here \(Q\) is the order of the quadratic extension \(K\) of Goldilocks. Both constants remain open. The published finite affine theorem supports a larger proof at this geometry. [Candidate parameters and codec accounting](PLONKY2_AFFINE_CAPACITY_CANDIDATE.md#repricing-the-measured-8192-row-geometry).
+
+## The finite contract
+
+The domain sizes are \(2^{24},2^{20},2^{17}\), and the strict degrees are \(8256,520,68\). At agreement \(a=.006\), the initial raw list uses at least \(A=\lceil a2^{24}\rceil-10=100654\) common positions and permits degree at most 8255. The decoder must enumerate every required prefix list with that support condition and the prescribed fixed columns. The elementary same-root lower bound for the unrestricted prefix list is
+
+\[
+\left\lfloor\frac{2^{24}-8256+1}{100654-8256+1}\right\rfloor=181.
+\]
+
+The proposed cap of 256 clears this necessary test. The test gives no upper bound. [List-size obstruction](PLONKY2_TWO_SECURITY_MODES.md#why-the-seven-query-capacity-heuristic-needs-a-correction).
+
+The separate inversion premise concerns the nine equal-degree batch levels, the asymmetric mask level, and the seven fold levels. For each fixed tuple of level inputs, it bounds the fraction of bad triples in \(K^3\), or bad pairs in \(K^2\) for the mask level. A challenge is bad if some eligible output polynomial tuple and designated agreement set fail simultaneous inversion with the registered degrees and at most one lost common coordinate. All pairs at a level share the same triple. A scalar list cap supplies neither this inversion property nor its error. [Affine terminal equations](PLONKY2_AFFINE_TERMINAL_ARGUMENT.md).
+
+Proposition 6.2 of the affine combiner paper gives a no-loss lower bound of \((v-A+1)(Q-1)/Q^2\) for a domain of size \(v\), agreement threshold \(A\), and output degree at most \(d<A-1\). At the initial-domain geometry this is about \(2^{23.99}/Q\), above \(2^{20}/Q\). This rules out the corresponding unrestricted no-loss variant. The candidate permits one loss. The scalar and near-rate counterexamples considered here also give no numerical contradiction for that one-loss affine premise at roughly twelve times the code rate. [Affine combiner lower bounds, §6](https://arxiv.org/html/2611.15128v2#S6), [Near-capacity counterexamples](https://eprint.iacr.org/2026/782), [Corrections to proximity-gap conjectures](https://opencryptology.org/2025/2046).
+
+## What published guarantees supply
+
+The finite affine theorem requires agreements above the Johnson threshold. At the maximum degrees for the three stages, the thresholds \(\sqrt{d/v}\) are about .022182, .022248, and .022609. The proposed .006 lies below all three. Adding the scheduled coordinate losses cannot close the gap. Even before those losses, nine queries and 36 work bits yield at most 85.4503 bits from the trial coefficient at the initial Johnson limit. With 48 work bits the ceiling is 97.4503 bits. Increasing only work through the implemented 48-bit limit therefore cannot certify this rate and nine-query geometry by the finite Johnson argument. [Finite affine theorem and packed inversion](https://arxiv.org/html/2611.15128v2#S4).
+
+The prime-field capacity decoder supplies an algorithmic asymptotic result for ordinary lists. It gives no list cap of 256 for the registered domain and no bound for grouped affine reversal. The fixed-slack curve MCA theorem gives effective polynomial exception counts and a minimum length. It treats a one-parameter polynomial curve, with a large-characteristic extension for the geometric argument. The theorem gives no bound of \(2^{20}/Q\) for the implemented shared affine triples and degree drops. An estimate of the form \(v^C/Q\) at \(v=2^{24}\) would need \(C\le 5/6\) to fit the per-level cap, before other terms. A polynomial exception count alone gives neither that exponent nor a decoder within the inherited extraction budget. [Prime-field capacity decoding](https://eccc.weizmann.ac.il/report/2026/164/), [Fixed-slack curve MCA and quantitative limits](https://arxiv.org/html/2609.05870).
+
+The saved finite-bound screen uses the same affine family at 8,192 rows and rate \(2^{-11}\) with 13 queries. Its 32-work-bit profile gives a modeled 56,446-byte ceiling and approximately \(2^{-100.109}\) for the unweighted terminal coefficient. It needs preinstalled fixed coefficients. The 4,096-row projection gives 52,453 bytes and requires the circuit to fit that smaller trace. These profiles remove the extra finite capacity premises. Adaptive trial counts, binding, and recursive composition remain separate in both modes. [Validated finite parameter screen](results/plonky2-affine-derived-low-rate.json).

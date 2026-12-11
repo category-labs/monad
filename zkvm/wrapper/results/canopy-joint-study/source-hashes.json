@@ -1,0 +1,62 @@
+[
+  {
+    "path": "zkvm/wrapper/CANOPY_JOINT_DESIGN.md",
+    "sha256": "35346f5d89a01668f2a3fa39ef0ad57bd2e5ed61380e6bcb4aebfaabaaa280d4"
+  },
+  {
+    "path": "zkvm/wrapper/tools/canopy_joint_budget.py",
+    "sha256": "478cf30e06405540ae9e9c8dac1e5212e977e37e5f3d386d6468d983cacd0228"
+  },
+  {
+    "path": "zkvm/wrapper/adapter/src/bin/canopy_joint_sweep.rs",
+    "sha256": "fe5c16d534d810cfbf247e705b1f14287bb668b189e0be102c831cf59f96102a"
+  },
+  {
+    "path": "zkvm/wrapper/adapter/src/bin/size_sweep.rs",
+    "sha256": "f66d6468b003a63fad411243dcfa54e0e838980dde2edd6e4125a15b50c0534d"
+  },
+  {
+    "path": "zkvm/wrapper/results/canopy-joint-study/budget.json",
+    "sha256": "82ce45b4258258650f6352f119d9d9f307ca1cbbf5d3179d1f6f9f5447d5ef3d"
+  },
+  {
+    "path": "zkvm/wrapper/results/canopy-joint-study/outer-sweep.json",
+    "sha256": "b074a972f564c6973932350ffa94f2ef81581f0b09d4e212abd96e4fe7a4b156"
+  },
+  {
+    "path": "zkvm/wrapper/results/canopy-joint-study/masked-join-tests.log",
+    "sha256": "b6eecb6175edf1b5bd87670ff913d1fa0a51d3b31956ccee2a680737a64d07ed"
+  },
+  {
+    "path": "zkvm/wrapper/results/canopy-joint-study/reference-canopy-tests.log",
+    "sha256": "ea4c3510796af0d188d294963260b0b0d9f9479d4f5f2291bed82dc00860dab7"
+  },
+  {
+    "path": "zkvm/wrapper/results/canopy-joint-study/reference-batching-tests.log",
+    "sha256": "afc1474524dd0f109874af13f42f6a7efd726bd8345fc7a6f9450e54e2497e2e"
+  },
+  {
+    "path": "zkvm/wrapper/results/canopy-joint-study/reference-validation.log",
+    "sha256": "edf5c44960f04e6914fb6d08952debf005a66b24750951d69421f94caecc6256"
+  },
+  {
+    "path": "C:/Users/peter/repo/hypercat/hypercat/src/pcs/whir/zk/canopy_join.rs",
+    "sha256": "3e18faebce944a6b3dd5ec566c86da9d7cd9ca67f040db487bbf9553140360ec"
+  },
+  {
+    "path": "C:/Users/peter/repo/canopy-system/src/canopy.rs",
+    "sha256": "8c39639d41e573ffd2d5855a5ecda2b43594d887fb4ec9cf66eb5fb4fdfb7c8c"
+  },
+  {
+    "path": "C:/Users/peter/repo/canopy-system/src/bolt_batching.rs",
+    "sha256": "18125d4eef193917410bf2e52e746bc4d79d4083744be4012070f487e21aa1ae"
+  },
+  {
+    "path": "C:/Users/peter/repo/canopy-system/src/whir.rs",
+    "sha256": "50e532e053099e56efea795e7d3bc42fca71d41d1054529d38ce376b9da2c985"
+  },
+  {
+    "path": "C:/Users/peter/repo/canopy-system/experiments/whir/README.md",
+    "sha256": "7d45c25080a3f6df49591a6ae1c61922f02b73c2eeb65ef065d02239518e40b1"
+  }
+]

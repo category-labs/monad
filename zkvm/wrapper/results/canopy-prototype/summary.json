@@ -1,0 +1,33 @@
+{
+  "scope": "verified standalone cap proofs; projected, not integrated wrapper sizes",
+  "rows": [
+    {
+      "height": 2,
+      "cap_pcs_bytes": 493735,
+      "added_cap_bytes": 493907,
+      "projected_wrapper_bytes": 569379,
+      "verified": true
+    },
+    {
+      "height": 3,
+      "cap_pcs_bytes": 470023,
+      "added_cap_bytes": 470195,
+      "projected_wrapper_bytes": 549667,
+      "verified": true
+    },
+    {
+      "height": 4,
+      "cap_pcs_bytes": 463655,
+      "added_cap_bytes": 463827,
+      "projected_wrapper_bytes": 547299,
+      "verified": true
+    },
+    {
+      "height": 6,
+      "cap_pcs_bytes": 423618,
+      "added_cap_bytes": 423790,
+      "projected_wrapper_bytes": 515262,
+      "verified": true
+    }
+  ]
+}

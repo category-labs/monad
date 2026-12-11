@@ -1,0 +1,3 @@
+{"cells":67108864,"setup_s":7.594965527,"bitplane_bytes":13958643712,"weight_bytes":1073741824,"packed_pattern_bytes":268435456}
+{"sample":0,"scalar_s":210.634296016,"extraction_s":1.062033997,"preparation_s":0.001043649,"coefficient_s":110.604759561,"evaluations_s":97.478745166,"grouped_s":74.553918347,"simd_preparation_s":0.000025959,"simd_s":16.026368055,"checksum_c0":"8452535245640915448","checksum_c1":"17240499505194745605","verified":true}
+{"sample":1,"scalar_s":210.432884868,"extraction_s":0.97848746,"preparation_s":0.000800514,"coefficient_s":110.59227851200001,"evaluations_s":97.524558676,"grouped_s":74.555127568,"simd_preparation_s":0.000026088,"simd_s":16.027343034,"checksum_c0":"8452535245640915448","checksum_c1":"17240499505194745605","verified":true}

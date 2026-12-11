@@ -1,0 +1,75 @@
+{
+  "bottom_heights": [
+    19
+  ],
+  "bytes": {
+    "bottom_siblings": 14208,
+    "cap_pcs_compact": 28881,
+    "cap_pcs_typed_fixed": 3440,
+    "cap_pcs_typed_siblings": 21952,
+    "cap_pcs_typed_values": 5056,
+    "fixture_leaf_hashes": 832,
+    "net_cap_protocol": 28981,
+    "packet_framing": 100,
+    "projected_wrapper_total": 156453,
+    "replacement_roots": 32,
+    "standalone_packet": 44053,
+    "wrapper_nonpath_baseline": 67472
+  },
+  "cap_dimension_log": 7,
+  "claims": 65,
+  "config": {
+    "aligned": 0,
+    "arity": 8,
+    "blowup": 12,
+    "final_n": 1,
+    "fresh_width": 4,
+    "height": 19,
+    "mask_blowup": 14,
+    "packed": 1,
+    "scale": 0,
+    "target": 105,
+    "trees": 1
+  },
+  "final_log_dimension": 1,
+  "format": "monad-canopy-tuned-v2",
+  "height": 19,
+  "leaf_logs": [
+    23
+  ],
+  "log_blowup": 12,
+  "points": 65,
+  "polynomials": 1,
+  "query_counts": [
+    26
+  ],
+  "rejected_mutations": [
+    "cap_root",
+    "leaf_digest",
+    "bottom_sibling",
+    "pcs_payload",
+    "height",
+    "parameter_id",
+    "truncated",
+    "trailing_byte"
+  ],
+  "scale": 0,
+  "scope": "standalone prehashed random-leaf fixture; not integrated Zisk proof",
+  "seconds": {
+    "commit_and_fixture": 0.664774905,
+    "open": 0.323432793,
+    "verify": 0.00041275
+  },
+  "security": {
+    "agreement": "conditional full-rate",
+    "cap_knowledge_coefficient_bits": 104.13169911666574,
+    "combined_conditional_coefficient_bits": 100.32626490388901,
+    "fs": "classical transcript-keyed AES conditional accounting; complete composition premises remain required",
+    "privacy": "existing hiding PCS for queried cap coordinates; outer Canopy composition not proved",
+    "requested_cap_bits": 104
+  },
+  "sha256": "b94c7c765d0ffc1712533e813d00c54daf74e5cd0a747dfb9adffb5246db2c27",
+  "transparent_target_bits": 105,
+  "trees": 1,
+  "verified": true
+}

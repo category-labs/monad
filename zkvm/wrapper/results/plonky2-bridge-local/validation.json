@@ -1,0 +1,102 @@
+{
+  "date": "2026-12-03",
+  "scope": "Native Goldilocks compiler and synthetic fixed-key recursive correctness tests; no accepted ZisK input bundle available.",
+  "tests_passed": 14,
+  "tests_failed": 0,
+  "actual_zisk_proof_generated": false,
+  "actual_zisk_rows": null,
+  "actual_zisk_final_proof_bytes": null,
+  "fresh_process_actual_zisk_replay": false,
+  "rustc": "rustc 1.97.0-nightly (f53b654a8 2026-04-30)",
+  "rustflags": "-C target-cpu=native",
+  "rayon_threads": 8,
+  "test_threads": 1,
+  "plonky2_revision": "5d9da5a65bbcba2c66eb29c035090eb2e9ccb05f",
+  "commands": [
+    "cargo +nightly build --release --locked",
+    "cargo +nightly test --release --locked -- --test-threads=1",
+    "rustfmt +nightly --edition 2024 --check --config skip_children=true <bridge src/*.rs>"
+  ],
+  "format_scope": "Only new bridge Rust source; cargo fmt --all --check also examined path dependencies and reported existing unrelated formatting differences. No dependency source was reformatted.",
+  "checks": [
+    "all seven native custom gate families and independent reference vectors",
+    "changed gate outputs, intermediates, and nonboolean selectors rejected",
+    "ordinary constraints, shared wires, constant wire, flag and program binding",
+    "all68 public mutations rejected in source compiler proof",
+    "different child verifier key rejected by fixed-key recursive circuit",
+    "raw/compact/verifier serialization roundtrip and statement validation",
+    "CLI rejects unregistered R1CS before circuit compilation"
+  ],
+  "files": [
+    {
+      "path": "plonky2_bridge/Cargo.toml",
+      "bytes": 450,
+      "sha256": "9fbf1a1ac857bcdb03c06b43c5452a2f1367be20aa1e50d35337f2f1481e7428"
+    },
+    {
+      "path": "plonky2_bridge/Cargo.lock",
+      "bytes": 23740,
+      "sha256": "a315d5ab6edebba972fef1918b767876e29ee114ca12ec759cb5c32e4fb8c972"
+    },
+    {
+      "path": "plonky2_bridge/src/compiler.rs",
+      "bytes": 17171,
+      "sha256": "b5606c727de77fe6da86f23e731c65a8aa3a7ee412e19cfc582671d6f6bff532"
+    },
+    {
+      "path": "plonky2_bridge/src/gadgets.rs",
+      "bytes": 20643,
+      "sha256": "b75c3b893b196aa8ffbc7b6db5f6cd83d80b079ef6574965fd8e2094e469750e"
+    },
+    {
+      "path": "plonky2_bridge/src/input.rs",
+      "bytes": 7441,
+      "sha256": "d0965df65c3ababcee93f2d17e4699109b91bf7ae17fe66913f1aa3168f795a7"
+    },
+    {
+      "path": "plonky2_bridge/src/lib.rs",
+      "bytes": 373,
+      "sha256": "45467c1a668a07a19cf774c68fe5e1a3747b91dbd31d8f24009c0ca43e6bbd89"
+    },
+    {
+      "path": "plonky2_bridge/src/main.rs",
+      "bytes": 12916,
+      "sha256": "569161aeb04df985fbca2712f673b4b5cf8ea571f8f9ef3b2dea45dd7e0d1d7e"
+    },
+    {
+      "path": "plonky2_bridge/src/recursion.rs",
+      "bytes": 14385,
+      "sha256": "384dec95ed302d3c92b93216c63e71605e9040f3363493928ee6ed6496599242"
+    },
+    {
+      "path": "results/plonky2-bridge-local/bridge-build.log",
+      "bytes": 42472,
+      "sha256": "a2cec87664c9661b8b11d3bafbb025a6f6196abb9082d5b9ccb686b897c6b7e2"
+    },
+    {
+      "path": "results/plonky2-bridge-local/bridge-cli-check.json",
+      "bytes": 235,
+      "sha256": "4148ae37916bba049ec6aff67c608ecde2a65bef046d5a439c2580bc9a093d08"
+    },
+    {
+      "path": "results/plonky2-bridge-local/bridge-final-test.log",
+      "bytes": 40849,
+      "sha256": "0a4bef22b3fdf59a5307dbc8aeb385f6bb51607dcb23af3c567d91452fe6252f"
+    },
+    {
+      "path": "results/plonky2-bridge-local/bridge-gadgets-test.log",
+      "bytes": 40012,
+      "sha256": "ac125481fdb19d74dee5ee53b0de00544d7d7a964d16a99f5722979c37d85a1c"
+    },
+    {
+      "path": "results/plonky2-bridge-local/bridge-integrated-test.log",
+      "bytes": 41367,
+      "sha256": "31b41b9954b3bc1b92ea41608dc71df438780507bed967f701df651faba6e8aa"
+    },
+    {
+      "path": "results/plonky2-bridge-local/bridge-release-build.log",
+      "bytes": 39075,
+      "sha256": "a91cf84e7f418f06107ec4f5fe0e9e085fe711bb9f3ed63408812c5b68ed7344"
+    }
+  ]
+}

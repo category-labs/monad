@@ -1,0 +1,551 @@
+{
+  "candidates": {
+    "d12-folds3-3": {
+      "breakdown": {
+        "commitment_caps": 75,
+        "framing": 70,
+        "fri_commitment_caps": 50,
+        "fri_fold_authentication": 5475,
+        "fri_fold_values": 1568,
+        "fri_initial_authentication": 14100,
+        "fri_initial_values": 12320,
+        "opening_values": 3328,
+        "pow_witness": 8,
+        "public_inputs": 544,
+        "terminal_polynomial": 1024,
+        "total": 38562
+      },
+      "complete_bound_bytes": 38319,
+      "native_codec_complete_bound_bytes": 38249,
+      "native_codec_payload_bound_bytes": 37980,
+      "preinstalled_fixed_coefficients_bytes": 0,
+      "shape": {
+        "cap_height": 0,
+        "degree_bits": 12,
+        "derived_fixed": false,
+        "folds": [
+          3,
+          3
+        ],
+        "hash_bytes": 25,
+        "nonce_bytes": 32,
+        "openings": 208,
+        "queries": 7,
+        "rate_bits": 11,
+        "widths": [
+          43,
+          139,
+          14,
+          24
+        ]
+      }
+    },
+    "d12-folds3-4": {
+      "breakdown": {
+        "commitment_caps": 75,
+        "framing": 70,
+        "fri_commitment_caps": 50,
+        "fri_fold_authentication": 5300,
+        "fri_fold_values": 2464,
+        "fri_initial_authentication": 14100,
+        "fri_initial_values": 12320,
+        "opening_values": 3328,
+        "pow_witness": 8,
+        "public_inputs": 544,
+        "terminal_polynomial": 512,
+        "total": 38771
+      },
+      "complete_bound_bytes": 38528,
+      "native_codec_complete_bound_bytes": 38458,
+      "native_codec_payload_bound_bytes": 38189,
+      "preinstalled_fixed_coefficients_bytes": 0,
+      "shape": {
+        "cap_height": 0,
+        "degree_bits": 12,
+        "derived_fixed": false,
+        "folds": [
+          3,
+          4
+        ],
+        "hash_bytes": 25,
+        "nonce_bytes": 32,
+        "openings": 208,
+        "queries": 7,
+        "rate_bits": 11,
+        "widths": [
+          43,
+          139,
+          14,
+          24
+        ]
+      }
+    },
+    "d12-folds4-3": {
+      "breakdown": {
+        "commitment_caps": 75,
+        "framing": 70,
+        "fri_commitment_caps": 50,
+        "fri_fold_authentication": 5125,
+        "fri_fold_values": 2464,
+        "fri_initial_authentication": 14100,
+        "fri_initial_values": 12320,
+        "opening_values": 3328,
+        "pow_witness": 8,
+        "public_inputs": 544,
+        "terminal_polynomial": 512,
+        "total": 38596
+      },
+      "complete_bound_bytes": 38353,
+      "native_codec_complete_bound_bytes": 38283,
+      "native_codec_payload_bound_bytes": 38014,
+      "preinstalled_fixed_coefficients_bytes": 0,
+      "shape": {
+        "cap_height": 0,
+        "degree_bits": 12,
+        "derived_fixed": false,
+        "folds": [
+          4,
+          3
+        ],
+        "hash_bytes": 25,
+        "nonce_bytes": 32,
+        "openings": 208,
+        "queries": 7,
+        "rate_bits": 11,
+        "widths": [
+          43,
+          139,
+          14,
+          24
+        ]
+      }
+    },
+    "d12-folds4-4": {
+      "breakdown": {
+        "commitment_caps": 75,
+        "framing": 70,
+        "fri_commitment_caps": 50,
+        "fri_fold_authentication": 4950,
+        "fri_fold_values": 3360,
+        "fri_initial_authentication": 14100,
+        "fri_initial_values": 12320,
+        "opening_values": 3328,
+        "pow_witness": 8,
+        "public_inputs": 544,
+        "terminal_polynomial": 256,
+        "total": 39061
+      },
+      "complete_bound_bytes": 38818,
+      "native_codec_complete_bound_bytes": 38748,
+      "native_codec_payload_bound_bytes": 38479,
+      "preinstalled_fixed_coefficients_bytes": 0,
+      "shape": {
+        "cap_height": 0,
+        "degree_bits": 12,
+        "derived_fixed": false,
+        "folds": [
+          4,
+          4
+        ],
+        "hash_bytes": 25,
+        "nonce_bytes": 32,
+        "openings": 208,
+        "queries": 7,
+        "rate_bits": 11,
+        "widths": [
+          43,
+          139,
+          14,
+          24
+        ]
+      }
+    },
+    "d13-folds3-3": {
+      "breakdown": {
+        "commitment_caps": 75,
+        "framing": 70,
+        "fri_commitment_caps": 50,
+        "fri_fold_authentication": 5825,
+        "fri_fold_values": 1568,
+        "fri_initial_authentication": 14800,
+        "fri_initial_values": 12320,
+        "opening_values": 3328,
+        "pow_witness": 8,
+        "public_inputs": 544,
+        "terminal_polynomial": 2048,
+        "total": 40636
+      },
+      "complete_bound_bytes": 40393,
+      "native_codec_complete_bound_bytes": 40323,
+      "native_codec_payload_bound_bytes": 40054,
+      "preinstalled_fixed_coefficients_bytes": 0,
+      "shape": {
+        "cap_height": 0,
+        "degree_bits": 13,
+        "derived_fixed": false,
+        "folds": [
+          3,
+          3
+        ],
+        "hash_bytes": 25,
+        "nonce_bytes": 32,
+        "openings": 208,
+        "queries": 7,
+        "rate_bits": 11,
+        "widths": [
+          43,
+          139,
+          14,
+          24
+        ]
+      }
+    },
+    "d13-folds3-4": {
+      "breakdown": {
+        "commitment_caps": 75,
+        "framing": 70,
+        "fri_commitment_caps": 50,
+        "fri_fold_authentication": 5650,
+        "fri_fold_values": 2464,
+        "fri_initial_authentication": 14800,
+        "fri_initial_values": 12320,
+        "opening_values": 3328,
+        "pow_witness": 8,
+        "public_inputs": 544,
+        "terminal_polynomial": 1024,
+        "total": 40333
+      },
+      "complete_bound_bytes": 40090,
+      "native_codec_complete_bound_bytes": 40020,
+      "native_codec_payload_bound_bytes": 39751,
+      "preinstalled_fixed_coefficients_bytes": 0,
+      "shape": {
+        "cap_height": 0,
+        "degree_bits": 13,
+        "derived_fixed": false,
+        "folds": [
+          3,
+          4
+        ],
+        "hash_bytes": 25,
+        "nonce_bytes": 32,
+        "openings": 208,
+        "queries": 7,
+        "rate_bits": 11,
+        "widths": [
+          43,
+          139,
+          14,
+          24
+        ]
+      }
+    },
+    "d13-folds4-3": {
+      "breakdown": {
+        "commitment_caps": 75,
+        "framing": 70,
+        "fri_commitment_caps": 50,
+        "fri_fold_authentication": 5475,
+        "fri_fold_values": 2464,
+        "fri_initial_authentication": 14800,
+        "fri_initial_values": 12320,
+        "opening_values": 3328,
+        "pow_witness": 8,
+        "public_inputs": 544,
+        "terminal_polynomial": 1024,
+        "total": 40158
+      },
+      "complete_bound_bytes": 39915,
+      "native_codec_complete_bound_bytes": 39845,
+      "native_codec_payload_bound_bytes": 39576,
+      "preinstalled_fixed_coefficients_bytes": 0,
+      "shape": {
+        "cap_height": 0,
+        "degree_bits": 13,
+        "derived_fixed": false,
+        "folds": [
+          4,
+          3
+        ],
+        "hash_bytes": 25,
+        "nonce_bytes": 32,
+        "openings": 208,
+        "queries": 7,
+        "rate_bits": 11,
+        "widths": [
+          43,
+          139,
+          14,
+          24
+        ]
+      }
+    },
+    "d13-folds4-4": {
+      "breakdown": {
+        "commitment_caps": 75,
+        "framing": 70,
+        "fri_commitment_caps": 50,
+        "fri_fold_authentication": 5300,
+        "fri_fold_values": 3360,
+        "fri_initial_authentication": 14800,
+        "fri_initial_values": 12320,
+        "opening_values": 3328,
+        "pow_witness": 8,
+        "public_inputs": 544,
+        "terminal_polynomial": 512,
+        "total": 40367
+      },
+      "complete_bound_bytes": 40124,
+      "native_codec_complete_bound_bytes": 40054,
+      "native_codec_payload_bound_bytes": 39785,
+      "preinstalled_fixed_coefficients_bytes": 0,
+      "shape": {
+        "cap_height": 0,
+        "degree_bits": 13,
+        "derived_fixed": false,
+        "folds": [
+          4,
+          4
+        ],
+        "hash_bytes": 25,
+        "nonce_bytes": 32,
+        "openings": 208,
+        "queries": 7,
+        "rate_bits": 11,
+        "widths": [
+          43,
+          139,
+          14,
+          24
+        ]
+      }
+    }
+  },
+  "capacity_candidate_geometry": {
+    "d12-q8": {
+      "breakdown": {
+        "commitment_caps": 75,
+        "framing": 72,
+        "fri_commitment_caps": 50,
+        "fri_fold_authentication": 6200,
+        "fri_fold_values": 1792,
+        "fri_initial_authentication": 12000,
+        "fri_initial_values": 11328,
+        "opening_values": 2640,
+        "pow_witness": 8,
+        "public_inputs": 544,
+        "terminal_polynomial": 1024,
+        "total": 35733
+      },
+      "complete_bound_bytes": 35490,
+      "native_codec_complete_bound_bytes": 35418,
+      "native_codec_payload_bound_bytes": 35149,
+      "preinstalled_fixed_coefficients_bytes": 1409024,
+      "shape": {
+        "cap_height": 0,
+        "degree_bits": 12,
+        "derived_fixed": true,
+        "folds": [
+          3,
+          3
+        ],
+        "hash_bytes": 25,
+        "nonce_bytes": 32,
+        "openings": 208,
+        "queries": 8,
+        "rate_bits": 11,
+        "widths": [
+          43,
+          139,
+          14,
+          24
+        ]
+      }
+    },
+    "d12-q9": {
+      "breakdown": {
+        "commitment_caps": 75,
+        "framing": 81,
+        "fri_commitment_caps": 50,
+        "fri_fold_authentication": 6875,
+        "fri_fold_values": 2016,
+        "fri_initial_authentication": 13350,
+        "fri_initial_values": 12744,
+        "opening_values": 2640,
+        "pow_witness": 8,
+        "public_inputs": 544,
+        "terminal_polynomial": 1024,
+        "total": 39407
+      },
+      "complete_bound_bytes": 39164,
+      "native_codec_complete_bound_bytes": 39083,
+      "native_codec_payload_bound_bytes": 38814,
+      "preinstalled_fixed_coefficients_bytes": 1409024,
+      "shape": {
+        "cap_height": 0,
+        "degree_bits": 12,
+        "derived_fixed": true,
+        "folds": [
+          3,
+          3
+        ],
+        "hash_bytes": 25,
+        "nonce_bytes": 32,
+        "openings": 208,
+        "queries": 9,
+        "rate_bits": 11,
+        "widths": [
+          43,
+          139,
+          14,
+          24
+        ]
+      }
+    },
+    "d13-q8": {
+      "breakdown": {
+        "commitment_caps": 75,
+        "framing": 72,
+        "fri_commitment_caps": 50,
+        "fri_fold_authentication": 6200,
+        "fri_fold_values": 2816,
+        "fri_initial_authentication": 12600,
+        "fri_initial_values": 11328,
+        "opening_values": 2640,
+        "pow_witness": 8,
+        "public_inputs": 544,
+        "terminal_polynomial": 1024,
+        "total": 37357
+      },
+      "complete_bound_bytes": 37114,
+      "native_codec_complete_bound_bytes": 37042,
+      "native_codec_payload_bound_bytes": 36773,
+      "preinstalled_fixed_coefficients_bytes": 2818048,
+      "shape": {
+        "cap_height": 0,
+        "degree_bits": 13,
+        "derived_fixed": true,
+        "folds": [
+          4,
+          3
+        ],
+        "hash_bytes": 25,
+        "nonce_bytes": 32,
+        "openings": 208,
+        "queries": 8,
+        "rate_bits": 11,
+        "widths": [
+          43,
+          139,
+          14,
+          24
+        ]
+      }
+    },
+    "d13-q9": {
+      "breakdown": {
+        "commitment_caps": 75,
+        "framing": 81,
+        "fri_commitment_caps": 50,
+        "fri_fold_authentication": 6875,
+        "fri_fold_values": 3168,
+        "fri_initial_authentication": 14025,
+        "fri_initial_values": 12744,
+        "opening_values": 2640,
+        "pow_witness": 8,
+        "public_inputs": 544,
+        "terminal_polynomial": 1024,
+        "total": 41234
+      },
+      "complete_bound_bytes": 40991,
+      "native_codec_complete_bound_bytes": 40910,
+      "native_codec_payload_bound_bytes": 40641,
+      "preinstalled_fixed_coefficients_bytes": 2818048,
+      "shape": {
+        "cap_height": 0,
+        "degree_bits": 13,
+        "derived_fixed": true,
+        "folds": [
+          4,
+          3
+        ],
+        "hash_bytes": 25,
+        "nonce_bytes": 32,
+        "openings": 208,
+        "queries": 9,
+        "rate_bits": 11,
+        "widths": [
+          43,
+          139,
+          14,
+          24
+        ]
+      }
+    }
+  },
+  "capacity_candidate_scope": "Independent generators and derived fixed columns are not yet implemented. No finite capacity or chain-security bound is certified. Fixed coefficients must be available to the verifier without per-proof delivery.",
+  "frozen_complete_bound_bytes": 37359,
+  "frozen_measured_packet_bytes": 36759,
+  "masking": {
+    "12": {
+      "chunk_sizes": [
+        8,
+        8,
+        7,
+        7,
+        7
+      ],
+      "coordinate_conditions": 18,
+      "exceptional_pairs": 111,
+      "log2_error_upper_bounds": {
+        "additive_permutation": -8204.944053327605,
+        "additive_scalar_branch": -3916.94405335011,
+        "chunk_replacement": -139.67644380361628,
+        "denominator_failure": -110.79054663369925,
+        "joint_wires": -1217.923184396399,
+        "sum": -110.79054663079086
+      },
+      "ordinary_rows": 32,
+      "paired_rows": 240,
+      "retained_nonzero_pairs": 112,
+      "scope": "Independent evaluation law; not total compiled ZK or soundness.",
+      "total_added_rows": 512,
+      "wire_conditions": 9
+    },
+    "13": {
+      "chunk_sizes": [
+        8,
+        8,
+        7,
+        7,
+        7
+      ],
+      "coordinate_conditions": 18,
+      "exceptional_pairs": 111,
+      "log2_error_upper_bounds": {
+        "additive_permutation": -8204.944053327605,
+        "additive_scalar_branch": -3916.94405335011,
+        "chunk_replacement": -139.67644380361628,
+        "denominator_failure": -109.79054663369925,
+        "joint_wires": -1217.923184396399,
+        "sum": -109.79054663224505
+      },
+      "ordinary_rows": 32,
+      "paired_rows": 240,
+      "retained_nonzero_pairs": 112,
+      "scope": "Independent evaluation law; not total compiled ZK or soundness.",
+      "total_added_rows": 512,
+      "wire_conditions": 9
+    }
+  },
+  "recorded_final_gates_before_build": 3270,
+  "report_sha256": "c907d5f0238add43fc407047349ac50ff9c02756b7e5ac2fcae798edc0785090",
+  "rows_available_for_build_additions_after_512_masks_at_4096": 314,
+  "soundness_query_work_screens_only": {
+    "capacity_heuristic": 101,
+    "johnson_a_004_nonce_trial_exponent": 56.50699332842307,
+    "limiting_johnson_not_an_attained_bound": 62.5,
+    "warning": "No field, list, hash, Fiat-Shamir, or recursion losses included."
+  },
+  "status": "separate terminal backend passes local small-proof tests; full application geometry remains projected"
+}

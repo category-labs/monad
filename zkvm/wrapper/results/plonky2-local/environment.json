@@ -1,0 +1,21 @@
+{
+  "repository": "https://github.com/0xPolygonZero/plonky2",
+  "revision": "5d9da5a65bbcba2c66eb29c035090eb2e9ccb05f",
+  "branch": "codex/plonky2-size-eval",
+  "rustc": "rustc 1.97.0-nightly (f53b654a8 2026-04-30)",
+  "cargo": "cargo 1.97.0-nightly (eb9b60f1f 2026-04-24)",
+  "rustflags": "-C target-cpu=native",
+  "rayon_num_threads": 8,
+  "cpu": {
+    "Name": "13th Gen Intel(R) Core(TM) i7-13700H",
+    "NumberOfCores": 14,
+    "NumberOfLogicalProcessors": 20
+  },
+  "os": {
+    "Caption": "Microsoft Windows 11 Home",
+    "Version": "10.0.26200",
+    "TotalVisibleMemorySize": 33217592
+  },
+  "upstream_changes": "none",
+  "clock": "2026-12-03T18:51:11.2751410Z"
+}

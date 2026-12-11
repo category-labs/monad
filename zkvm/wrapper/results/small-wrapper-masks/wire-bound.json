@@ -1,0 +1,135 @@
+{
+  "status": "exact_shape_bound_requires_registered_codec_conformance",
+  "certification": false,
+  "tree_arity": 2,
+  "input_batch": 64,
+  "trees": [
+    {
+      "role": "initial_source",
+      "height": 23,
+      "queries": 27,
+      "serialized_value_bytes_per_leaf": 384,
+      "maximum_siblings": 491,
+      "expected_bytes": 25385.987134912943,
+      "maximum_bytes": 26080
+    },
+    {
+      "role": "destination_source_1",
+      "height": 22,
+      "queries": 13,
+      "serialized_value_bytes_per_leaf": 256,
+      "maximum_siblings": 237,
+      "expected_bytes": 10593.732989615351,
+      "maximum_bytes": 10912
+    },
+    {
+      "role": "destination_source_2",
+      "height": 21,
+      "queries": 9,
+      "serialized_value_bytes_per_leaf": 256,
+      "maximum_siblings": 160,
+      "expected_bytes": 7206.231063949857,
+      "maximum_bytes": 7424
+    },
+    {
+      "role": "terminal_source",
+      "height": 20,
+      "queries": 8,
+      "serialized_value_bytes_per_leaf": 256,
+      "maximum_siblings": 136,
+      "expected_bytes": 6195.704025302036,
+      "maximum_bytes": 6400
+    },
+    {
+      "role": "terminal_fresh_main",
+      "height": 20,
+      "queries": 8,
+      "serialized_value_bytes_per_leaf": 0,
+      "maximum_siblings": 136,
+      "expected_bytes": 4147.710861226497,
+      "maximum_bytes": 4352
+    },
+    {
+      "role": "static_paired_masks",
+      "height": 16,
+      "queries": 20,
+      "serialized_value_bytes_per_leaf": 64,
+      "maximum_siblings": 232,
+      "expected_bytes": 8207.70064983383,
+      "maximum_bytes": 8704
+    },
+    {
+      "role": "dynamic_paired_mask_0",
+      "height": 16,
+      "queries": 20,
+      "serialized_value_bytes_per_leaf": 16,
+      "maximum_siblings": 232,
+      "expected_bytes": 7247.8397972504135,
+      "maximum_bytes": 7744
+    },
+    {
+      "role": "dynamic_paired_mask_1",
+      "height": 16,
+      "queries": 20,
+      "serialized_value_bytes_per_leaf": 16,
+      "maximum_siblings": 232,
+      "expected_bytes": 7247.8397972504135,
+      "maximum_bytes": 7744
+    },
+    {
+      "role": "dynamic_paired_mask_2",
+      "height": 16,
+      "queries": 20,
+      "serialized_value_bytes_per_leaf": 16,
+      "maximum_siblings": 232,
+      "expected_bytes": 7247.8397972504135,
+      "maximum_bytes": 7744
+    }
+  ],
+  "pcs_fixed_payload": {
+    "sumcheck_roots": 160,
+    "sumcheck_auxiliaries": 80,
+    "sumcheck_wires": 768,
+    "prefix_nonces": 168,
+    "switch_roots": 192,
+    "ood_answers": 96,
+    "switch_query_nonces": 24,
+    "constraint_nonces": 24,
+    "fresh_main_root": 32,
+    "fresh_mask_roots": 0,
+    "base_claim": 16,
+    "main_reveal": 4096,
+    "main_seed_reveal": 160,
+    "mask_reveals": 15024,
+    "final_query_nonce": 8,
+    "gamma_nonce": 8
+  },
+  "pcs_fixed_payload_bytes": 20856,
+  "pcs_framing_bits": 2642,
+  "pcs_framing_bytes": 331,
+  "outer_prefix": {
+    "magic": 4,
+    "indexed_grouped_commitment": 68,
+    "tickets": 224,
+    "mulperm_fields": 9856,
+    "masked_witness_values": 48,
+    "public_gate_values": 0
+  },
+  "outer_prefix_bytes": 10200,
+  "submission_envelope": {
+    "header": 60,
+    "statement": 209
+  },
+  "submission_envelope_bytes": 269,
+  "expected_authentication_bytes": 83480.58611659176,
+  "maximum_authentication_bytes": 87104,
+  "expected_compact_pcs_bytes": 104667.58611659176,
+  "maximum_compact_pcs_bytes": 108291,
+  "expected_compact_proof_bytes": 114867.58611659176,
+  "maximum_compact_proof_bytes": 118491,
+  "expected_complete_submission_bytes": 115136.58611659176,
+  "maximum_complete_submission_bytes": 118760,
+  "maximum_complete_submission_kib": 115.9765625,
+  "margin_below_128kib": 12312,
+  "exact_padding_bits": 6
+}

@@ -1,0 +1,36 @@
+{
+  "scope": "Comparison and source-level privacy audit; no production protocol repair, no full proof decoded",
+  "repositories": {
+    "monad": {
+      "head": "3e01251d5df91144c1a8cd282bc3a53a44ed394a",
+      "branch": "rindal/zisk-wapper",
+      "working_tree": "dirty; file hashes are authoritative for this audit"
+    },
+    "hypercat": {
+      "head": "75cf1cdbf640fc51c8947acfe895887140b14b47",
+      "branch": "rindal/zisk-wapper",
+      "working_tree": "dirty; file hashes are authoritative for this audit"
+    }
+  },
+  "sha256": {
+    "C:\\Users\\peter\\repo\\monad\\zkvm\\wrapper\\NATIVE_ZK_MASK_COMPARISON.md": "ae74462597d931bcfa94df4d6a54f3d1530d4951502a7121a8af793b51d3262f",
+    "C:\\Users\\peter\\repo\\monad\\zkvm\\wrapper\\PRIVATE_MASK_HANDOFF_LEAK.md": "d92a560621a5b09858c987ec603882510a056a8e00078c7cfb78dc42a9ac8e36",
+    "C:\\Users\\peter\\repo\\monad\\zkvm\\wrapper\\tools\\compare_native_zk_masks.py": "1ab0bf898e845d345b94ef58f7c31ef5357829f9e0d5f7eabc98257e7f9e881f",
+    "C:\\Users\\peter\\repo\\monad\\zkvm\\wrapper\\tools\\test_native_zk_mask_comparison.py": "04b6b91f1104b131c44a052e576818d0453b3783a9765858c9264fde996609f4",
+    "C:\\Users\\peter\\repo\\monad\\zkvm\\wrapper\\adapter\\src\\prover_parameters.rs": "d83164da07f5f2c90c597169ac0908da47d0bcbd8e6d9979b5ca9ef8506e2e6d",
+    "C:\\Users\\peter\\repo\\monad\\zkvm\\wrapper\\results\\scalar-fold-accounting\\backend-shapes.json": "f686b31a747c5cb52d9fc0cb6c4cf17bcd64cc9d6972d104e1f346887c92218d",
+    "C:\\Users\\peter\\repo\\monad\\zkvm\\wrapper\\results\\native-zk-mask-comparison\\comparison.json": "d1f934f1aebe0011211f639355dad1ae23a4a9253092d4ecceab4859eaec2d16",
+    "C:\\Users\\peter\\repo\\monad\\zkvm\\wrapper\\results\\scalar-fold-accounting\\sources\\zk-iopp-2026-02.pdf": "6a2092b7bc50e5ea68ec8e679c4b830f2fe260c961dc08ee7582b7e652a46f7c",
+    "C:\\Users\\peter\\repo\\monad\\zkvm\\wrapper\\results\\scalar-fold-accounting\\sources\\zk-iopp-2026-11.pdf": "472f52b29d65d898c6b0dc9854ff4a25928467a14133eb77be5ca60357c2a0b1",
+    "C:\\Users\\peter\\repo\\hypercat\\hypercat\\src\\pcs\\whir\\zk.rs": "4eb36cffdb55951578c7dfc58317c0eb2e60202351428945a99b62dcdf72a51e",
+    "C:\\Users\\peter\\repo\\hypercat\\hypercat\\src\\pcs\\whir\\zk\\private_linear.rs": "beab3faa14167f1e2ec591172eb6c6b2c27fb6f40320bf69badec1e19f86fd33",
+    "C:\\Users\\peter\\repo\\hypercat\\hypercat\\src\\iop\\sumcheck\\masked.rs": "907cd8bc9179f070d895c866a2779453a1fa61823b8abd0a46177fa03782942d",
+    "C:\\Users\\peter\\repo\\hypercat\\hypercat\\src\\pcs\\opening_batch.rs": "b1979304347293d420001a080fea6500a50386b8d612d3cc0da3d98946a91200",
+    "C:\\Users\\peter\\repo\\hypercat\\hypercat\\src\\ml_plonk\\hyper\\zk_snark.rs": "449f290097b70ab1af8fffb7324dfbff2b2be610071378109ba60dec3508304d",
+    "C:\\Users\\peter\\repo\\hypercat\\hypercat\\src\\ml_plonk\\hyper\\oracle_mask.rs": "24d8e450579a862326d4eadbfe1abfab732296c544ac68128308c7afdc4b0163",
+    "C:\\Users\\peter\\repo\\hypercat\\hypercat\\src\\pcs\\whir\\zk\\base_case.rs": "b732fdfffbcf5038bcee7b9a374b0e5ee7853a2d2f13af885d185262f44ec144",
+    "C:\\Users\\peter\\repo\\hypercat\\hypercat\\src\\pcs\\whir\\zk\\verifier.rs": "d9527eb76f4d72dc9d7f2e6192b9cf47af10768c7dbd7652a8e5931e6ca5cbeb",
+    "C:/Users/peter/repo/hypercat/hypercat/src/pcs/whir/zk/codec.rs": "706522ab646dc73d8d704dc73d01b3fa817eb729130569cb2ea562387e3fc26e",
+    "C:\\Users\\peter\\repo\\monad\\zkvm\\wrapper\\SCALAR_FOLD_ACCOUNTING.md": "f3e918049c3fbf9320d0aae1959e04cde438b2e9ee964c7a86f308ea17144a40"
+  }
+}

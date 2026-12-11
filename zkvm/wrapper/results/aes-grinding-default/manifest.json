@@ -1,0 +1,11 @@
+{
+  "format": "monad-zisk-public-package-v3",
+  "pcs_profile": "monad-zisk-conditional-full-rate-direct-selectors-aes256-v1",
+  "r1cs_sha256": "3e349d39d65704f43ea162f236b35e26614e5fc028183c17ed861a880b90fc4b",
+  "relation_sha256": "15f548b97be1711506a514c1feea4bf1b3714b4497e9935ea80f3f815b7e5da9",
+  "profile_sha256": "4ad3f33da979205473714539cf23108864ca90860a5398f3965863381f4cb823",
+  "parameter_id": "6fb2c4a218c0f81c748f9c0d9b0712ccf141448a43ff3b3dd4a13504dc1a042f",
+  "pcs_parameter_id": "a7814f9f5cf019cfe87f03e77751187bfa971db57bc5b2015ec61950dae310c4",
+  "fixed_commitments": [],
+  "selector_digest": "25efd449227ddaac956c5cf320f1968b8629b9aa8d11d39ea66851efb8dede24"
+}

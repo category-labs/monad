@@ -1,0 +1,75 @@
+{
+  "agreement": 0.6,
+  "application_auxiliary_elements": 8,
+  "application_main_elements": 32,
+  "capacity_assumptions": false,
+  "code_stages": 2,
+  "conservative_interactive_union_bits": 101.11665909968131,
+  "domain_rows": 2048,
+  "events": [
+    {
+      "bits": 127.99999999,
+      "error": 2.938735897425471e-39,
+      "event": "epsilon"
+    },
+    {
+      "bits": 101.96193740827051,
+      "error": 2.0248759589504985e-31,
+      "event": "fold-0"
+    },
+    {
+      "bits": 102.96193736639438,
+      "error": 1.0124380088626082e-31,
+      "event": "fold-1"
+    },
+    {
+      "bits": 242.41075848221675,
+      "error": 1.064364608327832e-73,
+      "event": "ood-tuple"
+    },
+    {
+      "bits": 106.12299087097352,
+      "error": 1.1318699194204649e-32,
+      "event": "source-query-and-batching"
+    },
+    {
+      "bits": 104.39776870334734,
+      "error": 3.7423132727081545e-32,
+      "event": "base-gamma"
+    },
+    {
+      "bits": 106.1230455599337,
+      "error": 1.1318270138763625e-32,
+      "event": "base-query"
+    }
+  ],
+  "field_log2_order_lower_bound": 127.99999999,
+  "grinding_bits": 0,
+  "ideal_encoding_and_masking_privacy_error": 0,
+  "list_bound_all_interleavings": 1,
+  "ood_pad_elements": 2,
+  "physical_fold_variables": 2,
+  "privacy_scope": "fresh independent field randomness, ideal authenticated-oracle view, at most t rows per column; hash roots and Fiat-Shamir are not covered by this zero",
+  "proof_bytes": 172656,
+  "query_count_per_stage": 144,
+  "remaining_obligations": [
+    "review specialization and extraction invariant",
+    "Fiat-Shamir and Merkle hiding/binding compilation",
+    "private randomness expansion assumption",
+    "application outer handoff and mixed-field storage"
+  ],
+  "replay_digest": "a4fb0ac157d9c330bb62c9199dfdb30ab99598e8a69fdfe5f8dce6243cf45248",
+  "source_occupied_degree": 156,
+  "source_queries_per_column": 144,
+  "source_seed_elements": 576,
+  "sources": [
+    "BCHKS25 Theorem 4.6 M=1 and affine basis change",
+    "2026/391 November Lemma 6.2, Theorems 9.12 and 10.2"
+  ],
+  "statement_bytes": 704,
+  "status": "local_interactive_event_ledger; not a compiled 100-bit security certification",
+  "structured_mask_random_elements": 6,
+  "terminal_occupied_degree": 302,
+  "terminal_seed_elements": 144,
+  "verified_in_process": true
+}

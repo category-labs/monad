@@ -1,0 +1,72 @@
+{
+  "source": "short-fold-source-sized.json",
+  "source_sha256": "36ab7ebb8f9cf037dac4d56c88ffa18a8273369754329585ba0f9e0002fc0e29",
+  "registration": false,
+  "scope": "Old compact settings repriced at geometry only; not an approved parameter set.",
+  "size": {
+    "profile": {
+      "trace_rows": 16384,
+      "rate_bits": 11,
+      "queries": 9,
+      "folds": [
+        4,
+        3
+      ],
+      "domains": [
+        33554432,
+        2097152,
+        262144
+      ],
+      "degrees": [
+        16448,
+        1032,
+        132
+      ],
+      "fixed_columns": 56,
+      "fixed_coefficient_bytes": 7340032,
+      "private_initial_widths": [
+        139,
+        14,
+        24
+      ],
+      "transmitted_extension_openings": 165
+    },
+    "parts": {
+      "nonce_roots_openings_work": 2805,
+      "initial_values": 12744,
+      "initial_frontiers": 14700,
+      "fold_values": 3168,
+      "fold_frontiers": 7325,
+      "final_polynomial": 2112
+    },
+    "payload_upper_bound_bytes": 42854,
+    "with_modeled_envelope_bytes": 43123
+  },
+  "old_assumptions": {
+    "scope": "Conditional terminal coefficients before adaptive budgets, hash binding, and chain composition.",
+    "agreement": 0.006,
+    "threshold_loss_exact": "229/16777216",
+    "effective_agreement": 0.006013649463653565,
+    "work_bits": 36,
+    "proposed_list_cap": 256,
+    "necessary_list_floor": 181,
+    "affine_levels": [
+      10,
+      4,
+      3
+    ],
+    "proposed_per_level_numerator_over_Q": 1048576,
+    "fits_100_bit_terminal_coefficient_budget": false,
+    "negative_log2": {
+      "permutation": 99.790546634,
+      "quotient": 105.867821618,
+      "DEEP": 102.824460195,
+      "trial": 102.397891582,
+      "algebra_and_trial": 99.410918044,
+      "remaining_before_proximity": null,
+      "proposed_proximity_sum": 103.912537158,
+      "total_with_proposed_proximity": 99.34859652
+    },
+    "fraction_of_target_remaining_after_proposed_proximity": -0.5706954544377734
+  }
+}

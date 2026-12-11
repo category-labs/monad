@@ -1,0 +1,286 @@
+{
+  "format": "canopy-tuned-summary-v2",
+  "baseline_observed_bytes": 127184,
+  "baseline_expected_bytes": 127857.51321024801,
+  "search_attempts": 786924,
+  "family_winners": 48,
+  "scope": "verified standalone cap proofs; complete-wrapper totals are projections, not integrated proofs",
+  "runs": [
+    {
+      "name": "best",
+      "config": {
+        "aligned": 0,
+        "arity": 4,
+        "blowup": 13,
+        "final_n": 1,
+        "fresh_width": 4,
+        "height": 21,
+        "mask_blowup": 14,
+        "packed": 1,
+        "scale": 0,
+        "target": 105,
+        "trees": 1
+      },
+      "bytes": {
+        "bottom_siblings": 14240,
+        "cap_pcs_compact": 26225,
+        "cap_pcs_typed_fixed": 2608,
+        "cap_pcs_typed_siblings": 21184,
+        "cap_pcs_typed_values": 3616,
+        "fixture_leaf_hashes": 832,
+        "net_cap_protocol": 26325,
+        "packet_framing": 100,
+        "projected_wrapper_total": 153829,
+        "replacement_roots": 32,
+        "standalone_packet": 41429,
+        "wrapper_nonpath_baseline": 67472
+      },
+      "seconds": {
+        "commit_and_fixture": 0.649852752,
+        "open": 0.286837594,
+        "verify": 0.000354703
+      },
+      "security": {
+        "agreement": "conditional full-rate",
+        "cap_knowledge_coefficient_bits": 104.62617483696333,
+        "combined_conditional_coefficient_bits": 100.35652282651809,
+        "fs": "classical transcript-keyed AES conditional accounting; complete composition premises remain required",
+        "privacy": "existing hiding PCS for queried cap coordinates; outer Canopy composition not proved",
+        "requested_cap_bits": 104
+      },
+      "first_source_values": 224,
+      "first_source_siblings": 2624,
+      "negative_checks": 8
+    },
+    {
+      "name": "all-trees",
+      "config": {
+        "aligned": 1,
+        "arity": 4,
+        "blowup": 12,
+        "final_n": 2,
+        "fresh_width": 4,
+        "height": 20,
+        "mask_blowup": 14,
+        "packed": 1,
+        "scale": 0,
+        "target": 106,
+        "trees": 14
+      },
+      "bytes": {
+        "bottom_siblings": 58688,
+        "cap_pcs_compact": 65195,
+        "cap_pcs_typed_fixed": 2848,
+        "cap_pcs_typed_siblings": 56896,
+        "cap_pcs_typed_values": 6528,
+        "fixture_leaf_hashes": 4000,
+        "net_cap_protocol": 65399,
+        "packet_framing": 204,
+        "projected_wrapper_total": 191559,
+        "replacement_roots": 448,
+        "standalone_packet": 128535,
+        "wrapper_nonpath_baseline": 67472
+      },
+      "seconds": {
+        "commit_and_fixture": 1.35673639,
+        "open": 0.403336354,
+        "verify": 0.002114949
+      },
+      "security": {
+        "agreement": "conditional full-rate",
+        "cap_knowledge_coefficient_bits": 104.2917374464526,
+        "combined_conditional_coefficient_bits": 100.33714028610386,
+        "fs": "classical transcript-keyed AES conditional accounting; complete composition premises remain required",
+        "privacy": "existing hiding PCS for queried cap coordinates; outer Canopy composition not proved",
+        "requested_cap_bits": 104
+      },
+      "first_source_values": 3136,
+      "first_source_siblings": 38080,
+      "negative_checks": 8
+    },
+    {
+      "name": "columns",
+      "config": {
+        "aligned": 0,
+        "arity": 4,
+        "blowup": 12,
+        "final_n": 2,
+        "fresh_width": 4,
+        "height": 17,
+        "mask_blowup": 14,
+        "packed": 0,
+        "scale": 0,
+        "target": 106,
+        "trees": 1
+      },
+      "bytes": {
+        "bottom_siblings": 13504,
+        "cap_pcs_compact": 27266,
+        "cap_pcs_typed_fixed": 2848,
+        "cap_pcs_typed_siblings": 21056,
+        "cap_pcs_typed_values": 4512,
+        "fixture_leaf_hashes": 832,
+        "net_cap_protocol": 27366,
+        "packet_framing": 100,
+        "projected_wrapper_total": 154134,
+        "replacement_roots": 32,
+        "standalone_packet": 41734,
+        "wrapper_nonpath_baseline": 67472
+      },
+      "seconds": {
+        "commit_and_fixture": 0.67688201,
+        "open": 0.416388344,
+        "verify": 0.000507788
+      },
+      "security": {
+        "agreement": "conditional full-rate",
+        "cap_knowledge_coefficient_bits": 104.2917374464526,
+        "combined_conditional_coefficient_bits": 100.33714028610386,
+        "fs": "classical transcript-keyed AES conditional accounting; complete composition premises remain required",
+        "privacy": "existing hiding PCS for queried cap coordinates; outer Canopy composition not proved",
+        "requested_cap_bits": 104
+      },
+      "first_source_values": 1120,
+      "first_source_siblings": 2784,
+      "negative_checks": 8
+    },
+    {
+      "name": "columns-all-trees",
+      "config": {
+        "aligned": 1,
+        "arity": 4,
+        "blowup": 12,
+        "final_n": 2,
+        "fresh_width": 4,
+        "height": 17,
+        "mask_blowup": 14,
+        "packed": 0,
+        "scale": 0,
+        "target": 106,
+        "trees": 14
+      },
+      "bytes": {
+        "bottom_siblings": 52320,
+        "cap_pcs_compact": 77362,
+        "cap_pcs_typed_fixed": 2848,
+        "cap_pcs_typed_siblings": 56064,
+        "cap_pcs_typed_values": 19072,
+        "fixture_leaf_hashes": 4000,
+        "net_cap_protocol": 77566,
+        "packet_framing": 204,
+        "projected_wrapper_total": 197358,
+        "replacement_roots": 448,
+        "standalone_packet": 134334,
+        "wrapper_nonpath_baseline": 67472
+      },
+      "seconds": {
+        "commit_and_fixture": 1.6260385149999999,
+        "open": 0.496972345,
+        "verify": 0.02723433
+      },
+      "security": {
+        "agreement": "conditional full-rate",
+        "cap_knowledge_coefficient_bits": 104.2917374464526,
+        "combined_conditional_coefficient_bits": 100.33714028610386,
+        "fs": "classical transcript-keyed AES conditional accounting; complete composition premises remain required",
+        "privacy": "existing hiding PCS for queried cap coordinates; outer Canopy composition not proved",
+        "requested_cap_bits": 104
+      },
+      "first_source_values": 15680,
+      "first_source_siblings": 37184,
+      "negative_checks": 8
+    },
+    {
+      "name": "arity-8",
+      "config": {
+        "aligned": 0,
+        "arity": 8,
+        "blowup": 12,
+        "final_n": 1,
+        "fresh_width": 4,
+        "height": 19,
+        "mask_blowup": 14,
+        "packed": 1,
+        "scale": 0,
+        "target": 105,
+        "trees": 1
+      },
+      "bytes": {
+        "bottom_siblings": 14208,
+        "cap_pcs_compact": 28881,
+        "cap_pcs_typed_fixed": 3440,
+        "cap_pcs_typed_siblings": 21952,
+        "cap_pcs_typed_values": 5056,
+        "fixture_leaf_hashes": 832,
+        "net_cap_protocol": 28981,
+        "packet_framing": 100,
+        "projected_wrapper_total": 156453,
+        "replacement_roots": 32,
+        "standalone_packet": 44053,
+        "wrapper_nonpath_baseline": 67472
+      },
+      "seconds": {
+        "commit_and_fixture": 0.664774905,
+        "open": 0.323432793,
+        "verify": 0.00041275
+      },
+      "security": {
+        "agreement": "conditional full-rate",
+        "cap_knowledge_coefficient_bits": 104.13169911666574,
+        "combined_conditional_coefficient_bits": 100.32626490388901,
+        "fs": "classical transcript-keyed AES conditional accounting; complete composition premises remain required",
+        "privacy": "existing hiding PCS for queried cap coordinates; outer Canopy composition not proved",
+        "requested_cap_bits": 104
+      },
+      "first_source_values": 448,
+      "first_source_siblings": 2816,
+      "negative_checks": 8
+    },
+    {
+      "name": "arity-16",
+      "config": {
+        "aligned": 0,
+        "arity": 16,
+        "blowup": 10,
+        "final_n": 2,
+        "fresh_width": 4,
+        "height": 16,
+        "mask_blowup": 14,
+        "packed": 1,
+        "scale": 0,
+        "target": 105,
+        "trees": 1
+      },
+      "bytes": {
+        "bottom_siblings": 13120,
+        "cap_pcs_compact": 32673,
+        "cap_pcs_typed_fixed": 4544,
+        "cap_pcs_typed_siblings": 22272,
+        "cap_pcs_typed_values": 8192,
+        "fixture_leaf_hashes": 832,
+        "net_cap_protocol": 32773,
+        "packet_framing": 100,
+        "projected_wrapper_total": 159157,
+        "replacement_roots": 32,
+        "standalone_packet": 46757,
+        "wrapper_nonpath_baseline": 67472
+      },
+      "seconds": {
+        "commit_and_fixture": 0.687288692,
+        "open": 0.494419569,
+        "verify": 0.00057309
+      },
+      "security": {
+        "agreement": "conditional full-rate",
+        "cap_knowledge_coefficient_bits": 104.34158585316793,
+        "combined_conditional_coefficient_bits": 100.34030397435541,
+        "fs": "classical transcript-keyed AES conditional accounting; complete composition premises remain required",
+        "privacy": "existing hiding PCS for queried cap coordinates; outer Canopy composition not proved",
+        "requested_cap_bits": 104
+      },
+      "first_source_values": 1152,
+      "first_source_siblings": 3104,
+      "negative_checks": 8
+    }
+  ]
+}

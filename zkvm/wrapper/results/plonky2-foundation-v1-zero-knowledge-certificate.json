@@ -1,0 +1,536 @@
+{
+  "status": "F6 arithmetic, finite kernel checks and source pins passed",
+  "scope": "Single atomic packet/common failure, honest mask inputs, classical programmable ROM; supporting checks, not formal verification",
+  "backend_changes": false,
+  "parameter_search": false,
+  "checker_sha256": "9cf778cbbe66bf989ef9f343d33bbfeae63a754e3685247045cd0669ba800403",
+  "dependencies_sha256": {
+    "affine": "f0a93112082492a627296c3f75e417a8840b2c0230120364b5ae05519a6bba9b",
+    "algebra": "d3efbee3c2d67f016084740728e3aaf38c72d6dd622d6640985b534742c2c10e",
+    "acceptance": "8b3a1144e28bff5df65bb9cb2f55fd773ad01e3109a59a47afa6e6b7aa63f3ff",
+    "fiat-shamir": "c49d8ab14fdf6054f537713756a14dcf8fc813e1b5ebf11e0846d60638efbab5"
+  },
+  "trace_rows": 8192,
+  "queries": 13,
+  "initial_strict_degree": 8256,
+  "evaluation_bounds": [
+    {
+      "queries": 1,
+      "quotient_dimension_cap": 3,
+      "grand_dimension_cap": 6,
+      "retained_contributing_pairs": 124,
+      "terms": {
+        "wire": {
+          "upper_bound_power_of_two": -1787,
+          "log2_rational_bound_approx": -1787.923184393208
+        },
+        "chunk": {
+          "upper_bound_power_of_two": -139,
+          "log2_rational_bound_approx": -139.6764438034483
+        },
+        "accumulator_K": {
+          "upper_bound_power_of_two": -13665,
+          "log2_rational_bound_approx": -13665.08091616074
+        },
+        "accumulator_F": {
+          "upper_bound_power_of_two": -6565,
+          "log2_rational_bound_approx": -6565.080916197354
+        }
+      },
+      "sum": {
+        "upper_bound_power_of_two": -139,
+        "log2_rational_bound_approx": -139.6764438034479
+      },
+      "sum_strictly_below_2_pow_minus_139": true
+    },
+    {
+      "queries": 2,
+      "quotient_dimension_cap": 4,
+      "grand_dimension_cap": 8,
+      "retained_contributing_pairs": 122,
+      "terms": {
+        "wire": {
+          "upper_bound_power_of_two": -1692,
+          "log2_rational_bound_approx": -1692.9231843938799
+        },
+        "chunk": {
+          "upper_bound_power_of_two": -139,
+          "log2_rational_bound_approx": -139.6764438034483
+        },
+        "accumulator_K": {
+          "upper_bound_power_of_two": -12773,
+          "log2_rational_bound_approx": -12773.724772355217
+        },
+        "accumulator_F": {
+          "upper_bound_power_of_two": -6123,
+          "log2_rational_bound_approx": -6123.72477238948
+        }
+      },
+      "sum": {
+        "upper_bound_power_of_two": -139,
+        "log2_rational_bound_approx": -139.6764438034479
+      },
+      "sum_strictly_below_2_pow_minus_139": true
+    },
+    {
+      "queries": 3,
+      "quotient_dimension_cap": 5,
+      "grand_dimension_cap": 10,
+      "retained_contributing_pairs": 120,
+      "terms": {
+        "wire": {
+          "upper_bound_power_of_two": -1597,
+          "log2_rational_bound_approx": -1597.9231843942157
+        },
+        "chunk": {
+          "upper_bound_power_of_two": -139,
+          "log2_rational_bound_approx": -139.6764438034483
+        },
+        "accumulator_K": {
+          "upper_bound_power_of_two": -11882,
+          "log2_rational_bound_approx": -11882.368628549695
+        },
+        "accumulator_F": {
+          "upper_bound_power_of_two": -5682,
+          "log2_rational_bound_approx": -5682.368628581606
+        }
+      },
+      "sum": {
+        "upper_bound_power_of_two": -139,
+        "log2_rational_bound_approx": -139.6764438034479
+      },
+      "sum_strictly_below_2_pow_minus_139": true
+    },
+    {
+      "queries": 4,
+      "quotient_dimension_cap": 6,
+      "grand_dimension_cap": 12,
+      "retained_contributing_pairs": 118,
+      "terms": {
+        "wire": {
+          "upper_bound_power_of_two": -1502,
+          "log2_rational_bound_approx": -1502.9231843948874
+        },
+        "chunk": {
+          "upper_bound_power_of_two": -139,
+          "log2_rational_bound_approx": -139.6764438034483
+        },
+        "accumulator_K": {
+          "upper_bound_power_of_two": -10991,
+          "log2_rational_bound_approx": -10991.012484744173
+        },
+        "accumulator_F": {
+          "upper_bound_power_of_two": -5241,
+          "log2_rational_bound_approx": -5241.012484773732
+        }
+      },
+      "sum": {
+        "upper_bound_power_of_two": -139,
+        "log2_rational_bound_approx": -139.6764438034479
+      },
+      "sum_strictly_below_2_pow_minus_139": true
+    },
+    {
+      "queries": 5,
+      "quotient_dimension_cap": 7,
+      "grand_dimension_cap": 14,
+      "retained_contributing_pairs": 116,
+      "terms": {
+        "wire": {
+          "upper_bound_power_of_two": -1407,
+          "log2_rational_bound_approx": -1407.9231843952234
+        },
+        "chunk": {
+          "upper_bound_power_of_two": -139,
+          "log2_rational_bound_approx": -139.6764438034483
+        },
+        "accumulator_K": {
+          "upper_bound_power_of_two": -10099,
+          "log2_rational_bound_approx": -10099.65634093865
+        },
+        "accumulator_F": {
+          "upper_bound_power_of_two": -4799,
+          "log2_rational_bound_approx": -4799.656340965857
+        }
+      },
+      "sum": {
+        "upper_bound_power_of_two": -139,
+        "log2_rational_bound_approx": -139.6764438034479
+      },
+      "sum_strictly_below_2_pow_minus_139": true
+    },
+    {
+      "queries": 6,
+      "quotient_dimension_cap": 8,
+      "grand_dimension_cap": 16,
+      "retained_contributing_pairs": 114,
+      "terms": {
+        "wire": {
+          "upper_bound_power_of_two": -1312,
+          "log2_rational_bound_approx": -1312.923184395895
+        },
+        "chunk": {
+          "upper_bound_power_of_two": -139,
+          "log2_rational_bound_approx": -139.6764438034483
+        },
+        "accumulator_K": {
+          "upper_bound_power_of_two": -9208,
+          "log2_rational_bound_approx": -9208.300197133127
+        },
+        "accumulator_F": {
+          "upper_bound_power_of_two": -4358,
+          "log2_rational_bound_approx": -4358.300197157983
+        }
+      },
+      "sum": {
+        "upper_bound_power_of_two": -139,
+        "log2_rational_bound_approx": -139.6764438034479
+      },
+      "sum_strictly_below_2_pow_minus_139": true
+    },
+    {
+      "queries": 7,
+      "quotient_dimension_cap": 9,
+      "grand_dimension_cap": 18,
+      "retained_contributing_pairs": 112,
+      "terms": {
+        "wire": {
+          "upper_bound_power_of_two": -1217,
+          "log2_rational_bound_approx": -1217.9231843962311
+        },
+        "chunk": {
+          "upper_bound_power_of_two": -139,
+          "log2_rational_bound_approx": -139.6764438034483
+        },
+        "accumulator_K": {
+          "upper_bound_power_of_two": -8316,
+          "log2_rational_bound_approx": -8316.944053327605
+        },
+        "accumulator_F": {
+          "upper_bound_power_of_two": -3916,
+          "log2_rational_bound_approx": -3916.94405335011
+        }
+      },
+      "sum": {
+        "upper_bound_power_of_two": -139,
+        "log2_rational_bound_approx": -139.67644380344973
+      },
+      "sum_strictly_below_2_pow_minus_139": true
+    },
+    {
+      "queries": 8,
+      "quotient_dimension_cap": 10,
+      "grand_dimension_cap": 20,
+      "retained_contributing_pairs": 110,
+      "terms": {
+        "wire": {
+          "upper_bound_power_of_two": -1122,
+          "log2_rational_bound_approx": -1122.923184396903
+        },
+        "chunk": {
+          "upper_bound_power_of_two": -139,
+          "log2_rational_bound_approx": -139.6764438034483
+        },
+        "accumulator_K": {
+          "upper_bound_power_of_two": -7425,
+          "log2_rational_bound_approx": -7425.587909522082
+        },
+        "accumulator_F": {
+          "upper_bound_power_of_two": -3475,
+          "log2_rational_bound_approx": -3475.5879095422356
+        }
+      },
+      "sum": {
+        "upper_bound_power_of_two": -139,
+        "log2_rational_bound_approx": -139.6764438034479
+      },
+      "sum_strictly_below_2_pow_minus_139": true
+    },
+    {
+      "queries": 9,
+      "quotient_dimension_cap": 11,
+      "grand_dimension_cap": 22,
+      "retained_contributing_pairs": 108,
+      "terms": {
+        "wire": {
+          "upper_bound_power_of_two": -1027,
+          "log2_rational_bound_approx": -1027.9231843972389
+        },
+        "chunk": {
+          "upper_bound_power_of_two": -139,
+          "log2_rational_bound_approx": -139.6764438034483
+        },
+        "accumulator_K": {
+          "upper_bound_power_of_two": -6534,
+          "log2_rational_bound_approx": -6534.231765716559
+        },
+        "accumulator_F": {
+          "upper_bound_power_of_two": -3034,
+          "log2_rational_bound_approx": -3034.231765734362
+        }
+      },
+      "sum": {
+        "upper_bound_power_of_two": -139,
+        "log2_rational_bound_approx": -139.6764438034479
+      },
+      "sum_strictly_below_2_pow_minus_139": true
+    },
+    {
+      "queries": 10,
+      "quotient_dimension_cap": 12,
+      "grand_dimension_cap": 24,
+      "retained_contributing_pairs": 106,
+      "terms": {
+        "wire": {
+          "upper_bound_power_of_two": -932,
+          "log2_rational_bound_approx": -932.9231843979105
+        },
+        "chunk": {
+          "upper_bound_power_of_two": -139,
+          "log2_rational_bound_approx": -139.6764438034483
+        },
+        "accumulator_K": {
+          "upper_bound_power_of_two": -5642,
+          "log2_rational_bound_approx": -5642.875621911036
+        },
+        "accumulator_F": {
+          "upper_bound_power_of_two": -2592,
+          "log2_rational_bound_approx": -2592.875621926488
+        }
+      },
+      "sum": {
+        "upper_bound_power_of_two": -139,
+        "log2_rational_bound_approx": -139.6764438034479
+      },
+      "sum_strictly_below_2_pow_minus_139": true
+    },
+    {
+      "queries": 11,
+      "quotient_dimension_cap": 13,
+      "grand_dimension_cap": 26,
+      "retained_contributing_pairs": 104,
+      "terms": {
+        "wire": {
+          "upper_bound_power_of_two": -837,
+          "log2_rational_bound_approx": -837.9231843982466
+        },
+        "chunk": {
+          "upper_bound_power_of_two": -139,
+          "log2_rational_bound_approx": -139.6764438034483
+        },
+        "accumulator_K": {
+          "upper_bound_power_of_two": -4751,
+          "log2_rational_bound_approx": -4751.5194781055125
+        },
+        "accumulator_F": {
+          "upper_bound_power_of_two": -2151,
+          "log2_rational_bound_approx": -2151.5194781186137
+        }
+      },
+      "sum": {
+        "upper_bound_power_of_two": -139,
+        "log2_rational_bound_approx": -139.6764438034479
+      },
+      "sum_strictly_below_2_pow_minus_139": true
+    },
+    {
+      "queries": 12,
+      "quotient_dimension_cap": 14,
+      "grand_dimension_cap": 28,
+      "retained_contributing_pairs": 102,
+      "terms": {
+        "wire": {
+          "upper_bound_power_of_two": -742,
+          "log2_rational_bound_approx": -742.9231843989184
+        },
+        "chunk": {
+          "upper_bound_power_of_two": -139,
+          "log2_rational_bound_approx": -139.6764438034483
+        },
+        "accumulator_K": {
+          "upper_bound_power_of_two": -3860,
+          "log2_rational_bound_approx": -3860.1633342999903
+        },
+        "accumulator_F": {
+          "upper_bound_power_of_two": -1710,
+          "log2_rational_bound_approx": -1710.1633343107396
+        }
+      },
+      "sum": {
+        "upper_bound_power_of_two": -139,
+        "log2_rational_bound_approx": -139.6764438034479
+      },
+      "sum_strictly_below_2_pow_minus_139": true
+    },
+    {
+      "queries": 13,
+      "quotient_dimension_cap": 15,
+      "grand_dimension_cap": 30,
+      "retained_contributing_pairs": 100,
+      "terms": {
+        "wire": {
+          "upper_bound_power_of_two": -647,
+          "log2_rational_bound_approx": -647.9231843992542
+        },
+        "chunk": {
+          "upper_bound_power_of_two": -139,
+          "log2_rational_bound_approx": -139.6764438034483
+        },
+        "accumulator_K": {
+          "upper_bound_power_of_two": -2968,
+          "log2_rational_bound_approx": -2968.807190494468
+        },
+        "accumulator_F": {
+          "upper_bound_power_of_two": -1268,
+          "log2_rational_bound_approx": -1268.8071905028664
+        }
+      },
+      "sum": {
+        "upper_bound_power_of_two": -139,
+        "log2_rational_bound_approx": -139.6764438034479
+      },
+      "sum_strictly_below_2_pow_minus_139": true
+    },
+    {
+      "queries": 14,
+      "quotient_dimension_cap": 16,
+      "grand_dimension_cap": 32,
+      "retained_contributing_pairs": 98,
+      "terms": {
+        "wire": {
+          "upper_bound_power_of_two": -552,
+          "log2_rational_bound_approx": -552.9231843999262
+        },
+        "chunk": {
+          "upper_bound_power_of_two": -139,
+          "log2_rational_bound_approx": -139.6764438034483
+        },
+        "accumulator_K": {
+          "upper_bound_power_of_two": -2077,
+          "log2_rational_bound_approx": -2077.451046688946
+        },
+        "accumulator_F": {
+          "upper_bound_power_of_two": -827,
+          "log2_rational_bound_approx": -827.4510466949914
+        }
+      },
+      "sum": {
+        "upper_bound_power_of_two": -139,
+        "log2_rational_bound_approx": -139.6764438034479
+      },
+      "sum_strictly_below_2_pow_minus_139": true
+    },
+    {
+      "queries": 15,
+      "quotient_dimension_cap": 17,
+      "grand_dimension_cap": 34,
+      "retained_contributing_pairs": 96,
+      "terms": {
+        "wire": {
+          "upper_bound_power_of_two": -457,
+          "log2_rational_bound_approx": -457.923184400262
+        },
+        "chunk": {
+          "upper_bound_power_of_two": -139,
+          "log2_rational_bound_approx": -139.6764438034483
+        },
+        "accumulator_K": {
+          "upper_bound_power_of_two": -1186,
+          "log2_rational_bound_approx": -1186.0949028834239
+        },
+        "accumulator_F": {
+          "upper_bound_power_of_two": -386,
+          "log2_rational_bound_approx": -386.0949028871182
+        }
+      },
+      "sum": {
+        "upper_bound_power_of_two": -139,
+        "log2_rational_bound_approx": -139.67644380344973
+      },
+      "sum_strictly_below_2_pow_minus_139": true
+    }
+  ],
+  "saved_example": {
+    "queries": 13,
+    "quotient_dimension_cap": 15,
+    "grand_dimension_cap": 30,
+    "retained_contributing_pairs": 100,
+    "terms": {
+      "wire": {
+        "upper_bound_power_of_two": -647,
+        "log2_rational_bound_approx": -647.9231843992542
+      },
+      "chunk": {
+        "upper_bound_power_of_two": -139,
+        "log2_rational_bound_approx": -139.6764438034483
+      },
+      "accumulator_K": {
+        "upper_bound_power_of_two": -2968,
+        "log2_rational_bound_approx": -2968.807190494468
+      },
+      "accumulator_F": {
+        "upper_bound_power_of_two": -1268,
+        "log2_rational_bound_approx": -1268.8071905028664
+      }
+    },
+    "sum": {
+      "upper_bound_power_of_two": -139,
+      "log2_rational_bound_approx": -139.6764438034479
+    },
+    "sum_strictly_below_2_pow_minus_139": true
+  },
+  "denominator_abort_bound_exact": "303104/340282366762482138490186164457219031041",
+  "denominator_abort": {
+    "upper_bound_power_of_two": -109,
+    "log2_rational_bound_approx": -109.79054663369925
+  },
+  "total_bound": "37*n/q^2 + epsilon_eval + Q_pre/2^256 + Q_post/q^4",
+  "nonce_coefficient_exact": "1/115792089237316195423570985008687907853269984665640564039457584007913129639936",
+  "unopened_leaf_coefficient_exact": "1/115792089129476408817739443160502628952720274482139873392618675794070921543681",
+  "matched_failure_terms_not_added_to_ZK_error": [
+    "bounded field sampling",
+    "bounded DEEP sampling",
+    "bounded grinding"
+  ],
+  "kernel_check": {
+    "field": 5,
+    "evaluation_modulus_low_to_high": [
+      0,
+      2,
+      3,
+      4,
+      1
+    ],
+    "boundary_rank": 32,
+    "reconstruction_rank": 4,
+    "kernel_dimension": 32,
+    "reconstruction_times_boundary_zero": true,
+    "pair_monomial_variable_bitsets": [
+      31,
+      1,
+      3,
+      7,
+      15,
+      30,
+      28,
+      24,
+      16
+    ]
+  },
+  "source_check": {
+    "files_matched": 221,
+    "manifest_sha256": "da1b405d3873ca657e83a98dd1f143a417f876da10596a2af6e09506a8978ffa",
+    "archive_sha256": "55729763d68924e4d351b0c47c5ee7b510062b06d85311b53e1f191ed8358e49"
+  },
+  "not_claimed": [
+    "128-bit statistical privacy",
+    "Concrete Keccak theorem",
+    "Quantum oracle security",
+    "Recursive ZK",
+    "Multi-attempt budget",
+    "Timing or diagnostics privacy",
+    "Complete standalone theorem",
+    "Whole-code formal verification",
+    "Direct ZisK application correspondence"
+  ]
+}

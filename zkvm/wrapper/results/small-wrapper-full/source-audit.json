@@ -1,0 +1,13 @@
+{
+  "scope": "complete build sources; no dependency on an older checkout overlay",
+  "file_count": 1048,
+  "source_bytes": 18920426,
+  "archive_sha256": "0de6eaf16d04c59e78072aedf1c9f750429ca751e4cc6f8b4de1406f9dae470d",
+  "hypercat_head": "75cf1cdbf640fc51c8947acfe895887140b14b47",
+  "monad_head": "3e01251d5df91144c1a8cd282bc3a53a44ed394a",
+  "dirty_checkouts": true,
+  "feature": "small-wrapper-v2",
+  "profile": "monad-zisk-small-wrapper-indexed-v2-uniform30",
+  "execution_status": "prepared; full run not performed",
+  "certification": false
+}

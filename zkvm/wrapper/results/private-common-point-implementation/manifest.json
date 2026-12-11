@@ -1,0 +1,40 @@
+{
+  "scope": "Experimental private common-point entry, q_total+2 seeds, FG1, block OOD; no soundness certification",
+  "head": "75cf1cdbf640fc51c8947acfe895887140b14b47",
+  "dirty": true,
+  "validation": {
+    "focused_passed": 3,
+    "whir_passed": 52,
+    "outer_passed": 10,
+    "benchmarks": 0
+  },
+  "current_proofs": [
+    {
+      "direct_selectors": false,
+      "rows": 256,
+      "private_elements": 141,
+      "compact_bytes": 21246,
+      "canonical_bytes": 23390
+    },
+    {
+      "direct_selectors": true,
+      "rows": 256,
+      "private_elements": 157,
+      "compact_bytes": 21518,
+      "canonical_bytes": 23678
+    }
+  ],
+  "sha256": {
+    "C:\\Users\\peter\\repo\\hypercat\\hypercat\\src\\pcs\\whir\\zk.rs": "6a0bd26f7ed0c4da6031d4c023feb59e8dae68d3b8ad548f69a48a7a045d2b56",
+    "C:\\Users\\peter\\repo\\hypercat\\hypercat\\src\\pcs\\whir\\zk\\prover.rs": "b1010228a074c748b43d41940c57d62919565ab91d956119d196130bd74495de",
+    "C:\\Users\\peter\\repo\\hypercat\\hypercat\\src\\pcs\\whir\\zk\\verifier.rs": "0916cec5713a932aa05d8b799f53e4b142600502f55d8a7acceed88fce33e4b9",
+    "C:\\Users\\peter\\repo\\hypercat\\hypercat\\src\\pcs\\whir\\zk\\private_linear.rs": "3d34cc83547041d0adecce82ab6ac6aa60d88f7ce1cdadb25b82722cb0e4409b",
+    "C:\\Users\\peter\\repo\\hypercat\\hypercat\\src\\pcs\\whir\\zk\\base_case.rs": "b66eda6f65307fadbcff893c9c2d9731d94bc9ece69874c428a87445325ee054",
+    "C:\\Users\\peter\\repo\\hypercat\\hypercat\\src\\pcs\\whir\\zk\\soundness.rs": "6ae2569c95825ff281649c37945a87290e89f8845854a6ccb0f74b8bfe87f44d",
+    "C:\\Users\\peter\\repo\\hypercat\\hypercat\\src\\ml_plonk\\hyper\\zk_snark.rs": "3138a4147d92f861fc9ec0b2af2909922a318c732fffddbed41fdb930205c133",
+    "C:\\Users\\peter\\repo\\monad\\zkvm\\wrapper\\PRIVATE_COMMON_POINT_IMPLEMENTATION.md": "5ea7f62f134e4391e875e04e3024f24cf5a87b825415a5785cc20d1d373c1492",
+    "C:\\Users\\peter\\repo\\monad\\zkvm\\wrapper\\results\\private-common-point-implementation\\private-common-outer-regression.log": "4e7931bb2f63e067fb8dc9fa406c03f4487c9c80f04dca9be6d7dd783d842af1",
+    "C:\\Users\\peter\\repo\\monad\\zkvm\\wrapper\\results\\private-common-point-implementation\\private-common-test.log": "5b74fc453647dc363ed2d48fb2beb1c3d44ed9c90b4b4bb2e4501b2fc75ed136",
+    "C:\\Users\\peter\\repo\\monad\\zkvm\\wrapper\\results\\private-common-point-implementation\\private-common-whir-regression.log": "546bc3c6bcfcf56ddb79e87fdc42ff323c715f8adcd3a30cfb3ca9b36d678122"
+  }
+}

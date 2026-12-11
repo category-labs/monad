@@ -1,0 +1,7 @@
+{
+  "help_ok": true,
+  "wrong_source_rejected_before_compilation": true,
+  "negative_exit_code": 1,
+  "negative_error": "Plonky2 bridge: R1CS differs from registered setup-bound circuit",
+  "actual_zisk_fixture_tested": false
+}

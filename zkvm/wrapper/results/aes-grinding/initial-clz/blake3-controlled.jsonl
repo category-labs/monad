@@ -1,0 +1,7 @@
+{"backend":"blake3","candidates":16777216,"checksum":16340635991011253611,"hits":0,"kind":"controlled","nanoseconds":141525831,"ns_per_candidate":8.435596883296967,"sample":0,"setup_ns":350}
+{"backend":"blake3","candidates":16777216,"checksum":749712741241948698,"hits":1,"kind":"controlled","nanoseconds":141757844,"ns_per_candidate":8.44942593574524,"sample":1,"setup_ns":220}
+{"backend":"blake3","candidates":16777216,"checksum":3428502939262708820,"hits":0,"kind":"controlled","nanoseconds":141714554,"ns_per_candidate":8.446845650672913,"sample":2,"setup_ns":210}
+{"backend":"blake3","candidates":16777216,"checksum":17261340823988348635,"hits":0,"kind":"controlled","nanoseconds":141699055,"ns_per_candidate":8.445921838283539,"sample":3,"setup_ns":200}
+{"backend":"blake3","candidates":16777216,"checksum":3623477069118971706,"hits":0,"kind":"controlled","nanoseconds":141802808,"ns_per_candidate":8.45210599899292,"sample":4,"setup_ns":201}
+{"backend":"blake3","candidates":16777216,"checksum":12257965213930097434,"hits":0,"kind":"controlled","nanoseconds":141664259,"ns_per_candidate":8.443847835063934,"sample":5,"setup_ns":221}
+{"backend":"blake3","candidates":16777216,"checksum":12209502030089457780,"hits":0,"kind":"controlled","nanoseconds":141679528,"ns_per_candidate":8.44475793838501,"sample":6,"setup_ns":200}

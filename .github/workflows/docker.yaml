@@ -39,6 +39,7 @@ jobs:
     strategy:
       matrix:
         CMAKE_BUILD_TYPE: [RelWithDebInfo, Debug]
+        TOOLCHAIN: [gcc-avx2-ci]
         compiler:
           - name: gcc
             CXX: g++-${{ needs.toolchain.outputs.gcc }}
@@ -46,6 +47,18 @@ jobs:
           - name: clang
             CXX: clang++-${{ needs.toolchain.outputs.llvm }}
             CC: clang-${{ needs.toolchain.outputs.llvm }}
+        include:
+          # The same build and tests under ASan and UBSan. Clang only: GCC's
+          # ASan cannot compile the VM interpreter's must-tail calls. The
+          # slowest spec tests take five times as long as in a plain Debug
+          # build, more than the usual per-test limit leaves room for.
+          - CMAKE_BUILD_TYPE: Debug
+            TOOLCHAIN: gcc-asan
+            CTEST_TIMEOUT: 4500
+            compiler:
+              name: clang, ASan+UBSan
+              CXX: clang++-${{ needs.toolchain.outputs.llvm }}
+              CC: clang-${{ needs.toolchain.outputs.llvm }}
 
     runs-on: ubuntu-26.04-32
     timeout-minutes: 90
@@ -70,7 +83,8 @@ jobs:
             CC=${{ matrix.compiler.CC }}
             CXX=${{ matrix.compiler.CXX }}
             CMAKE_BUILD_TYPE=${{ matrix.CMAKE_BUILD_TYPE }}
-            TOOLCHAIN=gcc-avx2-ci
+            TOOLCHAIN=${{ matrix.TOOLCHAIN }}
+            CTEST_TIMEOUT=${{ matrix.CTEST_TIMEOUT }}
           allow: security.insecure # for tests which use io_uring
           cache-from: |
             type=gha,scope=base

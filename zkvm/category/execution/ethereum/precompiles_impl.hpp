@@ -582,4 +582,13 @@ p256_verify_impl(byte_string_view const input, std::span<uint8_t, 32> const out)
     return {out.data(), 32};
 }
 
+// MIP-24 is a Monad precompile and the guest executes Ethereum rules, so no
+// call reaches this. It is defined because resolve_precompile is instantiated
+// for every trait, Monad ones included.
+[[gnu::always_inline]] inline PrecompileImplResult
+slhdsa_sha2_128s_verify_impl(byte_string_view, std::span<uint8_t, 32>)
+{
+    MONAD_ABORT("SLH-DSA verification is not available in the zkVM guest");
+}
+
 MONAD_NAMESPACE_END

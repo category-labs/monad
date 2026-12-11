@@ -42,6 +42,9 @@ namespace test_resource
                                          "core" / "vm" / "testdata" /
                                          "precompiles";
 
+    // SLH-DSA vectors: NIST ACVP and MIP-24
+    inline auto const slh_dsa_vectors_dir = test_data_dir / "data" / "slh_dsa";
+
     // VM data
     inline auto const compile_benchmarks_dir =
         vm_data_dir / "compile_benchmarks";

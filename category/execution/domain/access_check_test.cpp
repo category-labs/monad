@@ -20,6 +20,7 @@
 #include <category/core/int.hpp>
 #include <category/core/keccak.hpp>
 #include <category/execution/domain/chain_id.hpp>
+#include <category/execution/domain/code_access.hpp>
 #include <category/execution/domain/derive_domain_block.hpp>
 #include <category/execution/domain/domain_block.hpp>
 #include <category/execution/domain/execute_domain_block.hpp>
@@ -428,23 +429,38 @@ TEST_F(DomainAccessCheckTest, denied_frame_reverts_the_transaction)
     EXPECT_EQ(storage(FORWARDER, 2), bytes32_t{});
 }
 
-// The delegator has no policy, and the frame that runs the guarded contract's
-// code as the delegator is checked against the guarded contract's all the
-// same.
+// The delegator has no policy, and borrowing a contract's code via
+// DELEGATECALL is governed by DomainSpoke's code-access table keyed on the
+// borrowing context (`DELEGATOR`), not on `msg.sender`.
 TEST_F(DomainAccessCheckTest, frame_is_checked_against_the_code_it_runs)
 {
+    // OPEN has no policy, so its code is public by default.
     auto const open = execute(STRANGER, transaction(DELEGATOR, word(OPEN)));
     EXPECT_EQ(open.status, 1);
     EXPECT_EQ(storage(DELEGATOR, 1), bytes32_t{1});
 
-    auto const denied =
-        execute(STRANGER, transaction(DELEGATOR, word(GUARDED)));
-    EXPECT_EQ(denied.status, 0);
+    // GUARDED has a policy, so its code is private by default: neither
+    // STRANGER nor MEMBER may run GUARDED's code in DELEGATOR's context unless
+    // DELEGATOR is authorized in codeReaders[GUARDED].
+    auto const denied_stranger =
+        execute(STRANGER, transaction(DELEGATOR, word(GUARDED), 300'000, 1));
+    EXPECT_EQ(denied_stranger.status, 0);
     EXPECT_EQ(storage(DELEGATOR, 1), bytes32_t{1});
 
-    // A delegated frame keeps its caller's caller: the policy sees MEMBER.
-    auto const admitted =
+    auto const denied_member =
         execute(MEMBER, transaction(DELEGATOR, word(GUARDED)));
+    EXPECT_EQ(denied_member.status, 0);
+    EXPECT_EQ(storage(DELEGATOR, 1), bytes32_t{1});
+
+    // Authorizing DELEGATOR in codeReaders[GUARDED][DELEGATOR] lets DELEGATOR
+    // borrow GUARDED's code.
+    set_storage_slot(
+        DOMAIN_SPOKE,
+        spoke_nested_mapping_slot(
+            GUARDED, DELEGATOR, DOMAIN_SPOKE_CODE_READERS_SLOT),
+        bytes32_t{1});
+    auto const admitted =
+        execute(MEMBER, transaction(DELEGATOR, word(GUARDED), 300'000, 1));
     EXPECT_EQ(admitted.status, 1);
     EXPECT_EQ(storage(DELEGATOR, 1), bytes32_t{2});
     EXPECT_EQ(storage(GUARDED, 1), bytes32_t{});
@@ -603,4 +619,231 @@ TEST_F(
     auto const denied = execute(STRANGER, transaction(GUARDED));
     EXPECT_EQ(denied.status, 0);
     EXPECT_EQ(storage(GUARDED, 1), bytes32_t{1});
+}
+
+// A contract whose installed policy admits every caller (modeling a
+// DomainAccessRules contract with default-Open selectors) still has private
+// code by default (`accessPolicies[target] != 0`), so an unapproved contract
+// cannot borrow its bytecode via DELEGATECALL.
+TEST_F(DomainAccessCheckTest, delegatecall_blocked_even_when_policy_is_open)
+{
+    Address const ALLOW_ALL_POLICY{0xa7};
+    Address const SELECTIVE_CONTRACT{0xc7};
+    byte_string const allow_all_code{
+        0x60, 0x01, 0x5f, 0x52, 0x60, 0x20, 0x5f, 0xf3};
+    set_code(ALLOW_ALL_POLICY, allow_all_code);
+    set_code(SELECTIVE_CONTRACT, COUNTER_CODE);
+    set_storage_slot(
+        DOMAIN_SPOKE,
+        access_policy_slot(SELECTIVE_CONTRACT),
+        to_bytes(word(ALLOW_ALL_POLICY)));
+
+    // Direct call succeeds under ALLOW_ALL_POLICY.
+    auto const direct = execute(STRANGER, transaction(SELECTIVE_CONTRACT));
+    EXPECT_EQ(direct.status, 1);
+    EXPECT_EQ(storage(SELECTIVE_CONTRACT, 1), bytes32_t{1});
+
+    // Borrowing SELECTIVE_CONTRACT's code from unapproved DELEGATOR is denied.
+    auto const borrowed =
+        execute(STRANGER, transaction(DELEGATOR, word(SELECTIVE_CONTRACT), 300'000, 1));
+    EXPECT_EQ(borrowed.status, 0);
+    EXPECT_EQ(storage(DELEGATOR, 1), bytes32_t{});
+}
+
+// An EIP-7702 delegated EOA cannot borrow a private contract's bytecode even
+// when called by an account admitted by that contract's call policy, unless
+// the EOA is explicitly granted code-reader access.
+TEST_F(DomainAccessCheckTest, eip7702_delegated_eoa_cannot_borrow_private_code)
+{
+    Address const DELEGATED_EOA{0xe7};
+    byte_string delegation{0xef, 0x01, 0x00};
+    delegation.append(GUARDED.bytes, sizeof(GUARDED.bytes));
+    set_code(DELEGATED_EOA, delegation);
+
+    // Even MEMBER (admitted by GUARDED's policy) is denied because
+    // DELEGATED_EOA is not in codeReaders[GUARDED].
+    auto const denied = execute(MEMBER, transaction(DELEGATED_EOA));
+    EXPECT_EQ(denied.status, 0);
+    EXPECT_EQ(storage(DELEGATED_EOA, 1), bytes32_t{});
+
+    // Granting codeReaders[GUARDED][DELEGATED_EOA] allows the delegation.
+    set_storage_slot(
+        DOMAIN_SPOKE,
+        spoke_nested_mapping_slot(
+            GUARDED, DELEGATED_EOA, DOMAIN_SPOKE_CODE_READERS_SLOT),
+        bytes32_t{1});
+    auto const allowed = execute(MEMBER, transaction(DELEGATED_EOA, {}, 300'000, 1));
+    EXPECT_EQ(allowed.status, 1);
+    EXPECT_EQ(storage(DELEGATED_EOA, 1), bytes32_t{1});
+}
+
+// A private implementation that denies all direct calls (`DENY_ALL`) can
+// authorize its proxy via `codeReaders[IMPL][PROXY] = true`. The proxy then
+// succeeds under its own call policy with O(1) code-access checks and no
+// second 50,000-gas canCall stipend.
+TEST_F(DomainAccessCheckTest, private_proxy_with_deny_all_impl_succeeds)
+{
+    Address const DENY_ALL_POLICY{0xa6};
+    Address const IMPL{0xc6};
+    Address const PROXY{0xf6};
+    byte_string const deny_all_code{
+        0x5f, 0x5f, 0x52, 0x60, 0x20, 0x5f, 0xf3};
+    set_code(DENY_ALL_POLICY, deny_all_code);
+    set_code(IMPL, COUNTER_CODE);
+    set_code(PROXY, DELEGATOR_CODE);
+    set_storage_slot(
+        DOMAIN_SPOKE, access_policy_slot(IMPL), to_bytes(word(DENY_ALL_POLICY)));
+    set_storage_slot(
+        DOMAIN_SPOKE, access_policy_slot(PROXY), to_bytes(word(POLICY)));
+    set_storage_slot(
+        DOMAIN_SPOKE,
+        spoke_nested_mapping_slot(IMPL, PROXY, DOMAIN_SPOKE_CODE_READERS_SLOT),
+        bytes32_t{1});
+
+    // Direct call to IMPL fails even from MEMBER.
+    auto const direct = execute(MEMBER, transaction(IMPL));
+    EXPECT_EQ(direct.status, 0);
+    EXPECT_EQ(storage(IMPL, 1), bytes32_t{});
+
+    // Call to PROXY from STRANGER fails under PROXY's policy.
+    auto const stranger = execute(STRANGER, transaction(PROXY, word(IMPL)));
+    EXPECT_EQ(stranger.status, 0);
+    EXPECT_EQ(storage(PROXY, 1), bytes32_t{});
+
+    // Call to PROXY from MEMBER succeeds under 100,000 gas (not enough for two
+    // inner 50,000-gas stipends if IMPL had run a second canCall check).
+    auto const member =
+        execute(MEMBER, transaction(PROXY, word(IMPL), 135'000, 1));
+    EXPECT_EQ(member.status, 1);
+    EXPECT_EQ(storage(PROXY, 1), bytes32_t{1});
+    EXPECT_EQ(storage(IMPL, 1), bytes32_t{});
+}
+
+// EXTCODESIZE, EXTCODEHASH, and EXTCODECOPY are gated by can_read_code:
+// unauthorized callers see masked values (size 1 for non-empty / 0 for empty,
+// hash 0, copy 0 bytes), while self, policyOwner, codeReaders, and
+// CodeAccess::Public targets expose real code. Nested EIP-7702 delegation
+// continues to resolve unmasked code.
+TEST_F(DomainAccessCheckTest, extcode_masking_and_intact_nested_eip7702)
+{
+    Address const INSPECTOR{0xf7};
+    Address const EMPTY_PRIVATE{0xc8};
+    Address const EOA_TO_OPEN{0xe8};
+
+    // Takes 32-byte target in calldata[0..32]; stores:
+    //   slot 1 = EXTCODESIZE(target)
+    //   slot 2 = EXTCODEHASH(target)
+    //   slot 3 = first 32 bytes of EXTCODECOPY(target, 0, 32) over 0xff..ff
+    byte_string const inspector_code{
+        0x5f, 0x35,
+        0x80, 0x3b, 0x60, 0x01, 0x55,
+        0x80, 0x3f, 0x60, 0x02, 0x55,
+        0x5f, 0x19, 0x5f, 0x52,
+        0x60, 0x20, 0x5f, 0x5f, 0x83, 0x3c,
+        0x5f, 0x51, 0x60, 0x03, 0x55,
+        0x00};
+    set_code(INSPECTOR, inspector_code);
+
+    // 1. Unauthorized INSPECTOR querying GUARDED sees masked code (1, 0, 0).
+    auto const masked = execute(STRANGER, transaction(INSPECTOR, word(GUARDED)));
+    EXPECT_EQ(masked.status, 1);
+    EXPECT_EQ(storage(INSPECTOR, 1), bytes32_t{1});
+    EXPECT_EQ(storage(INSPECTOR, 2), bytes32_t{});
+    EXPECT_EQ(storage(INSPECTOR, 3), bytes32_t{});
+
+    // 2. Empty address marked CodeAccess::Private still reports EXTCODESIZE 0.
+    set_storage_slot(
+        DOMAIN_SPOKE,
+        spoke_mapping_slot(EMPTY_PRIVATE, DOMAIN_SPOKE_CODE_ACCESS_SLOT),
+        bytes32_t{static_cast<uint64_t>(CodeAccess::Private)});
+    auto const empty_priv =
+        execute(STRANGER, transaction(INSPECTOR, word(EMPTY_PRIVATE), 300'000, 1));
+    EXPECT_EQ(empty_priv.status, 1);
+    EXPECT_EQ(storage(INSPECTOR, 1), bytes32_t{});
+    EXPECT_EQ(storage(INSPECTOR, 2), bytes32_t{});
+    EXPECT_EQ(storage(INSPECTOR, 3), bytes32_t{});
+
+    // 3. Unpolicied OPEN exposes real EXTCODE*.
+    bytes32_t expected_copy{};
+    std::copy_n(COUNTER_CODE.data(), COUNTER_CODE.size(), expected_copy.bytes);
+    auto const open_res = execute(STRANGER, transaction(INSPECTOR, word(OPEN), 300'000, 2));
+    EXPECT_EQ(open_res.status, 1);
+    EXPECT_EQ(storage(INSPECTOR, 1), bytes32_t{COUNTER_CODE.size()});
+    EXPECT_EQ(storage(INSPECTOR, 2), to_bytes(keccak256(COUNTER_CODE)));
+    EXPECT_EQ(storage(INSPECTOR, 3), expected_copy);
+
+    // 4. Granting codeReaders[GUARDED][INSPECTOR] exposes real EXTCODE*.
+    set_storage_slot(
+        DOMAIN_SPOKE,
+        spoke_nested_mapping_slot(
+            GUARDED, INSPECTOR, DOMAIN_SPOKE_CODE_READERS_SLOT),
+        bytes32_t{1});
+    auto const unmasked =
+        execute(STRANGER, transaction(INSPECTOR, word(GUARDED), 300'000, 3));
+    EXPECT_EQ(unmasked.status, 1);
+    EXPECT_EQ(storage(INSPECTOR, 1), bytes32_t{COUNTER_CODE.size()});
+    EXPECT_EQ(storage(INSPECTOR, 2), to_bytes(keccak256(COUNTER_CODE)));
+    EXPECT_EQ(storage(INSPECTOR, 3), expected_copy);
+
+    // 5. Revoking codeReader and setting CodeAccess::Public exposes real code.
+    set_storage_slot(
+        DOMAIN_SPOKE,
+        spoke_nested_mapping_slot(
+            GUARDED, INSPECTOR, DOMAIN_SPOKE_CODE_READERS_SLOT),
+        bytes32_t{});
+    set_storage_slot(
+        DOMAIN_SPOKE,
+        spoke_mapping_slot(GUARDED, DOMAIN_SPOKE_CODE_ACCESS_SLOT),
+        bytes32_t{static_cast<uint64_t>(CodeAccess::Public)});
+    auto const pub_res =
+        execute(STRANGER, transaction(INSPECTOR, word(GUARDED), 300'000, 4));
+    EXPECT_EQ(pub_res.status, 1);
+    EXPECT_EQ(storage(INSPECTOR, 1), bytes32_t{COUNTER_CODE.size()});
+
+    // 6. Nested EIP-7702 call through EOA_TO_OPEN -> OPEN works even if
+    // EOA_TO_OPEN itself is marked CodeAccess::Private (because
+    // resolve_delegation uses unmasked copy_code_impl).
+    byte_string eoa_delegation{0xef, 0x01, 0x00};
+    eoa_delegation.append(OPEN.bytes, sizeof(OPEN.bytes));
+    set_code(EOA_TO_OPEN, eoa_delegation);
+    set_storage_slot(
+        DOMAIN_SPOKE,
+        spoke_mapping_slot(EOA_TO_OPEN, DOMAIN_SPOKE_CODE_ACCESS_SLOT),
+        bytes32_t{static_cast<uint64_t>(CodeAccess::Private)});
+    auto const nested_7702 =
+        execute(STRANGER, transaction(FORWARDER, word(EOA_TO_OPEN), 300'000, 5));
+    EXPECT_EQ(nested_7702.status, 1);
+    EXPECT_EQ(storage(EOA_TO_OPEN, 1), bytes32_t{1});
+    EXPECT_EQ(storage(FORWARDER, 2), bytes32_t{7});
+}
+
+// O(1) can_read_code storage lookups must not warm DOMAIN_SPOKE or any of its
+// storage slots in EIP-2929 access sets.
+TEST_F(DomainAccessCheckTest, can_read_code_does_not_warm_spoke_access_sets)
+{
+    State state{block_state, Incarnation{NUMBER, 0}};
+    EXPECT_FALSE(can_read_code(state, DOMAIN_SPOKE, DELEGATOR, GUARDED));
+
+    EXPECT_EQ(state.access_account(DOMAIN_SPOKE), AccessStatus::Cold);
+    EXPECT_EQ(
+        state.access_storage<traits>(
+            DOMAIN_SPOKE,
+            spoke_mapping_slot(GUARDED, DOMAIN_SPOKE_POLICY_OWNERS_SLOT)),
+        AccessStatus::Cold);
+    EXPECT_EQ(
+        state.access_storage<traits>(
+            DOMAIN_SPOKE,
+            spoke_mapping_slot(GUARDED, DOMAIN_SPOKE_ACCESS_POLICIES_SLOT)),
+        AccessStatus::Cold);
+    EXPECT_EQ(
+        state.access_storage<traits>(
+            DOMAIN_SPOKE,
+            spoke_mapping_slot(GUARDED, DOMAIN_SPOKE_CODE_ACCESS_SLOT)),
+        AccessStatus::Cold);
+    EXPECT_EQ(
+        state.access_storage<traits>(
+            DOMAIN_SPOKE,
+            spoke_nested_mapping_slot(
+                GUARDED, DELEGATOR, DOMAIN_SPOKE_CODE_READERS_SLOT)),
+        AccessStatus::Cold);
 }

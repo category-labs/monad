@@ -147,6 +147,8 @@ namespace
         "a private domain needs a Monad chain configuration";
     char const *const PRIVATE_DOMAIN_UNSUPPORTED_ERR_MSG =
         "not supported on a private domain";
+    char const *const PRIVATE_DOMAIN_STATE_OVERRIDES_ERR_MSG =
+        "state overrides are not supported on a private domain";
     namespace eth_simulate_json = monad::rpc::eth_simulateV1::json_fields;
     static ankerl::unordered_dense::segmented_set<Address>
         empty_senders_and_authorities{};
@@ -302,6 +304,12 @@ namespace
         BlockState block_state{db, vm};
         // avoid conflict with block reward txn
         Incarnation const incarnation{block_number, Incarnation::LAST_TX - 1u};
+        MONAD_ASSERT(
+            !execution_mode.private_domain() ||
+            state_overrides.override_sets.empty());
+        MONAD_ASSERT(
+            !execution_mode.private_domain() ||
+            std::holds_alternative<std::monostate>(state_tracer));
         apply_state_overrides(block_state, incarnation, state_overrides);
 
         State state{block_state, incarnation};
@@ -1658,6 +1666,23 @@ struct monad_executor
         size_t const call_tracer_max_size, bool const gas_specified)
     {
         monad_executor_result *const result = new monad_executor_result();
+
+        if (domain_chain_id_.has_value()) {
+            if (!overrides->override_sets.empty()) {
+                result->status_code = std::to_underlying(CallStatus::Rejected);
+                result->message = strdup(PRIVATE_DOMAIN_STATE_OVERRIDES_ERR_MSG);
+                MONAD_ASSERT(result->message);
+                complete(result, user);
+                return;
+            }
+            if (tracer_config != NOOP_TRACER) {
+                result->status_code = std::to_underlying(CallStatus::Rejected);
+                result->message = strdup(PRIVATE_DOMAIN_UNSUPPORTED_ERR_MSG);
+                MONAD_ASSERT(result->message);
+                complete(result, user);
+                return;
+            }
+        }
 
         Pool *pool =
             gas_specified && txn.gas_limit > MONAD_ETH_CALL_LOW_GAS_LIMIT

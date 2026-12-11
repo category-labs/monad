@@ -18,7 +18,9 @@
 #include <category/core/assert.h>
 #include <category/core/bytes.hpp>
 #include <category/core/config.hpp>
+#include <category/core/likely.h>
 #include <category/core/throw.hpp>
+#include <category/execution/domain/code_access.hpp>
 #include <category/execution/ethereum/chain/chain.hpp>
 #include <category/execution/ethereum/execute_message.hpp>
 #include <category/execution/ethereum/native_transfer_log.hpp>
@@ -57,6 +59,11 @@ protected:
     State &state_;
     CallTracerBase &call_tracer_;
 
+    size_t get_code_size_impl(Address const &) const;
+    bytes32_t get_code_hash_impl(Address const &) const;
+    size_t copy_code_impl(
+        Address const &, size_t offset, uint8_t *data, size_t size) const;
+
 public:
     bool const log_native_transfers_;
     trace::StateTracer &state_tracer_;
@@ -82,6 +89,9 @@ public:
     virtual size_t copy_code(
         Address const &, size_t offset, uint8_t *data,
         size_t size) const override;
+
+    virtual std::optional<Address>
+    resolve_delegation(Address const &) const override;
 
     virtual vm::TxContext const *get_tx_context() const noexcept override;
 
@@ -135,6 +145,73 @@ struct StateHost final : public StateHostBase
         BlockHashBuffer const &, State &, Transaction const &,
         std::optional<uint256_t>, uint64_t, ChainContext<traits> const &&,
         bool = false) = delete;
+
+    bool can_read_code_from_current_frame(Address const &address) const
+    {
+        if (MONAD_LIKELY(!is_private_domain(chain_ctx_))) {
+            return true;
+        }
+        auto const *const spoke = domain_access_spoke(chain_ctx_);
+        if (spoke == nullptr) {
+            return true;
+        }
+        auto const *const ctx = runtime_context();
+        if (ctx == nullptr) {
+            return true;
+        }
+        return domain::can_read_code(
+            state_, *spoke, ctx->env.recipient, address);
+    }
+
+    virtual size_t get_code_size(Address const &address) const override
+    {
+        MONAD_TRY
+        {
+            if (MONAD_UNLIKELY(!can_read_code_from_current_frame(address))) {
+                return state_.get_code_size(address) > 0 ? 1 : 0;
+            }
+            return get_code_size_impl(address);
+        }
+        MONAD_CATCH(...)
+        {
+            capture_current_exception();
+        }
+        stack_unwind();
+    }
+
+    virtual bytes32_t get_code_hash(Address const &address) const override
+    {
+        MONAD_TRY
+        {
+            if (MONAD_UNLIKELY(!can_read_code_from_current_frame(address))) {
+                return bytes32_t{};
+            }
+            return get_code_hash_impl(address);
+        }
+        MONAD_CATCH(...)
+        {
+            capture_current_exception();
+        }
+        stack_unwind();
+    }
+
+    virtual size_t copy_code(
+        Address const &address, size_t const offset, uint8_t *const data,
+        size_t const size) const override
+    {
+        MONAD_TRY
+        {
+            if (MONAD_UNLIKELY(!can_read_code_from_current_frame(address))) {
+                return 0;
+            }
+            return copy_code_impl(address, offset, data, size);
+        }
+        MONAD_CATCH(...)
+        {
+            capture_current_exception();
+        }
+        stack_unwind();
+    }
 
     virtual bool account_exists(Address const &address) const override
     {

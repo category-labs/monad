@@ -139,7 +139,7 @@ namespace monad::vm
             return f();
         }
 
-        std::optional<Address> resolve_delegation(Address const &addr) const
+        virtual std::optional<Address> resolve_delegation(Address const &addr) const
         {
             // Copy up to |code_size| bytes of the bytecode. Then test
             // whether the code begins with the prefix 0xEF0100, if so,
@@ -163,6 +163,13 @@ namespace monad::vm
                     sizeof(Address)),
                 designation.bytes);
             return designation;
+        }
+
+    protected:
+        [[gnu::always_inline]]
+        runtime::Context const *runtime_context() const noexcept
+        {
+            return runtime_context_;
         }
 
     private:

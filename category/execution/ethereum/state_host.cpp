@@ -30,8 +30,11 @@
 #include <category/vm/evm/storage_status.hpp>
 #include <category/vm/evm/tx_context.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
+#include <span>
 #include <utility>
 
 MONAD_NAMESPACE_BEGIN
@@ -90,21 +93,51 @@ uint256_t StateHostBase::get_balance(Address const &address) const
     stack_unwind();
 }
 
+size_t StateHostBase::get_code_size_impl(Address const &address) const
+{
+    if (MONAD_UNLIKELY(trace::is_code_tracer(state_tracer_))) {
+        bytes32_t const hash = state_.get_code_hash(address);
+        if (hash == NULL_HASH) {
+            return 0;
+        }
+        auto const vcode = state_.read_code(hash);
+        MONAD_ASSERT(vcode);
+        trace::on_read_code(state_tracer_, hash, vcode->intercode());
+        return vcode->intercode()->size();
+    }
+    return state_.get_code_size(address);
+}
+
+bytes32_t StateHostBase::get_code_hash_impl(Address const &address) const
+{
+    if (state_.account_is_dead(address)) {
+        return bytes32_t{};
+    }
+    return state_.get_code_hash(address);
+}
+
+size_t StateHostBase::copy_code_impl(
+    Address const &address, size_t const offset, uint8_t *const data,
+    size_t const size) const
+{
+    if (MONAD_UNLIKELY(trace::is_code_tracer(state_tracer_))) {
+        bytes32_t const hash = state_.get_code_hash(address);
+        if (hash != NULL_HASH) {
+            auto const vcode = state_.read_code(hash);
+            MONAD_ASSERT(vcode);
+            trace::on_read_code(state_tracer_, hash, vcode->intercode());
+            return vcode->intercode()->copy_code(offset, data, size);
+        }
+        return 0;
+    }
+    return state_.copy_code(address, offset, data, size);
+}
+
 size_t StateHostBase::get_code_size(Address const &address) const
 {
     MONAD_TRY
     {
-        if (MONAD_UNLIKELY(trace::is_code_tracer(state_tracer_))) {
-            bytes32_t const hash = state_.get_code_hash(address);
-            if (hash == NULL_HASH) {
-                return 0;
-            }
-            auto const vcode = state_.read_code(hash);
-            MONAD_ASSERT(vcode);
-            trace::on_read_code(state_tracer_, hash, vcode->intercode());
-            return vcode->intercode()->size();
-        }
-        return state_.get_code_size(address);
+        return get_code_size_impl(address);
     }
     MONAD_CATCH(...)
     {
@@ -117,10 +150,7 @@ bytes32_t StateHostBase::get_code_hash(Address const &address) const
 {
     MONAD_TRY
     {
-        if (state_.account_is_dead(address)) {
-            return bytes32_t{};
-        }
-        return state_.get_code_hash(address);
+        return get_code_hash_impl(address);
     }
     MONAD_CATCH(...)
     {
@@ -135,17 +165,39 @@ size_t StateHostBase::copy_code(
 {
     MONAD_TRY
     {
-        if (MONAD_UNLIKELY(trace::is_code_tracer(state_tracer_))) {
-            bytes32_t const hash = state_.get_code_hash(address);
-            if (hash != NULL_HASH) {
-                auto const vcode = state_.read_code(hash);
-                MONAD_ASSERT(vcode);
-                trace::on_read_code(state_tracer_, hash, vcode->intercode());
-                return vcode->intercode()->copy_code(offset, data, size);
-            }
-            return 0;
+        return copy_code_impl(address, offset, data, size);
+    }
+    MONAD_CATCH(...)
+    {
+        capture_current_exception();
+    }
+    stack_unwind();
+}
+
+std::optional<Address>
+StateHostBase::resolve_delegation(Address const &addr) const
+{
+    MONAD_TRY
+    {
+        // Consensus-internal EIP-7702 delegation resolution reads unmasked code
+        // via copy_code_impl (not opcode-facing virtual copy_code), so private
+        // code masking on EXTCODE* never interferes with delegation checks.
+        uint8_t code_buffer[vm::evm::delegation_indicator_size + 1];
+        size_t const actual_code_size = copy_code_impl(
+            addr, 0, code_buffer, vm::evm::delegation_indicator_size + 1);
+
+        std::span const code{code_buffer, actual_code_size};
+
+        if (!vm::evm::is_delegated(code)) {
+            return std::nullopt;
         }
-        return state_.copy_code(address, offset, data, size);
+
+        Address designation;
+        std::ranges::copy(
+            code.subspan(
+                vm::evm::delegation_indicator_prefix_bytes.size(), sizeof(Address)),
+            designation.bytes);
+        return designation;
     }
     MONAD_CATCH(...)
     {

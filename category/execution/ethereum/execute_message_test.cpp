@@ -282,9 +282,8 @@ TYPED_TEST(TraitsTest, create_revert_preserves_access_list_trace)
     auto const initcode = 0x60015460006000fd_bytes;
 
     nlohmann::json trace_storage;
-    auto const authorities = std::vector<std::optional<Address>>{};
-    trace::StateTracer state_tracer = trace::AccessListTracer{
-        trace_storage, from, Address{}, std::nullopt, authorities};
+    trace::StateTracer state_tracer =
+        trace::AccessListTracer{trace_storage, from, Address{}, std::nullopt};
 
     BlockHashBufferFinalized const block_hash_buffer;
     NoopCallTracer call_tracer;

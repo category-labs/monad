@@ -4051,6 +4051,129 @@ TEST_F(EthCallFixture, access_list_trace_nested_reverted_call)
     monad_executor_destroy(executor);
 }
 
+// EIP-7702 warms a transaction's authorities, so the access list omits them
+// unless their storage is accessed. eth_call recovers the authorities after
+// static validation and only then hands them to the state tracer, so this
+// checks that the tracer receives them. The call reads the balances of the
+// authority and of an unrelated account; only the latter is listed.
+TEST_F(EthCallFixture, access_list_trace_omits_authority)
+{
+    for (uint64_t i = 0; i < 256; ++i) {
+        commit_sequential(tdb, StateDeltas({}), {}, BlockHeader{.number = i});
+    }
+
+    static constexpr auto sender =
+        0x00000000000000000000000000000000deadbeef_address;
+    static constexpr auto contract_address =
+        0x00000000000000000000000000000000aaaaaaaa_address;
+    static constexpr auto unrelated =
+        0x00000000000000000000000000000000bbbbbbbb_address;
+    static constexpr auto delegate =
+        0x00000000000000000000000000000000cccccccc_address;
+
+    auto const auth = sign_authorization(
+        AuthorizationEntry{
+            .sc = {.chain_id = uint256_t{20143}},
+            .address = delegate,
+            .nonce = 0,
+        },
+        0x4c0883a69102937d6231471b5dbb6204fe5129617082792ae468d01a3f362318_bytes32);
+    auto const authority = recover_authority(auth);
+    ASSERT_TRUE(authority.has_value());
+
+    auto const header = BlockHeader{.number = 256};
+    for (Address const &address :
+         {sender, contract_address, unrelated, header.beneficiary}) {
+        ASSERT_NE(*authority, address);
+    }
+
+    // BALANCE(authority) POP BALANCE(unrelated) POP STOP
+    byte_string contract_code{0x73};
+    contract_code.append(authority->bytes, sizeof(authority->bytes));
+    contract_code += byte_string{0x31, 0x50, 0x73};
+    contract_code.append(unrelated.bytes, sizeof(unrelated.bytes));
+    contract_code += byte_string{0x31, 0x50, 0x00};
+    auto const contract_code_hash = to_bytes(keccak256(contract_code));
+    auto const contract_icode = monad::vm::make_shared_intercode(contract_code);
+
+    commit_sequential(
+        tdb,
+        StateDeltas(
+            {{sender,
+              StateDelta{
+                  .account =
+                      {std::nullopt,
+                       Account{
+                           .balance = std::numeric_limits<uint256_t>::max(),
+                           .code_hash = NULL_HASH}}}},
+             {contract_address,
+              StateDelta{
+                  .account =
+                      {std::nullopt,
+                       Account{
+                           .balance = 0, .code_hash = contract_code_hash}}}}}),
+        Code{
+            {contract_code_hash, contract_icode},
+        },
+        header);
+
+    Transaction const tx{
+        .max_fee_per_gas = 1,
+        .gas_limit = 1'000'000,
+        .value = 0,
+        .to = contract_address,
+        .type = TransactionType::eip7702,
+        .authorization_list = {auth},
+    };
+
+    auto const rlp_tx = to_vec(rlp::encode_transaction(tx));
+    auto const rlp_header = to_vec(rlp::encode_block_header(header));
+    auto const rlp_sender =
+        to_vec(rlp::encode_address(std::make_optional(sender)));
+    auto const rlp_block_id = to_vec(rlp_finalized_id);
+
+    auto *const executor = create_executor(dbname.string());
+    auto *const state_override = monad_state_override_create();
+
+    struct callback_context ctx;
+    boost::fibers::future<void> f = ctx.promise.get_future();
+    monad_executor_eth_call_submit(
+        executor,
+        CHAIN_CONFIG_MONAD_DEVNET,
+        to_byte_view(rlp_tx),
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_sender),
+        header.number,
+        to_byte_view(rlp_block_id),
+        state_override,
+        complete_callback,
+        (void *)&ctx,
+        ACCESS_LIST_TRACER,
+        call_tracer_max_size,
+        true);
+    f.get();
+
+    ASSERT_EQ(ctx.result->status_code, std::to_underlying(CallStatus::Success));
+
+    std::vector<uint8_t> const encoded_trace(
+        ctx.result->encoded_trace,
+        ctx.result->encoded_trace + ctx.result->encoded_trace_len);
+
+    auto const *const expected = R"([
+        {
+            "address" : "0x00000000000000000000000000000000bbbbbbbb",
+            "storageKeys" : []
+        }
+    ])";
+
+    EXPECT_EQ(
+        nlohmann::json::parse(expected),
+        nlohmann::json::from_cbor(encoded_trace));
+
+    monad_state_override_destroy(state_override);
+    monad_executor_destroy(executor);
+}
+
 TEST_F(EthCallFixture, prestate_state_overrides)
 {
     for (uint64_t i = 0; i < 256; ++i) {

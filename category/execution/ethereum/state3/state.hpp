@@ -26,6 +26,7 @@
 #include <category/execution/ethereum/state3/state_interface.hpp>
 #include <category/execution/ethereum/state3/version_stack.hpp>
 #include <category/execution/ethereum/types/incarnation.hpp>
+#include <category/execution/monad/page_cache/page_cache.hpp>
 #include <category/execution/monad/reserve_balance.hpp>
 #include <category/vm/evm/access_status.hpp>
 #include <category/vm/evm/page_storage_status.hpp>
@@ -41,6 +42,7 @@
 #include <cstdint>
 #include <deque>
 #include <optional>
+#include <vector>
 
 MONAD_NAMESPACE_BEGIN
 
@@ -71,6 +73,16 @@ class State : public StateBase<State>
     unsigned version_{0};
 
     std::deque<Set<Address>> dirty_;
+
+    struct PageLookup
+    {
+        Address address;
+        bytes32_t page_key;
+        uint32_t first_ticket;
+    };
+
+    // The pages passed to record_page_lookup, by page hash.
+    Map<bytes32_t, PageLookup> page_lookups_{};
 
     bool const relaxed_validation_{false};
     ReserveBalance rb_;
@@ -160,6 +172,11 @@ public:
 
     bytes32_t get_storage(Address const &, bytes32_t const &key);
 
+    // Reads a storage slot from block state without adding the slot or its
+    // account to the set this transaction is validated against at merge.
+    // Only for slots that no transaction of the current block can write.
+    bytes32_t read_storage_unvalidated(Address const &, bytes32_t const &key);
+
     bytes32_t get_transient_storage(Address const &, bytes32_t const &key);
 
     bool is_touched(Address const &);
@@ -181,6 +198,21 @@ public:
     void touch(Address const &);
 
     AccessStatus access_account(Address const &);
+
+    // The seed of the page cache tickets of the block.
+    byte_string_view page_cache_seed() const;
+
+    // The page cache tables of the block in memory, if it has them.
+    page_cache::Tables const *page_cache_tables() const;
+
+    // Records that this transaction looked up a page in the page cache.
+    void record_page_lookup(
+        Address const &, bytes32_t const &page_key, page_cache::Draw const &);
+
+    // The draws of the pages that this transaction looked up and still has
+    // accessed. A page whose accesses were all undone by reverts, including
+    // an access that ran out of gas, is not drawn.
+    std::vector<page_cache::Draw> page_draws() const;
 
     ////////////////////////////////////////
 

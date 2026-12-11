@@ -113,6 +113,7 @@ namespace monad
         { T::mip_4_active() } -> std::same_as<bool>;
         { T::mip_8_active() } -> std::same_as<bool>;
         { T::mip_11_active() } -> std::same_as<bool>;
+        { T::page_cache_active() } -> std::same_as<bool>;
         { T::can_create_inside_delegated() } -> std::same_as<bool>;
         { T::charges_gas_limit() } -> std::same_as<bool>;
         { T::bumps_nonce_on_unfunded_create() } -> std::same_as<bool>;
@@ -333,6 +334,11 @@ namespace monad
         }
 
         static consteval bool mip_8_active() noexcept
+        {
+            return false;
+        }
+
+        static consteval bool page_cache_active() noexcept
         {
             return false;
         }
@@ -653,6 +659,14 @@ namespace monad
             return ::monad::mip_8_active(Rev);
         }
 
+        // Storage page cache: the first access in a transaction to a page
+        // that the page cache holds costs cached_storage_cost() instead of
+        // cold_storage_cost().
+        static consteval bool page_cache_active() noexcept
+        {
+            return mip_8_active() && Rev == MONAD_NEXT;
+        }
+
         // Pricing version 1 activates the changes in:
         // Monad specification §4: Opcode Gas Costs and Gas Refunds
         static consteval uint8_t monad_pricing_version() noexcept
@@ -709,6 +723,12 @@ namespace monad
         static consteval int64_t page_growth_cost() noexcept
         {
             return 17000;
+        }
+
+        // See page_cache_active().
+        static consteval int64_t cached_storage_cost() noexcept
+        {
+            return 1000;
         }
 
         static consteval size_t max_code_size() noexcept

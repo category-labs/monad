@@ -51,6 +51,7 @@
 #include <category/execution/ethereum/types/incarnation.hpp>
 #include <category/execution/ethereum/validate_block.hpp>
 #include <category/execution/monad/chain/monad_chain.hpp>
+#include <category/execution/monad/page_cache/page_cache.hpp>
 #include <category/execution/monad/staking/priority_fee.hpp>
 #include <category/vm/evm/explicit_traits.hpp>
 #include <category/vm/evm/revision.hpp>
@@ -529,6 +530,14 @@ Result<std::vector<Receipt>> execute_block(
     // TODO: move to execute_monad_block
     if constexpr (traits::mip_11_active()) {
         staking::distribute_priority_fees(state);
+    }
+
+    if constexpr (traits::page_cache_active()) {
+        page_cache::apply_block_draws(
+            state,
+            block.header.number,
+            block_state.page_cache_seed(),
+            block_state.take_page_draws());
     }
 
     state.destruct_touched_dead();

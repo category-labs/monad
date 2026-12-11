@@ -46,6 +46,7 @@
 #include <category/execution/ethereum/validate_transaction_error.hpp>
 #include <category/execution/monad/chain/monad_chain.hpp>
 #include <category/execution/monad/db/commit_block.hpp>
+#include <category/execution/monad/page_cache/page_cache.hpp>
 #include <category/execution/monad/validate_monad_block.hpp>
 #include <category/vm/evm/monad/revision.h>
 #include <category/vm/evm/switch_traits.hpp>
@@ -140,6 +141,7 @@ Result<void> process_monad_block(
         &parent_senders_and_authorities,
     ankerl::unordered_dense::segmented_set<Address>
         &senders_and_authorities_out,
+    page_cache::Tables &page_cache_tables,
     ExecutionEventRecorder *const exec_recorder)
 {
     [[maybe_unused]] auto const block_start = std::chrono::system_clock::now();
@@ -226,6 +228,14 @@ Result<void> process_monad_block(
 
     BlockMetrics block_metrics;
     BlockState block_state(db, vm);
+    if constexpr (traits::page_cache_active()) {
+        // Blocks in Ethereum format come without their consensus header, so
+        // the block id stands in for the round signature.
+        block_state.set_page_cache_seed(
+            byte_string_view{block_id.bytes, sizeof(block_id.bytes)});
+        page_cache_tables.load(db, parent_block_id);
+        block_state.set_page_cache_tables(&page_cache_tables);
+    }
     record_block_marker_event(exec_recorder, MONAD_EXEC_BLOCK_PERF_EVM_ENTER);
     BOOST_OUTCOME_TRY(
         auto const receipts,
@@ -262,6 +272,9 @@ Result<void> process_monad_block(
         block.transactions,
         block.ommers,
         block.withdrawals);
+    if constexpr (traits::page_cache_active()) {
+        page_cache_tables.advance(block_id, *state);
+    }
 
     [[maybe_unused]] auto const commit_time =
         std::chrono::duration_cast<std::chrono::microseconds>(
@@ -360,6 +373,7 @@ Result<std::pair<uint64_t, uint64_t>> runloop_monad_ethblocks(
     BlockDb block_db(ledger_dir);
     bytes32_t parent_block_id{};
     uint64_t block_num = finalized_block_num;
+    page_cache::Tables page_cache_tables;
 
     ankerl::unordered_dense::segmented_set<Address>
         grandparent_senders_and_authorities;
@@ -468,6 +482,7 @@ Result<std::pair<uint64_t, uint64_t>> runloop_monad_ethblocks(
                 grandparent_senders_and_authorities,
                 parent_senders_and_authorities,
                 senders_and_authorities,
+                page_cache_tables,
                 exec_recorder);
             MONAD_ABORT_PRINTF("unhandled rev switch case: %d", rev);
         }());

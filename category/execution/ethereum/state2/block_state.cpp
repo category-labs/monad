@@ -28,6 +28,7 @@
 #include <category/execution/ethereum/state3/account_state.hpp>
 #include <category/execution/ethereum/state3/state.hpp>
 #include <category/execution/ethereum/types/incarnation.hpp>
+#include <category/execution/monad/page_cache/page_cache.hpp>
 #include <category/vm/code.hpp>
 #include <category/vm/vm.hpp>
 
@@ -99,7 +100,10 @@ bytes32_t BlockState::read_storage(
     {
         bytes32_t result{};
         if (read_storage) {
-            result = db_.read_storage(address, incarnation, key);
+            result =
+                page_cache_tables_ != nullptr && address == CACHE_TABLE_ADDRESS
+                    ? page_cache_tables_->slot(page_cache::slot_index(key))
+                    : db_.read_storage(address, incarnation, key);
         }
         StateDeltas::accessor it{};
         MONAD_ASSERT(state_->find(it, address));
@@ -238,6 +242,8 @@ void BlockState::merge(State const &state)
             it->second.storage.clear();
         }
     }
+
+    page_draws_.append_range(state.page_draws());
 }
 
 BlockState::ReleasedState BlockState::release() &&

@@ -51,6 +51,12 @@ class PageTracker
     }
 
 public:
+    // Whether the page with this page key (not a storage key) is accessed.
+    bool accessed(bytes32_t const &page_key) const
+    {
+        return lookup_page_state(page_key).accessed;
+    }
+
     AccessStatus access_page(bytes32_t const &key)
     {
         auto const pkey = compute_page_key(key);

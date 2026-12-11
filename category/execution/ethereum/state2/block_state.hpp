@@ -15,6 +15,7 @@
 
 #pragma once
 
+#include <category/core/byte_string.hpp>
 #include <category/core/bytes.hpp>
 #include <category/core/config.hpp>
 #include <category/execution/ethereum/core/block.hpp>
@@ -24,11 +25,13 @@
 #include <category/execution/ethereum/state2/state_deltas.hpp>
 #include <category/execution/ethereum/trace/call_tracer.hpp>
 #include <category/execution/ethereum/types/incarnation.hpp>
+#include <category/execution/monad/page_cache/page_cache.hpp>
 #include <category/vm/vm.hpp>
 
 #include <ankerl/unordered_dense.h>
 
 #include <memory>
+#include <utility>
 #include <vector>
 
 MONAD_NAMESPACE_BEGIN
@@ -55,6 +58,11 @@ class BlockState final
     /// incarnation (which, by definition, has no pre-state storage), so
     /// the slots they wipe are not pre-state reads and must not be added.
     SelfDestructStorageReads self_destruct_storage_reads_;
+    /// The page cache draws of the merged transactions, one per
+    /// transaction that drew a page.
+    std::vector<page_cache::Draw> page_draws_;
+    byte_string page_cache_seed_;
+    page_cache::Tables const *page_cache_tables_{nullptr};
 
 public:
     BlockState(Db &, vm::VM &);
@@ -73,6 +81,42 @@ public:
     bool can_merge(State &) const;
 
     void merge(State const &);
+
+    std::vector<page_cache::Draw> const &page_draws() const
+    {
+        return page_draws_;
+    }
+
+    // The draws merged since the last call, which a block's end applies.
+    std::vector<page_cache::Draw> take_page_draws()
+    {
+        return std::exchange(page_draws_, {});
+    }
+
+    // The seed of the block's page cache tickets, which its transactions
+    // must not be able to learn.
+    void set_page_cache_seed(byte_string_view const seed)
+    {
+        page_cache_seed_ = seed;
+    }
+
+    byte_string_view page_cache_seed() const
+    {
+        return page_cache_seed_;
+    }
+
+    // The page cache tables at the end of the parent block, which must
+    // outlive the block state. The block state reads the storage of the
+    // table account from them instead of the db.
+    void set_page_cache_tables(page_cache::Tables const *const tables)
+    {
+        page_cache_tables_ = tables;
+    }
+
+    page_cache::Tables const *page_cache_tables() const
+    {
+        return page_cache_tables_;
+    }
 
     struct ReleasedState
     {

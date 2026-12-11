@@ -27,6 +27,7 @@
 #include <category/execution/ethereum/state2/block_state.hpp>
 #include <category/execution/ethereum/state3/state.hpp>
 #include <category/execution/ethereum/types/incarnation.hpp>
+#include <category/execution/monad/page_cache/page_cache.hpp>
 #include <category/execution/monad/staking/execute_block_prelude.hpp>
 #include <category/vm/evm/explicit_traits.hpp>
 #include <category/vm/evm/revision.hpp>
@@ -74,6 +75,10 @@ void execute_block_header(
 
     if constexpr (traits::eip_4788_active()) {
         set_beacon_root(state, header);
+    }
+
+    if constexpr (traits::page_cache_active()) {
+        page_cache::create_table_account(state);
     }
 
     // TODO: move to execute_monad_block eventually

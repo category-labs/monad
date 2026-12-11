@@ -54,6 +54,7 @@
 #include <category/execution/monad/core/rlp/monad_block_rlp.hpp>
 #include <category/execution/monad/db/commit_block.hpp>
 #include <category/execution/monad/event/record_consensus_events.hpp>
+#include <category/execution/monad/page_cache/page_cache.hpp>
 #include <category/execution/monad/validate_monad_block.hpp>
 #include <category/execution/runloop/runloop_monad_override.hpp>
 #include <category/mpt/db.hpp>
@@ -197,6 +198,7 @@ Result<BlockExecOutput> propose_block(
     BlockHashChain &block_hash_chain, MonadChain const &chain, Db &db,
     vm::VM &vm, fiber::PriorityPool &priority_pool, bool const is_first_block,
     bool const enable_tracing, BlockCache &block_cache,
+    page_cache::Tables &page_cache_tables,
     ExecutionEventRecorder *const exec_recorder,
     RunloopMonadOverride const runloop_override)
 {
@@ -304,6 +306,14 @@ Result<BlockExecOutput> propose_block(
     BlockMetrics block_metrics;
 
     BlockState block_state(db, vm);
+    if constexpr (traits::page_cache_active()) {
+        block_state.set_page_cache_seed(byte_string_view{
+            consensus_header.round_signature.data(),
+            consensus_header.round_signature.size()});
+        page_cache_tables.load(
+            db, is_first_block ? bytes32_t{} : consensus_header.parent_id());
+        block_state.set_page_cache_tables(&page_cache_tables);
+    }
     record_block_marker_event(exec_recorder, MONAD_EXEC_BLOCK_PERF_EVM_ENTER);
     BOOST_OUTCOME_TRY(
         auto const results,
@@ -344,6 +354,9 @@ Result<BlockExecOutput> propose_block(
         block.transactions,
         block.ommers,
         block.withdrawals);
+    if constexpr (traits::page_cache_active()) {
+        page_cache_tables.advance(block_id, *state);
+    }
     [[maybe_unused]] auto const commit_time =
         std::chrono::duration_cast<std::chrono::microseconds>(
             std::chrono::steady_clock::now() - commit_begin);
@@ -519,6 +532,7 @@ Result<std::pair<uint64_t, uint64_t>> runloop_monad(
     MONAD_ASSERT(last_finalized_block_number != mpt::INVALID_BLOCK_NUM);
 
     BlockCache block_cache;
+    page_cache::Tables page_cache_tables;
     for_each_header(
         finalized_head,
         header_dir,
@@ -653,6 +667,7 @@ Result<std::pair<uint64_t, uint64_t>> runloop_monad(
              start_block_num,
              enable_tracing,
              &block_cache,
+             &page_cache_tables,
              exec_recorder,
              runloop_override](
                 bytes32_t const &block_id,
@@ -711,6 +726,7 @@ Result<std::pair<uint64_t, uint64_t>> runloop_monad(
                     block_number == start_block_num,
                     enable_tracing,
                     block_cache,
+                    page_cache_tables,
                     exec_recorder,
                     runloop_override);
                 MONAD_ABORT_PRINTF("handled rev value %d", rev);

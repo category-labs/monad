@@ -658,8 +658,7 @@ TYPED_TEST(TraitsTest, access_list_empty)
     State s(bs, Incarnation{0, 0});
 
     nlohmann::json storage;
-    auto const authorities = std::vector<std::optional<Address>>{};
-    AccessListTracer tracer{storage, addr1, addr2, std::nullopt, authorities};
+    AccessListTracer tracer{storage, addr1, addr2, std::nullopt};
     tracer.encode<typename TestFixture::Trait>(s);
 
     EXPECT_EQ(storage, nlohmann::json::parse("[]"));
@@ -681,8 +680,7 @@ TYPED_TEST(TraitsTest, access_list_state_view_excludes_rejected_frame)
     s.pop_reject();
 
     nlohmann::json storage;
-    auto const authorities = std::vector<std::optional<Address>>{};
-    AccessListTracer tracer{storage, addr1, addr2, std::nullopt, authorities};
+    AccessListTracer tracer{storage, addr1, addr2, std::nullopt};
     tracer.encode<typename TestFixture::Trait>(s);
 
     // Rejected frames must not leak accessed storage back into State. RPC
@@ -702,9 +700,7 @@ TYPED_TEST(TraitsTest, access_list_records_rejected_frame_storage)
     State s(bs, Incarnation{0, 0});
 
     nlohmann::json storage;
-    auto const authorities = std::vector<std::optional<Address>>{};
-    StateTracer tracer =
-        AccessListTracer{storage, addr1, addr2, std::nullopt, authorities};
+    StateTracer tracer = AccessListTracer{storage, addr1, addr2, std::nullopt};
 
     s.push();
     s.access_storage<typename TestFixture::Trait>(addr4, key4);
@@ -739,9 +735,7 @@ TYPED_TEST(TraitsTest, access_list_records_rejected_frame_regular_account)
     State s(bs, Incarnation{0, 0});
 
     nlohmann::json storage;
-    auto const authorities = std::vector<std::optional<Address>>{};
-    StateTracer tracer =
-        AccessListTracer{storage, addr1, addr2, std::nullopt, authorities};
+    StateTracer tracer = AccessListTracer{storage, addr1, addr2, std::nullopt};
 
     s.push();
     s.access_account(addr4);
@@ -785,9 +779,8 @@ TYPED_TEST(TraitsTest, access_list_write)
     s.access_storage<typename TestFixture::Trait>(addr3, key3);
 
     nlohmann::json storage;
-    auto const authorities = std::vector<std::optional<Address>>{};
     auto const to = std::optional<Address>{addr5};
-    AccessListTracer tracer{storage, addr1, addr4, to, authorities};
+    AccessListTracer tracer{storage, addr1, addr4, to};
     tracer.encode<typename TestFixture::Trait>(s);
 
     auto const *const json_str = R"(
@@ -831,9 +824,8 @@ TYPED_TEST(TraitsTest, access_list_regular_account)
         s.create_account_no_rollback(addr4);
 
         nlohmann::json storage;
-        auto const authorities = std::vector<std::optional<Address>>{};
         auto const to = std::optional<Address>{addr3};
-        AccessListTracer tracer{storage, addr1, addr2, to, authorities};
+        AccessListTracer tracer{storage, addr1, addr2, to};
         tracer.encode<typename TestFixture::Trait>(s);
 
         auto const *const json_str = R"(
@@ -860,9 +852,8 @@ TYPED_TEST(TraitsTest, access_list_regular_account)
         s.access_storage<typename TestFixture::Trait>(addr4, key1);
 
         nlohmann::json storage;
-        auto const authorities = std::vector<std::optional<Address>>{};
         auto const to = std::optional<Address>{addr3};
-        AccessListTracer tracer{storage, addr1, addr2, to, authorities};
+        AccessListTracer tracer{storage, addr1, addr2, to};
         tracer.encode<typename TestFixture::Trait>(s);
 
         auto const *const json_str = R"(
@@ -899,9 +890,8 @@ TYPED_TEST(TraitsTest, access_list_sender)
         s.create_account_no_rollback(addr3);
 
         nlohmann::json storage;
-        auto const authorities = std::vector<std::optional<Address>>{};
         auto const to = std::optional<Address>{addr3};
-        AccessListTracer tracer{storage, addr1, addr2, to, authorities};
+        AccessListTracer tracer{storage, addr1, addr2, to};
         tracer.encode<typename TestFixture::Trait>(s);
 
         EXPECT_EQ(storage, nlohmann::json::parse("[]"));
@@ -918,9 +908,8 @@ TYPED_TEST(TraitsTest, access_list_sender)
         s.access_storage<typename TestFixture::Trait>(addr1, key1);
 
         nlohmann::json storage;
-        auto const authorities = std::vector<std::optional<Address>>{};
         auto const to = std::optional<Address>{addr3};
-        AccessListTracer tracer{storage, addr1, addr2, to, authorities};
+        AccessListTracer tracer{storage, addr1, addr2, to};
         tracer.encode<typename TestFixture::Trait>(s);
 
         auto const *const json_str = R"(
@@ -957,9 +946,8 @@ TYPED_TEST(TraitsTest, access_list_beneficiary)
         s.create_account_no_rollback(addr3);
 
         nlohmann::json storage;
-        auto const authorities = std::vector<std::optional<Address>>{};
         auto const to = std::optional<Address>{addr3};
-        AccessListTracer tracer{storage, addr1, addr2, to, authorities};
+        AccessListTracer tracer{storage, addr1, addr2, to};
         tracer.encode<typename TestFixture::Trait>(s);
 
         EXPECT_EQ(storage, nlohmann::json::parse("[]"));
@@ -976,9 +964,8 @@ TYPED_TEST(TraitsTest, access_list_beneficiary)
         s.access_storage<typename TestFixture::Trait>(addr2, key1);
 
         nlohmann::json storage;
-        auto const authorities = std::vector<std::optional<Address>>{};
         auto const to = std::optional<Address>{addr3};
-        AccessListTracer tracer{storage, addr1, addr2, to, authorities};
+        AccessListTracer tracer{storage, addr1, addr2, to};
         tracer.encode<typename TestFixture::Trait>(s);
 
         auto const *const json_str = R"(
@@ -1015,9 +1002,8 @@ TYPED_TEST(TraitsTest, access_list_recipient)
         s.create_account_no_rollback(addr3);
 
         nlohmann::json storage;
-        auto const authorities = std::vector<std::optional<Address>>{};
         auto const to = std::optional<Address>{addr3};
-        AccessListTracer tracer{storage, addr1, addr2, to, authorities};
+        AccessListTracer tracer{storage, addr1, addr2, to};
         tracer.encode<typename TestFixture::Trait>(s);
 
         EXPECT_EQ(storage, nlohmann::json::parse("[]"));
@@ -1034,9 +1020,8 @@ TYPED_TEST(TraitsTest, access_list_recipient)
         s.access_storage<typename TestFixture::Trait>(addr3, key1);
 
         nlohmann::json storage;
-        auto const authorities = std::vector<std::optional<Address>>{};
         auto const to = std::optional<Address>{addr3};
-        AccessListTracer tracer{storage, addr1, addr2, to, authorities};
+        AccessListTracer tracer{storage, addr1, addr2, to};
         tracer.encode<typename TestFixture::Trait>(s);
 
         auto const *const json_str = R"(
@@ -1078,7 +1063,8 @@ TYPED_TEST(TraitsTest, access_list_authorities)
         auto const authorities =
             std::vector<std::optional<Address>>{addr4, addr5};
         auto const to = std::optional<Address>{addr3};
-        AccessListTracer tracer{storage, addr1, addr2, to, authorities};
+        AccessListTracer tracer{storage, addr1, addr2, to};
+        tracer.exclude_authorities(authorities);
         tracer.encode<typename TestFixture::Trait>(s);
 
         EXPECT_EQ(storage, nlohmann::json::parse("[]"));
@@ -1101,7 +1087,8 @@ TYPED_TEST(TraitsTest, access_list_authorities)
         auto const authorities =
             std::vector<std::optional<Address>>{addr4, addr5};
         auto const to = std::optional<Address>{addr3};
-        AccessListTracer tracer{storage, addr1, addr2, to, authorities};
+        AccessListTracer tracer{storage, addr1, addr2, to};
+        tracer.exclude_authorities(authorities);
         tracer.encode<typename TestFixture::Trait>(s);
 
         auto const *const json_str = R"(
@@ -1167,9 +1154,8 @@ TYPED_TEST(TraitsTest, access_list_precompiles)
         s.create_account_no_rollback(bls_g1_add);
 
         nlohmann::json storage;
-        auto const authorities = std::vector<std::optional<Address>>{};
         auto const to = std::optional<Address>{addr3};
-        AccessListTracer tracer{storage, addr1, addr2, to, authorities};
+        AccessListTracer tracer{storage, addr1, addr2, to};
         tracer.encode<typename TestFixture::Trait>(s);
 
         EXPECT_EQ(storage, nlohmann::json::parse(json_string));
@@ -2464,9 +2450,8 @@ TYPED_TEST(MonadTraitsTest, access_list_page_dedup_same_page)
     s.access_storage<typename TestFixture::Trait>(addr4, page0_slot1);
 
     nlohmann::json storage;
-    auto const authorities = std::vector<std::optional<Address>>{};
     auto const to = std::optional<Address>{addr3};
-    AccessListTracer tracer{storage, addr1, addr2, to, authorities};
+    AccessListTracer tracer{storage, addr1, addr2, to};
     tracer.encode<typename TestFixture::Trait>(s);
 
     auto const *const json_str = R"([
@@ -2509,9 +2494,8 @@ TYPED_TEST(MonadTraitsTest, access_list_page_dedup_same_page_three_slots)
     s.access_storage<typename TestFixture::Trait>(addr4, page0_slot2);
 
     nlohmann::json storage;
-    auto const authorities = std::vector<std::optional<Address>>{};
     auto const to = std::optional<Address>{addr3};
-    AccessListTracer tracer{storage, addr1, addr2, to, authorities};
+    AccessListTracer tracer{storage, addr1, addr2, to};
     tracer.encode<typename TestFixture::Trait>(s);
 
     auto const *const json_str = R"([
@@ -2554,9 +2538,8 @@ TYPED_TEST(MonadTraitsTest, access_list_mip8_passthrough_two_addresses)
     s.access_storage<typename TestFixture::Trait>(addr5, page1_slot0);
 
     nlohmann::json storage;
-    auto const authorities = std::vector<std::optional<Address>>{};
     auto const to = std::optional<Address>{addr3};
-    AccessListTracer tracer{storage, addr1, addr2, to, authorities};
+    AccessListTracer tracer{storage, addr1, addr2, to};
     tracer.encode<typename TestFixture::Trait>(s);
 
     // Sort outer array by address for deterministic comparison
@@ -2609,9 +2592,8 @@ TYPED_TEST(MonadTraitsTest, access_list_page_dedup_one_addr_two_pages)
     s.access_storage<typename TestFixture::Trait>(addr4, page1_slot0);
 
     nlohmann::json storage;
-    auto const authorities = std::vector<std::optional<Address>>{};
     auto const to = std::optional<Address>{addr3};
-    AccessListTracer tracer{storage, addr1, addr2, to, authorities};
+    AccessListTracer tracer{storage, addr1, addr2, to};
     tracer.encode<typename TestFixture::Trait>(s);
 
     ASSERT_EQ(storage.size(), 1U);
@@ -2654,9 +2636,8 @@ TYPED_TEST(MonadTraitsTest, access_list_page_dedup_old_revision)
     s.access_storage<typename TestFixture::Trait>(addr4, page0_slot1);
 
     nlohmann::json storage;
-    auto const authorities = std::vector<std::optional<Address>>{};
     auto const to = std::optional<Address>{addr3};
-    AccessListTracer tracer{storage, addr1, addr2, to, authorities};
+    AccessListTracer tracer{storage, addr1, addr2, to};
     tracer.encode<typename TestFixture::Trait>(s);
 
     ASSERT_EQ(storage.size(), 1U);
@@ -2702,9 +2683,8 @@ TYPED_TEST(MonadTraitsTest, access_list_page_dedup_page_boundary)
     s.access_storage<typename TestFixture::Trait>(addr4, page1_slot0);
 
     nlohmann::json storage;
-    auto const authorities = std::vector<std::optional<Address>>{};
     auto const to = std::optional<Address>{addr3};
-    AccessListTracer tracer{storage, addr1, addr2, to, authorities};
+    AccessListTracer tracer{storage, addr1, addr2, to};
     tracer.encode<typename TestFixture::Trait>(s);
 
     ASSERT_EQ(storage.size(), 1U);
@@ -2753,9 +2733,8 @@ TYPED_TEST(MonadTraitsTest, access_list_page_dedup_multi_byte_page_boundary)
     s.access_storage<typename TestFixture::Trait>(addr4, page2_first);
 
     nlohmann::json storage;
-    auto const authorities = std::vector<std::optional<Address>>{};
     auto const to = std::optional<Address>{addr3};
-    AccessListTracer tracer{storage, addr1, addr2, to, authorities};
+    AccessListTracer tracer{storage, addr1, addr2, to};
     tracer.encode<typename TestFixture::Trait>(s);
 
     ASSERT_EQ(storage.size(), 1U);

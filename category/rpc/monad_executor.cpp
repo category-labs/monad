@@ -239,9 +239,8 @@ namespace
     Result<vm::Result> eth_call_impl(
         Chain const &chain, Transaction const &txn, BlockHeader const &header,
         uint64_t const block_number, bytes32_t const &block_id,
-        Address const &sender,
-        std::vector<std::optional<Address>> const &authorities, Db &db,
-        vm::VM &vm, BlockHashBuffer const &buffer,
+        Address const &sender, Db &db, vm::VM &vm,
+        BlockHashBuffer const &buffer,
         monad_state_override const &state_overrides,
         CallTracerBase &call_tracer, trace::StateTracer &state_tracer,
         Simulation const &execution_mode)
@@ -262,6 +261,15 @@ namespace
             header.excess_blob_gas,
             chain.get_chain_id(),
             chain.get_blob_schedule(header.timestamp)));
+
+        // Recover the authorities only after static validation, which bounds
+        // the length of the authorization list by the gas limit.
+        std::vector<std::optional<Address>> authorities;
+        authorities.reserve(txn.authorization_list.size());
+        for (auto const &auth : txn.authorization_list) {
+            authorities.emplace_back(recover_authority(auth));
+        }
+        trace::exclude_authorities(state_tracer, authorities);
 
         db.set_block_and_prefix(block_number, block_id);
         BlockState block_state{db, vm};
@@ -1876,14 +1884,6 @@ struct monad_executor
                         return;
                     }
 
-                    std::vector<std::optional<Address>> authorities(
-                        orig_txn.authorization_list.size());
-                    for (auto j = 0u; j < orig_txn.authorization_list.size();
-                         ++j) {
-                        authorities[j] =
-                            recover_authority(orig_txn.authorization_list[j]);
-                    }
-
                     auto transaction = orig_txn;
 
                     bool const override_with_low_gas_retry_if_oog =
@@ -1926,8 +1926,7 @@ struct monad_executor
                                 state_trace,
                                 sender,
                                 block_header.beneficiary,
-                                transaction.to,
-                                authorities};
+                                transaction.to};
                         }
                         MONAD_ASSERT(false);
                     }();
@@ -1945,7 +1944,6 @@ struct monad_executor
                                 block_number,
                                 block_id,
                                 sender,
-                                authorities,
                                 state_db.get(),
                                 vm_,
                                 block_hash_buffer,
@@ -1968,7 +1966,6 @@ struct monad_executor
                                 block_number,
                                 block_id,
                                 sender,
-                                authorities,
                                 state_db.get(),
                                 vm_,
                                 block_hash_buffer,

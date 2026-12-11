@@ -95,7 +95,9 @@ namespace trace
     {
         AccessListTracer(
             nlohmann::json &storage, Address const &sender,
-            Address const &beneficiary, std::optional<Address> const &to,
+            Address const &beneficiary, std::optional<Address> const &to);
+
+        void exclude_authorities(
             std::span<std::optional<Address> const> authorities);
 
         template <Traits traits>
@@ -162,6 +164,10 @@ namespace trace
 
     // Clear execution-attempt-local tracer state before speculative execution.
     void reset(StateTracer &);
+
+    // Excludes EIP-7702 authorities from an access list trace.
+    void exclude_authorities(
+        StateTracer &, std::span<std::optional<Address> const> authorities);
 
     // Finalise and serialise tracer output after transaction execution, once
     // accepted-frame state has been merged into the visible State view.

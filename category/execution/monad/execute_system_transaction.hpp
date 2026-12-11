@@ -18,6 +18,7 @@
 #include <category/core/byte_string.hpp>
 #include <category/core/config.hpp>
 #include <category/execution/ethereum/execute_transaction.hpp>
+#include <category/execution/ethereum/execution_modalities.hpp>
 #include <category/vm/evm/message.hpp>
 #include <category/vm/evm/traits.hpp>
 
@@ -38,6 +39,7 @@ class ExecuteSystemTransaction
     boost::fibers::future<void> &prev_;
     CallTracerBase &call_tracer_;
     trace::StateTracer &state_tracer_;
+    ExecutionMode mode_;
     ExecutionEventRecorder *exec_recorder_;
 
 public:
@@ -45,7 +47,7 @@ public:
         Chain const &, uint64_t i, Transaction const &, Address const &,
         BlockHeader const &, BlockState &, BlockMetrics &,
         boost::fibers::future<void> &prev, CallTracerBase &,
-        trace::StateTracer &, ExecutionEventRecorder *);
+        trace::StateTracer &, ExecutionMode const &, ExecutionEventRecorder *);
 
     Result<Receipt> operator()();
 

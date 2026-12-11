@@ -42,6 +42,12 @@ struct Deletion
 static_assert(sizeof(Deletion) == 53);
 static_assert(alignof(Deletion) == 1);
 
+// The order of a block's finalized deletions. A block's state deltas iterate
+// in an order seeded per process, and a segment cursor names a deletion by
+// its position, which must mean the same deletion on every server. An
+// account's storage deletions come before the account's own.
+bool deletion_precedes(Deletion const &, Deletion const &);
+
 class FinalizedDeletions
 {
 public:
@@ -57,6 +63,8 @@ private:
 public:
     // nullptr if block_number is not retained. The result outlives eviction.
     Entry find(uint64_t block_number);
+    // Whether every block in [first, last] is retained.
+    bool holds(uint64_t first, uint64_t last);
     void write(uint64_t block_number, std::vector<Deletion>);
 };
 

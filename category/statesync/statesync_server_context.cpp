@@ -37,6 +37,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -101,6 +102,7 @@ void on_finalize(
 
     MONAD_ASSERT(it->block_number == block_number);
 
+    std::ranges::sort(it->deletions, deletion_precedes);
     ctx.deletions.write(block_number, std::move(it->deletions));
 
     // gc proposals of older blocks than finalized block
@@ -113,6 +115,15 @@ MONAD_ANONYMOUS_NAMESPACE_END
 
 MONAD_NAMESPACE_BEGIN
 
+bool deletion_precedes(Deletion const &a, Deletion const &b)
+{
+    auto const key = [](Deletion const &d) {
+        return std::tuple{
+            d.address, !d.key.has_value(), d.key.value_or(bytes32_t{})};
+    };
+    return key(a) < key(b);
+}
+
 FinalizedDeletions::Entry FinalizedDeletions::find(uint64_t const block_number)
 {
     std::lock_guard const lock{mutex_};
@@ -121,6 +132,14 @@ FinalizedDeletions::Entry FinalizedDeletions::find(uint64_t const block_number)
         return nullptr;
     }
     return entries_[block_number - start_block_number_];
+}
+
+bool FinalizedDeletions::holds(uint64_t const first, uint64_t const last)
+{
+    MONAD_ASSERT(first <= last);
+    std::lock_guard const lock{mutex_};
+    return first >= start_block_number_ &&
+           last - start_block_number_ < entries_.size();
 }
 
 void FinalizedDeletions::write(

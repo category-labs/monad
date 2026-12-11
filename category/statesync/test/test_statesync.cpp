@@ -45,6 +45,7 @@
 #include <category/mpt/util.hpp>
 #include <category/statesync/statesync_client.h>
 #include <category/statesync/statesync_client_context.hpp>
+#include <category/statesync/statesync_cursor.hpp>
 #include <category/statesync/statesync_messages.h>
 #include <category/statesync/statesync_protocol.hpp>
 #include <category/statesync/statesync_server.h>
@@ -55,14 +56,20 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <deque>
 #include <filesystem>
+#include <initializer_list>
+#include <limits>
 #include <memory>
 #include <optional>
+#include <ostream>
 #include <stdlib.h>
+#include <string>
 #include <sys/sysinfo.h>
 #include <unistd.h>
 #include <utility>
@@ -97,6 +104,19 @@ struct monad_statesync_server_network
     monad_statesync_client *client;
     monad_statesync_client_context *cctx;
     byte_string buf;
+    // Set: serve each pass the client asks for in segments within this
+    // budget.
+    std::optional<monad_sync_budget> segment_budget{};
+    uint32_t segment_version{MONAD_STATESYNC_VERSION_1_4};
+    // where the pass at the front of client->rqs resumes
+    std::optional<monad_sync_cursor> resume{};
+    bool in_segment{false};
+    // The upserts of the segment in progress, or else of the last one; the
+    // harness applies none of them until the segment has ended.
+    std::vector<std::pair<monad_sync_type, byte_string>> segment{};
+    std::optional<monad_sync_segment_done> segment_done{};
+    size_t segments_served{0};
+    size_t pushes_served{0};
 };
 
 namespace
@@ -142,19 +162,42 @@ namespace
         monad_statesync_client_handle_target(ctx, rlp.data(), rlp.size());
     }
 
+    // A peer below 1.3 cannot decode the page records a segment carries.
+    bool serves_in_segments(
+        monad_statesync_server_network const &net, monad_sync_request const &rq)
+    {
+        return net.segment_budget.has_value() &&
+               rq.version >= MONAD_STATESYNC_VERSION_1_3;
+    }
+
     ssize_t statesync_server_recv(
         monad_statesync_server_network *const net, unsigned char *const buf,
         size_t const len)
     {
+        MONAD_ASSERT(!net->client->rqs.empty());
+        auto const &rq = net->client->rqs.front();
+        bool const segmented = serves_in_segments(*net, rq);
         if (len == 1) {
-            constexpr auto MSG_TYPE = SYNC_TYPE_REQUEST;
-            std::memcpy(buf, &MSG_TYPE, 1);
+            auto const type =
+                segmented ? SYNC_TYPE_SEGMENT_REQUEST : SYNC_TYPE_REQUEST;
+            std::memcpy(buf, &type, 1);
+        }
+        else if (segmented) {
+            EXPECT_EQ(len, sizeof(monad_sync_segment_request));
+            monad_sync_segment_request srq{
+                .request = rq,
+                .cursor = net->resume.value_or(start_cursor()),
+                .budget = net->segment_budget.value()};
+            srq.request.version = net->segment_version;
+            std::memcpy(buf, &srq, sizeof(srq));
+            net->in_segment = true;
+            net->segment.clear();
         }
         else {
             EXPECT_EQ(len, sizeof(monad_sync_request));
-            std::memcpy(
-                buf, &net->client->rqs.front(), sizeof(monad_sync_request));
+            std::memcpy(buf, &rq, sizeof(monad_sync_request));
             net->client->rqs.pop_front();
+            ++net->pushes_served;
         }
         return static_cast<ssize_t>(len);
     }
@@ -171,6 +214,10 @@ namespace
         if (v2 != nullptr) {
             net->buf.append(v2, size2);
         }
+        if (net->in_segment) {
+            net->segment.emplace_back(type, net->buf);
+            return;
+        }
         // TODO: prefixes have different protocols
         MONAD_ASSERT(monad_statesync_client_handle_upsert(
             net->cctx, 0, type, net->buf.data(), net->buf.size()));
@@ -185,8 +232,71 @@ namespace
         }
     }
 
+    // A segment's first upsert may exceed the budget on its own; any further
+    // upsert must fit.
+    void expect_within_budget(
+        std::vector<std::pair<monad_sync_type, byte_string>> const &segment,
+        monad_sync_budget const &budget)
+    {
+        if (segment.size() <= 1) {
+            return;
+        }
+        EXPECT_LE(segment.size(), budget.upserts);
+        uint64_t bytes = 0;
+        for (auto const &[type, value] : segment) {
+            bytes += value.size();
+        }
+        EXPECT_LE(bytes, budget.bytes);
+    }
+
+    void statesync_server_send_segment_done(
+        monad_statesync_server_network *const net,
+        monad_sync_segment_done const done)
+    {
+        MONAD_ASSERT(net->in_segment);
+        net->in_segment = false;
+        net->segment_done = done;
+        ++net->segments_served;
+        auto &rqs = net->client->rqs;
+        auto const fail_pass = [net, &rqs] {
+            net->client->success = false;
+            rqs.pop_front();
+            net->resume.reset();
+        };
+        if (done.status != SYNC_SEGMENT_MORE &&
+            done.status != SYNC_SEGMENT_LAST) {
+            fail_pass();
+            return;
+        }
+        if (done.status == SYNC_SEGMENT_MORE) {
+            auto const from = net->resume.value_or(start_cursor());
+            if (!monad_statesync_client_cursor_advances(
+                    &rqs.front(), &from, &done.next)) {
+                ADD_FAILURE() << "segment did not move its pass forward";
+                fail_pass();
+                return;
+            }
+        }
+        expect_within_budget(net->segment, net->segment_budget.value());
+        for (auto const &[type, value] : net->segment) {
+            MONAD_ASSERT(monad_statesync_client_handle_upsert(
+                net->cctx, 0, type, value.data(), value.size()));
+        }
+        if (done.status == SYNC_SEGMENT_MORE) {
+            net->resume = done.next;
+            return;
+        }
+        auto const rq = rqs.front();
+        rqs.pop_front();
+        net->resume.reset();
+        monad_statesync_client_handle_done(
+            net->cctx,
+            monad_sync_done{
+                .success = true, .prefix = rq.prefix, .n = rq.until});
+    }
+
     // Page-encoded server and client, each a single timeline.
-    struct StateSyncFixture : public ::testing::Test
+    struct StateSyncHarness
     {
         std::filesystem::path cdbname;
         monad_statesync_client client;
@@ -199,8 +309,10 @@ namespace
         mpt::Db ro;
         monad_statesync_server_network net;
         monad_statesync_server *server{};
+        std::optional<monad_sync_budget> segment_budget{};
+        uint32_t peer_version{};
 
-        StateSyncFixture()
+        StateSyncHarness()
             : cdbname{tmp_dbname()}
             , cctx{nullptr}
             , sdbname{tmp_dbname()}
@@ -220,6 +332,7 @@ namespace
 
         void init(uint32_t const peer_version = monad_statesync_version())
         {
+            this->peer_version = peer_version;
             // Production C ABI (monad_statesync_client_context_create) does
             // this; tests that bypass the C ABI and call the C++ ctor
             // directly must populate the registry themselves.
@@ -231,7 +344,10 @@ namespace
                 4,
                 &client,
                 &statesync_send_request};
-            net = {.client = &client, .cctx = cctx};
+            net = {
+                .client = &client,
+                .cctx = cctx,
+                .segment_budget = segment_budget};
             for (size_t i = 0; i < monad_statesync_client_prefixes(); ++i) {
                 monad_statesync_client_handle_new_peer(cctx, i, peer_version);
             }
@@ -240,7 +356,8 @@ namespace
                 &net,
                 &statesync_server_recv,
                 &statesync_server_send_upsert,
-                &statesync_server_send_done);
+                &statesync_server_send_done,
+                &statesync_server_send_segment_done);
         }
 
         void run()
@@ -250,7 +367,7 @@ namespace
             }
         }
 
-        ~StateSyncFixture()
+        ~StateSyncHarness()
         {
             monad_statesync_client_context_destroy(cctx);
             monad_statesync_server_destroy(server);
@@ -258,9 +375,110 @@ namespace
             std::filesystem::remove(sdbname);
         }
     };
+
+    struct ServeMode
+    {
+        std::string name;
+        std::optional<monad_sync_budget> segment_budget;
+
+        friend void PrintTo(ServeMode const &mode, std::ostream *const os)
+        {
+            *os << mode.name;
+        }
+    };
+
+    constexpr uint64_t UNLIMITED = std::numeric_limits<uint64_t>::max();
+
+    // One-item segments put a cursor at every item of a pass; small ones end
+    // on each of the limits.
+    ServeMode const SERVE_MODES[] = {
+        {"push", std::nullopt},
+        {"one_item_segments",
+         monad_sync_budget{
+             .bytes = UNLIMITED, .upserts = UNLIMITED, .work = 1}},
+        {"small_segments",
+         monad_sync_budget{.bytes = 256, .upserts = 3, .work = 8}},
+        {"whole_pass_segments",
+         monad_sync_budget{
+             .bytes = UNLIMITED, .upserts = UNLIMITED, .work = UNLIMITED}},
+    };
+
+    struct StateSyncFixture
+        : public StateSyncHarness
+        , public ::testing::TestWithParam<ServeMode>
+    {
+        StateSyncFixture()
+        {
+            segment_budget = GetParam().segment_budget;
+        }
+
+        // A segment mode that quietly fell back to push would still pass.
+        void TearDown() override
+        {
+            if (segment_budget.has_value() &&
+                peer_version >= MONAD_STATESYNC_VERSION_1_3) {
+                EXPECT_EQ(net.pushes_served, 0);
+            }
+        }
+
+        // In a segment mode the request goes out as a segment, which the
+        // server must refuse.
+        void expect_invalid_segment() const
+        {
+            if (segment_budget.has_value()) {
+                ASSERT_TRUE(net.segment_done.has_value());
+                EXPECT_EQ(
+                    net.segment_done->status, SYNC_SEGMENT_INVALID_REQUEST);
+            }
+        }
+    };
+
+    struct SegmentFixture
+        : public StateSyncHarness
+        , public ::testing::Test
+    {
+        SegmentFixture()
+        {
+            segment_budget = monad_sync_budget{
+                .bytes = UNLIMITED, .upserts = UNLIMITED, .work = 1};
+        }
+
+        // Serves one segment of `rq` from `cursor`.
+        monad_sync_segment_status
+        serve(monad_sync_request const &rq, monad_sync_cursor const &cursor)
+        {
+            client.rqs.clear();
+            client.rqs.push_back(rq);
+            client.rqs.back().version = monad_statesync_version();
+            net.resume = cursor;
+            monad_statesync_server_run_once(server);
+            return net.segment_done.value().status;
+        }
+
+        void commit_empty_blocks(uint64_t const n)
+        {
+            bytes32_t parent_hash{NULL_HASH};
+            for (uint64_t i = 0; i < n; ++i) {
+                if (i > 0) {
+                    stdb.set_block_and_prefix(i - 1);
+                }
+                commit_sequential(
+                    stdb,
+                    StateDeltas({}),
+                    {},
+                    BlockHeader{.parent_hash = parent_hash, .number = i});
+                parent_hash = to_bytes(keccak256(
+                    rlp::encode_block_header(stdb.read_eth_header())));
+            }
+        }
+    };
 }
 
-TEST_F(StateSyncFixture, sync_from_latest)
+INSTANTIATE_TEST_SUITE_P(
+    Serve, StateSyncFixture, ::testing::ValuesIn(SERVE_MODES),
+    [](auto const &info) { return info.param.name; });
+
+TEST_P(StateSyncFixture, sync_from_latest)
 {
     constexpr auto N = 1'000'000;
     bytes32_t parent_hash{NULL_HASH};
@@ -307,7 +525,7 @@ TEST_F(StateSyncFixture, sync_from_latest)
 
 // V2 is the version deployed peers run, so it is the one the old-stream gate
 // has to be tested against.
-TEST_F(StateSyncFixture, deployed_peer_selects_v1_protocol)
+TEST_P(StateSyncFixture, deployed_peer_selects_v1_protocol)
 {
     init(MONAD_STATESYNC_VERSION_1_2);
     handle_target(
@@ -316,7 +534,7 @@ TEST_F(StateSyncFixture, deployed_peer_selects_v1_protocol)
     EXPECT_EQ(client.rqs.front().version, MONAD_STATESYNC_VERSION_1_2);
 }
 
-TEST_F(StateSyncFixture, request_carries_requester_version)
+TEST_P(StateSyncFixture, request_carries_requester_version)
 {
     init();
     handle_target(
@@ -325,7 +543,7 @@ TEST_F(StateSyncFixture, request_carries_requester_version)
     EXPECT_EQ(client.rqs.front().version, MONAD_STATESYNC_VERSION_1_3);
 }
 
-TEST_F(StateSyncFixture, sync_from_empty)
+TEST_P(StateSyncFixture, sync_from_empty)
 {
     constexpr auto N = 1'000'000;
     bytes32_t parent_hash{NULL_HASH};
@@ -390,7 +608,7 @@ TEST_F(StateSyncFixture, sync_from_empty)
     EXPECT_EQ(hdr.value(), tgrt);
 }
 
-TEST_F(StateSyncFixture, sync_from_some)
+TEST_P(StateSyncFixture, sync_from_some)
 {
     {
         mpt::Db db{
@@ -552,7 +770,7 @@ TEST_F(StateSyncFixture, sync_from_some)
     }
 }
 
-TEST_F(StateSyncFixture, deletion_proposal)
+TEST_P(StateSyncFixture, deletion_proposal)
 {
     {
         mpt::Db db{
@@ -616,7 +834,7 @@ TEST_F(StateSyncFixture, deletion_proposal)
     EXPECT_TRUE(monad_statesync_client_finalize(cctx));
 }
 
-TEST_F(StateSyncFixture, sync_one_account)
+TEST_P(StateSyncFixture, sync_one_account)
 {
     constexpr auto N = 1'000'000;
     bytes32_t parent_hash{NULL_HASH};
@@ -654,7 +872,7 @@ TEST_F(StateSyncFixture, sync_one_account)
     EXPECT_TRUE(monad_statesync_client_finalize(cctx));
 }
 
-TEST_F(StateSyncFixture, retry_after_failed_root_validation)
+TEST_P(StateSyncFixture, retry_after_failed_root_validation)
 {
     constexpr auto N = 1'000'000;
     bytes32_t parent_hash{NULL_HASH};
@@ -724,7 +942,7 @@ TEST_F(StateSyncFixture, retry_after_failed_root_validation)
 
 // Multi-slot pages: several slots share each server page leaf, and the client
 // must rebuild the same pages.
-TEST_F(StateSyncFixture, sync_multi_slot_pages)
+TEST_P(StateSyncFixture, sync_multi_slot_pages)
 {
     init();
 
@@ -799,7 +1017,7 @@ TEST_F(StateSyncFixture, sync_multi_slot_pages)
 
 // A page-encoded server sends each page leaf verbatim, so the client builds
 // the page from the record instead of reading it back to merge into.
-TEST_F(StateSyncFixture, page_records_skip_page_reads)
+TEST_P(StateSyncFixture, page_records_skip_page_reads)
 {
     init();
 
@@ -877,7 +1095,7 @@ TEST_F(StateSyncFixture, page_records_skip_page_reads)
 // deployed peers run, must get the old stream. A page record on that stream
 // would be an unknown record the client rejects, aborting the syncing node, so
 // the gate being stuck on is the direction that breaks deployed peers.
-TEST_F(StateSyncFixture, deployed_peer_falls_back_to_page_reads)
+TEST_P(StateSyncFixture, deployed_peer_falls_back_to_page_reads)
 {
     init(MONAD_STATESYNC_VERSION_1_2);
 
@@ -955,7 +1173,7 @@ TEST_F(StateSyncFixture, deployed_peer_falls_back_to_page_reads)
 // of one account, so the first page is already on disk when the second is built
 // from an empty page. Nothing else in the tree sets upserts_per_commit, so this
 // interleaving is otherwise unexercised.
-TEST_F(StateSyncFixture, mid_stream_commits_preserve_pages)
+TEST_P(StateSyncFixture, mid_stream_commits_preserve_pages)
 {
     init();
     // Low enough that a commit lands after every page record.
@@ -1030,7 +1248,7 @@ TEST_F(StateSyncFixture, mid_stream_commits_preserve_pages)
     EXPECT_EQ(page_reads, 0);
 }
 
-TEST_F(StateSyncFixture, sync_empty)
+TEST_P(StateSyncFixture, sync_empty)
 {
     constexpr auto N = 1'000'000;
     bytes32_t parent_hash{NULL_HASH};
@@ -1056,7 +1274,7 @@ TEST_F(StateSyncFixture, sync_empty)
     EXPECT_TRUE(monad_statesync_client_finalize(cctx));
 }
 
-TEST_F(StateSyncFixture, sync_client_has_proposals)
+TEST_P(StateSyncFixture, sync_client_has_proposals)
 {
     {
         // init client DB
@@ -1105,7 +1323,7 @@ TEST_F(StateSyncFixture, sync_client_has_proposals)
     EXPECT_TRUE(monad_statesync_client_finalize(cctx));
 }
 
-TEST_F(StateSyncFixture, account_updated_after_storage)
+TEST_P(StateSyncFixture, account_updated_after_storage)
 {
     bytes32_t parent_hash{NULL_HASH};
     for (size_t i = 0; i < 100; ++i) {
@@ -1152,7 +1370,7 @@ TEST_F(StateSyncFixture, account_updated_after_storage)
     EXPECT_TRUE(monad_statesync_client_finalize(cctx));
 }
 
-TEST_F(StateSyncFixture, account_deleted_after_storage)
+TEST_P(StateSyncFixture, account_deleted_after_storage)
 {
     bytes32_t parent_hash{NULL_HASH};
     for (size_t i = 0; i < 100; ++i) {
@@ -1198,7 +1416,7 @@ TEST_F(StateSyncFixture, account_deleted_after_storage)
     handle_target(cctx, hdr);
 }
 
-TEST_F(StateSyncFixture, account_deleted_and_prefix_skipped)
+TEST_P(StateSyncFixture, account_deleted_and_prefix_skipped)
 {
     init();
     BlockHeader hdr{.parent_hash = NULL_HASH};
@@ -1249,7 +1467,7 @@ TEST_F(StateSyncFixture, account_deleted_and_prefix_skipped)
     EXPECT_TRUE(monad_statesync_client_finalize(cctx));
 }
 
-TEST_F(StateSyncFixture, delete_updated_account)
+TEST_P(StateSyncFixture, delete_updated_account)
 {
     init();
     BlockHeader hdr{.parent_hash = NULL_HASH};
@@ -1308,7 +1526,7 @@ TEST_F(StateSyncFixture, delete_updated_account)
     EXPECT_TRUE(monad_statesync_client_finalize(cctx));
 }
 
-TEST_F(StateSyncFixture, delete_storage_after_account_deletion)
+TEST_P(StateSyncFixture, delete_storage_after_account_deletion)
 {
     init();
 
@@ -1393,7 +1611,7 @@ TEST_F(StateSyncFixture, delete_storage_after_account_deletion)
     EXPECT_TRUE(monad_statesync_client_finalize(cctx));
 }
 
-TEST_F(StateSyncFixture, update_contract_twice)
+TEST_P(StateSyncFixture, update_contract_twice)
 {
     init();
 
@@ -1463,7 +1681,7 @@ TEST_F(StateSyncFixture, update_contract_twice)
     EXPECT_TRUE(monad_statesync_client_finalize(cctx));
 }
 
-TEST_F(StateSyncFixture, handle_request_from_bad_block)
+TEST_P(StateSyncFixture, handle_request_from_bad_block)
 {
     load_header(sdb.load_root_for_version(0), sdb, BlockHeader{.number = 0});
     load_header(sdb.load_root_for_version(1), sdb, BlockHeader{.number = 1});
@@ -1473,8 +1691,11 @@ TEST_F(StateSyncFixture, handle_request_from_bad_block)
     EXPECT_FALSE(client.success);
 }
 
-TEST_F(StateSyncFixture, benchmark)
+TEST_P(StateSyncFixture, benchmark)
 {
+    if (segment_budget.has_value() && segment_budget->work != UNLIMITED) {
+        GTEST_SKIP() << "a million accounts take too many small segments";
+    }
     constexpr auto N = 1'000'000;
     std::vector<std::pair<Address, StateDelta>> v;
     v.reserve(N);
@@ -1515,6 +1736,42 @@ TEST_F(StateSyncFixture, benchmark)
     run();
     EXPECT_TRUE(monad_statesync_client_finalize(cctx));
     flush_logger();
+}
+
+// Within an address, storage deletions come before the account's own.
+TEST(Deletions, order)
+{
+    std::vector<Deletion> const sorted{
+        {.address = Address{1}, .key = bytes32_t{1}},
+        {.address = Address{1}, .key = bytes32_t{2}},
+        {.address = Address{1}},
+        {.address = Address{2}, .key = bytes32_t{1}},
+        {.address = Address{2}},
+    };
+    std::vector<size_t> order{0, 1, 2, 3, 4};
+    do {
+        std::vector<Deletion> deletions;
+        deletions.reserve(order.size());
+        for (size_t const i : order) {
+            deletions.push_back(sorted[i]);
+        }
+        std::ranges::sort(deletions, deletion_precedes);
+        EXPECT_EQ(deletions, sorted);
+    }
+    while (std::ranges::next_permutation(order).found);
+}
+
+TEST(Deletions, holds)
+{
+    FinalizedDeletions deletions;
+    EXPECT_FALSE(deletions.holds(0, 0));
+    for (uint64_t i = 5; i <= 9; ++i) {
+        deletions.write(i, {});
+    }
+    EXPECT_TRUE(deletions.holds(5, 9));
+    EXPECT_TRUE(deletions.holds(7, 7));
+    EXPECT_FALSE(deletions.holds(4, 5));
+    EXPECT_FALSE(deletions.holds(9, 10));
 }
 
 TEST(Deletions, history_length)
@@ -1669,7 +1926,7 @@ TEST(Deletions, found_entry_outlives_eviction)
 }
 
 // Unit tests for request validation logic
-TEST_F(StateSyncFixture, validation_prefix_bytes_too_large)
+TEST_P(StateSyncFixture, validation_prefix_bytes_too_large)
 {
     // Set up a valid database state
     bytes32_t parent_hash{NULL_HASH};
@@ -1693,15 +1950,17 @@ TEST_F(StateSyncFixture, validation_prefix_bytes_too_large)
         .target = 99,
         .from = 0,
         .until = 99,
-        .old_target = INVALID_BLOCK_NUM};
+        .old_target = INVALID_BLOCK_NUM,
+        .version = monad_statesync_version()};
 
     client.rqs.push_back(rq);
     monad_statesync_server_run_once(server);
     // Should fail due to validation, not due to missing data
     EXPECT_FALSE(client.success);
+    expect_invalid_segment();
 }
 
-TEST_F(StateSyncFixture, validation_target_invalid)
+TEST_P(StateSyncFixture, validation_target_invalid)
 {
     bytes32_t parent_hash{NULL_HASH};
     for (size_t i = 0; i < 100; ++i) {
@@ -1724,14 +1983,16 @@ TEST_F(StateSyncFixture, validation_target_invalid)
         .target = INVALID_BLOCK_NUM, // invalid target
         .from = 0,
         .until = 99,
-        .old_target = INVALID_BLOCK_NUM};
+        .old_target = INVALID_BLOCK_NUM,
+        .version = monad_statesync_version()};
 
     client.rqs.push_back(rq);
     monad_statesync_server_run_once(server);
     EXPECT_FALSE(client.success);
+    expect_invalid_segment();
 }
 
-TEST_F(StateSyncFixture, validation_from_greater_than_until)
+TEST_P(StateSyncFixture, validation_from_greater_than_until)
 {
     bytes32_t parent_hash{NULL_HASH};
     for (size_t i = 0; i < 100; ++i) {
@@ -1754,14 +2015,16 @@ TEST_F(StateSyncFixture, validation_from_greater_than_until)
         .target = 99,
         .from = 50,
         .until = 40, // from > until - INVALID
-        .old_target = INVALID_BLOCK_NUM};
+        .old_target = INVALID_BLOCK_NUM,
+        .version = monad_statesync_version()};
 
     client.rqs.push_back(rq);
     monad_statesync_server_run_once(server);
     EXPECT_FALSE(client.success);
+    expect_invalid_segment();
 }
 
-TEST_F(StateSyncFixture, validation_until_greater_than_target)
+TEST_P(StateSyncFixture, validation_until_greater_than_target)
 {
     bytes32_t parent_hash{NULL_HASH};
     for (size_t i = 0; i < 100; ++i) {
@@ -1784,14 +2047,16 @@ TEST_F(StateSyncFixture, validation_until_greater_than_target)
         .target = 99,
         .from = 0,
         .until = 100, // until > target - INVALID
-        .old_target = INVALID_BLOCK_NUM};
+        .old_target = INVALID_BLOCK_NUM,
+        .version = monad_statesync_version()};
 
     client.rqs.push_back(rq);
     monad_statesync_server_run_once(server);
     EXPECT_FALSE(client.success);
+    expect_invalid_segment();
 }
 
-TEST_F(StateSyncFixture, validation_old_target_greater_than_target)
+TEST_P(StateSyncFixture, validation_old_target_greater_than_target)
 {
     bytes32_t parent_hash{NULL_HASH};
     for (size_t i = 0; i < 100; ++i) {
@@ -1814,11 +2079,316 @@ TEST_F(StateSyncFixture, validation_old_target_greater_than_target)
         .target = 50,
         .from = 0,
         .until = 50,
-        .old_target = 51}; // old_target > target - INVALID
+        .old_target = 51, // old_target > target - INVALID
+        .version = monad_statesync_version()};
 
     client.rqs.push_back(rq);
     monad_statesync_server_run_once(server);
     EXPECT_FALSE(client.success);
+    expect_invalid_segment();
+}
+
+TEST(SegmentCursor, order)
+{
+    auto const trie = [](std::initializer_list<unsigned char> const nibbles) {
+        Nibbles path{nibbles.size()};
+        unsigned i = 0;
+        for (auto const nibble : nibbles) {
+            path.set(i++, nibble);
+        }
+        return trie_cursor(path);
+    };
+    monad_sync_request const rq{
+        .prefix = 0,
+        .prefix_bytes = 1,
+        .target = 6,
+        .from = 0,
+        .until = 6,
+        .old_target = 4,
+        .version = monad_statesync_version()};
+    std::vector<monad_sync_cursor> const ascending{
+        start_cursor(),
+        deletions_cursor(5, 0),
+        deletions_cursor(5, 3),
+        deletions_cursor(6, 0),
+        trie_cursor({}),
+        trie({0}),
+        trie({0, 0}),
+        trie({0, 1}),
+        trie({1}),
+    };
+    for (size_t i = 0; i < ascending.size(); ++i) {
+        for (size_t j = 0; j < ascending.size(); ++j) {
+            EXPECT_EQ(
+                monad_statesync_client_cursor_advances(
+                    &rq, &ascending[i], &ascending[j]),
+                i < j)
+                << i << " -> " << j;
+        }
+    }
+
+    auto too_long = trie_cursor({});
+    too_long.path_nibbles = MONAD_SYNC_CURSOR_MAX_NIBBLES + 1;
+    auto unknown_phase = start_cursor();
+    unknown_phase.phase = static_cast<monad_sync_cursor_phase>(3);
+    for (auto const &next :
+         {too_long,
+          unknown_phase,
+          deletions_cursor(rq.old_target, 0),
+          deletions_cursor(rq.target + 1, 0)}) {
+        EXPECT_FALSE(monad_statesync_client_cursor_advances(
+            &rq, &ascending.front(), &next));
+    }
+
+    for (auto const old_target : {rq.target, INVALID_BLOCK_NUM}) {
+        auto no_deletions = rq;
+        no_deletions.old_target = old_target;
+        auto const next = deletions_cursor(rq.target, 0);
+        EXPECT_FALSE(monad_statesync_client_cursor_advances(
+            &no_deletions, &ascending.front(), &next));
+    }
+}
+
+TEST_F(SegmentFixture, invalid_requests)
+{
+    commit_empty_blocks(100);
+    init();
+    monad_sync_request const rq{
+        .prefix = 0,
+        .prefix_bytes = 1,
+        .target = 99,
+        .from = 51,
+        .until = 99,
+        .old_target = 50};
+
+    auto too_long = trie_cursor({});
+    too_long.path_nibbles = MONAD_SYNC_CURSOR_MAX_NIBBLES + 1;
+    auto unknown_phase = start_cursor();
+    unknown_phase.phase = static_cast<monad_sync_cursor_phase>(3);
+    for (auto const &cursor :
+         {too_long,
+          unknown_phase,
+          deletions_cursor(rq.old_target, 0),
+          deletions_cursor(rq.target + 1, 0)}) {
+        EXPECT_EQ(serve(rq, cursor), SYNC_SEGMENT_INVALID_REQUEST);
+    }
+
+    auto without_deletions = rq;
+    without_deletions.from = 0;
+    without_deletions.old_target = INVALID_BLOCK_NUM;
+    EXPECT_EQ(
+        serve(without_deletions, deletions_cursor(rq.old_target + 1, 0)),
+        SYNC_SEGMENT_INVALID_REQUEST);
+
+    auto ends_early = rq;
+    ends_early.until = rq.target - 1;
+    auto overlaps_old_target = rq;
+    overlaps_old_target.from = rq.old_target;
+    auto skips_a_block = rq;
+    skips_a_block.from = rq.old_target + 2;
+    auto fresh_from_later = without_deletions;
+    fresh_from_later.from = 1;
+    for (auto const &pass :
+         {ends_early, overlaps_old_target, skips_a_block, fresh_from_later}) {
+        EXPECT_EQ(serve(pass, start_cursor()), SYNC_SEGMENT_INVALID_REQUEST);
+    }
+
+    net.segment_version = MONAD_STATESYNC_VERSION_1_3;
+    EXPECT_EQ(serve(rq, start_cursor()), SYNC_SEGMENT_INVALID_REQUEST);
+}
+
+// Whatever phase a segment resumes in, the server must hold the deletions of
+// every block in (old_target, target].
+TEST_F(SegmentFixture, unavailable_history)
+{
+    commit_empty_blocks(100);
+    init();
+    monad_sync_request const rq{
+        .prefix = 0,
+        .prefix_bytes = 1,
+        .target = 99,
+        .from = 51,
+        .until = 99,
+        .old_target = 50};
+
+    // blocks committed outside the server context record no deletions
+    for (auto const &cursor :
+         {start_cursor(), deletions_cursor(rq.target, 0), trie_cursor({})}) {
+        EXPECT_EQ(serve(rq, cursor), SYNC_SEGMENT_DELETIONS_UNAVAILABLE);
+        EXPECT_TRUE(net.segment.empty());
+    }
+
+    auto past_latest = rq;
+    past_latest.target = 100;
+    past_latest.until = 100;
+    EXPECT_EQ(
+        serve(past_latest, start_cursor()), SYNC_SEGMENT_VERSION_UNAVAILABLE);
+}
+
+TEST_F(SegmentFixture, deletions_cursor_positions)
+{
+    load_genesis_state(GENESIS_STATE, stdb);
+    init();
+    constexpr auto ADDR1 = 0x000d836201318ec6899a67540690382780743280_address;
+    auto const acct = sctx.read_account(ADDR1);
+    ASSERT_TRUE(acct.has_value());
+    sctx.set_block_and_prefix(0);
+    commit_simple(
+        sctx,
+        StateDeltas{{ADDR1, {.account = {acct, std::nullopt}}}},
+        Code{},
+        bytes32_t{1},
+        BlockHeader{.number = 1});
+    sctx.finalize(1, bytes32_t{1});
+
+    monad_sync_request const rq{
+        .prefix = 0,
+        .prefix_bytes = 0,
+        .target = 1,
+        .from = 1,
+        .until = 1,
+        .old_target = 0};
+
+    ASSERT_EQ(serve(rq, deletions_cursor(1, 0)), SYNC_SEGMENT_MORE);
+    ASSERT_EQ(net.segment.size(), 1);
+    EXPECT_EQ(net.segment.front().first, SYNC_TYPE_UPSERT_ACCOUNT_DELETE);
+    EXPECT_TRUE(
+        std::is_eq(compare(net.segment_done->next, deletions_cursor(1, 1))));
+
+    // just past the block's one deletion: stepping past the block takes the
+    // segment's work, and the trie comes next
+    ASSERT_EQ(serve(rq, deletions_cursor(1, 1)), SYNC_SEGMENT_MORE);
+    EXPECT_TRUE(net.segment.empty());
+    EXPECT_EQ(net.segment_done->next.phase, SYNC_CURSOR_TRIE);
+
+    EXPECT_EQ(serve(rq, deletions_cursor(1, 2)), SYNC_SEGMENT_INVALID_REQUEST);
+}
+
+// A block's deletions come out sorted, so an index into them names the same
+// deletion on every server, whatever order its state deltas iterate in.
+TEST_F(SegmentFixture, finalized_deletions_are_sorted)
+{
+    load_genesis_state(GENESIS_STATE, stdb);
+    init();
+    Account const account{.balance = 1, .incarnation = Incarnation{1, 0}};
+    constexpr uint64_t NUM_SLOTS = 8;
+    StorageDeltas set_slots;
+    StorageDeltas clear_slots;
+    for (uint64_t i = 1; i <= NUM_SLOTS; ++i) {
+        set_slots.emplace(
+            bytes32_t{i}, StorageDelta{bytes32_t{}, bytes32_t{i}});
+        clear_slots.emplace(
+            bytes32_t{i}, StorageDelta{bytes32_t{i}, bytes32_t{}});
+    }
+
+    sctx.set_block_and_prefix(0);
+    commit_simple(
+        sctx,
+        StateDeltas{
+            {ADDR_A,
+             StateDelta{
+                 .account = {std::nullopt, account}, .storage = set_slots}},
+            {ADDR_B, StateDelta{.account = {std::nullopt, account}}},
+            {ADDR_C, StateDelta{.account = {std::nullopt, account}}}},
+        Code{},
+        bytes32_t{1},
+        BlockHeader{.number = 1});
+    sctx.finalize(1, bytes32_t{1});
+
+    sctx.set_block_and_prefix(1);
+    commit_simple(
+        sctx,
+        StateDeltas{
+            {ADDR_A,
+             StateDelta{.account = {account, account}, .storage = clear_slots}},
+            {ADDR_B, StateDelta{.account = {account, std::nullopt}}},
+            {ADDR_C, StateDelta{.account = {account, std::nullopt}}}},
+        Code{},
+        bytes32_t{2},
+        BlockHeader{.number = 2});
+    sctx.finalize(2, bytes32_t{2});
+
+    auto const list = sctx.deletions.find(2);
+    ASSERT_NE(list, nullptr);
+    EXPECT_EQ(list->size(), NUM_SLOTS + 2);
+    EXPECT_TRUE(std::ranges::is_sorted(*list, deletion_precedes));
+}
+
+// Segments can end inside a storage trie, and serving a cursor again gives
+// the same segment, so a client can resend a lost one.
+TEST_F(SegmentFixture, resend_inside_storage)
+{
+    init();
+    constexpr auto slot_a = bytes32_t{uint64_t{0x00}};
+    constexpr auto slot_b = bytes32_t{uint64_t{0x80}};
+    ASSERT_NE(compute_page_key(slot_a), compute_page_key(slot_b));
+
+    constexpr auto N = 1'000'000;
+    bytes32_t parent_hash{NULL_HASH};
+    load_header(
+        sdb.load_root_for_version(N - 257),
+        sdb,
+        BlockHeader{.number = N - 257});
+    for (size_t i = N - 256; i < N; ++i) {
+        stdb.set_block_and_prefix(i - 1);
+        commit_sequential(
+            stdb,
+            StateDeltas({}),
+            Code{},
+            BlockHeader{.parent_hash = parent_hash, .number = i});
+        parent_hash = to_bytes(
+            keccak256(rlp::encode_block_header(stdb.read_eth_header())));
+    }
+    commit_sequential(
+        stdb,
+        StateDeltas{
+            {ADDR_A,
+             StateDelta{
+                 .account = {std::nullopt, Account{.balance = 100}},
+                 .storage =
+                     {{slot_a, {bytes32_t{}, bytes32_t{1}}},
+                      {slot_b, {bytes32_t{}, bytes32_t{2}}}}}}},
+        Code{},
+        BlockHeader{.number = N});
+    handle_target(
+        cctx,
+        BlockHeader{
+            .parent_hash = parent_hash,
+            .state_root = stdb.state_root(),
+            .number = N});
+
+    uint64_t const prefix = keccak256(ADDR_A.bytes).bytes[0];
+    auto &rqs = client.rqs;
+    std::optional<monad_sync_cursor> in_storage;
+    while (!in_storage.has_value()) {
+        std::ranges::rotate(
+            rqs, std::ranges::find(rqs, prefix, &monad_sync_request::prefix));
+        ASSERT_EQ(rqs.front().prefix, prefix);
+        monad_statesync_server_run_once(server);
+        auto const &done = net.segment_done.value();
+        if (done.status == SYNC_SEGMENT_MORE &&
+            done.next.phase == SYNC_CURSOR_TRIE &&
+            done.next.path_nibbles == MONAD_SYNC_CURSOR_MAX_NIBBLES) {
+            in_storage = done.next;
+        }
+    }
+
+    monad_statesync_server_run_once(server);
+    auto const segment = net.segment;
+    auto const done = net.segment_done.value();
+    ASSERT_EQ(segment.size(), 1);
+    EXPECT_EQ(segment.front().first, SYNC_TYPE_UPSERT_STORAGE_PAGE);
+
+    net.resume = in_storage;
+    monad_statesync_server_run_once(server);
+    EXPECT_EQ(net.segment, segment);
+    ASSERT_EQ(net.segment_done->status, done.status);
+    if (done.status == SYNC_SEGMENT_MORE) {
+        EXPECT_TRUE(std::is_eq(compare(net.segment_done->next, done.next)));
+    }
+
+    run();
+    EXPECT_TRUE(monad_statesync_client_finalize(cctx));
 }
 
 TEST(ProtocolValidation, storage_deletion_rejects_oversized_key)

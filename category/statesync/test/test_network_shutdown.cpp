@@ -20,6 +20,7 @@
 #include <category/execution/ethereum/db/util.hpp>
 #include <category/mpt/db.hpp>
 #include <category/mpt/ondisk_db_config.hpp>
+#include <category/statesync/statesync_cursor.hpp>
 #include <category/statesync/statesync_messages.h>
 #include <category/statesync/statesync_server_network.hpp>
 #include <category/statesync/statesync_thread.hpp>
@@ -144,6 +145,64 @@ TEST(StateSyncServerNetwork, send_upsert_accepts_every_upsert_type)
     // One type byte plus a uint64 length per record, all still buffered:
     // nothing reaches SEND_BATCH_SIZE.
     EXPECT_EQ(net.obuf.size(), types.size() * (1 + sizeof(uint64_t)));
+}
+
+// The type byte, then the struct verbatim, after any buffered upserts.
+TEST(StateSyncServerNetwork, send_segment_done_flushes_the_segment)
+{
+    std::filesystem::path const socket_path =
+        unique_socket_path("test_statesync_segment_done");
+    std::filesystem::remove(socket_path);
+    BOOST_SCOPE_EXIT(&socket_path)
+    {
+        std::filesystem::remove(socket_path);
+    }
+    BOOST_SCOPE_EXIT_END
+
+    int const listen_fd = listen_on(socket_path);
+    BOOST_SCOPE_EXIT(&listen_fd)
+    {
+        close(listen_fd);
+    }
+    BOOST_SCOPE_EXIT_END
+
+    std::optional<monad_statesync_server_network> net;
+    std::thread connect_thread([&]() { net.emplace(socket_path.c_str()); });
+    int const client_fd = accept(listen_fd, nullptr, nullptr);
+    connect_thread.join();
+    ASSERT_GE(client_fd, 0);
+    BOOST_SCOPE_EXIT(&client_fd)
+    {
+        close(client_fd);
+    }
+    BOOST_SCOPE_EXIT_END
+
+    std::array<unsigned char, 3> const value{1, 2, 3};
+    monad::statesync_server_send_upsert(
+        &*net, SYNC_TYPE_UPSERT_CODE, nullptr, 0, value.data(), value.size());
+    monad_sync_segment_done done{};
+    done.next = monad::deletions_cursor(7, 9);
+    done.status = SYNC_SEGMENT_MORE;
+    monad::statesync_server_send_segment_done(&*net, done);
+    EXPECT_TRUE(net->obuf.empty());
+
+    constexpr size_t upsert_size = 1 + sizeof(uint64_t) + value.size();
+    std::array<unsigned char, upsert_size + 1 + sizeof(done)> buf{};
+    size_t received = 0;
+    while (received < buf.size()) {
+        ssize_t const n =
+            recv(client_fd, buf.data() + received, buf.size() - received, 0);
+        ASSERT_GT(n, 0);
+        received += static_cast<size_t>(n);
+    }
+    EXPECT_EQ(buf[0], SYNC_TYPE_UPSERT_CODE);
+    EXPECT_EQ(buf[upsert_size], SYNC_TYPE_SEGMENT_DONE);
+    monad_sync_segment_done received_done;
+    std::memcpy(&received_done, &buf[upsert_size + 1], sizeof(received_done));
+    EXPECT_EQ(received_done.status, SYNC_SEGMENT_MORE);
+    EXPECT_EQ(received_done.next.phase, SYNC_CURSOR_DELETIONS);
+    EXPECT_EQ(received_done.next.block, 7);
+    EXPECT_EQ(received_done.next.index, 9);
 }
 
 TEST(StateSyncThread, shutdown_via_jthread_stop_token)

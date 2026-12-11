@@ -245,22 +245,13 @@ namespace
         CallTracerBase &call_tracer, trace::StateTracer &state_tracer,
         Simulation const &execution_mode)
     {
-        Transaction enriched_txn{txn};
-
-        // static_validate_transaction checks sender's signature and chain_id.
-        // However, eth_call doesn't have signature (it can be simulated from
-        // any account). Solving this issue by setting chain_id and signature to
-        // complied values
-        enriched_txn.sc.chain_id = chain.get_chain_id();
-        enriched_txn.sc.signature.r = 1;
-        enriched_txn.sc.signature.s = 1;
-
         BOOST_OUTCOME_TRY(static_validate_transaction<traits>(
-            enriched_txn,
+            txn,
             header.base_fee_per_gas,
             header.excess_blob_gas,
             chain.get_chain_id(),
-            chain.get_blob_schedule(header.timestamp)));
+            chain.get_blob_schedule(header.timestamp),
+            execution_mode));
 
         // Recover the authorities only after static validation, which bounds
         // the length of the authorization list by the gas limit.
@@ -282,7 +273,7 @@ namespace
         {
             State state{block_state, incarnation};
             BOOST_OUTCOME_TRY(validate_ethereum_transaction<traits>(
-                enriched_txn, sender, state, state_tracer, execution_mode));
+                txn, sender, state, state_tracer, execution_mode));
         }
 
         auto const senders = std::vector{sender};
@@ -314,7 +305,7 @@ namespace
         }();
 
         auto const tx_context = get_tx_context<traits>(
-            enriched_txn,
+            txn,
             sender,
             header,
             chain.get_chain_id(),
@@ -326,13 +317,13 @@ namespace
             tx_context,
             buffer,
             state,
-            enriched_txn,
+            txn,
             header.base_fee_per_gas,
             0,
             chain_context};
         auto execution_result = ExecuteTransactionNoValidation<traits>{
             chain,
-            enriched_txn,
+            txn,
             sender,
             authorities,
             header,
@@ -340,10 +331,10 @@ namespace
 
         // compute gas_refund and gas_used
         auto const gas_refund = compute_gas_refund<traits>(
-            enriched_txn,
+            txn,
             static_cast<uint64_t>(execution_result.gas_left),
             static_cast<uint64_t>(execution_result.gas_refund));
-        auto const gas_used = enriched_txn.gas_limit - gas_refund;
+        auto const gas_used = txn.gas_limit - gas_refund;
         call_tracer.on_finish(gas_used);
 
         execution_result.gas_refund = static_cast<int64_t>(gas_refund);
@@ -1348,8 +1339,9 @@ namespace
                 override_incarnation,
                 state_overrides.overrides[block_idx]);
 
-            // Patch up transactions with valid chain_id, signature, and nonce
-            // so that they can pass validation in execute_block.
+            // Assign each transaction the sender's next nonce. The transactions
+            // keep the zero signature they arrive with: simulation skips the
+            // signature check, so their hashes cover the zero signature.
             {
                 State state{block_state, override_incarnation};
 
@@ -1357,12 +1349,6 @@ namespace
                      ++tx_idx) {
                     Transaction &tx = calls[block_idx][tx_idx];
 
-                    tx.sc.chain_id = chain.get_chain_id();
-                    tx.sc.signature.r = 1;
-                    tx.sc.signature.s = 1;
-
-                    // Update tx.nonce to match the expected nonce in the
-                    // current block state.
                     tx.nonce = state.get_nonce(senders[block_idx][tx_idx]);
                     state.set_nonce(senders[block_idx][tx_idx], tx.nonce + 1);
                 }

@@ -48,7 +48,7 @@ template <Traits traits>
 Result<void> static_validate_transaction(
     Transaction const &tx, std::optional<uint256_t> const &base_fee_per_gas,
     std::optional<uint64_t> const &excess_blob_gas, uint256_t const &chain_id,
-    BlobSchedule const &blob_schedule)
+    BlobSchedule const &blob_schedule, ExecutionMode const &mode)
 {
     static_assert(traits::evm_rev() >= EvmRevision::Berlin);
 
@@ -129,7 +129,8 @@ Result<void> static_validate_transaction(
     }
 
     // EIP-2
-    if (MONAD_UNLIKELY(!tx.sc.signature.is_valid())) {
+    if (MONAD_UNLIKELY(
+            sender_signature_check(mode) && !tx.sc.signature.is_valid())) {
         return TransactionError::InvalidSignature;
     }
 

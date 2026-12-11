@@ -3156,8 +3156,8 @@ namespace monad::vm::compiler::native
     void Emitter::calldatasize()
     {
         static_assert(
-            sizeof(runtime::Environment::input_data_size) == sizeof(uint32_t));
-        read_context_uint32_to_word(
+            sizeof(runtime::Environment::input_data_size) == sizeof(uint64_t));
+        read_context_uint64_to_word(
             runtime::context_offset_env_input_data_size);
     }
 
@@ -3166,15 +3166,15 @@ namespace monad::vm::compiler::native
     {
         static_assert(
             sizeof(runtime::Environment::return_data_size) == sizeof(uint64_t));
-        read_context_uint32_to_word(
+        read_context_uint64_to_word(
             runtime::context_offset_env_return_data_size);
     }
 
     // No discharge
     void Emitter::msize()
     {
-        static_assert(sizeof(runtime::Memory::size) == sizeof(uint32_t));
-        read_context_uint32_to_word(runtime::context_offset_memory_size);
+        static_assert(sizeof(runtime::Memory::size) == sizeof(uint64_t));
+        read_context_uint64_to_word(runtime::context_offset_memory_size);
     }
 
     // No discharge
@@ -3299,7 +3299,7 @@ namespace monad::vm::compiler::native
 
         if (auto const *lit = std::get_if<uint64_t>(&offset_op)) {
             as_.mov(x86::rdi, x86::qword_ptr(reg_context, data_offset));
-            as_.mov(x86::esi, x86::dword_ptr(reg_context, size_offset));
+            as_.mov(x86::rsi, x86::qword_ptr(reg_context, size_offset));
 
             if (*lit <= std::numeric_limits<int32_t>::max()) {
                 if (*lit != 0) {
@@ -3327,7 +3327,7 @@ namespace monad::vm::compiler::native
             // worry about overwriting the value of `r` here.
             MONAD_DEBUG_ASSERT(r != x86::rdi && r != x86::rsi);
             as_.mov(x86::rdi, x86::qword_ptr(reg_context, data_offset));
-            as_.mov(x86::esi, x86::dword_ptr(reg_context, size_offset));
+            as_.mov(x86::rsi, x86::qword_ptr(reg_context, size_offset));
             as_.add(x86::rdi, r);
             as_.sub(x86::rsi, r);
         }
@@ -3335,7 +3335,7 @@ namespace monad::vm::compiler::native
             MONAD_DEBUG_ASSERT(
                 std::holds_alternative<std::monostate>(offset_op));
             as_.mov(x86::rdi, x86::qword_ptr(reg_context, data_offset));
-            as_.mov(x86::esi, x86::dword_ptr(reg_context, size_offset));
+            as_.mov(x86::rsi, x86::qword_ptr(reg_context, size_offset));
         }
 
         auto const load_bounded_label = as_.new_label();
@@ -3983,11 +3983,11 @@ namespace monad::vm::compiler::native
         stack_.push(read_mem_be(x86::qword_ptr(x86::rax, offset)));
     }
 
-    void Emitter::read_context_uint32_to_word(int32_t const offset)
+    void Emitter::read_context_uint64_to_word(int32_t const offset)
     {
         auto [dst, _] = alloc_general_reg();
         Gpq256 const &gpq = general_reg_to_gpq256(*dst->general_reg());
-        as_.mov(gpq[0].r32(), x86::dword_ptr(reg_context, offset));
+        as_.mov(gpq[0], x86::qword_ptr(reg_context, offset));
         if (stack_.has_deferred_comparison()) {
             as_.mov(gpq[1].r32(), 0);
             as_.mov(gpq[2].r32(), 0);
@@ -6357,9 +6357,9 @@ namespace monad::vm::compiler::native
             release_volatile_general_reg(live);
             spill_avx_reg_range(5);
 
-            static_assert(sizeof(runtime::Memory::size) == sizeof(uint32_t));
+            static_assert(sizeof(runtime::Memory::size) == sizeof(uint64_t));
             as_.cmp(
-                x86::dword_ptr(
+                x86::qword_ptr(
                     reg_context, runtime::context_offset_memory_size),
                 read_end);
             as_.jae(after_increase_label);
@@ -6375,11 +6375,11 @@ namespace monad::vm::compiler::native
             spill_avx_reg_range(5);
 
             as_.lea(x86::rdi, x86::byte_ptr(x86::rax, read_size));
-            static_assert(sizeof(runtime::Memory::size) == sizeof(uint32_t));
+            static_assert(sizeof(runtime::Memory::size) == sizeof(uint64_t));
             as_.cmp(
-                x86::dword_ptr(
+                x86::qword_ptr(
                     reg_context, runtime::context_offset_memory_size),
-                x86::edi);
+                x86::rdi);
             as_.jae(after_increase_label);
         }
 

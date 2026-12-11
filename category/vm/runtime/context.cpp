@@ -40,12 +40,13 @@
 
 using namespace monad::vm::runtime;
 
-static_assert(sizeof(Bin<31>) == sizeof(uint32_t));
-static_assert(alignof(Bin<31>) == alignof(uint32_t));
+// context.S passes Bin arguments in full 64-bit registers:
+static_assert(sizeof(Bin<31>) == sizeof(uint64_t));
+static_assert(alignof(Bin<31>) == alignof(uint64_t));
 static_assert(std::is_standard_layout_v<Bin<31>>);
 
 extern "C" void monad_vm_runtime_increase_capacity(
-    Context *const ctx, uint32_t const old_size, Bin<30> const new_size)
+    Context *const ctx, uint64_t const old_size, Bin<30> const new_size)
 {
     MONAD_DEBUG_ASSERT((*new_size & 31) == 0);
     MONAD_DEBUG_ASSERT(old_size < *new_size);
@@ -97,8 +98,8 @@ namespace monad::vm::runtime
                     .input_data = msg->input_data,
                     .code = code.data(),
                     .return_data = {},
-                    .input_data_size = static_cast<uint32_t>(msg->input_size),
-                    .code_size = static_cast<uint32_t>(code.size()),
+                    .input_data_size = msg->input_size,
+                    .code_size = code.size(),
                     .return_data_size = 0,
                     .tx_context = host.get_tx_context(),
                 },
@@ -137,7 +138,7 @@ namespace monad::vm::runtime
     }
 
     void
-    Context::increase_capacity(uint32_t const old_size, Bin<30> const new_size)
+    Context::increase_capacity(uint64_t const old_size, Bin<30> const new_size)
     {
         monad_vm_runtime_increase_capacity(this, old_size, new_size);
     }
@@ -156,7 +157,7 @@ namespace monad::vm::runtime
         }
 
         auto const size =
-            Memory::Offset::unsafe_from(static_cast<uint32_t>(size_word));
+            Memory::Offset::unsafe_from(static_cast<uint64_t>(size_word));
         if (*size == 0) {
             return std::span<uint8_t const>({});
         }
@@ -167,7 +168,7 @@ namespace monad::vm::runtime
         }
 
         auto const offset =
-            Memory::Offset::unsafe_from(static_cast<uint32_t>(offset_word));
+            Memory::Offset::unsafe_from(static_cast<uint64_t>(offset_word));
 
         auto const memory_end = offset + size;
 

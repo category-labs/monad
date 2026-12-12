@@ -21,6 +21,7 @@
 #include <category/core/keccak.hpp>
 #include <category/core/likely.h>
 #include <category/core/runtime/uint256.hpp>
+#include <category/execution/domain/code_access.hpp>
 #include <category/execution/ethereum/chain/chain.hpp>
 #include <category/execution/ethereum/core/contract/abi_encode.hpp>
 #include <category/execution/ethereum/core/contract/abi_signatures.hpp>
@@ -439,11 +440,12 @@ vm::Result execute_call_message(
 
     bool const private_domain = is_private_domain(host->chain_ctx_);
 
-    // The frame that runs: on a private domain it pays for its access
-    // checks. It is checked against the policy of the contract it runs as
-    // and, if it runs the code of another, against that contract's too: a
-    // DELEGATECALL, a CALLCODE or a call of a delegated EOA would otherwise
-    // run a contract's code past its policy.
+    // The frame that runs: on a private domain it pays for its access check
+    // against the policy of the contract it runs as (`msg.recipient`). If it
+    // borrows another contract's bytecode (`DELEGATECALL`, `CALLCODE`, or
+    // EIP-7702 delegation where `msg.code_address != msg.recipient`), it is
+    // additionally checked in O(1) via `can_read_code(msg.recipient,
+    // msg.code_address)` on DomainSpoke's code-access storage slots.
     std::optional<vm::Message> checked;
     if (MONAD_UNLIKELY(private_domain)) {
         auto const *const spoke = domain_access_spoke(host->chain_ctx_);
@@ -453,13 +455,8 @@ vm::Result execute_call_message(
                 check_domain_access<traits>(
                     *host, state, msg, msg.recipient, *spoke, checked->gas) &&
                 (msg.code_address == msg.recipient ||
-                 check_domain_access<traits>(
-                     *host,
-                     state,
-                     msg,
-                     msg.code_address,
-                     *spoke,
-                     checked->gas));
+                 domain::can_read_code(
+                     state, *spoke, msg.recipient, msg.code_address));
             if (!admitted) {
                 host->domain_access_denied_ = true;
                 vm::Result result{CallStatus::Revert, checked->gas};

@@ -22,6 +22,7 @@ add_library(
   # domain
   "chain_id.cpp"
   "chain_id.hpp"
+  "code_access.hpp"
   "config.hpp"
   "domain_block.hpp"
   "execute_domain_block.cpp"

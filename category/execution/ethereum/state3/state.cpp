@@ -34,6 +34,7 @@
 #include <category/execution/ethereum/state3/account_state.hpp>
 #include <category/execution/ethereum/state3/version_stack.hpp>
 #include <category/execution/ethereum/types/incarnation.hpp>
+#include <category/execution/monad/page_cache/page_cache.hpp>
 #include <category/vm/code.hpp>
 #include <category/vm/vm.hpp>
 
@@ -293,6 +294,16 @@ bytes32_t State::get_storage(Address const &address, bytes32_t const &key)
 }
 
 bytes32_t
+State::read_storage_unvalidated(Address const &address, bytes32_t const &key)
+{
+    auto const account = block_state_.read_account(address);
+    if (!account.has_value()) {
+        return {};
+    }
+    return block_state_.read_storage(address, account->incarnation, key);
+}
+
+bytes32_t
 State::get_transient_storage(Address const &address, bytes32_t const &key)
 {
     return recent_account_state(address).get_transient_storage(key);
@@ -412,6 +423,38 @@ template AccessStatus
 State::access_storage_impl<false>(Address const &, bytes32_t const &);
 template AccessStatus
 State::access_storage_impl<true>(Address const &, bytes32_t const &);
+
+byte_string_view State::page_cache_seed() const
+{
+    return block_state_.page_cache_seed();
+}
+
+page_cache::Tables const *State::page_cache_tables() const
+{
+    return block_state_.page_cache_tables();
+}
+
+void State::record_page_lookup(
+    Address const &address, bytes32_t const &page_key,
+    page_cache::Draw const &draw)
+{
+    page_lookups_.try_emplace(
+        draw.page_hash, PageLookup{address, page_key, draw.first_ticket});
+}
+
+std::vector<page_cache::Draw> State::page_draws() const
+{
+    std::vector<page_cache::Draw> draws;
+    for (auto const &[page_hash, lookup] : page_lookups_) {
+        auto const it = current_.find(lookup.address);
+        if (it != current_.end() &&
+            it->second.recent().page_tracker_.accessed(lookup.page_key)) {
+            draws.push_back(page_cache::Draw{
+                .page_hash = page_hash, .first_ticket = lookup.first_ticket});
+        }
+    }
+    return draws;
+}
 
 PageStorageStatus State::update_page_impl(
     Address const &address, bytes32_t const &key, StorageStatus const status)

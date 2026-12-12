@@ -35,6 +35,19 @@
 #endif
 namespace monad::vm::runtime
 {
+    // Gas charged on top of the base cost for a storage access that is not
+    // warm.
+    template <Traits traits>
+    constexpr int64_t storage_access_cost(AccessStatus const status) noexcept
+    {
+        if constexpr (traits::page_cache_active()) {
+            if (status == AccessStatus::Cached) {
+                return traits::cached_storage_cost();
+            }
+        }
+        return traits::cold_storage_cost();
+    }
+
     template <Traits traits>
     void sload(Context *ctx, uint256_t *result_ptr, uint256_t const *key_ptr)
     {
@@ -44,8 +57,8 @@ namespace monad::vm::runtime
 
         auto const access_status =
             ctx->host->access_storage(ctx->env.recipient, key);
-        if (access_status == AccessStatus::Cold) {
-            ctx->deduct_gas(traits::cold_storage_cost());
+        if (access_status != AccessStatus::Warm) {
+            ctx->deduct_gas(storage_access_cost<traits>(access_status));
         }
 
         auto const value = ctx->host->get_storage(ctx->env.recipient, key);
@@ -80,8 +93,8 @@ namespace monad::vm::runtime
         if constexpr (traits::mip_8_active()) {
             auto const access_status =
                 ctx->host->access_storage(ctx->env.recipient, key);
-            if (access_status == AccessStatus::Cold) {
-                ctx->deduct_gas(traits::cold_storage_cost());
+            if (access_status != AccessStatus::Warm) {
+                ctx->deduct_gas(storage_access_cost<traits>(access_status));
             }
 
             auto const storage_status =

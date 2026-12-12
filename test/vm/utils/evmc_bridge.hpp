@@ -129,7 +129,8 @@ namespace monad::vm::test
     inline evmc_access_status
     to_evmc_access_status(AccessStatus const s) noexcept
     {
-        return static_cast<evmc_access_status>(std::to_underlying(s));
+        // evmc has no cached status: a cached access is a first access
+        return s == AccessStatus::Warm ? EVMC_ACCESS_WARM : EVMC_ACCESS_COLD;
     }
 
     inline evmc_storage_status

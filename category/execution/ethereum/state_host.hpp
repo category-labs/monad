@@ -28,6 +28,8 @@
 #include <category/execution/ethereum/trace/call_tracer.hpp>
 #include <category/execution/ethereum/trace/state_tracer.hpp>
 #include <category/execution/ethereum/transaction_gas.hpp>
+#include <category/execution/monad/db/storage_page.hpp>
+#include <category/execution/monad/page_cache/page_cache.hpp>
 #include <category/vm/evm/access_status.hpp>
 #include <category/vm/evm/delegation.hpp>
 #include <category/vm/evm/message.hpp>
@@ -224,7 +226,18 @@ struct StateHost final : public StateHostBase
     {
         MONAD_TRY
         {
-            return state_.access_storage<traits>(address, key);
+            auto const status = state_.access_storage<traits>(address, key);
+            if constexpr (traits::page_cache_active()) {
+                if (status == AccessStatus::Cold &&
+                    page_cache::access_cold_page(
+                        state_,
+                        static_cast<uint64_t>(tx_context_.block_number),
+                        address,
+                        compute_page_key(key))) {
+                    return AccessStatus::Cached;
+                }
+            }
+            return status;
         }
         MONAD_CATCH(...)
         {

@@ -108,7 +108,10 @@ namespace
             .depth = msg.depth + 1,
             .gas = DOMAIN_ACCESS_CHECK_GAS,
             .recipient = spoke,
-            .sender = msg.sender,
+            // Synthetic self-call so DomainSpoke.canCall can enforce
+            // msg.sender == address(this) and reject direct external calls;
+            // the outer frame's caller (msg.sender) is encoded in calldata.
+            .sender = spoke,
             .input_data = calldata.data(),
             .input_size = calldata.size(),
             .value = {},
@@ -416,8 +419,13 @@ vm::Result execute_call_message(
 
     if (MONAD_UNLIKELY(
             host->domain_access_check_depth_ >= 0 &&
-            msg.depth > host->domain_access_check_depth_ + 1)) {
-        // The policy of an access check has called something.
+            (msg.depth > host->domain_access_check_depth_ + 1 ||
+             (msg.flags & std::to_underlying(vm::CallFlags::Delegated)) !=
+                 0))) {
+        // While an access check runs (DomainSpoke at depth d, policy at d + 1),
+        // nested checks are suppressed. Reject policy subcalls (depth > d + 1)
+        // and EIP-7702 frames (CallFlags::Delegated, not DELEGATECALL) so a
+        // delegated policy EOA cannot run another contract's code unchecked.
         host->domain_access_denied_ = true;
         vm::Result result{CallStatus::Revert, msg.gas};
         call_tracer.on_exit(result);

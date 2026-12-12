@@ -194,11 +194,11 @@ namespace
 
     Transaction transaction(
         std::optional<Address> const to, byte_string data = {},
-        uint64_t const gas_limit = 300'000)
+        uint64_t const gas_limit = 300'000, uint64_t const nonce = 0)
     {
         return Transaction{
             .sc = {.signature = {.r = 1, .s = 1}, .chain_id = DOMAIN},
-            .nonce = 0,
+            .nonce = nonce,
             .max_fee_per_gas = DOMAIN_GAS_PRICE,
             .gas_limit = gas_limit,
             .to = to,
@@ -322,6 +322,28 @@ namespace
             EXPECT_TRUE(receipts.has_value());
             EXPECT_EQ(receipts.value().size(), 1);
             return std::move(receipts.value()[0]);
+        }
+
+        void set_code(Address const &address, byte_string const &bytes)
+        {
+            State state{block_state, Incarnation{NUMBER, 0}};
+            if (!state.account_exists(address)) {
+                state.create_contract(address);
+            }
+            state.set_code(address, bytes);
+            EXPECT_TRUE(block_state.can_merge(state));
+            block_state.merge(state);
+        }
+
+        void set_storage_slot(
+            Address const &address, bytes32_t const &key,
+            bytes32_t const &value)
+        {
+            State state{block_state, Incarnation{NUMBER, 0}};
+            EXPECT_TRUE(state.account_exists(address));
+            state.set_storage(address, key, value);
+            EXPECT_TRUE(block_state.can_merge(state));
+            block_state.merge(state);
         }
 
         bytes32_t storage(Address const &address, uint64_t const slot)
@@ -470,4 +492,115 @@ TEST_F(DomainAccessCheckTest, frame_without_gas_for_its_check_is_denied)
 
     EXPECT_EQ(receipt.status, 0);
     EXPECT_EQ(storage(OPEN, 1), bytes32_t{});
+}
+
+// Implicit checks invoke DomainSpoke.canCall with CALLER == DOMAIN_SPOKE and
+// the outer caller in calldata, so direct external calls fail a self-call check.
+TEST_F(DomainAccessCheckTest, check_calls_spoke_as_itself_with_real_caller_arg)
+{
+    // Reverts unless CALLER == ADDRESS; returns (calldataload(4) == MEMBER).
+    byte_string self_only_spoke{
+        0x33, 0x30, 0x14, 0x60, 0x09, 0x57, 0x5f, 0x5f, 0xfd, 0x5b,
+        0x60, 0x04, 0x35, 0x73};
+    self_only_spoke.append(MEMBER.bytes, sizeof(MEMBER.bytes));
+    self_only_spoke.append(
+        byte_string{0x14, 0x5f, 0x52, 0x60, 0x20, 0x5f, 0xf3});
+    set_code(DOMAIN_SPOKE, self_only_spoke);
+
+    auto const admitted = execute(MEMBER, transaction(OPEN));
+    EXPECT_EQ(admitted.status, 1);
+    EXPECT_EQ(storage(OPEN, 1), bytes32_t{1});
+
+    auto const denied = execute(STRANGER, transaction(OPEN));
+    EXPECT_EQ(denied.status, 0);
+    EXPECT_EQ(storage(OPEN, 1), bytes32_t{1});
+
+    // Direct call sees CALLER == MEMBER != DOMAIN_SPOKE and reverts.
+    byte_string direct_calldata{0xf0, 0xf9, 0x67, 0xe8};
+    direct_calldata += word(MEMBER);
+    auto const direct =
+        execute(MEMBER, transaction(DOMAIN_SPOKE, direct_calldata, 300'000, 1));
+    EXPECT_EQ(direct.status, 0);
+}
+
+// An EIP-7702 delegated policy EOA is rejected fail-closed so it cannot run
+// another contract's bytecode while nested access checks are suppressed.
+TEST_F(DomainAccessCheckTest, delegated_policy_eoa_is_rejected_in_access_check)
+{
+    Address const PROTECTED_ORACLE{0xc9};
+    Address const DELEGATED_POLICY{0xa9};
+
+    // Unconditionally returns ABI true; protected by POLICY (denies STRANGER).
+    byte_string const oracle_code{
+        0x60, 0x01, 0x5f, 0x52, 0x60, 0x20, 0x5f, 0xf3};
+    set_code(PROTECTED_ORACLE, oracle_code);
+    set_storage_slot(
+        DOMAIN_SPOKE,
+        access_policy_slot(PROTECTED_ORACLE),
+        to_bytes(word(POLICY)));
+
+    // Delegate DELEGATED_POLICY -> PROTECTED_ORACLE (0xef0100 || target).
+    byte_string delegation_code{0xef, 0x01, 0x00};
+    delegation_code.append(
+        PROTECTED_ORACLE.bytes, sizeof(PROTECTED_ORACLE.bytes));
+    set_code(DELEGATED_POLICY, delegation_code);
+    set_storage_slot(
+        DOMAIN_SPOKE,
+        access_policy_slot(OPEN),
+        to_bytes(word(DELEGATED_POLICY)));
+
+    auto const receipt = execute(STRANGER, transaction(OPEN));
+    EXPECT_EQ(receipt.status, 0);
+    EXPECT_EQ(storage(OPEN, 1), bytes32_t{});
+}
+
+// A non-7702 leaf DELEGATECALL from DomainSpoke (e.g. to an external library)
+// stays allowed at depth domain_access_check_depth_ + 1.
+TEST_F(DomainAccessCheckTest, spoke_leaf_delegatecall_is_allowed_in_access_check)
+{
+    Address const HELPER_LIB{0xa7};
+    // Returns ABI true (1).
+    byte_string const helper_code{
+        0x60, 0x01, 0x5f, 0x52, 0x60, 0x20, 0x5f, 0xf3};
+    set_code(HELPER_LIB, helper_code);
+
+    // DELEGATECALL(gas, HELPER_LIB, 0, 0, 0, 32); return memory[0..32].
+    byte_string delegating_spoke{0x60, 0x20, 0x5f, 0x5f, 0x5f, 0x73};
+    delegating_spoke.append(HELPER_LIB.bytes, sizeof(HELPER_LIB.bytes));
+    delegating_spoke.append(
+        byte_string{0x5a, 0xf4, 0x50, 0x60, 0x20, 0x5f, 0xf3});
+    set_code(DOMAIN_SPOKE, delegating_spoke);
+
+    auto const receipt = execute(MEMBER, transaction(OPEN));
+    EXPECT_EQ(receipt.status, 1);
+    EXPECT_EQ(storage(OPEN, 1), bytes32_t{1});
+}
+
+// A policy enforcing msg.sender == DOMAIN_SPOKE admits MEMBER and denies
+// STRANGER during implicit checks.
+TEST_F(
+    DomainAccessCheckTest,
+    policy_enforcing_caller_is_spoke_works_with_implicit_check)
+{
+    Address const ONLY_SPOKE_POLICY{0xa8};
+    // Returns (CALLER == DOMAIN_SPOKE) && (calldataload(4) == sload(0)).
+    byte_string policy_code{0x33, 0x73};
+    policy_code.append(DOMAIN_SPOKE.bytes, sizeof(DOMAIN_SPOKE.bytes));
+    policy_code.append(byte_string{
+        0x14, 0x60, 0x04, 0x35, 0x5f, 0x54, 0x14, 0x16,
+        0x5f, 0x52, 0x60, 0x20, 0x5f, 0xf3});
+    set_code(ONLY_SPOKE_POLICY, policy_code);
+    set_storage_slot(ONLY_SPOKE_POLICY, bytes32_t{}, to_bytes(word(MEMBER)));
+    set_storage_slot(
+        DOMAIN_SPOKE,
+        access_policy_slot(GUARDED),
+        to_bytes(word(ONLY_SPOKE_POLICY)));
+
+    auto const admitted = execute(MEMBER, transaction(GUARDED));
+    EXPECT_EQ(admitted.status, 1);
+    EXPECT_EQ(storage(GUARDED, 1), bytes32_t{1});
+
+    auto const denied = execute(STRANGER, transaction(GUARDED));
+    EXPECT_EQ(denied.status, 0);
+    EXPECT_EQ(storage(GUARDED, 1), bytes32_t{1});
 }

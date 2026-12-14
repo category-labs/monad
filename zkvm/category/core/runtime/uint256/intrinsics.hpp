@@ -87,6 +87,15 @@ namespace monad::uint256::intrinsics
         uint64_t *d;
     };
 
+    // Issues the precompile inline and writes the result to d.
+    [[gnu::always_inline]] inline void arith256_mod_to(
+        uint64_t *const d, uint64_t const *const a, uint64_t const *const b,
+        uint64_t const *const c, uint64_t const *const mod) noexcept
+    {
+        Arith256ModParams const params{a, b, c, mod, d};
+        asm volatile("csrs 0x802, %0" : : "r"(&params) : "memory");
+    }
+
     // The result has its own buffer, so the caller may assign it to any of
     // the operands.
     [[gnu::noinline]] inline words_t<4> arith256_mod(
@@ -94,8 +103,7 @@ namespace monad::uint256::intrinsics
         uint64_t const *const c, uint64_t const *const mod) noexcept
     {
         words_t<4> d;
-        Arith256ModParams const params{a, b, c, mod, d.data()};
-        asm volatile("csrs 0x802, %0" : : "r"(&params) : "memory");
+        arith256_mod_to(d.data(), a, b, c, mod);
         return d;
     }
 

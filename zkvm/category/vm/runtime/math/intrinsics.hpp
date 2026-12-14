@@ -13,8 +13,9 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-// Guest kernels for the runtime math interface: MUL, ADD and SUB call ZisK's
-// precompiles, which write their result straight into the EVM stack slot.
+// Guest kernels for the runtime math interface: MUL, ADD, SUB, ADDMOD and
+// MULMOD call ZisK's precompiles, which write their result straight into the
+// EVM stack slot.
 
 #pragma once
 
@@ -78,5 +79,35 @@ namespace monad::vm::runtime
             a.as_words().data(),
             b.as_words().data(),
             b.as_words().data());
+    }
+
+    // EVM ADDMOD and MULMOD for n != 0: arith256_mod writes the result
+    // straight into its stack slot, which may be one of the operands.
+    [[gnu::always_inline]]
+    inline void addmod_nonzero(
+        uint256_t *const result_ptr, uint256_t const *const a_ptr,
+        uint256_t const *const b_ptr, uint256_t const *const n_ptr) noexcept
+    {
+        // (a * 1 + b) % n
+        uint256::intrinsics::arith256_mod_to(
+            result_ptr->as_words().data(),
+            a_ptr->as_words().data(),
+            uint256::intrinsics::one_limbs,
+            b_ptr->as_words().data(),
+            n_ptr->as_words().data());
+    }
+
+    [[gnu::always_inline]]
+    inline void mulmod_nonzero(
+        uint256_t *const result_ptr, uint256_t const *const a_ptr,
+        uint256_t const *const b_ptr, uint256_t const *const n_ptr) noexcept
+    {
+        // (a * b + 0) % n
+        uint256::intrinsics::arith256_mod_to(
+            result_ptr->as_words().data(),
+            a_ptr->as_words().data(),
+            b_ptr->as_words().data(),
+            uint256::intrinsics::zero_limbs,
+            n_ptr->as_words().data());
     }
 }

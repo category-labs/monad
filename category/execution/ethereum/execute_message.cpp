@@ -86,9 +86,10 @@ namespace
 
     // Asks `spoke` whether the frame `msg` of a private domain may run
     // against the policy of `context`, in a static call that `gas`, the
-    // frame's gas, pays for. The spoke may call the policy, which may call
-    // nothing. Anything but true from within DOMAIN_ACCESS_CHECK_GAS denies
-    // the frame.
+    // frame's gas, pays for. The check is two frames deep at most: the
+    // spoke may call the policy, but the policy can call nothing, and a call
+    // it makes fails without running. Anything but true from within
+    // DOMAIN_ACCESS_CHECK_GAS denies the frame.
     template <Traits traits>
     bool check_domain_access(
         StateHost<traits> &host, State &state, vm::Message const &msg,
@@ -125,7 +126,7 @@ namespace
         MONAD_ASSERT(
             result.gas_left >= 0 && result.gas_left <= DOMAIN_ACCESS_CHECK_GAS);
         gas -= DOMAIN_ACCESS_CHECK_GAS - result.gas_left;
-        return !host.domain_access_denied_ && returns_true(result);
+        return returns_true(result);
     }
 
     bool sender_has_balance(State &state, vm::Message const &msg) noexcept
@@ -376,13 +377,6 @@ vm::Result execute_create_message(
                 host->chain_ctx_)) {
             result.status_code = CallStatus::ReserveBalanceViolation;
         }
-        if (MONAD_UNLIKELY(
-                host->domain_access_denied_ &&
-                result.status_code == CallStatus::Success)) {
-            // A denied frame reverts the transaction, whatever its callers
-            // made of it.
-            result = vm::Result{CallStatus::Revert, result.gas_left};
-        }
     }
 
     if (result.status_code == CallStatus::Success) {
@@ -416,9 +410,13 @@ vm::Result execute_call_message(
 
     if (MONAD_UNLIKELY(
             host->domain_access_check_depth_ >= 0 &&
-            msg.depth > host->domain_access_check_depth_ + 1)) {
-        // The policy of an access check has called something.
-        host->domain_access_denied_ = true;
+            (msg.depth > host->domain_access_check_depth_ + 1 ||
+             msg.code_address != msg.recipient))) {
+        // During an access check we skip recursive policy checks. Reject
+        // calls made by the policy, and reject delegated code even at the
+        // policy's own depth. EIP-7702 can redirect the spoke's STATICCALL
+        // without adding a frame: the recipient is the registered policy,
+        // but the code belongs to another account whose policy we skipped.
         vm::Result result{CallStatus::Revert, msg.gas};
         call_tracer.on_exit(result);
         return result;
@@ -429,43 +427,36 @@ vm::Result execute_call_message(
         return std::move(result.value());
     }
 
-    bool const private_domain = is_private_domain(host->chain_ctx_);
-
     // The frame that runs: on a private domain it pays for its access
     // checks. It is checked against the policy of the contract it runs as
     // and, if it runs the code of another, against that contract's too: a
     // DELEGATECALL, a CALLCODE or a call of a delegated EOA would otherwise
     // run a contract's code past its policy.
     std::optional<vm::Message> checked;
-    if (MONAD_UNLIKELY(private_domain)) {
-        auto const *const spoke = domain_access_spoke(host->chain_ctx_);
-        if (spoke != nullptr && host->domain_access_check_depth_ < 0) {
-            checked.emplace(msg);
-            bool const admitted =
-                check_domain_access<traits>(
-                    *host, state, msg, msg.recipient, *spoke, checked->gas) &&
-                (msg.code_address == msg.recipient ||
-                 check_domain_access<traits>(
-                     *host,
-                     state,
-                     msg,
-                     msg.code_address,
-                     *spoke,
-                     checked->gas));
-            if (!admitted) {
-                host->domain_access_denied_ = true;
-                vm::Result result{CallStatus::Revert, checked->gas};
-                reject_frame(*host, state);
-                call_tracer.on_exit(result);
-                return result;
-            }
+    if (auto const *const spoke = domain_access_spoke(host->chain_ctx_);
+        MONAD_UNLIKELY(
+            spoke != nullptr && host->domain_access_check_depth_ < 0)) {
+        checked.emplace(msg);
+        bool const admitted =
+            check_domain_access<traits>(
+                *host, state, msg, msg.recipient, *spoke, checked->gas) &&
+            (msg.code_address == msg.recipient ||
+             check_domain_access<traits>(
+                 *host, state, msg, msg.code_address, *spoke, checked->gas));
+        if (!admitted) {
+            // A denied frame fails like one that reverts: its caller
+            // carries on.
+            vm::Result result{CallStatus::Revert, checked->gas};
+            reject_frame(*host, state);
+            call_tracer.on_exit(result);
+            return result;
         }
     }
     vm::Message const &frame = checked.has_value() ? *checked : msg;
 
     vm::Result result;
     if (auto maybe_result =
-            private_domain
+            is_private_domain(host->chain_ctx_)
                 ? check_call_domain_precompile<traits>(frame)
                 : check_call_precompile<traits>(
                       state, call_tracer, frame, host->log_native_transfers_);
@@ -490,13 +481,6 @@ vm::Result execute_call_message(
                 host->chain_ctx_)) {
             result.status_code = CallStatus::ReserveBalanceViolation;
             result.gas_refund = 0;
-        }
-        if (MONAD_UNLIKELY(
-                host->domain_access_denied_ &&
-                result.status_code == CallStatus::Success)) {
-            // A denied frame reverts the transaction, whatever its callers
-            // made of it.
-            result = vm::Result{CallStatus::Revert, result.gas_left};
         }
     }
 

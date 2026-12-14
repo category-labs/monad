@@ -73,7 +73,7 @@ impl From<Signed<TypedTransaction>> for TxEnvelope {
         let signature = *signed.signature();
         match signed.strip_signature() {
             TypedTransaction::Ethereum(tx) => tx.into_envelope(signature).into(),
-            TypedTransaction::Monad(tx) => Self::Monad(tx.into_signed(signature)),
+            TypedTransaction::Monad(tx) => tx.into_signed(signature).into(),
         }
     }
 }

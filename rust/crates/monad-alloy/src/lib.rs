@@ -22,7 +22,9 @@ mod request;
 
 pub use fillers::{MonadFillers, MonadGasFiller};
 pub use monad_transaction as transaction;
-pub use monad_transaction::{rpc, ReceiptEnvelope, TxEnvelope, TxMonad, TxType, TypedTransaction};
+pub use monad_transaction::{
+    rpc, FlexAuth, MonadAuth, ReceiptEnvelope, TxEnvelope, TxMonad, TxType, TypedTransaction,
+};
 pub use network::MonadNetwork;
 pub use provider::{
     provider_builder, MonadLayer, MonadProvider, MonadProviderBuilder, MonadProviderExt,

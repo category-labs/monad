@@ -73,6 +73,22 @@ impl std::fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+/// The shared verifier, for `monad_transaction::TxEnvelope::authenticate_with`.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Verifier;
+
+impl monad_transaction::FlexVerifier for Verifier {
+    fn verify(
+        &self,
+        scheme_id: u8,
+        pp: &[u8],
+        digest: &[u8; DIGEST_SIZE],
+        auth_data: &[u8],
+    ) -> bool {
+        verify(scheme_id, pp, digest, auth_data).is_ok()
+    }
+}
+
 /// Returns the lengths of the public key and the signature of `scheme_id`, or
 /// `None` if it names no supported scheme.
 pub fn lengths(scheme_id: u8) -> Option<(usize, usize)> {

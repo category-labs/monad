@@ -29,6 +29,7 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <string>
 
 using namespace monad;
 
@@ -235,6 +236,24 @@ TYPED_TEST(TraitsTest, blob_schedule)
         EXPECT_EQ(blob_schedule.max_blobs_per_block, 6);
         EXPECT_EQ(blob_schedule.blob_base_fee_update_fraction, 3'338'477);
     }
+}
+
+// No authentication gas: a flex transaction costs what its ECDSA counterpart
+// costs, and the key and signature are not calldata
+TEST(TransactionGas, FlexAuthCostsWhatEcdsaCosts)
+{
+    using T = MonadTraits<MONAD_NEXT>;
+    for (auto const &vector : test::monad_flex_vectors()) {
+        auto const flex =
+            test::monad_flex_transaction(vector["name"].get<std::string>());
+        Transaction ecdsa = flex;
+        ecdsa.flex_auth = {};
+        ecdsa.sc.signature.r = 1;
+        ecdsa.sc.signature.s = 1;
+        EXPECT_EQ(intrinsic_gas<T>(flex), intrinsic_gas<T>(ecdsa));
+        EXPECT_EQ(floor_data_gas<T>(flex), floor_data_gas<T>(ecdsa));
+    }
+    EXPECT_EQ(intrinsic_gas<T>(test::monad_flex_transaction()), 21000);
 }
 
 TEST(TransactionGas, NativeDynamicPrice)

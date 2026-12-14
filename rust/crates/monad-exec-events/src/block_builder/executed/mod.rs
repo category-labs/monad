@@ -22,10 +22,10 @@ use crate::{
     ffi::{
         monad_bytes32, monad_c_access_list_entry, monad_c_auth_list_entry,
         monad_exec_txn_access_list_entry, monad_exec_txn_auth_list_entry,
-        monad_exec_txn_evm_output, monad_exec_txn_header_start,
+        monad_exec_txn_evm_output, monad_exec_txn_flex_auth, monad_exec_txn_header_start,
     },
     ExecEvent, ExecEventDecoder, ExecEventRef, ExecutedBlock, ExecutedTxn,
-    ExecutedTxnAccessListEntry, ExecutedTxnCallFrame, ExecutedTxnLog,
+    ExecutedTxnAccessListEntry, ExecutedTxnCallFrame, ExecutedTxnFlexAuth, ExecutedTxnLog,
     ExecutedTxnSignedAuthorization,
 };
 
@@ -179,6 +179,7 @@ impl ExecutedBlockBuilder {
                                  input,
                                  access_list,
                                  authorization_list,
+                                 flex_auth,
                                  output,
                              }| {
                                 let TxnOutputReassemblyState {
@@ -194,6 +195,7 @@ impl ExecutedBlockBuilder {
                                     input,
                                     access_list: access_list.into_boxed_slice(),
                                     authorization_list: authorization_list.into_boxed_slice(),
+                                    flex_auth,
                                     receipt,
                                     logs: logs
                                         .into_vec()
@@ -247,6 +249,7 @@ impl ExecutedBlockBuilder {
                     input: data_bytes,
                     access_list: Vec::default(),
                     authorization_list: Vec::default(),
+                    flex_auth: None,
                     output: None,
                 });
 
@@ -335,6 +338,31 @@ impl ExecutedBlockBuilder {
                         r,
                         s,
                     });
+
+                None
+            }
+            ExecEvent::TxnFlexAuth {
+                txn_index,
+                txn_flex_auth: monad_exec_txn_flex_auth { scheme_id, .. },
+                pp_bytes,
+                auth_data_bytes,
+            } => {
+                let state = self.state.as_mut()?;
+
+                let txn_ref = state
+                    .txns
+                    .get_mut(TryInto::<usize>::try_into(txn_index).unwrap())
+                    .expect("ExecutedBlockBuilder TxnFlexAuth txn_index within bounds")
+                    .as_mut()
+                    .expect("ExecutedBlockBuilder TxnFlexAuth txn_index populated from preceding TxnHeaderStart");
+
+                assert!(txn_ref.flex_auth.is_none());
+
+                txn_ref.flex_auth = Some(ExecutedTxnFlexAuth {
+                    scheme_id,
+                    pp: pp_bytes,
+                    auth_data: auth_data_bytes,
+                });
 
                 None
             }

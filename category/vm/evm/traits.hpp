@@ -114,6 +114,8 @@ namespace monad
         { T::mip_8_active() } -> std::same_as<bool>;
         { T::mip_11_active() } -> std::same_as<bool>;
         { T::monad_tx_active() } -> std::same_as<bool>;
+        { T::flex_auth_active() } -> std::same_as<bool>;
+        { T::flex_auth_schemes() } -> std::same_as<uint32_t>;
         { T::mip_24_active() } -> std::same_as<bool>;
         { T::can_create_inside_delegated() } -> std::same_as<bool>;
         { T::charges_gas_limit() } -> std::same_as<bool>;
@@ -347,6 +349,16 @@ namespace monad
         static consteval bool monad_tx_active() noexcept
         {
             return false;
+        }
+
+        static consteval bool flex_auth_active() noexcept
+        {
+            return false;
+        }
+
+        static consteval uint32_t flex_auth_schemes() noexcept
+        {
+            return 0;
         }
 
         static consteval bool mip_24_active() noexcept
@@ -648,6 +660,24 @@ namespace monad
         static consteval bool monad_tx_active() noexcept
         {
             return Rev == MONAD_NEXT;
+        }
+
+        // Type 0x40 flexible authentication: the SENDER and FLEX_AUTH
+        // features. Kept apart from monad_tx_active() so that the two can
+        // activate in different revisions.
+        static consteval bool flex_auth_active() noexcept
+        {
+            return Rev == MONAD_NEXT;
+        }
+
+        // FLEX_AUTH schemes active in this revision: bit i set for scheme_id
+        // i. ML-DSA-65 (0x01) and SLH-DSA-SHA2-128s (0x02) activate with
+        // flexible authentication.
+        static consteval uint32_t flex_auth_schemes() noexcept
+        {
+            return flex_auth_active()
+                       ? (uint32_t{1} << 0x01) | (uint32_t{1} << 0x02)
+                       : 0;
         }
 
         // SLH-DSA-SHA2-128s verification precompile

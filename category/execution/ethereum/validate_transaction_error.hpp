@@ -51,6 +51,9 @@ enum class TransactionError
     InvalidBlobHash,
     EmptyAuthorizationList,
     NativeQuantityOverflow,
+    FeatureNotActive,
+    UnknownAuthScheme,
+    InvalidAuthLength,
 };
 
 MONAD_NAMESPACE_END

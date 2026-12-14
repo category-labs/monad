@@ -47,6 +47,33 @@ fn vectors() -> Vec<Vector> {
     .unwrap()
     .vectors
 }
+// Validly signed transactions whose SENDER names another account.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Unauthenticated {
+    name: String,
+    signer: Address,
+    declared_sender: Address,
+    signing_payload: String,
+    signing_hash: B256,
+    canonical: String,
+    hash: B256,
+}
+
+fn unauthenticated() -> Vec<Unauthenticated> {
+    #[derive(Deserialize)]
+    struct Fixture {
+        unauthenticated: Vec<Unauthenticated>,
+    }
+    serde_json::from_str::<Fixture>(include_str!(
+        "../../../../test/data/monad_type40_vectors.json"
+    ))
+    .unwrap()
+    .unauthenticated
+}
+fn vector(name: &str) -> Vector {
+    vectors().into_iter().find(|v| v.name == name).unwrap()
+}
 fn bytes(hex: &str) -> Vec<u8> {
     hex::decode(hex.strip_prefix("0x").unwrap()).unwrap()
 }
@@ -108,9 +135,140 @@ fn sdk_vectors_agree_on_bytes_hash_digest_sender_and_network_framing() {
         assert_ne!(keccak256(bytes(&v.submission)), v.hash);
         let network = alloy_rlp::encode(&tx);
         assert_eq!(TxEnvelope::decode(&mut network.as_slice()).unwrap(), tx);
+        assert_eq!(tx.authenticate().unwrap(), v.sender, "{}", v.name);
         let json = serde_json::to_value(&tx).unwrap();
-        assert_eq!(serde_json::from_value::<TxEnvelope>(json).unwrap(), tx);
+        if native.tx().sender.is_none() {
+            assert_eq!(serde_json::from_value::<TxEnvelope>(json).unwrap(), tx);
+        }
+        // RPC objects carry `from`, which also restores a signed SENDER.
+        let rpc = rpc::Transaction {
+            inner: Recovered::new_unchecked(tx.clone(), v.sender),
+            ..Default::default()
+        };
+        let json = serde_json::to_value(&rpc).unwrap();
+        assert_eq!(
+            serde_json::from_value::<rpc::Transaction>(json)
+                .unwrap()
+                .into_inner(),
+            tx,
+            "{}",
+            v.name
+        );
     }
+}
+
+#[test]
+fn sender_must_name_the_signer() {
+    use alloy_consensus::crypto::secp256k1;
+    use monad_transaction::AuthError;
+
+    for v in unauthenticated() {
+        let raw = bytes(&v.canonical);
+        let tx = TxEnvelope::decode_2718_exact(&raw).unwrap();
+        assert_eq!(tx.encoded_2718(), raw, "{}", v.name);
+        assert_eq!(*tx.hash(), v.hash);
+        assert_eq!(tx.signature_hash(), v.signing_hash);
+        let native = tx.as_monad().unwrap();
+        assert_eq!(native.tx().sender, Some(v.declared_sender));
+        assert_eq!(native.tx().encoded_for_signing(), bytes(&v.signing_payload));
+        // The signature is valid, but SENDER names a different account.
+        assert_eq!(
+            secp256k1::recover_signer(tx.signature().unwrap(), tx.signature_hash()).unwrap(),
+            v.signer
+        );
+        assert_eq!(
+            tx.authenticate(),
+            Err(AuthError::SenderMismatch {
+                declared: v.declared_sender,
+                recovered: v.signer,
+            })
+        );
+        assert!(tx.recover_signer().is_err());
+        assert!(tx.recover_signer_unchecked().is_err());
+        assert!(tx.clone().try_into_recovered().is_err());
+    }
+
+    // SENDER is signed: without it the digest, and so the signer, change.
+    let v = vector("sender-transfer");
+    let tx = TxEnvelope::decode_2718_exact(&bytes(&v.canonical)).unwrap();
+    let native = tx.as_monad().unwrap();
+    let mut stripped = native.tx().clone();
+    stripped.sender = None;
+    let stripped: TxEnvelope = stripped
+        .into_signed(*native.signature().as_ecdsa().unwrap())
+        .into();
+    assert_ne!(stripped.signature_hash(), tx.signature_hash());
+    assert_ne!(stripped.authenticate().ok(), Some(v.sender));
+}
+
+#[test]
+fn sender_feature_is_one_address_after_the_fees() {
+    use monad_transaction::SubmissionDecodeError::UnsupportedFeature;
+
+    let base = bytes(&vector("sender-transfer").canonical);
+    let entry = |key: u8, value: &[u8]| list(&[&[key][..], value].concat());
+    let last = |features: &Vec<Vec<u8>>| features.len() - 1;
+    // The SENDER value is exactly one 20-byte string.
+    for value in [
+        vec![0x80],
+        alloy_rlp::encode([1u8; 19]),
+        alloy_rlp::encode([1u8; 21]),
+        list(&alloy_rlp::encode([1u8; 20])),
+    ] {
+        let raw = change_features(&base, |features| {
+            let i = last(features);
+            features[i] = entry(0x0c, &value);
+        });
+        assert!(TxEnvelope::decode_2718_exact(&raw).is_err());
+    }
+    // Keys stay strictly ascending, so SENDER cannot precede the fees or repeat.
+    let swapped = change_features(&base, |features| {
+        let i = last(features);
+        features.swap(i - 1, i);
+    });
+    let repeated = change_features(&base, |features| {
+        let sender = features[last(features)].clone();
+        features.push(sender);
+    });
+    for raw in [swapped, repeated] {
+        assert!(TxEnvelope::decode_2718_exact(&raw).is_err());
+    }
+    // AUTH_LIST (0x05) and AUTH_LIST_FLEX (0x0d) are not decoded.
+    let auth_list = change_features(&base, |features| features.insert(3, entry(0x05, &[0xc0])));
+    let flex_list = change_features(&base, |features| features.push(entry(0x0d, &[0xc0])));
+    for (raw, key) in [(auth_list, 0x05), (flex_list, 0x0d)] {
+        assert!(matches!(
+            TxEnvelope::decode_submission_with_error(&with_auxiliary(&raw, &[0xc0])),
+            Err(UnsupportedFeature(k)) if k == key
+        ));
+    }
+}
+
+#[test]
+fn rpc_objects_carry_sender_as_from() {
+    let v = vector("sender-transfer");
+    let tx = TxEnvelope::decode_2718_exact(&bytes(&v.canonical)).unwrap();
+    let rpc = rpc::Transaction {
+        inner: Recovered::new_unchecked(tx.clone(), v.sender),
+        ..Default::default()
+    };
+    let json = serde_json::to_value(&rpc).unwrap();
+    // The eth namespace has no SENDER field.
+    assert!(json.get("sender").is_none());
+    assert_eq!(json["from"], serde_json::json!(v.sender));
+    assert_eq!(
+        serde_json::from_value::<TxEnvelope>(json.clone()).unwrap(),
+        tx
+    );
+    // Another `from` fails the hash check with and without SENDER.
+    let mut wrong = json.clone();
+    wrong["from"] = serde_json::json!(Address::repeat_byte(2));
+    assert!(serde_json::from_value::<TxEnvelope>(wrong.clone()).is_err());
+    assert!(serde_json::from_value::<rpc::Transaction>(wrong).is_err());
+    // Without `from`, the decoder cannot know that SENDER was signed.
+    let mut bare = json;
+    bare.as_object_mut().unwrap().remove("from");
+    assert!(serde_json::from_value::<TxEnvelope>(bare).is_err());
 }
 
 #[test]
@@ -184,7 +342,7 @@ fn low_s_is_a_validity_rule_and_never_a_decode_rewrite() {
         16,
     )
     .unwrap();
-    let sig = signed.signature();
+    let sig = signed.signature().as_ecdsa().unwrap();
     let high: TxEnvelope = signed
         .tx()
         .clone()
@@ -265,7 +423,7 @@ fn rpc_roundtrip_retains_native_widths_and_ethereum_gas_price() {
         },
         Signature::new(U256::ONE, U256::ONE, false),
     ));
-    let sig = *legacy.signature();
+    let sig = *legacy.signature().unwrap();
     let blob = alloy_consensus::TxEip4844Variant::from(alloy_consensus::TxEip4844::default());
     for tx in [
         native,
@@ -403,12 +561,12 @@ fn native_numeric_bounds_preserve_canonical_bytes_and_signing_traits() {
     let signing = tx.encoded_for_signing();
     assert_eq!(tx.payload_len_for_signature(), signing.len());
     assert_eq!(tx.signature_hash(), keccak256(&signing));
-    let signature = *fixture.signature();
+    let signature = *fixture.signature().unwrap();
     let envelope: TxEnvelope = tx.clone().into_signed(signature).into();
     let canonical = envelope.encoded_2718();
     assert_eq!(TxEnvelope::decode_2718_exact(&canonical).unwrap(), envelope);
     assert_eq!(
-        TxEnvelope::decode_submission(&tx.encode_submission(&signature)).unwrap(),
+        TxEnvelope::decode_submission(&tx.encode_submission(&signature.into())).unwrap(),
         envelope
     );
     assert_eq!(*envelope.hash(), keccak256(&canonical));
@@ -499,7 +657,7 @@ fn encoded_lengths_match_at_rlp_boundaries() {
             tx.input = vec![byte; size].into();
             let digest = tx.encoded_for_signing();
             assert_eq!(tx.payload_len_for_signature(), digest.len());
-            let signed: TxEnvelope = tx.into_signed(*fixture.signature()).into();
+            let signed: TxEnvelope = tx.into_signed(*fixture.signature().unwrap()).into();
             let canonical = signed.encoded_2718();
             assert_eq!(canonical.len(), signed.encode_2718_len());
             assert_eq!(signed.length(), alloy_rlp::encode(&signed).len());
@@ -557,17 +715,16 @@ fn future_features_can_supply_missing_call_fields_and_auxiliary_witnesses() {
         // Only the destination is in cleartext.
         features[2] = entry(3, &list(&entry(8, &alloy_rlp::encode([1u8; 20]))));
     });
-    // Encryption uses a test key. Flex Auth and Sender have assigned registry keys.
+    // Encryption and a future authentication use unassigned test keys.
     let encrypted = change_features(&partial, |features| {
         features.push(entry(
             0x21,
             &list(&[vec![1], alloy_rlp::encode([2u8; 32])].concat()),
         ));
     });
-    let flex_auth = change_features(&base, |features| {
+    let future_auth = change_features(&base, |features| {
         features.remove(3); // Replaces the baseline ECDSA signature.
-        features.push(entry(0x0b, &list(&[1, 0x80, 0x80])));
-        features.push(entry(0x0c, &alloy_rlp::encode([1u8; 20])));
+        features.push(entry(0x22, &list(&[1, 0x80, 0x80])));
     });
     let witness = entry(1, &alloy_rlp::encode(&b"witness"[..]));
     let aux = list(&witness);
@@ -577,8 +734,8 @@ fn future_features_can_supply_missing_call_fields_and_auxiliary_witnesses() {
     for (canonical, auxiliary, key) in [
         (&encrypted, &aux[..], 0x21),
         (&encrypted, &[0xc0][..], 0x21),
-        (&flex_auth, &[0xc0][..], 0x0b),
-        (&flex_auth, &aux[..], 0x0b),
+        (&future_auth, &[0xc0][..], 0x22),
+        (&future_auth, &aux[..], 0x22),
     ] {
         assert!(matches!(
             TxEnvelope::decode_submission_with_error(&with_auxiliary(canonical, auxiliary)),
@@ -689,7 +846,7 @@ fn signed_typed_transaction_preserves_signature_and_canonical_identity() {
         .unwrap();
     let raw = bytes(&vector.canonical);
     let envelope = TxEnvelope::decode_2718_exact(&raw).unwrap();
-    let low = *envelope.signature();
+    let low = *envelope.signature().unwrap();
     let typed = monad_transaction::TypedTransaction::from(envelope);
     assert_eq!(typed.signature_hash(), vector.signing_hash);
     let order = U256::from_str_radix(
@@ -702,7 +859,7 @@ fn signed_typed_transaction_preserves_signature_and_canonical_identity() {
         let tx = TxEnvelope::from(typed.clone().into_signed(sig));
         let encoded = tx.encoded_2718();
         let decoded = TxEnvelope::decode_2718_exact(&encoded).unwrap();
-        assert_eq!(*tx.signature(), sig);
+        assert_eq!(*tx.signature().unwrap(), sig);
         assert_eq!(decoded.signature(), tx.signature());
         assert_eq!(*decoded.hash(), keccak256(&encoded));
         assert_eq!(*tx.hash(), *decoded.hash());
@@ -761,4 +918,107 @@ fn deeply_nested_opaque_feature_classifies_without_recursion() {
         TxEnvelope::decode_submission_with_error(&with_auxiliary(&canonical, &[0xc0])),
         Err(SubmissionDecodeError::UnsupportedFeature(0x21))
     ));
+}
+
+#[test]
+fn sender_encoding_edge_cases() {
+    use monad_transaction::AuthError;
+
+    let v = vector("sender-transfer");
+    let base = bytes(&v.canonical);
+    let address = alloy_rlp::encode(v.sender);
+    let last = |features: &Vec<Vec<u8>>| features.len() - 1;
+    for entry in [
+        // A third item after the address
+        list(&[&[0x0c][..], &address, &[0x80]].concat()),
+        // The address under the long form of a string header
+        list(&[&[0x0c, 0xb8, 0x14][..], v.sender.as_slice()].concat()),
+        // The key as a one-byte string instead of the byte itself
+        list(&[&[0x81, 0x0c][..], &address].concat()),
+    ] {
+        let raw = change_features(&base, |features| {
+            let i = last(features);
+            features[i] = entry;
+        });
+        assert!(TxEnvelope::decode_2718_exact(&raw).is_err());
+    }
+
+    // The zero address is a valid encoding that no signer produces.
+    let zero = change_features(&base, |features| {
+        let i = last(features);
+        features[i] = list(&[&[0x0c][..], &alloy_rlp::encode(Address::ZERO)].concat());
+    });
+    let tx = TxEnvelope::decode_2718_exact(&zero).unwrap();
+    assert!(matches!(
+        tx.authenticate(),
+        Err(AuthError::SenderMismatch { declared, .. }) if declared == Address::ZERO
+    ));
+}
+
+#[test]
+fn every_path_applies_the_sender_rule() {
+    use monad_transaction::AuthError;
+
+    for u in unauthenticated() {
+        // The RPC submission form decodes, and authentication still fails.
+        let tx =
+            TxEnvelope::decode_submission(&with_auxiliary(&bytes(&u.canonical), &[0xc0])).unwrap();
+        let mismatch = AuthError::SenderMismatch {
+            declared: u.declared_sender,
+            recovered: u.signer,
+        };
+        assert_eq!(tx.authenticate(), Err(mismatch));
+        // A signer recovered elsewhere goes through the same check.
+        assert_eq!(tx.authenticate_recovered(u.signer), Err(mismatch));
+        let native = tx.as_monad().unwrap();
+        assert_eq!(native.tx().check_sender(u.signer), Err(mismatch));
+        // Signed<TxMonad, MonadAuth> has no alloy recovery, so none can skip SENDER.
+        assert_eq!(native.signature().as_ecdsa().map(|_| ()), Some(()));
+    }
+    // Every decodable vector: the wide ones exceed this crate's field widths.
+    for v in vectors() {
+        if matches!(v.name.as_str(), "wide-fees" | "wide-chain-id") {
+            continue;
+        }
+        let tx = TxEnvelope::decode_2718_exact(&bytes(&v.canonical)).unwrap();
+        assert_eq!(
+            tx.authenticate_recovered(v.sender),
+            Ok(v.sender),
+            "{}",
+            v.name
+        );
+    }
+}
+
+#[test]
+fn rpc_objects_resolve_a_projected_access_list_and_sender_together() {
+    // The specification shows an absent access list as [], and SENDER only as `from`.
+    let v = vector("sender-transfer");
+    let tx = TxEnvelope::decode_2718_exact(&bytes(&v.canonical)).unwrap();
+    assert!(tx.as_monad().unwrap().tx().access_list.is_none());
+    let rpc = rpc::Transaction {
+        inner: Recovered::new_unchecked(tx.clone(), v.sender),
+        ..Default::default()
+    };
+    let mut json = serde_json::to_value(&rpc).unwrap();
+    json["accessList"] = serde_json::json!([]);
+    let decoded = serde_json::from_value::<rpc::Transaction>(json).unwrap();
+    assert_eq!(decoded.inner.inner(), &tx);
+}
+
+#[test]
+fn a_malformed_from_is_an_error() {
+    let v = vector("devnet-transfer");
+    let tx = TxEnvelope::decode_2718_exact(&bytes(&v.canonical)).unwrap();
+    let json = serde_json::to_value(&tx).unwrap();
+    for (from, valid) in [
+        (serde_json::Value::Null, true),
+        (serde_json::json!(v.sender), true),
+        (serde_json::json!("0x1234"), false),
+        (serde_json::json!(7), false),
+    ] {
+        let mut object = json.clone();
+        object["from"] = from;
+        assert_eq!(serde_json::from_value::<TxEnvelope>(object).is_ok(), valid);
+    }
 }

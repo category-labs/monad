@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #include <category/core/address.hpp>
+#include <category/core/assert.h>
 #include <category/core/byte_string.hpp>
 #include <category/core/bytes.hpp>
 #include <category/core/int.hpp>
@@ -144,6 +145,64 @@ namespace
             EXPECT_EQ(post.get_balance(destination), value);
         }
     };
+}
+
+// A FLEX_AUTH transfer signed with OpenSSL, from an account funded like SENDER
+class MonadFlexAuthDispatchTest : public MonadTransactionDispatchTest
+{
+protected:
+    Address fund(Transaction const &tx)
+    {
+        auto const sender = recover_sender(tx);
+        MONAD_ASSERT(sender.has_value());
+        State funding{block_state, Incarnation{0, 0}};
+        funding.add_to_balance(*sender, INITIAL_BALANCE);
+        funding.set_nonce(*sender, INITIAL_NONCE);
+        block_state.merge(funding);
+        return *sender;
+    }
+
+    void expect_transfer(std::string_view const vector)
+    {
+        auto const tx = test::monad_flex_transaction(vector);
+        ASSERT_TRUE(tx.to.has_value());
+        auto const sender = fund(tx);
+        auto const result = dispatch<MONAD_NEXT>(tx, sender);
+        ASSERT_TRUE(result.has_value()) << result.error().message().c_str();
+        EXPECT_EQ(result.value().status, 1u);
+        // No authentication gas: the transfer costs what an ECDSA one does
+        EXPECT_EQ(result.value().gas_used, 21'000);
+
+        State post{block_state, Incarnation{1, 1}};
+        EXPECT_EQ(post.get_nonce(sender), INITIAL_NONCE + 1);
+        EXPECT_EQ(
+            post.get_balance(sender),
+            INITIAL_BALANCE - tx.value - 21'000 * (BASE_FEE + PRIORITY_FEE));
+        EXPECT_EQ(post.get_balance(*tx.to), tx.value);
+        EXPECT_EQ(post.get_balance(BENEFICIARY), 21'000 * PRIORITY_FEE);
+    }
+};
+
+TEST_F(MonadFlexAuthDispatchTest, MlDsa65Transfer)
+{
+    expect_transfer("ml-dsa-65-transfer");
+}
+
+TEST_F(MonadFlexAuthDispatchTest, SlhDsaSha2128sTransfer)
+{
+    expect_transfer("slh-dsa-sha2-128s-transfer");
+}
+
+TEST_F(MonadFlexAuthDispatchTest, RejectedBeforeActivation)
+{
+    auto const tx = test::monad_flex_transaction("ml-dsa-65-transfer");
+    auto const sender = fund(tx);
+    auto const result = dispatch<MONAD_TEN>(tx, sender);
+    ASSERT_TRUE(result.has_error());
+    EXPECT_EQ(result.error(), TransactionError::TypeNotSupported);
+    State post{block_state, Incarnation{1, 1}};
+    EXPECT_EQ(post.get_nonce(sender), INITIAL_NONCE);
+    EXPECT_EQ(post.get_balance(sender), INITIAL_BALANCE);
 }
 
 TEST_F(MonadTransactionDispatchTest, SignedTransfer)

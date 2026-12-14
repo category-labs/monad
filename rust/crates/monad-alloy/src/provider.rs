@@ -15,10 +15,7 @@
 
 use std::borrow::Cow;
 
-use alloy_consensus::{
-    transaction::{RlpEcdsaEncodableTx, SignerRecoverable},
-    Signed,
-};
+use alloy_consensus::{crypto::secp256k1, transaction::TxHashable, SignableTransaction, Signed};
 use alloy_eips::{eip7928::BlockAccessList, BlockId, BlockNumberOrTag};
 use alloy_json_rpc::{RpcRecv, RpcSend};
 use alloy_primitives::{
@@ -45,7 +42,7 @@ use alloy_rpc_types_eth::{
     StorageValuesResponse, SyncStatus,
 };
 use alloy_transport::{TransportError, TransportErrorKind, TransportResult};
-use monad_transaction::{rpc, TxEnvelope, TxMonad, TxType};
+use monad_transaction::{rpc, MonadAuth, TxEnvelope, TxMonad, TxType};
 use serde_json::value::RawValue;
 
 use crate::{MonadFillers, MonadNetwork, MonadTransactionRequest};
@@ -100,8 +97,28 @@ pub fn provider_builder() -> MonadProviderBuilder {
         .layer(MonadLayer)
 }
 
-fn checked_native_submission(tx: &Signed<TxMonad>) -> TransportResult<(Vec<u8>, B256)> {
-    SignerRecoverable::recover_signer(tx).map_err(TransportError::local_usage)?;
+fn checked_native_submission(tx: &Signed<TxMonad, MonadAuth>) -> TransportResult<(Vec<u8>, B256)> {
+    match tx.signature() {
+        // The signature must recover with a low `s`, and a SENDER feature must name the signer.
+        MonadAuth::Ecdsa(signature) => {
+            let signer = secp256k1::recover_signer(signature, tx.tx().signature_hash())
+                .map_err(TransportError::local_usage)?;
+            tx.tx()
+                .check_sender(signer)
+                .map_err(TransportError::local_usage)?;
+        }
+        // The node verifies the signature; check everything that needs no verifier.
+        MonadAuth::Flex(flex) => {
+            tx.tx()
+                .check_flex_sender(flex)
+                .map_err(TransportError::local_usage)?;
+        }
+        MonadAuth::Projected => {
+            return Err(TransportError::local_usage_str(
+                "a projected transaction lacks its key and signature; send its raw bytes",
+            ));
+        }
+    }
     if tx.tx().max_priority_fee_per_gas > tx.tx().max_fee_per_gas {
         return Err(TransportError::local_usage_str(
             "maxPriorityFeePerGas exceeds maxFeePerGas",

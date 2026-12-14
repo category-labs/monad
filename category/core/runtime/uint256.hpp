@@ -638,23 +638,23 @@ constexpr void mulx(
 template <size_t R, size_t M, size_t N>
 MONAD_NO_VECTORIZE [[gnu::always_inline]]
 constexpr words_t<R>
-truncating_mul(words_t<M> const &x, words_t<N> const &y) noexcept
+mul_truncating(words_t<M> const &x, words_t<N> const &y) noexcept
     requires(0 < R && 0 < M && 0 < N && R <= M + N)
 {
     if consteval {
-        return monad::uint256::portable::truncating_mul<R, M, N>(x, y);
+        return monad::uint256::portable::mul_truncating<R, M, N>(x, y);
     }
     else {
-        return monad::uint256::intrinsics::truncating_mul<R, M, N>(x, y);
+        return monad::uint256::intrinsics::mul_truncating<R, M, N>(x, y);
     }
 }
 
 MONAD_NO_VECTORIZE [[gnu::always_inline]]
 constexpr uint256_t
-truncating_mul(uint256_t const &x, uint256_t const &y) noexcept
+mul_truncating(uint256_t const &x, uint256_t const &y) noexcept
 {
     return uint256_t{
-        truncating_mul<uint256_t::num_words>(x.as_words(), y.as_words())};
+        mul_truncating<uint256_t::num_words>(x.as_words(), y.as_words())};
 }
 
 template <size_t M, size_t N>
@@ -662,7 +662,7 @@ MONAD_NO_VECTORIZE [[gnu::always_inline]]
 constexpr words_t<M + N>
 wide_mul(words_t<M> const &x, words_t<N> const &y) noexcept
 {
-    return truncating_mul<M + N>(x, y);
+    return mul_truncating<M + N>(x, y);
 }
 
 MONAD_NO_VECTORIZE
@@ -670,7 +670,7 @@ MONAD_NO_VECTORIZE
 constexpr uint256_t
 operator*(uint256_t const &lhs, uint256_t const &rhs) noexcept
 {
-    return truncating_mul(lhs, rhs);
+    return mul_truncating(lhs, rhs);
 }
 
 [[gnu::always_inline]] constexpr uint256_t &
@@ -1109,9 +1109,9 @@ exp(uint256_t base, uint256_t const &exponent) noexcept
             w + 1 == sig_words ? 64 - std::countl_zero(word_exp) : 64;
         while (significant_bits) {
             if (word_exp & 1) {
-                result = truncating_mul(result, base);
+                result = mul_truncating(result, base);
             }
-            base = truncating_mul(base, base);
+            base = mul_truncating(base, base);
             word_exp >>= 1;
             significant_bits -= 1;
         }
@@ -1370,7 +1370,7 @@ constexpr uint256_t uint256_t::from_string(char const *const str)
                 MONAD_THROW(std::out_of_range, str);
             }
             auto const digit = from_dec(chr);
-            result = (truncating_mul(result, 10)) + digit;
+            result = (mul_truncating(result, 10)) + digit;
             if (result < digit) {
                 MONAD_THROW(std::out_of_range, str);
             }
@@ -1782,7 +1782,7 @@ namespace barrett
                 POST_PRODUCT_SHIFT;
             constexpr size_t prod_words = min_words(prod_bits);
             words_t<prod_words> const prod =
-                truncating_mul<prod_words>(x_shift, reciprocal_);
+                mul_truncating<prod_words>(x_shift, reciprocal_);
             auto const q_hat = rshift<prod_bits, POST_PRODUCT_SHIFT>(prod);
             return q_hat;
         }
@@ -1854,7 +1854,7 @@ namespace barrett
             // for the product and then branch on the MSB and add, but
             // empirically this has no performance impact.
             words_t<MAX_R_HAT_WORDS> const qv =
-                truncating_mul<MAX_R_HAT_WORDS>(q_hat, denominator_);
+                mul_truncating<MAX_R_HAT_WORDS>(q_hat, denominator_);
 
             // If the quotient estimate is too small, r_hat keeps the true
             // remainder plus the denominator copies that were not
@@ -1862,7 +1862,7 @@ namespace barrett
             // overestimate.
             words_t<MAX_R_HAT_WORDS> r_hat;
             if constexpr (MULTIPLIER_BITS) {
-                auto const xy = truncating_mul<MAX_R_HAT_WORDS>(x, multiplier_);
+                auto const xy = mul_truncating<MAX_R_HAT_WORDS>(x, multiplier_);
                 r_hat = subb_truncating<MAX_R_HAT_WORDS>(xy, qv).value;
             }
             else {

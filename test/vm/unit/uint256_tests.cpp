@@ -522,12 +522,12 @@ TEST(uint256, arithmetic)
 }
 
 template <size_t R, size_t M, size_t N>
-void check_truncating_mul(
+void check_mul_truncating(
     words_t<M> const &x, words_t<N> const &y,
     words_t<M + N> const &full) noexcept
 {
-    auto const prod_rt = monad::uint256::intrinsics::truncating_mul<R>(x, y);
-    auto const prod_ce = monad::uint256::portable::truncating_mul<R>(x, y);
+    auto const prod_rt = monad::uint256::intrinsics::mul_truncating<R>(x, y);
+    auto const prod_ce = monad::uint256::portable::mul_truncating<R>(x, y);
     for (size_t i = 0; i < R; i++) {
         ASSERT_EQ(prod_rt[i], full[i]);
         ASSERT_EQ(prod_ce[i], full[i]);
@@ -559,8 +559,8 @@ TEST(uint256, multiplication)
             words_t<2> product{
                 static_cast<uint64_t>(product_u128),
                 static_cast<uint64_t>(product_u128 >> 64)};
-            check_truncating_mul<1, 1, 1>({x}, {y}, product);
-            check_truncating_mul<2, 1, 1>({x}, {y}, product);
+            check_mul_truncating<1, 1, 1>({x}, {y}, product);
+            check_mul_truncating<2, 1, 1>({x}, {y}, product);
         }
     }
     // 2-word x 1-word
@@ -577,13 +577,13 @@ TEST(uint256, multiplication)
             auto const intx_product = intx_umul_words(x, y);
             ASSERT_EQ(intx_product[3], 0UL);
 
-            check_truncating_mul<1>(x, y, intx_product);
-            check_truncating_mul<2>(x, y, intx_product);
-            check_truncating_mul<3>(x, y, intx_product);
+            check_mul_truncating<1>(x, y, intx_product);
+            check_mul_truncating<2>(x, y, intx_product);
+            check_mul_truncating<3>(x, y, intx_product);
 
-            check_truncating_mul<1>(y, x, intx_product);
-            check_truncating_mul<2>(y, x, intx_product);
-            check_truncating_mul<3>(y, x, intx_product);
+            check_mul_truncating<1>(y, x, intx_product);
+            check_mul_truncating<2>(y, x, intx_product);
+            check_mul_truncating<3>(y, x, intx_product);
         }
     }
     // 2-word x 2-word
@@ -591,15 +591,15 @@ TEST(uint256, multiplication)
         for (auto const &y : two_word_inputs) {
             auto const intx_product = intx_umul_words(x, y);
 
-            check_truncating_mul<1>(x, y, intx_product);
-            check_truncating_mul<2>(x, y, intx_product);
-            check_truncating_mul<3>(x, y, intx_product);
-            check_truncating_mul<4>(x, y, intx_product);
+            check_mul_truncating<1>(x, y, intx_product);
+            check_mul_truncating<2>(x, y, intx_product);
+            check_mul_truncating<3>(x, y, intx_product);
+            check_mul_truncating<4>(x, y, intx_product);
 
-            check_truncating_mul<1>(y, x, intx_product);
-            check_truncating_mul<2>(y, x, intx_product);
-            check_truncating_mul<3>(y, x, intx_product);
-            check_truncating_mul<4>(y, x, intx_product);
+            check_mul_truncating<1>(y, x, intx_product);
+            check_mul_truncating<2>(y, x, intx_product);
+            check_mul_truncating<3>(y, x, intx_product);
+            check_mul_truncating<4>(y, x, intx_product);
         }
     }
     // 4-word x 4-word
@@ -610,14 +610,14 @@ TEST(uint256, multiplication)
 
             auto const intx_product = intx_umul_words(x, y);
 
-            check_truncating_mul<1>(x, y, intx_product);
-            check_truncating_mul<2>(x, y, intx_product);
-            check_truncating_mul<3>(x, y, intx_product);
-            check_truncating_mul<4>(x, y, intx_product);
-            check_truncating_mul<5>(x, y, intx_product);
-            check_truncating_mul<6>(x, y, intx_product);
-            check_truncating_mul<7>(x, y, intx_product);
-            check_truncating_mul<8>(x, y, intx_product);
+            check_mul_truncating<1>(x, y, intx_product);
+            check_mul_truncating<2>(x, y, intx_product);
+            check_mul_truncating<3>(x, y, intx_product);
+            check_mul_truncating<4>(x, y, intx_product);
+            check_mul_truncating<5>(x, y, intx_product);
+            check_mul_truncating<6>(x, y, intx_product);
+            check_mul_truncating<7>(x, y, intx_product);
+            check_mul_truncating<8>(x, y, intx_product);
         }
     }
 }

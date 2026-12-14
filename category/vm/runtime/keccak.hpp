@@ -20,12 +20,13 @@
 #include <category/core/runtime/uint256.hpp>
 #include <category/vm/evm/traits.hpp>
 #include <category/vm/runtime/bin.hpp>
+#include <category/vm/runtime/inline_policy.hpp>
 #include <category/vm/runtime/types.hpp>
 
 namespace monad::vm::runtime
 {
     template <Traits traits>
-    inline void sha3(
+    MONAD_VM_RUNTIME_NOINLINE inline void sha3(
         Context *ctx, uint256_t *result_ptr, uint256_t const *offset_ptr,
         uint256_t const *size_ptr)
     {

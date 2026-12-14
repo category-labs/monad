@@ -18,10 +18,19 @@
 // Settings of the guest's interpreter handlers. The host interpreter has no
 // such header: its handlers read the dispatch table directly.
 
+// Inline handlers into their opcode slots in execute.cpp. Tail-called helpers
+// remain separate functions (MONAD_VM_TWIN_CALL); handler pointers carry no
+// calling-convention attribute (MONAD_VM_POINTER_CALL).
+#define MONAD_VM_INSTRUCTION_CALL __attribute__((always_inline)) inline
+#define MONAD_VM_INLINE_INSTRUCTION_CALL MONAD_VM_INSTRUCTION_CALL
+#define MONAD_VM_TWIN_CALL
+#define MONAD_VM_POINTER_CALL
+
 // Pass the table base in a seventh register argument to avoid reloading it at
-// each dispatch. All dispatching handlers must use MONAD_VM_TBL_PARAM and
-// MONAD_VM_TBL_ARG.
+// each dispatch: the slots' base where the revision has them
+// (dispatch_table, instruction_table.hpp), the table's otherwise. All
+// dispatching handlers must use MONAD_VM_TBL_PARAM and MONAD_VM_TBL_ARG.
 #define MONAD_VM_TBL_TYPE , void const *
 #define MONAD_VM_TBL_PARAM , void const *table_base
 #define MONAD_VM_TBL_ARG , table_base
-#define MONAD_VM_TABLE_REF (static_cast<InstrEval const *>(table_base))
+#define MONAD_VM_TABLE_REF (dispatch_table<traits>(table_base))

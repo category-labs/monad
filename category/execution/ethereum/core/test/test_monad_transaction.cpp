@@ -246,7 +246,7 @@ TEST(MonadTransaction, RejectsMalformedFeaturesAndParentOverflow)
     mutated.insert(mutated.begin() + 3, byte_string{0xc2, 0x05, 0xc0});
     reject(mutated, rlp::DecodeError::UnsupportedFeature);
     mutated = features;
-    // The superseded destination, value and data keys cannot identify a CALL.
+    // A CALL accepts only the 0x08-0x0a keys.
     mutated[2] = rlp::encode_list2(
         byte_string{0x03},
         rlp::encode_list2(

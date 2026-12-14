@@ -121,7 +121,7 @@ namespace
         }
 
         void expect_success(
-            std::string_view fixture, Address const &destination,
+            std::string_view const fixture, Address const &destination,
             uint256_t const value, uint64_t const gas)
         {
             auto const tx = test::monad_transaction_from_vector(fixture);

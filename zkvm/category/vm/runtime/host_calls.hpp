@@ -43,16 +43,19 @@
 namespace monad::vm::runtime
 {
     // Warm the slot and return its previous access status. Read the slot into
-    // value only if it was warm or can_pay_cold_access is true.
+    // value only if it was warm or can_pay_cold_access is true. Out of line,
+    // like the runtime calls of inline_policy.hpp: its body is larger than
+    // the SLOAD handler's fixed-size slot in the interpreter.
     template <Traits traits>
-    AccessStatus guest_sload_into(
+    [[gnu::noinline]] AccessStatus guest_sload_into(
         Host &, Address const &, bytes32_t const &key, bool can_pay_cold_access,
         uint256_t &value) noexcept;
 
     // Warm the slot and return its previous access status. Write value only if
-    // the slot was warm or can_pay_cold_access is true.
+    // the slot was warm or can_pay_cold_access is true. Out of line for the
+    // same reason: its body is larger than the SSTORE handler's slot.
     template <Traits traits>
-    SstoreStatus guest_sstore_into(
+    [[gnu::noinline]] SstoreStatus guest_sstore_into(
         Host &, Address const &, bytes32_t const &key, bytes32_t const &value,
         bool can_pay_cold_access) noexcept;
 

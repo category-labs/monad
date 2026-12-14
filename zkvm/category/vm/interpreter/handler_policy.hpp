@@ -1,0 +1,27 @@
+// Copyright (C) 2025-26 Category Labs, Inc.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+#pragma once
+
+// Settings of the guest's interpreter handlers. The host interpreter has no
+// such header: its handlers read the dispatch table directly.
+
+// Inline handlers into their opcode slots in execute.cpp. Tail-called helpers
+// remain separate functions (MONAD_VM_TWIN_CALL); handler pointers carry no
+// calling-convention attribute (MONAD_VM_POINTER_CALL).
+#define MONAD_VM_INSTRUCTION_CALL __attribute__((always_inline)) inline
+#define MONAD_VM_INLINE_INSTRUCTION_CALL MONAD_VM_INSTRUCTION_CALL
+#define MONAD_VM_TWIN_CALL
+#define MONAD_VM_POINTER_CALL

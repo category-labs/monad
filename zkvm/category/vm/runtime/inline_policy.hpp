@@ -24,3 +24,9 @@
 // Inline call_impl into each call opcode: no argument or result copies, and
 // each caller's constant call kind and flags remove unused branches.
 #define MONAD_VM_CALL_IMPL_INLINE [[gnu::always_inline]] inline
+
+// Keep SHA3, account and code queries, transient storage, logs,
+// BLOCKHASH, CALL, CALLCODE and CREATE out of the interpreter's
+// fixed-size opcode slots (execute.cpp): inlined there, their bodies
+// overflow a slot.
+#define MONAD_VM_RUNTIME_NOINLINE [[gnu::noinline]]

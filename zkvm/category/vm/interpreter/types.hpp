@@ -16,6 +16,7 @@
 #pragma once
 
 #include <category/core/runtime/uint256.hpp>
+#include <category/vm/interpreter/handler_policy.hpp>
 #include <category/vm/interpreter/intercode.hpp>
 #include <category/vm/interpreter/stack_top.hpp>
 #include <category/vm/runtime/types.hpp>
@@ -23,64 +24,14 @@
 #include <array>
 #include <cstdint>
 
-/**
- * This attribute changes the calling convention of the tail-called instruction
- * dispatch functions so that their pinned arguments are passed in different
- * registers to the usual SysV ABI. Doing so means that we perform far less
- * shuffling of arguments when making calls into the runtime: the non-tail
- * runtime function calls get to use the regular SysV registers, and must
- * preserve the registers used for argument threading.
- *
- * See https://blog.reverberate.org/2025/02/10/tail-call-updates.html for a good
- * reference to this technique.
- *
- * Restricted to Clang: gcc-15 does not support preserve_none, and g++-16 (which
- * does) miscompiles it together with the musttail dispatch below at -Og,
- * corrupting gas accounting (wrong gas_used / state root in ethereum_test). It
- * is only a marginal register-allocation optimisation, so gating it to Clang
- * costs nothing on GCC.
- */
-#if defined(__has_attribute) && defined(__clang__)
-    #if __has_attribute(preserve_none)
-        #define MONAD_VM_INSTRUCTION_CALL __attribute__((preserve_none))
-    #else
-        #define MONAD_VM_INSTRUCTION_CALL
-    #endif
-#else
-    #define MONAD_VM_INSTRUCTION_CALL
-#endif
-
-/**
- * The combination of `preserve_none` and Clang's address sanitizer breaks
- * things, so we disable the calling convention in that scenario. The attribute
- * is only a marginal optimisation that changes register allocation slightly,
- * and so it's OK to disable in this specific scenario.
- *
- * See: https://github.com/llvm/llvm-project/issues/95928
- */
-#if defined(__clang__)
-    #if defined(__has_feature)
-        #if __has_feature(address_sanitizer)
-            #undef MONAD_VM_INSTRUCTION_CALL
-            #define MONAD_VM_INSTRUCTION_CALL
-        #endif
-    #endif
-#endif
-
 namespace monad::vm::interpreter
 {
-    // The last argument is the dispatch table's base, passed along so that each
-    // dispatch need not reload it. It is untyped because InstrEval cannot name
-    // itself.
-    using InstrEval = void MONAD_VM_INSTRUCTION_CALL (*)(
+    // The last argument is the slots' or the table's base, passed along so that
+    // each dispatch need not reload it. It is untyped because InstrEval cannot
+    // name itself.
+    using InstrEval = void MONAD_VM_POINTER_CALL (*)(
         runtime::Context &, Intercode const &, uint256_t const *, StackTop,
         int64_t, uint8_t const *, void const *);
 
     using InstrTable = std::array<InstrEval, 256>;
-
-    [[gnu::always_inline]] inline InstrEval
-    handler_at(void const *const table_base, uint8_t const opcode)
-    {
-        return static_cast<InstrEval const *>(table_base)[opcode];
-    }
 }

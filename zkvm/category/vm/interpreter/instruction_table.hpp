@@ -35,6 +35,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <type_traits>
 #include <utility>
 
 #if defined(__has_attribute)
@@ -47,6 +48,47 @@
     #error "No compiler support for __has_attribute"
 #endif
 
+namespace monad::vm::interpreter
+{
+    // The linker places handlers in opcode order, in 1 << slot_shift byte
+    // slots. Dispatch computes base + (opcode << slot_shift), without a
+    // pointer lookup.
+    inline constexpr size_t slot_shift = 10;
+
+    // The revisions whose handlers have slots: the EVM ones the guest runs.
+    // Other traits dispatch through their table.
+    template <Traits traits>
+    inline constexpr bool has_slots =
+        std::is_same_v<traits, EvmTraits<traits::evm_rev()>> &&
+        traits::evm_rev() >= EvmRevision::Berlin &&
+        traits::evm_rev() <= EvmRevision::Amsterdam;
+
+    struct SlotTable
+    {
+        void const *base;
+
+        [[gnu::always_inline]] InstrEval
+        operator[](size_t const opcode) const noexcept
+        {
+            return reinterpret_cast<InstrEval>(
+                reinterpret_cast<uintptr_t>(base) + (opcode << slot_shift));
+        }
+    };
+
+    // What a handler dispatches through: the slots' base, or the table.
+    template <Traits traits>
+    [[gnu::always_inline]] inline auto
+    dispatch_table(void const *const table_base) noexcept
+    {
+        if constexpr (has_slots<traits>) {
+            return SlotTable{table_base};
+        }
+        else {
+            return static_cast<InstrEval const *>(table_base);
+        }
+    }
+}
+
 #define MONAD_VM_NEXT_N(OP, ADV)                                               \
     do {                                                                       \
         static constexpr auto delta =                                          \
@@ -57,7 +99,8 @@
         if constexpr (debug_enabled) {                                         \
             trace(analysis, gas_remaining, instr_ptr);                         \
         }                                                                      \
-        MONAD_VM_MUST_TAIL return handler_at(table_base, *instr_ptr)(          \
+        MONAD_VM_MUST_TAIL return dispatch_table<traits>(                      \
+            table_base)[*instr_ptr](                                           \
             ctx,                                                               \
             analysis,                                                          \
             stack_bottom,                                                      \
@@ -1382,7 +1425,7 @@ namespace monad::vm::interpreter
         if constexpr (debug_enabled) {
             trace(analysis, gas_remaining, new_ip);
         }
-        MONAD_VM_MUST_TAIL return handler_at(table_base, *new_ip)(
+        MONAD_VM_MUST_TAIL return dispatch_table<traits>(table_base)[*new_ip](
             ctx,
             analysis,
             stack_bottom,
@@ -1407,7 +1450,8 @@ namespace monad::vm::interpreter
             if constexpr (debug_enabled) {
                 trace(analysis, gas_remaining, new_ip);
             }
-            MONAD_VM_MUST_TAIL return handler_at(table_base, *new_ip)(
+            MONAD_VM_MUST_TAIL return dispatch_table<traits>(
+                table_base)[*new_ip](
                 ctx,
                 analysis,
                 stack_bottom,
@@ -1421,7 +1465,8 @@ namespace monad::vm::interpreter
             if constexpr (debug_enabled) {
                 trace(analysis, gas_remaining, instr_ptr);
             }
-            MONAD_VM_MUST_TAIL return handler_at(table_base, *instr_ptr)(
+            MONAD_VM_MUST_TAIL return dispatch_table<traits>(
+                table_base)[*instr_ptr](
                 ctx,
                 analysis,
                 stack_bottom,
@@ -1621,7 +1666,7 @@ namespace monad::vm::interpreter
             SELFDESTRUCT, runtime::selfdestruct<traits>);
     }
 
-    MONAD_VM_INSTRUCTION_CALL inline void stop(
+    MONAD_VM_INLINE_INSTRUCTION_CALL void stop(
         runtime::Context &ctx, Intercode const &analysis,
         uint256_t const *const stack_bottom, StackTop const stack_top,
         int64_t const gas_remaining, uint8_t const *, void const *)
@@ -1631,7 +1676,7 @@ namespace monad::vm::interpreter
         handler_exit(ctx, Success);
     }
 
-    MONAD_VM_INSTRUCTION_CALL inline void invalid(
+    MONAD_VM_INLINE_INSTRUCTION_CALL void invalid(
         runtime::Context &ctx, Intercode const &, uint256_t const *, StackTop,
         int64_t const gas_remaining, uint8_t const *, void const *)
     {

@@ -111,9 +111,6 @@ struct StateHost final : public StateHostBase
     // The depth of the access check of a private domain that is running, or
     // -1 outside one.
     int32_t domain_access_check_depth_{-1};
-    // Whether an access check of a private domain has denied a call frame of
-    // the transaction.
-    bool domain_access_denied_{false};
 
     StateHost(
         CallTracerBase &call_tracer, trace::StateTracer &state_tracer,

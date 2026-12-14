@@ -70,6 +70,9 @@ namespace monad::uint256::intrinsics
             .value = sub_borrow, .carry = static_cast<bool>(borrow_out)};
     }
 
+    // shld and shrd are single instructions and accept a shift of zero.
+    inline constexpr bool native_double_shift = true;
+
     [[gnu::always_inline]]
     inline uint64_t
     shld(uint64_t high, uint64_t const low, uint8_t const shift) noexcept

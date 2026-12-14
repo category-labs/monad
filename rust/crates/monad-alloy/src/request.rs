@@ -228,8 +228,10 @@ impl From<TransactionRequest> for MonadTransactionRequest {
         Self { inner }
     }
 }
-/// Requests cannot build the SENDER feature yet, so a SENDER transaction converts to a request
-/// that builds without it, changing its signing digest and hash. `from` keeps the declared sender.
+/// Requests do not carry SENDER: `from` keeps the declared sender, and a
+/// [`MonadWallet`](crate::MonadWallet) sets SENDER again when a FLEX_AUTH key signs. An ECDSA
+/// transaction with SENDER converts to a request that builds without it, changing its signing
+/// digest and hash.
 impl From<TxMonad> for MonadTransactionRequest {
     fn from(tx: TxMonad) -> Self {
         Self {
@@ -445,7 +447,7 @@ impl NetworkTransactionBuilder<MonadNetwork> for MonadTransactionRequest {
                 value: tx.value.unwrap_or_default(),
                 input: tx.input.into_input().unwrap_or_default(),
                 access_list: tx.access_list,
-                // Requests do not build SENDER yet.
+                // A MonadWallet sets SENDER when a FLEX_AUTH key signs
                 sender: None,
             }
             .into())

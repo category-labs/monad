@@ -15,14 +15,19 @@ alloy-primitives = { workspace = true }
 alloy-provider = { workspace = true }
 alloy-rpc-client = { workspace = true }
 alloy-rpc-types-eth = { workspace = true }
+alloy-signer = { workspace = true }
 alloy-transport = { workspace = true }
 async-trait = { workspace = true }
+aws-lc-rs = { workspace = true, optional = true }
 futures = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
+slh-dsa = { workspace = true, optional = true, features = ["zeroize"] }
+zeroize = { workspace = true, optional = true }
 
 [features]
 default = []
+post-quantum = ["dep:aws-lc-rs", "dep:slh-dsa", "dep:zeroize"]
 pubsub = ["alloy-provider/pubsub"]
 reqwest = ["alloy-provider/reqwest"]
 reqwest-rustls-tls = ["reqwest", "alloy-provider/reqwest-rustls-tls"]
@@ -32,7 +37,6 @@ name = "inspect"
 required-features = ["reqwest"]
 
 [dev-dependencies]
-alloy-signer = { workspace = true }
 alloy-signer-local = { workspace = true }
 tokio = { workspace = true }
 tower = { workspace = true, features = ["util"] }

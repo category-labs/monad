@@ -80,7 +80,7 @@ namespace monad::vm::runtime
             return;
         }
 
-        *result_ptr = addmod(*a_ptr, *b_ptr, *n_ptr);
+        addmod_nonzero(result_ptr, a_ptr, b_ptr, n_ptr);
     }
 
     constexpr void mulmod(
@@ -92,7 +92,7 @@ namespace monad::vm::runtime
             return;
         }
 
-        *result_ptr = mulmod(*a_ptr, *b_ptr, *n_ptr);
+        mulmod_nonzero(result_ptr, a_ptr, b_ptr, n_ptr);
     }
 
     template <Traits traits>

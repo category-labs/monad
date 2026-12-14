@@ -52,4 +52,21 @@ namespace monad::vm::runtime
     {
         b = a - b;
     }
+
+    // EVM ADDMOD and MULMOD for n != 0. The result may alias an operand.
+    [[gnu::always_inline]]
+    constexpr void addmod_nonzero(
+        uint256_t *const result_ptr, uint256_t const *const a_ptr,
+        uint256_t const *const b_ptr, uint256_t const *const n_ptr) noexcept
+    {
+        *result_ptr = addmod(*a_ptr, *b_ptr, *n_ptr);
+    }
+
+    [[gnu::always_inline]]
+    constexpr void mulmod_nonzero(
+        uint256_t *const result_ptr, uint256_t const *const a_ptr,
+        uint256_t const *const b_ptr, uint256_t const *const n_ptr) noexcept
+    {
+        *result_ptr = mulmod(*a_ptr, *b_ptr, *n_ptr);
+    }
 }

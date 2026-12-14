@@ -19,6 +19,7 @@
 #include <category/core/likely.h>
 #include <category/core/result.hpp>
 #include <category/core/runtime/uint256.hpp>
+#include <category/core/runtime/uint256/operations.hpp>
 
 #include <array>
 #include <cstdint>
@@ -63,7 +64,8 @@ Result<uint256_t> checked_mul(uint256_t const &x, uint256_t const &y) noexcept
 {
     // Compute the full 512-bit product; overflow iff any upper word is set.
     auto const prod =
-        mul_truncating<2 * uint256_t::num_words>(x.as_words(), y.as_words());
+        uint256::operations::mul_truncating<2 * uint256_t::num_words>(
+            x.as_words(), y.as_words());
     if (MONAD_UNLIKELY((prod[4] | prod[5] | prod[6] | prod[7]) != 0)) {
         return MathError::Overflow;
     }

@@ -124,7 +124,6 @@ namespace monad::uint256::operations
         words_t<4> const &u, words_t<4> const &v,
         words_t<4> const &mod) noexcept
     {
-        auto const prod = wide_mul(u, v);
-        return udivrem(prod, mod).rem;
+        return udivrem(mul_truncating<8, 4, 4>(u, v), mod).rem;
     }
 }

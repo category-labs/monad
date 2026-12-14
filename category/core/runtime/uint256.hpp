@@ -179,24 +179,18 @@ public:
     friend constexpr result_with_carry<uint256_t>
     subb(uint256_t const &lhs, uint256_t const &rhs) noexcept
     {
-        using uint256::operations::subb;
-        auto [w0, b0] = subb(lhs[0], rhs[0], false);
-        auto [w1, b1] = subb(lhs[1], rhs[1], b0);
-        auto [w2, b2] = subb(lhs[2], rhs[2], b1);
-        auto [w3, b3] = subb(lhs[3], rhs[3], b2);
-        return {.value = uint256_t{w0, w1, w2, w3}, .carry = b3};
+        auto [value, borrow] =
+            uint256::operations::subb(lhs.as_words(), rhs.as_words());
+        return {.value = uint256_t{value}, .carry = borrow};
     }
 
     [[gnu::always_inline]]
     friend constexpr result_with_carry<uint256_t>
     addc(uint256_t const &lhs, uint256_t const &rhs) noexcept
     {
-        using uint256::operations::addc;
-        auto [w0, c0] = addc(lhs[0], rhs[0], false);
-        auto [w1, c1] = addc(lhs[1], rhs[1], c0);
-        auto [w2, c2] = addc(lhs[2], rhs[2], c1);
-        auto [w3, c3] = addc(lhs[3], rhs[3], c2);
-        return {.value = uint256_t{w0, w1, w2, w3}, .carry = c3};
+        auto [value, carry] =
+            uint256::operations::addc(lhs.as_words(), rhs.as_words());
+        return {.value = uint256_t{value}, .carry = carry};
     }
 
     [[gnu::always_inline]]
@@ -1666,7 +1660,8 @@ namespace barrett
         requires(Params.input_bits == 512 && Params.multiplier_bits == 0)
     {
         uint256_t remainder{0};
-        auto xy = uint256::operations::wide_mul(x.as_words(), y.as_words());
+        auto xy = uint256::operations::mul_truncating<2 * uint256_t::num_words>(
+            x.as_words(), y.as_words());
         auto rem{
             std::span<uint64_t, uint256_t::num_words>(remainder.as_words())};
         rec.reduce(xy, std::span<uint64_t, 0>{}, rem);

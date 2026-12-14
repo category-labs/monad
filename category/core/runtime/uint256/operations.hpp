@@ -34,64 +34,44 @@
 
 namespace monad::uint256::operations
 {
-    [[gnu::always_inline]]
-    constexpr result_with_carry<uint64_t>
+
+#define MONAD_UINT256_DISPATCH(...)                                            \
+    if consteval {                                                             \
+        return portable::__VA_ARGS__;                                          \
+    }                                                                          \
+    else {                                                                     \
+        return intrinsics::__VA_ARGS__;                                        \
+    }
+
+    [[gnu::always_inline]] constexpr result_with_carry<uint64_t>
     addc(uint64_t const lhs, uint64_t const rhs, bool const carry_in) noexcept
     {
-        if consteval {
-            return monad::uint256::portable::addc(lhs, rhs, carry_in);
-        }
-        else {
-            return monad::uint256::intrinsics::addc(lhs, rhs, carry_in);
-        }
+        MONAD_UINT256_DISPATCH(addc(lhs, rhs, carry_in))
     }
 
     [[gnu::always_inline]] constexpr result_with_carry<uint64_t>
     subb(uint64_t const lhs, uint64_t const rhs, bool const borrow_in) noexcept
     {
-        if consteval {
-            return monad::uint256::portable::subb(lhs, rhs, borrow_in);
-        }
-        else {
-            return monad::uint256::intrinsics::subb(lhs, rhs, borrow_in);
-        }
+        MONAD_UINT256_DISPATCH(subb(lhs, rhs, borrow_in))
     }
 
-    [[gnu::always_inline]]
-    constexpr uint64_t
+    [[gnu::always_inline]] constexpr uint64_t
     shld(uint64_t const high, uint64_t const low, uint8_t const shift) noexcept
     {
-        if consteval {
-            return monad::uint256::portable::shld(high, low, shift);
-        }
-        else {
-            return monad::uint256::intrinsics::shld(high, low, shift);
-        }
+        MONAD_UINT256_DISPATCH(shld(high, low, shift))
     }
 
-    [[gnu::always_inline]]
-    constexpr uint64_t
+    [[gnu::always_inline]] constexpr uint64_t
     shrd(uint64_t const high, uint64_t const low, uint8_t const shift) noexcept
     {
-        if consteval {
-            return monad::uint256::portable::shrd(high, low, shift);
-        }
-        else {
-            return monad::uint256::intrinsics::shrd(high, low, shift);
-        }
+        MONAD_UINT256_DISPATCH(shrd(high, low, shift))
     }
 
-    [[gnu::always_inline]]
-    constexpr div_result<uint64_t>
-    div(uint64_t u_hi, uint64_t u_lo, uint64_t const v) noexcept
+    [[gnu::always_inline]] constexpr div_result<uint64_t>
+    div(uint64_t const u_hi, uint64_t const u_lo, uint64_t const v) noexcept
     {
         MONAD_DEBUG_ASSERT(u_hi < v);
-        if consteval {
-            return monad::uint256::portable::div(u_hi, u_lo, v);
-        }
-        else {
-            return monad::uint256::intrinsics::div(u_hi, u_lo, v);
-        }
+        MONAD_UINT256_DISPATCH(div(u_hi, u_lo, v))
     }
 
     [[gnu::always_inline]]
@@ -99,12 +79,7 @@ namespace monad::uint256::operations
         uint64_t const x, uint64_t const y, uint64_t &r_hi,
         uint64_t &r_lo) noexcept
     {
-        if consteval {
-            return monad::uint256::portable::mulx(x, y, r_hi, r_lo);
-        }
-        else {
-            return monad::uint256::intrinsics::mulx(x, y, r_hi, r_lo);
-        }
+        MONAD_UINT256_DISPATCH(mulx(x, y, r_hi, r_lo))
     }
 
     /**
@@ -118,53 +93,85 @@ namespace monad::uint256::operations
     mul_truncating(words_t<M> const &x, words_t<N> const &y) noexcept
         requires(0 < R && 0 < M && 0 < N && R <= M + N)
     {
-        if consteval {
-            return monad::uint256::portable::mul_truncating<R, M, N>(x, y);
+        MONAD_UINT256_DISPATCH(mul_truncating<R, M, N>(x, y))
+    }
+
+#undef MONAD_UINT256_DISPATCH
+
+    // ---- 256-bit shifts ----
+
+    // The high word of (high:low) << shift, and the low word of
+    // (high:low) >> shift. Without a native double shift the caller
+    // guarantees 0 < shift < 64, which leaves two plain shifts and an OR.
+    [[gnu::always_inline]] constexpr uint64_t shl_merge(
+        uint64_t const high, uint64_t const low, uint8_t const shift) noexcept
+    {
+        if constexpr (intrinsics::native_double_shift) {
+            return shld(high, low, shift);
         }
         else {
-            return monad::uint256::intrinsics::mul_truncating<R, M, N>(x, y);
+            return (high << shift) | (low >> (64 - shift));
         }
     }
 
-    template <size_t M, size_t N>
-    MONAD_NO_VECTORIZE [[gnu::always_inline]]
-    constexpr words_t<M + N>
-    wide_mul(words_t<M> const &x, words_t<N> const &y) noexcept
+    [[gnu::always_inline]] constexpr uint64_t shr_merge(
+        uint64_t const high, uint64_t const low, uint8_t const shift) noexcept
     {
-        return mul_truncating<M + N>(x, y);
+        if constexpr (intrinsics::native_double_shift) {
+            return shrd(high, low, shift);
+        }
+        else {
+            return (low >> shift) | (high << (64 - shift));
+        }
     }
 
-    // `shift` is below 256.
+    // `shift` is below 256. Whole-word shifts take their own path only where
+    // the merges above cannot take a shift of zero.
     [[gnu::always_inline]] constexpr words_t<4>
     shift_left(words_t<4> const &x, uint8_t shift) noexcept
     {
         if (shift < 128) {
             if (shift < 64) {
+                if constexpr (!intrinsics::native_double_shift) {
+                    if ((shift & 63) == 0) {
+                        return x;
+                    }
+                }
                 return {
                     x[0] << shift,
-                    shld(x[1], x[0], shift),
-                    shld(x[2], x[1], shift),
-                    shld(x[3], x[2], shift),
+                    shl_merge(x[1], x[0], shift),
+                    shl_merge(x[2], x[1], shift),
+                    shl_merge(x[3], x[2], shift),
                 };
             }
             else {
+                if constexpr (!intrinsics::native_double_shift) {
+                    if ((shift & 63) == 0) {
+                        return {0, x[0], x[1], x[2]};
+                    }
+                }
                 shift &= 63;
                 return {
                     0,
                     x[0] << shift,
-                    shld(x[1], x[0], shift),
-                    shld(x[2], x[1], shift),
+                    shl_merge(x[1], x[0], shift),
+                    shl_merge(x[2], x[1], shift),
                 };
             }
         }
         else {
             if (shift < 192) {
+                if constexpr (!intrinsics::native_double_shift) {
+                    if ((shift & 63) == 0) {
+                        return {0, 0, x[0], x[1]};
+                    }
+                }
                 shift &= 127;
                 return {
                     0,
                     0,
                     x[0] << shift,
-                    shld(x[1], x[0], shift),
+                    shl_merge(x[1], x[0], shift),
                 };
             }
             else {
@@ -185,30 +192,46 @@ namespace monad::uint256::operations
             tail = x[3] >> (shift & 63);
         }
         else {
-            tail = shrd(fill, x[3], shift & 63);
+            tail = static_cast<uint64_t>(
+                static_cast<int64_t>(x[3]) >> (shift & 63));
         }
         if (shift < 128) {
             if (shift < 64) {
+                if constexpr (!intrinsics::native_double_shift) {
+                    if ((shift & 63) == 0) {
+                        return x;
+                    }
+                }
                 return {
-                    shrd(x[1], x[0], shift),
-                    shrd(x[2], x[1], shift),
-                    shrd(x[3], x[2], shift),
+                    shr_merge(x[1], x[0], shift),
+                    shr_merge(x[2], x[1], shift),
+                    shr_merge(x[3], x[2], shift),
                     tail,
                 };
             }
             else {
+                if constexpr (!intrinsics::native_double_shift) {
+                    if ((shift & 63) == 0) {
+                        return {x[1], x[2], x[3], fill};
+                    }
+                }
                 shift &= 63;
                 return {
-                    shrd(x[2], x[1], shift),
-                    shrd(x[3], x[2], shift),
+                    shr_merge(x[2], x[1], shift),
+                    shr_merge(x[3], x[2], shift),
                     tail,
                     fill};
             }
         }
         else {
             if (shift < 192) {
+                if constexpr (!intrinsics::native_double_shift) {
+                    if ((shift & 63) == 0) {
+                        return {x[2], x[3], fill, fill};
+                    }
+                }
                 shift &= 127;
-                return {shrd(x[3], x[2], shift), tail, fill, fill};
+                return {shr_merge(x[3], x[2], shift), tail, fill, fill};
             }
             else {
                 shift &= 63;
@@ -261,6 +284,8 @@ namespace monad::uint256::operations
         }
         return {.value = result, .carry = carry};
     }
+
+    // ---- Multi-word unsigned division ----
 
     template <size_t N>
     [[gnu::always_inline]] constexpr uint32_t

@@ -35,6 +35,9 @@ namespace monad::uint256::intrinsics
     using portable::shrd;
     using portable::subb;
 
+    // shld and shrd are the portable fallbacks, not instructions.
+    inline constexpr bool native_double_shift = false;
+
     [[gnu::always_inline]] constexpr void keep_live(uint64_t) noexcept {}
 
     [[gnu::always_inline]] constexpr uint64_t

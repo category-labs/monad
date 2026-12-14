@@ -19,7 +19,6 @@
 #include <category/core/byte_string.hpp>
 #include <category/core/hex.hpp>
 #include <category/core/runtime/uint256.hpp>
-#include <category/execution/domain/chain_id.hpp>
 #include <category/execution/ethereum/core/rlp/transaction_rlp.hpp>
 #include <category/execution/ethereum/core/transaction.hpp>
 
@@ -35,8 +34,7 @@ using namespace monad::literals;
 namespace
 {
     constexpr uint64_t NETWORK_CHAIN_ID = 20143;
-    constexpr uint64_t DOMAIN_CHAIN_ID =
-        (1u << NETWORK_CHAIN_ID_BITS) | NETWORK_CHAIN_ID;
+    constexpr uint64_t DOMAIN_CHAIN_ID = 85679;
     constexpr Address SPOKE =
         0x5FbDB2315678afecb367f032d93F642f64180aa3_address;
     constexpr Address FROM = 0x1111111111111111111111111111111111111111_address;
@@ -93,8 +91,7 @@ TEST(PrivateDomainSystemTransaction, encodes_forwarded_domain_source)
 {
     // A message the hub forwarded from another domain names that domain as
     // its source; the client passes it through to the spoke unchanged.
-    constexpr uint64_t SOURCE_DOMAIN =
-        (2u << NETWORK_CHAIN_ID_BITS) | NETWORK_CHAIN_ID;
+    constexpr uint64_t SOURCE_DOMAIN = 0x24eaf;
     auto const calldata = encode_relay_l1_message(
         SOURCE_DOMAIN, DOMAIN_CHAIN_ID, FROM, TO, {}, 0);
     ASSERT_EQ(calldata.size(), 4 + 8 * 32);

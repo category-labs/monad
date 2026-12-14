@@ -411,7 +411,7 @@ namespace monad::vm::interpreter
         check_requirements<ADD, traits>(
             ctx, analysis, stack_bottom, stack_top, gas_remaining);
         auto &&[a, b] = top_two(stack_top);
-        b = a + b;
+        runtime::add(a, b);
 
         MONAD_VM_NEXT(ADD);
     }
@@ -443,7 +443,7 @@ namespace monad::vm::interpreter
         check_requirements<SUB, traits>(
             ctx, analysis, stack_bottom, stack_top, gas_remaining);
         auto &&[a, b] = top_two(stack_top);
-        b = a - b;
+        runtime::sub(a, b);
 
         MONAD_VM_NEXT(SUB);
     }

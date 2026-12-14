@@ -13,12 +13,15 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-// zkVM fallback for the runtime math `mul`: uses the in-tree uint256
-// operator overload rather than the hand-rolled x86 assembly.
+// Guest kernels for the runtime math interface: MUL, ADD and SUB call ZisK's
+// precompiles, which write their result straight into the EVM stack slot.
 
 #pragma once
 
 #include <category/core/runtime/uint256.hpp>
+#include <category/core/runtime/uint256/intrinsics.hpp>
+
+#include <cstddef>
 
 namespace monad::vm::runtime
 {
@@ -26,6 +29,54 @@ namespace monad::vm::runtime
     mul(uint256_t *result_ptr, uint256_t const *a_ptr,
         uint256_t const *b_ptr) noexcept
     {
-        *result_ptr = *a_ptr * *b_ptr;
+        // a * b + 0 = high * 2^256 + low; MUL keeps the low half. Only EVM MUL
+        // takes this path: operator* stays in software, which is cheaper for
+        // the small operands of general-purpose multiplication.
+        //
+        // One parameter block is reused, with only a, b and low changing per
+        // call: the guest is single-threaded and the precompile cannot
+        // reenter mul. Constant initialization avoids a guard on each call.
+        alignas(8) static uint64_t high[4];
+        static constinit uint256::intrinsics::Arith256Params params{
+            nullptr, nullptr, uint256::intrinsics::zero_limbs, nullptr, high};
+        params.a = a_ptr->as_words().data();
+        params.b = b_ptr->as_words().data();
+        // The result may alias a or b.
+        params.low = result_ptr->as_words().data();
+        uint256::intrinsics::arith256(params);
+    }
+
+    // EVM ADD and SUB over two distinct stack slots: the result replaces the
+    // second operand, `b`.
+    //
+    // Each keeps one add256 parameter block with its carry-in fixed, so a call
+    // stores three pointers and builds nothing on the stack. The guest is
+    // single-threaded and the precompile cannot reenter either function.
+    [[gnu::always_inline]]
+    inline void add(uint256_t const &a, uint256_t &b) noexcept
+    {
+        static constinit uint256::intrinsics::Add256Params params{
+            nullptr, nullptr, 0, nullptr};
+        uint256::intrinsics::add256(
+            params,
+            a.as_words().data(),
+            b.as_words().data(),
+            b.as_words().data());
+    }
+
+    [[gnu::always_inline]]
+    inline void sub(uint256_t const &a, uint256_t &b) noexcept
+    {
+        // a - b as a + ~b + 1 modulo 2^256, in place.
+        static constinit uint256::intrinsics::Add256Params params{
+            nullptr, nullptr, 1, nullptr};
+        for (size_t i = 0; i < uint256_t::num_words; ++i) {
+            b[i] = ~b[i];
+        }
+        uint256::intrinsics::add256(
+            params,
+            a.as_words().data(),
+            b.as_words().data(),
+            b.as_words().data());
     }
 }

@@ -8,6 +8,11 @@ monad-cxx = { workspace = true }
 monad-transaction = { workspace = true }
 
 [dev-dependencies]
+monad-alloy = { path = "../monad-alloy", features = ["post-quantum"] }
+alloy-eips = { workspace = true }
+alloy-network = { workspace = true }
+alloy-primitives = { workspace = true }
+futures = { workspace = true, features = ["executor"] }
 hex = { workspace = true }
 serde_json = { workspace = true, features = ["std"] }
 

@@ -17,8 +17,11 @@
 
 mod fillers;
 mod network;
+#[cfg(feature = "post-quantum")]
+mod post_quantum;
 mod provider;
 mod request;
+mod wallet;
 
 pub use fillers::{MonadFillers, MonadGasFiller};
 pub use monad_transaction as transaction;
@@ -26,7 +29,10 @@ pub use monad_transaction::{
     rpc, FlexAuth, MonadAuth, ReceiptEnvelope, TxEnvelope, TxMonad, TxType, TypedTransaction,
 };
 pub use network::MonadNetwork;
+#[cfg(feature = "post-quantum")]
+pub use post_quantum::{MlDsa65Signer, SlhDsaSha2128sSigner};
 pub use provider::{
     provider_builder, MonadLayer, MonadProvider, MonadProviderBuilder, MonadProviderExt,
 };
 pub use request::MonadTransactionRequest;
+pub use wallet::{FlexSigner, MonadWallet};

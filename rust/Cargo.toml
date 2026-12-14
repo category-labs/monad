@@ -44,6 +44,7 @@ alloy-signer-local = { version = "2.0",   default-features = false }
 alloy-sol-types  = { version = "1.5",     default-features = false }
 alloy-transport  = { version = "2.0",     default-features = false }
 async-trait      = { version = "0.1",     default-features = false }
+aws-lc-rs        = { version = "1.18",    default-features = false, features = ["aws-lc-sys"] }
 bindgen          = { version = "0.71.1",  default-features = false, features = ["logging", "runtime"] }
 build-rs         = { version = "0.3.4",   default-features = false }
 cargo_metadata   = { version = "0.23.1",  default-features = false }
@@ -60,8 +61,10 @@ libc             = { version = "0.2.153", default-features = false }
 ratatui          = { version = "0.30.0",  default-features = false, features = ["crossterm"] }
 serde            = { version = "1.0",     default-features = false, features = ["std"] }
 serde_json       = { version = "1.0",     default-features = false }
+slh-dsa          = { version = "0.2",     default-features = false }
 strum            = { version = "0.27",    default-features = false, features = ["derive"] }
 tokio            = { version = "1",       default-features = false, features = ["macros", "rt-multi-thread", "net", "io-util", "time"] }
 tower            = { version = "0.5",     default-features = false }
 tracing          = { version = "0.1",     default-features = false }
+zeroize          = { version = "1.8",     default-features = false }
 zstd             = { version = "0.13",    default-features = false }

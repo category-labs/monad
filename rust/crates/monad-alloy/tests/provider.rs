@@ -26,9 +26,10 @@ use alloy_signer::SignerSync;
 use alloy_signer_local::PrivateKeySigner;
 use futures::FutureExt;
 use monad_alloy::{
-    provider_builder, rpc, MonadProviderExt, MonadTransactionRequest, ReceiptEnvelope, TxEnvelope,
+    provider_builder, rpc, FlexSigner, MonadProviderExt, MonadTransactionRequest, MonadWallet,
+    ReceiptEnvelope, TxEnvelope,
 };
-use monad_transaction::MonadAuth;
+use monad_transaction::{flex, MonadAuth};
 use serde_json::{json, Value};
 use tower::service_fn;
 
@@ -157,6 +158,80 @@ async fn local_wallet_submits_three_fields_and_returns_canonical_hash() {
     assert_eq!(submitted(&calls[0]).encoded_2718(), signed().encoded_2718());
     assert_ne!(keccak256(&wire), *pending.tx_hash());
     assert!(server.calls("eth_sendTransaction").is_empty());
+}
+
+/// A FLEX_AUTH key whose signature is its digest repeated to the SLH-DSA-SHA2-128s length.
+struct PlaceholderFlexSigner(Bytes);
+
+#[async_trait::async_trait]
+impl FlexSigner for PlaceholderFlexSigner {
+    fn scheme_id(&self) -> u8 {
+        flex::SLH_DSA_SHA2_128S
+    }
+
+    fn public_key(&self) -> &[u8] {
+        &self.0
+    }
+
+    async fn sign_digest(&self, digest: &B256) -> alloy_signer::Result<Bytes> {
+        Ok(digest.iter().copied().cycle().take(7856).collect())
+    }
+}
+
+#[tokio::test]
+async fn flex_wallet_fills_from_its_address_and_submits_flex_auth() {
+    let server = Server::new(default_response);
+    let signer = PlaceholderFlexSigner(Bytes::from(vec![5; 32]));
+    let address = signer.address();
+    let provider = provider_builder()
+        .wallet(MonadWallet::from_flex_signer(signer))
+        .connect_client(server.client.clone());
+    let pending = provider
+        .send_transaction(MonadTransactionRequest::native().with_to(Address::with_last_byte(2)))
+        .await
+        .unwrap();
+
+    // The fillers ask about the key's address, and the estimate is an ordinary 0x40 call
+    let counts = server.calls("eth_getTransactionCount");
+    assert_eq!(counts[0]["params"][0], json!(address));
+    let estimates = server.calls("eth_estimateGas");
+    assert_eq!(estimates[0]["params"][0]["from"], json!(address));
+    assert_eq!(estimates[0]["params"][0]["type"], "0x40");
+
+    let calls = server.calls("eth_sendRawTransaction");
+    assert_eq!(calls.len(), 1);
+    let sent = submitted(&calls[0]);
+    assert_eq!(sent.hash(), pending.tx_hash());
+    let native = sent.as_monad().unwrap();
+    assert_eq!(native.tx().sender, Some(address));
+    assert_eq!(native.tx().nonce, 7);
+    let MonadAuth::Flex(flex_auth) = native.signature() else {
+        panic!("expected FLEX_AUTH");
+    };
+    assert_eq!(flex_auth.pp, vec![5; 32]);
+    assert_eq!(
+        flex_auth.auth_data.len(),
+        flex::scheme_lengths(flex::SLH_DSA_SHA2_128S).unwrap().1
+    );
+}
+
+#[tokio::test]
+async fn flex_wallet_refuses_requests_that_are_not_native() {
+    let server = Server::new(default_response);
+    let provider = provider_builder()
+        .wallet(MonadWallet::from_flex_signer(PlaceholderFlexSigner(
+            Bytes::from(vec![5; 32]),
+        )))
+        .connect_client(server.client.clone());
+    let error = provider
+        .send_transaction(MonadTransactionRequest::default().with_to(Address::with_last_byte(2)))
+        .await
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("universal transactions"),
+        "{error}"
+    );
+    assert!(server.calls("eth_sendRawTransaction").is_empty());
 }
 
 #[tokio::test]

@@ -72,16 +72,22 @@ namespace
     constexpr uint64_t DOMAIN = 0x114eaf;
     constexpr uint64_t NUMBER = 5;
     Address const HUB{0xab};
-    // The account the policy admits, and one it does not.
+    // The account the policy admits, and two it does not.
     Address const MEMBER{0x5e};
     Address const STRANGER{0x5f};
+    Address const OUTSIDER{0x60};
     // Contracts with the counter's code: one without a policy, one whose
-    // policy admits MEMBER, and one whose policy makes a call.
+    // policy admits MEMBER, and one whose policy admits if its call succeeds.
     Address const OPEN{0xc0};
     Address const GUARDED{0xc1};
     Address const BADLY_GUARDED{0xc2};
     Address const POLICY{0xa0};
     Address const CALLING_POLICY{0xa1};
+    // A contract that answers true to every call, and an account delegated
+    // to it that a contract with the counter's code names as its policy.
+    Address const YES{0xa2};
+    Address const DELEGATED_POLICY{0xa3};
+    Address const GUARDED_BY_DELEGATE{0xc3};
     Address const FORWARDER{0xf0};
     Address const GAUGE{0xf1};
     Address const DELEGATOR{0xf2};
@@ -92,7 +98,8 @@ namespace
     // canCall returns whether the caller is the account in slot 0.
     byte_string const POLICY_CODE{
         0x60, 0x04, 0x35, 0x5f, 0x54, 0x14, 0x5f, 0x52, 0x60, 0x20, 0x5f, 0xf3};
-    // canCall calls the identity precompile and returns true.
+    // canCall calls the identity precompile and returns whether the call
+    // succeeded.
     byte_string const CALLING_POLICY_CODE{
         0x5f,
         0x5f,
@@ -102,15 +109,22 @@ namespace
         0x04,
         0x5a,
         0xfa,
-        0x50,
-        0x60,
-        0x01,
         0x5f,
         0x52,
         0x60,
         0x20,
         0x5f,
         0xf3};
+    // Returns true.
+    byte_string const YES_CODE{0x60, 0x01, 0x5f, 0x52, 0x60, 0x20, 0x5f, 0xf3};
+
+    // The code of an account that EIP-7702 delegates to `delegate`.
+    byte_string delegation_to(Address const &delegate)
+    {
+        return byte_string{0xef, 0x01, 0x00} +
+               byte_string{delegate.bytes, sizeof(delegate.bytes)};
+    }
+
     // Calls the address in its calldata with all its gas, ignores the outcome
     // and stores 7 in slot 2.
     byte_string const FORWARDER_CODE{
@@ -225,6 +239,9 @@ namespace
             add(BADLY_GUARDED, COUNTER_CODE);
             add(POLICY, POLICY_CODE);
             add(CALLING_POLICY, CALLING_POLICY_CODE);
+            add(YES, YES_CODE);
+            add(DELEGATED_POLICY, delegation_to(YES));
+            add(GUARDED_BY_DELEGATE, COUNTER_CODE);
             add(FORWARDER, FORWARDER_CODE);
             add(GAUGE, GAUGE_CODE);
             add(DELEGATOR, DELEGATOR_CODE);
@@ -253,6 +270,9 @@ namespace
             set(DOMAIN_SPOKE,
                 access_policy_slot(BADLY_GUARDED),
                 CALLING_POLICY);
+            set(DOMAIN_SPOKE,
+                access_policy_slot(GUARDED_BY_DELEGATE),
+                DELEGATED_POLICY);
             set(POLICY, bytes32_t{}, MEMBER);
             EXPECT_TRUE(block_state.can_merge(state));
             block_state.merge(state);
@@ -383,16 +403,16 @@ TEST_F(DomainAccessCheckTest, inner_frames_are_checked)
     EXPECT_EQ(storage(FORWARDER, 2), bytes32_t{7});
 }
 
-// The forwarder ignores that its call failed, and the transaction reverts all
-// the same.
-TEST_F(DomainAccessCheckTest, denied_frame_reverts_the_transaction)
+// A denied frame fails like one that reverts: the forwarder ignores that its
+// call failed and carries on.
+TEST_F(DomainAccessCheckTest, denied_frame_fails_alone)
 {
     // The policy sees the forwarder as the caller, which it does not admit.
     auto const receipt = execute(MEMBER, transaction(FORWARDER, word(GUARDED)));
 
-    EXPECT_EQ(receipt.status, 0);
+    EXPECT_EQ(receipt.status, 1);
     EXPECT_EQ(storage(GUARDED, 1), bytes32_t{});
-    EXPECT_EQ(storage(FORWARDER, 2), bytes32_t{});
+    EXPECT_EQ(storage(FORWARDER, 2), bytes32_t{7});
 }
 
 // The delegator has no policy, and the frame that runs the guarded contract's
@@ -400,13 +420,14 @@ TEST_F(DomainAccessCheckTest, denied_frame_reverts_the_transaction)
 // same.
 TEST_F(DomainAccessCheckTest, frame_is_checked_against_the_code_it_runs)
 {
-    auto const open = execute(STRANGER, transaction(DELEGATOR, word(OPEN)));
+    auto const open = execute(OUTSIDER, transaction(DELEGATOR, word(OPEN)));
     EXPECT_EQ(open.status, 1);
     EXPECT_EQ(storage(DELEGATOR, 1), bytes32_t{1});
 
+    // The delegator ignores that the denied frame failed.
     auto const denied =
         execute(STRANGER, transaction(DELEGATOR, word(GUARDED)));
-    EXPECT_EQ(denied.status, 0);
+    EXPECT_EQ(denied.status, 1);
     EXPECT_EQ(storage(DELEGATOR, 1), bytes32_t{1});
 
     // A delegated frame keeps its caller's caller: the policy sees MEMBER.
@@ -417,7 +438,9 @@ TEST_F(DomainAccessCheckTest, frame_is_checked_against_the_code_it_runs)
     EXPECT_EQ(storage(GUARDED, 1), bytes32_t{});
 }
 
-TEST_F(DomainAccessCheckTest, denied_frame_reverts_a_creation)
+// The policy sees the contract being created as the caller, which it does not
+// admit. The initcode ignores that its call failed.
+TEST_F(DomainAccessCheckTest, frames_of_a_creation_are_checked)
 {
     auto const admitted =
         execute(STRANGER, transaction(std::nullopt, calling_initcode(OPEN)));
@@ -426,11 +449,11 @@ TEST_F(DomainAccessCheckTest, denied_frame_reverts_a_creation)
 
     EXPECT_EQ(admitted.status, 1);
     EXPECT_EQ(storage(OPEN, 1), bytes32_t{1});
-    EXPECT_EQ(denied.status, 0);
+    EXPECT_EQ(denied.status, 1);
     EXPECT_EQ(storage(GUARDED, 1), bytes32_t{});
 }
 
-TEST_F(DomainAccessCheckTest, policy_may_call_nothing)
+TEST_F(DomainAccessCheckTest, call_of_a_policy_fails)
 {
     auto const receipt = execute(MEMBER, transaction(BADLY_GUARDED));
 
@@ -438,11 +461,25 @@ TEST_F(DomainAccessCheckTest, policy_may_call_nothing)
     EXPECT_EQ(storage(BADLY_GUARDED, 1), bytes32_t{});
 }
 
-TEST_F(DomainAccessCheckTest, frame_without_gas_for_its_check_is_denied)
+// DELEGATED_POLICY delegates to YES via EIP-7702. If the spoke's STATICCALL
+// ran YES's code, it would return true and allow the counter to increment.
+TEST_F(DomainAccessCheckTest, policy_may_not_run_the_code_of_another)
 {
-    // 21,000 of the gas limit is intrinsic: under 50,000 is left.
-    auto const receipt = execute(STRANGER, transaction(OPEN, {}, 70'000));
+    auto const receipt = execute(MEMBER, transaction(GUARDED_BY_DELEGATE));
 
     EXPECT_EQ(receipt.status, 0);
-    EXPECT_EQ(storage(OPEN, 1), bytes32_t{});
+    EXPECT_EQ(storage(GUARDED_BY_DELEGATE, 1), bytes32_t{});
+}
+
+TEST_F(DomainAccessCheckTest, frame_without_gas_for_its_check_is_denied)
+{
+    // 21,000 of the gas limit is intrinsic, and the check needs 50,000 of
+    // what is left. An account without code runs on no gas beyond its check.
+    auto const one_short =
+        execute(STRANGER, transaction(OUTSIDER, {}, 21'000 + 49'999));
+    auto const enough =
+        execute(MEMBER, transaction(OUTSIDER, {}, 21'000 + 50'000));
+
+    EXPECT_EQ(one_short.status, 0);
+    EXPECT_EQ(enough.status, 1);
 }

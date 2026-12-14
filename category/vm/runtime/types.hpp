@@ -28,6 +28,7 @@
 #include <category/vm/runtime/bin.hpp>
 #include <category/vm/runtime/deadline.hpp>
 #include <category/vm/runtime/exit.hpp>
+#include <category/vm/runtime/memory_buffer.hpp>
 #include <category/vm/runtime/transmute.hpp>
 
 #include <span>
@@ -213,7 +214,7 @@ namespace monad::vm::runtime
             }
             else {
                 non_temporal_bzero(parent_handle, parent_capacity);
-                std::free(data_handle);
+                release_memory_buffer(data_handle);
             }
         }
 
@@ -227,7 +228,7 @@ namespace monad::vm::runtime
                 // handle in this case. This is because if the data_handle
                 // is the initial memory handle, then it is necessarily also
                 // the parent_handle.
-                std::free(data_handle);
+                release_memory_buffer(data_handle);
             }
         }
     };

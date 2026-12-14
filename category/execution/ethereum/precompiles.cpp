@@ -455,7 +455,7 @@ PrecompileResult identity_execute(byte_string_view const input)
     if (input.empty()) {
         return {CallStatus::Success, nullptr, 0};
     }
-    auto *const out = static_cast<uint8_t *>(std::malloc(input.size()));
+    auto *const out = allocate_identity_output(input.size());
     MONAD_ASSERT(out != nullptr);
     auto const result =
         identity_impl(input, std::span<uint8_t>{out, input.size()});

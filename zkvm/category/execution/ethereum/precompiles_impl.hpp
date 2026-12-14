@@ -21,8 +21,10 @@
 #include <category/core/assert.h>
 #include <category/core/hex.hpp>
 #include <category/core/int.hpp>
+#include <category/core/likely.h>
 #include <category/execution/ethereum/core/contract/big_endian.hpp>
 #include <category/execution/ethereum/precompiles.hpp>
+#include <category/vm/runtime/output_buffer.hpp>
 
 #include <c-interface-accelerators/zkvm_accelerators.h>
 
@@ -186,6 +188,13 @@ ripemd160_impl(byte_string_view const input, std::span<uint8_t, 32> const out)
     return {out.data(), 32};
 }
 
+// CALL invalidates the previous return data before entering IDENTITY.
+// Its input lives in EVM memory, separate from the shared output buffer.
+[[nodiscard]] inline uint8_t *allocate_identity_output(std::size_t const size)
+{
+    return vm::runtime::allocate_output_buffer(size);
+}
+
 [[gnu::always_inline]] inline PrecompileImplResult
 identity_impl(byte_string_view const input, std::span<uint8_t> const out)
 {
@@ -282,6 +291,8 @@ blake2bf_impl(byte_string_view const input, std::span<uint8_t, 64> const out)
         return PrecompileImplResult::failure();
     }
 
+    // The size was checked above.
+    // NOLINTNEXTLINE(bugprone-suspicious-stringview-data-usage)
     uint32_t const rounds = u32_be::unsafe_from(input.data()).native();
 
     std::memcpy(out.data(), input.data() + 4, 64);
@@ -365,7 +376,10 @@ point_evaluation_impl(byte_string_view input, std::span<uint8_t, 64> const out)
         return PrecompileImplResult::failure();
     }
 
-    zkvm_bls12_381_g1_point p1, p2;
+    zkvm_bls12_381_g1_point p1;
+    zkvm_bls12_381_g1_point p2;
+    // The size was checked above.
+    // NOLINTNEXTLINE(bugprone-suspicious-stringview-data-usage)
     if (!evm_g1_to_zkvm(input.data(), p1.data) ||
         !evm_g1_to_zkvm(input.data() + 128, p2.data)) {
         return PrecompileImplResult::failure();
@@ -420,7 +434,10 @@ point_evaluation_impl(byte_string_view input, std::span<uint8_t, 64> const out)
         return PrecompileImplResult::failure();
     }
 
-    zkvm_bls12_381_g2_point p1, p2;
+    zkvm_bls12_381_g2_point p1;
+    zkvm_bls12_381_g2_point p2;
+    // The size was checked above.
+    // NOLINTNEXTLINE(bugprone-suspicious-stringview-data-usage)
     if (!evm_g2_to_zkvm(input.data(), p1.data) ||
         !evm_g2_to_zkvm(input.data() + 256, p2.data)) {
         return PrecompileImplResult::failure();
@@ -514,6 +531,8 @@ point_evaluation_impl(byte_string_view input, std::span<uint8_t, 64> const out)
     }
 
     zkvm_bls12_381_fp fp;
+    // The size was checked above.
+    // NOLINTNEXTLINE(bugprone-suspicious-stringview-data-usage)
     if (!evm_fp_to_raw(input.data(), fp.data)) {
         return PrecompileImplResult::failure();
     }
@@ -535,6 +554,8 @@ point_evaluation_impl(byte_string_view input, std::span<uint8_t, 64> const out)
     }
 
     zkvm_bls12_381_fp2 fp2;
+    // The size was checked above.
+    // NOLINTNEXTLINE(bugprone-suspicious-stringview-data-usage)
     if (!evm_fp_to_raw(input.data(), fp2.data) ||
         !evm_fp_to_raw(input.data() + 64, fp2.data + 48)) {
         return PrecompileImplResult::failure();

@@ -233,6 +233,13 @@ ecmul_impl(byte_string_view const input, std::span<uint8_t, 64> const out)
     return {out.data(), out.size()};
 }
 
+// The buffer IDENTITY copies a non-empty input into. The Result that carries
+// the output frees it.
+[[nodiscard]] inline uint8_t *allocate_identity_output(std::size_t const size)
+{
+    return static_cast<uint8_t *>(std::malloc(size));
+}
+
 [[gnu::always_inline]] inline PrecompileImplResult
 identity_impl(byte_string_view const input, std::span<uint8_t> const out)
 {

@@ -39,6 +39,7 @@ target_sources(vm-unit-tests PRIVATE
     interpreter_tests.cpp
     lru_weight_cache_tests.cpp
     result_tests.cpp
+    return_data_tests.cpp
     status_code_tests.cpp
     test_params.cpp
     runtime/fixture.cpp

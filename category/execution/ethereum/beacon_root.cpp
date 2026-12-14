@@ -29,9 +29,15 @@ void set_beacon_root(State &state, BlockHeader const &header)
 {
     constexpr auto BEACON_ROOTS_ADDRESS{
         0x000F3df6D732807Ef1319fB7B8bB8522d0Beac02_address};
+    // keccak of the EIP-4788 beacon roots contract's code.
+    constexpr auto BEACON_ROOTS_CODE_HASH{
+        0xf57acd40259872606d76197ef052f3d35588dadf919ee1f0e3cb9b62d3f4b02c_bytes32};
     constexpr uint256_t HISTORY_BUFFER_LENGTH{8191};
 
-    if (state.account_exists(BEACON_ROOTS_ADDRESS)) {
+    // The writes are those of EIP-4788's call to the contract. Without the
+    // contract's code, the call fails silently and writes nothing, even if an
+    // account exists at the address.
+    if (state.get_code_hash(BEACON_ROOTS_ADDRESS) == BEACON_ROOTS_CODE_HASH) {
         uint256_t const timestamp{header.timestamp};
         bytes32_t const k1{
             store_be_as<bytes32_t>(timestamp % HISTORY_BUFFER_LENGTH)};

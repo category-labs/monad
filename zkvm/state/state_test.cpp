@@ -273,6 +273,17 @@ TEST(ZkvmState, CodeCacheFollowsTheCodeHash)
     EXPECT_EQ(s.get_code(ADDR), s.read_code(CODE_HASH));
 }
 
+TEST(ZkvmState, DeployedCodeOutlivesTheOutputBuffer)
+{
+    // The guest's next call may overwrite the output buffer.
+    Fixture f{account_blob(ADDR, Account{.nonce = 1}), codes()};
+    auto output = CODE;
+    f.state.set_code(ADDR, byte_string_view{output.data(), output.size()});
+    std::ranges::fill(output, uint8_t{0xfe});
+    auto const deployed = f.state.get_code(ADDR)->intercode()->code_span();
+    EXPECT_TRUE(std::ranges::equal(deployed, CODE));
+}
+
 // ---------------------------------------------------------------------------
 // Account state map
 // ---------------------------------------------------------------------------

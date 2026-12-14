@@ -27,6 +27,7 @@
 #include <category/vm/evm/traits.hpp>
 #include <category/vm/host.hpp>
 #include <category/vm/runtime/bin.hpp>
+#include <category/vm/runtime/output_buffer.hpp>
 #include <category/vm/runtime/transmute.hpp>
 #include <category/vm/runtime/types.hpp>
 
@@ -180,7 +181,7 @@ namespace monad::vm::runtime
         // the cost of a necessary expansion).
         uint8_t *output_buf = nullptr;
         auto allocate_output_buf = [size] {
-            return reinterpret_cast<uint8_t *>(std::malloc(*size));
+            return allocate_output_buffer(*size);
         };
 
         if (*memory_end <= memory.size) {

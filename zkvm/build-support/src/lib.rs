@@ -84,6 +84,12 @@ impl Backend {
                 for option in ZISK_TEST_OPTIONS {
                     println!("cargo:rerun-if-env-changed={option}");
                     if let Ok(value) = env::var(option) {
+                        if option == "MONAD_ZKVM_OUTPUT_BUFFER_SELFTEST" {
+                            println!(
+                                "cargo:rerun-if-changed={}",
+                                repo_root.join("test/vm/utils").display()
+                            );
+                        }
                         defines.push((option.into(), value));
                     }
                 }
@@ -176,7 +182,10 @@ impl Backend {
 const ZISK_OPTIONS: [&str; 2] = ["MONAD_ZKVM_ZISK_DMA", "MONAD_ZKVM_ZISK_LTO"];
 
 /// Options that build a test in place of the guest, read from the environment.
-const ZISK_TEST_OPTIONS: [&str; 1] = ["MONAD_ZKVM_UINT256_SELFTEST"];
+const ZISK_TEST_OPTIONS: [&str; 2] = [
+    "MONAD_ZKVM_UINT256_SELFTEST",
+    "MONAD_ZKVM_OUTPUT_BUFFER_SELFTEST",
+];
 
 /// Environment variables cmake-rs reads for the guest build.
 const CMAKE_ENV: [&str; 3] = ["CMAKE", "CMAKE_GENERATOR", "CMAKE_PREFIX_PATH"];

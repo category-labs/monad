@@ -27,6 +27,7 @@
 #include <category/vm/evm/traits.hpp>
 #include <category/vm/host.hpp>
 #include <category/vm/runtime/bin.hpp>
+#include <category/vm/runtime/memory_buffer.hpp>
 #include <category/vm/runtime/output_buffer.hpp>
 #include <category/vm/runtime/transmute.hpp>
 #include <category/vm/runtime/types.hpp>
@@ -62,8 +63,7 @@ extern "C" void monad_vm_runtime_increase_capacity(
 
     MONAD_DEBUG_ASSERT((*new_total_capacity & 31) == 0);
 
-    auto *const new_handle =
-        static_cast<uint8_t *>(std::aligned_alloc(32, *new_total_capacity));
+    auto *const new_handle = allocate_memory_buffer(*new_total_capacity);
     MONAD_ASSERT(new_handle);
 
     non_temporal_memcpy(new_handle, ctx->memory.data_handle, *old_total_size);

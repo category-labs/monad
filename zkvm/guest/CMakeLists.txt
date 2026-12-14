@@ -695,6 +695,29 @@ else()
         intx::intx unordered_dense GTest::Main zkevm-standards)
     gtest_discover_tests(monad-zkvm-output-buffer-test DISCOVERY_MODE PRE_TEST)
 
+    # Exercise guest memory-buffer reuse and real frame ownership methods.
+    # No host runtime is linked: it would use free rather than the guest cache.
+    add_executable(monad-zkvm-memory-buffer-test
+        x86/test/memory_buffer_tests.cpp
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../category/vm/runtime/context.cpp")
+    monad_compile_options(monad-zkvm-memory-buffer-test)
+    # Keep the real growth implementation; discard unrelated runtime entry
+    # points whose dependencies are deliberately not linked into this test.
+    target_compile_options(monad-zkvm-memory-buffer-test PRIVATE
+        -mno-avx2 -ffunction-sections -fdata-sections)
+    if(APPLE)
+        target_link_options(monad-zkvm-memory-buffer-test PRIVATE -Wl,-dead_strip)
+    else()
+        target_link_options(monad-zkvm-memory-buffer-test PRIVATE -Wl,--gc-sections)
+    endif()
+    target_include_directories(monad-zkvm-memory-buffer-test BEFORE PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/..")
+    target_include_directories(monad-zkvm-memory-buffer-test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/../..")
+    target_link_libraries(monad-zkvm-memory-buffer-test PRIVATE
+        intx::intx unordered_dense GTest::Main zkevm-standards)
+    gtest_discover_tests(monad-zkvm-memory-buffer-test DISCOVERY_MODE PRE_TEST)
+
     # uint256_t over the guest's 256-bit operations, software paths only, run
     # on the host. The shadow tree comes first on the include path, and no
     # host Monad library is linked: one could replace the guest's inline

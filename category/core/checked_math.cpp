@@ -63,7 +63,7 @@ Result<uint256_t> checked_mul(uint256_t const &x, uint256_t const &y) noexcept
 {
     // Compute the full 512-bit product; overflow iff any upper word is set.
     auto const prod =
-        truncating_mul<2 * uint256_t::num_words>(x.as_words(), y.as_words());
+        mul_truncating<2 * uint256_t::num_words>(x.as_words(), y.as_words());
     if (MONAD_UNLIKELY((prod[4] | prod[5] | prod[6] | prod[7]) != 0)) {
         return MathError::Overflow;
     }

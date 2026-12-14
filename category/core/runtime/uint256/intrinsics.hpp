@@ -299,25 +299,25 @@ namespace monad::uint256::intrinsics
 
     template <size_t I, size_t R, size_t M, size_t N>
     [[gnu::always_inline]]
-    inline void truncating_mul_recur(
+    inline void mul_truncating_recur(
         words_t<M> const &x, words_t<N> const &y,
         words_t<R> &__restrict__ result) noexcept
     {
         if constexpr (I < N) {
             mul_add_line<I, R, M>(x, y[I], result);
-            truncating_mul_recur<I + 1, R, M>(x, y, result);
+            mul_truncating_recur<I + 1, R, M>(x, y, result);
         }
     }
 
     template <size_t R, size_t M, size_t N>
     [[gnu::always_inline]]
     inline words_t<R>
-    truncating_mul(words_t<M> const &x, words_t<N> const &y) noexcept
+    mul_truncating(words_t<M> const &x, words_t<N> const &y) noexcept
         requires(0 < R && 0 < M && 0 < N && R <= M + N)
     {
         words_t<R> result;
         mul_line<R>(x, y[0], result);
-        truncating_mul_recur<1, R, M, N>(x, y, result);
+        mul_truncating_recur<1, R, M, N>(x, y, result);
         return result;
     }
 

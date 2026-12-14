@@ -29,11 +29,11 @@ namespace monad::uint256::intrinsics
 {
     using portable::addc;
     using portable::div;
+    using portable::mul_truncating;
     using portable::mulx;
     using portable::shld;
     using portable::shrd;
     using portable::subb;
-    using portable::truncating_mul;
 
     [[gnu::always_inline]] constexpr void keep_live(uint64_t) noexcept {}
 

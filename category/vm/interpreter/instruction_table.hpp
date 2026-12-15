@@ -15,6 +15,7 @@
 
 #pragma once
 
+#include <category/core/assert.h>
 #include <category/core/int.hpp>
 #include <category/core/runtime/uint256.hpp>
 #include <category/vm/evm/opcodes.hpp>
@@ -76,7 +77,49 @@
 // path. The guest exits via longjmp, so it does not need the handler's stack
 // frame.
 #define MONAD_VM_CHECK(OP)                                                     \
-    MONAD_VM_CHECK_REQUIREMENTS(OP, MONAD_VM_MUST_TAIL return ctx.exit)
+    do {                                                                       \
+        static_assert(!compiler::has_operand_dependent_stack_effect(OP));      \
+        static constexpr auto info = compiler::opcode_table<traits>[OP];       \
+                                                                               \
+        if constexpr (info.min_gas > 0) {                                      \
+            gas_remaining -= info.min_gas;                                     \
+                                                                               \
+            if (MONAD_UNLIKELY(gas_remaining < 0)) {                           \
+                MONAD_VM_MUST_TAIL return ctx.exit(OutOfGas);                  \
+            }                                                                  \
+        }                                                                      \
+                                                                               \
+        if constexpr (info.min_stack == 0 && info.stack_increase == 0) {       \
+            break;                                                             \
+        }                                                                      \
+                                                                               \
+        auto const stack_size = stack_top.next_slot() - stack_bottom;          \
+        MONAD_DEBUG_ASSERT(stack_size <= 1024);                                \
+                                                                               \
+        if constexpr (info.min_stack > 0) {                                    \
+            if (MONAD_UNLIKELY(stack_size < info.min_stack)) {                 \
+                MONAD_VM_MUST_TAIL return ctx.exit(Error);                     \
+            }                                                                  \
+        }                                                                      \
+                                                                               \
+        if constexpr (info.stack_increase > 0) {                               \
+            static constexpr auto delta =                                      \
+                info.stack_increase - info.min_stack;                          \
+            static constexpr auto max_safe_size = 1024 - delta;                \
+                                                                               \
+            /* We only need to emit the overflow check if this instruction     \
+             * could actually cause an overflow; if the instruction could only \
+             * leave the stack with >1024 elements if it _began_ with >1024,   \
+             * then we assume that the input stack was valid and elide the     \
+             * check. */                                                       \
+            if constexpr (max_safe_size < 1024) {                              \
+                if (MONAD_UNLIKELY(stack_size > max_safe_size)) {              \
+                    MONAD_VM_MUST_TAIL return ctx.exit(Error);                 \
+                }                                                              \
+            }                                                                  \
+        }                                                                      \
+    }                                                                          \
+    while (false)
 
 // Keep checks in the handler so failures can tail-call Context::exit.
 // Variadic to accept runtime functions with multiple template arguments.
@@ -1090,8 +1133,7 @@ namespace monad::vm::interpreter
         uint256_t const *stack_bottom, StackTop stack_top,
         int64_t gas_remaining, uint8_t const *instr_ptr, DispatchArgs... table)
     {
-        check_requirements<SLOTNUM, traits>(
-            ctx, analysis, stack_bottom, stack_top, gas_remaining);
+        MONAD_VM_CHECK(SLOTNUM);
         push(stack_top, ctx.env.tx_context->block_round);
 
         MONAD_VM_NEXT(SLOTNUM);

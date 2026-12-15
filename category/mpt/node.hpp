@@ -183,6 +183,8 @@ public:
     exists in leaf nodes that have child.
     * `data_arr`: concatenated data bytes for all children
     * `next` array: size-n array storing children's mem pointers
+    * `touched`: in memory only, see touched()
+    * `next_min_touched` array: in memory only, see child_min_touched()
     */
 
     // TODO:
@@ -313,9 +315,33 @@ public:
     std::span<SharedPtr> child_next_data() noexcept;
     std::span<SharedPtr const> child_next_data() const noexcept;
 
+    static constexpr int64_t never_touched =
+        std::numeric_limits<int64_t>::max();
+
+    // The last version an upsert wrote this node or a find from a version's
+    // root reached it, as RecentNodeCache records it; 0 when unknown.
+    int64_t touched() const noexcept;
+    void set_touched(int64_t version) noexcept;
+
+    // A lower bound on the touched() of every in-memory node in the subtrie
+    // of child `index` that RecentNodeCache may free, never_touched if none.
+    std::span<int64_t> child_min_touched_data() noexcept;
+    std::span<int64_t const> child_min_touched_data() const noexcept;
+    int64_t child_min_touched(unsigned index) const noexcept;
+    void set_child_min_touched(unsigned index, int64_t version) noexcept;
+    int64_t min_child_touched() const noexcept;
+    // Of this node as a child: its own touched() unless `own_excluded`,
+    // and min_child_touched().
+    int64_t subtrie_min_touched(bool own_excluded) const noexcept;
+
+    // Constructs the in-memory fields; child_off_data() must be set.
+    void init_in_memory_fields() noexcept;
+
 private:
     unsigned char *next_data() noexcept;
     unsigned char const *next_data() const noexcept;
+    int64_t *touched_data() noexcept;
+    int64_t const *touched_data() const noexcept;
 
 public:
     unsigned char *next_data_aligned() noexcept;
@@ -348,6 +374,9 @@ struct ChildData
     chunk_offset_t offset{INVALID_OFFSET}; // physical offsets
     unsigned char data[32] = {0};
     int64_t subtrie_min_version{std::numeric_limits<int64_t>::max()};
+    // Node::child_min_touched() for `ptr`; the lowest value until known, so
+    // that RecentNodeCache visits the child rather than missing it.
+    int64_t min_touched{std::numeric_limits<int64_t>::min()};
     compact_offset_pair min_offsets{};
 
     uint8_t branch{INVALID_BRANCH};
@@ -356,12 +385,20 @@ struct ChildData
 
     bool is_valid() const;
     void erase();
-    void finalize(Node::SharedPtr, Compute &, bool cache);
+    // `cached`: the node is at a StateMachine::cache() position, where
+    // RecentNodeCache never frees it.
+    void finalize(Node::SharedPtr, Compute &, bool cache, bool cached);
     void copy_old_child(Node *old, unsigned i);
 };
 
-static_assert(sizeof(ChildData) == 80);
+static_assert(sizeof(ChildData) == 88);
 static_assert(alignof(ChildData) == 8);
+
+// Of `touched` and the `next_min_touched` array.
+constexpr size_t node_touched_size(size_t const number_of_children) noexcept
+{
+    return sizeof(int64_t) * (1 + number_of_children);
+}
 
 constexpr size_t calculate_node_size(
     size_t const number_of_children, size_t const total_child_data_size,
@@ -376,18 +413,22 @@ constexpr size_t calculate_node_size(
          + sizeof(chunk_offset_t) + sizeof(Node::SharedPtr)) *
             number_of_children +
         total_child_data_size + value_size + path_size + data_size;
-    return round_up_align<3>(base);
+    return round_up_align<3>(base) + node_touched_size(number_of_children);
 }
 
 // Maximum value size that can be stored in a leaf node.  This is calculated by
 // taking the maximum possible node size and subtracting the overhead of the
 // Node metadata. We use KECCAK256_SIZE for the path length since the state trie
-// is our deepest trie in practice.
+// is our deepest trie in practice. In-memory fields are left out: commit
+// truncates call frames to this length, so it may not change.
 constexpr size_t MAX_VALUE_LEN_OF_LEAF =
     Node::max_disk_size -
-    calculate_node_size(
-        0 /* number_of_children */, 0 /* child_data_size */, 0 /* value_size */,
-        KECCAK256_SIZE /* path_size */, KECCAK256_SIZE /* data_size*/);
+    (calculate_node_size(
+         0 /* number_of_children */, 0 /* child_data_size */,
+         0 /* value_size */, KECCAK256_SIZE /* path_size */,
+         KECCAK256_SIZE /* data_size*/) -
+     node_touched_size(0));
+static_assert(MAX_VALUE_LEN_OF_LEAF == Node::max_disk_size - 80);
 
 // Build a node with the same children and data as `from`, but with the
 // given path, value and version. In-memory child pointers are moved out of
@@ -437,13 +478,11 @@ inline Node::SharedPtr deserialize_node_from_buffer(
     auto const number_of_children = static_cast<unsigned>(std::popcount(mask));
     uint32_t const base_size = disk_size - Node::disk_size_bytes;
     auto const alloc_size = round_up_align<3>(base_size) +
-                            number_of_children * sizeof(Node::SharedPtr);
+                            number_of_children * sizeof(Node::SharedPtr) +
+                            node_touched_size(number_of_children);
     auto node = Node::make_shared(alloc_size);
     std::copy_n(read_pos, base_size, (unsigned char *)node.get());
-    auto const sp = node->child_next_data();
-    for (size_t i = 0; i < sp.size(); ++i) {
-        new (sp.data() + i) Node::SharedPtr();
-    }
+    node->init_in_memory_fields();
     MONAD_ASSERT(alloc_size == node->get_mem_size());
     return node;
 }

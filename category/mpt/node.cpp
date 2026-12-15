@@ -438,19 +438,89 @@ Node::SharedPtr const &Node::next(unsigned const index) const noexcept
 
 void Node::set_next(unsigned const index, Node::SharedPtr p) noexcept
 {
+    set_child_min_touched(
+        index, p ? p->subtrie_min_touched(false) : never_touched);
     child_next_data()[index] = std::move(p);
 }
 
 Node::SharedPtr Node::move_next(unsigned const index) noexcept
 {
+    set_child_min_touched(index, never_touched);
     return std::exchange(child_next_data()[index], SharedPtr{});
+}
+
+int64_t *Node::touched_data() noexcept
+{
+    return reinterpret_cast<int64_t *>(
+        next_data_aligned() + number_of_children() * sizeof(SharedPtr));
+}
+
+int64_t const *Node::touched_data() const noexcept
+{
+    return reinterpret_cast<int64_t const *>(
+        next_data_aligned() + number_of_children() * sizeof(SharedPtr));
+}
+
+int64_t Node::touched() const noexcept
+{
+    return *touched_data();
+}
+
+void Node::set_touched(int64_t const version) noexcept
+{
+    *touched_data() = version;
+}
+
+std::span<int64_t> Node::child_min_touched_data() noexcept
+{
+    return {touched_data() + 1, number_of_children()};
+}
+
+std::span<int64_t const> Node::child_min_touched_data() const noexcept
+{
+    return {touched_data() + 1, number_of_children()};
+}
+
+int64_t Node::child_min_touched(unsigned const index) const noexcept
+{
+    return child_min_touched_data()[index];
+}
+
+void Node::set_child_min_touched(
+    unsigned const index, int64_t const version) noexcept
+{
+    child_min_touched_data()[index] = version;
+}
+
+int64_t Node::min_child_touched() const noexcept
+{
+    int64_t min = never_touched;
+    for (int64_t const v : child_min_touched_data()) {
+        min = std::min(min, v);
+    }
+    return min;
+}
+
+int64_t Node::subtrie_min_touched(bool const own_excluded) const noexcept
+{
+    int64_t const below = min_child_touched();
+    return own_excluded ? below : std::min(touched(), below);
+}
+
+void Node::init_in_memory_fields() noexcept
+{
+    for (SharedPtr &sp : child_next_data()) {
+        new (&sp) SharedPtr();
+    }
+    set_touched(0);
+    std::ranges::fill(child_min_touched_data(), never_touched);
 }
 
 unsigned Node::get_mem_size() const noexcept
 {
-    auto const ptrs = child_next_data();
+    auto const mins = child_min_touched_data();
     auto const mem_size = static_cast<unsigned>(
-        reinterpret_cast<unsigned char const *>(ptrs.data() + ptrs.size()) -
+        reinterpret_cast<unsigned char const *>(mins.data() + mins.size()) -
         reinterpret_cast<unsigned char const *>(this));
     MONAD_ASSERT(mem_size <= Node::max_size);
     return mem_size;
@@ -468,7 +538,7 @@ void ChildData::erase()
 }
 
 void ChildData::finalize(
-    Node::SharedPtr node, Compute &compute, bool const cache)
+    Node::SharedPtr node, Compute &compute, bool const cache, bool const cached)
 {
     MONAD_ASSERT(is_valid());
     ptr = std::move(node);
@@ -477,11 +547,13 @@ void ChildData::finalize(
     len = static_cast<uint8_t>(length);
     cache_node = cache;
     subtrie_min_version = calc_min_version(*ptr);
+    min_touched = ptr->subtrie_min_touched(cached);
 }
 
 void ChildData::copy_old_child(Node *const old, unsigned const i)
 {
     auto const index = old->to_child_index(i);
+    min_touched = old->child_min_touched(index);
     if (old->next(index)) { // in memory, infers cached
         ptr = old->move_next(index);
     }
@@ -537,10 +609,11 @@ namespace
             node->data_data());
 
         // Must initialize child pointers after copying child_data_offset
-        auto const node_ptrs = node->child_next_data();
-        for (size_t i = 0; i < node_ptrs.size(); ++i) {
-            new (node_ptrs.data() + i) Node::SharedPtr();
-        }
+        node->init_in_memory_fields();
+        node->set_touched(from.touched());
+        std::ranges::copy(
+            from.child_min_touched_data(),
+            node->child_min_touched_data().begin());
 
         return node;
     }
@@ -609,24 +682,22 @@ Node::SharedPtr make_node(
         reinterpret_cast<unsigned char *>(node->child_off_data().data()));
 
     // Must initialize child pointers after copying child_data_offset
-    {
-        auto const sp = node->child_next_data();
-        for (size_t i = 0; i < sp.size(); ++i) {
-            new (sp.data() + i) Node::SharedPtr();
-        }
-    }
+    node->init_in_memory_fields();
 
     auto const fnext_s = node->child_fnext_data();
     auto const fast_s = node->child_min_offset_fast_data();
     auto const slow_s = node->child_min_offset_slow_data();
     auto const ver_s = node->child_min_version_data();
     auto const ptrs_s = node->child_next_data();
+    auto const touched_s = node->child_min_touched_data();
     for (unsigned index = 0; auto &child : children) {
         if (child.is_valid()) {
             fnext_s[index] = child.offset;
             fast_s[index] = child.min_offsets.fast;
             slow_s[index] = child.min_offsets.slow;
             ver_s[index] = child.subtrie_min_version;
+            touched_s[index] =
+                child.ptr ? child.min_touched : Node::never_touched;
             ptrs_s[index] = std::move(child.ptr);
             node->set_child_data(index, {child.data, child.len});
             ++index;

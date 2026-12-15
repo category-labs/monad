@@ -2,9 +2,11 @@
 
 set -Eeuo pipefail
 
-# In a sanitizer build, UBSan reports an error and carries on unless told to
-# halt. Most tests are told to through their ctest properties; this covers
-# the rest.
+# The UBSan toolchains (gcc-asan, clang-fuzz) build with
+# -fno-sanitize-recover=undefined, so a UBSan report ends the test. Most tests
+# set UBSAN_OPTIONS through their ctest properties; for the rest, this adds a
+# stack trace to each report, and halts on the first one in builds that enable
+# UBSan without that flag.
 export UBSAN_OPTIONS="${UBSAN_OPTIONS:-halt_on_error=1:print_stacktrace=1}"
 
 ctest_args=(--output-on-failure --timeout 1500 --test-dir build)

@@ -195,6 +195,7 @@ add_library(
   "fiber/priority_queue.cpp"
   "fiber/priority_queue.hpp"
   "fiber/priority_task.hpp"
+  "fiber/run_all.hpp"
   # io
   "io/buffer_pool.cpp"
   "io/buffer_pool.hpp"

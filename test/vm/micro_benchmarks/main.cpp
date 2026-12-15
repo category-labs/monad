@@ -31,6 +31,7 @@
 #include <test/utils/json_state.hpp>
 
 #include <test/utils/test_state.hpp>
+#include <test/vm/micro_benchmarks/mul_benchmark.hpp>
 #include <test/vm/utils/benchmark_vm.hpp>
 #include <test/vm/utils/evm-as_utils.hpp>
 #include <test/vm/utils/test_block_hash_buffer.hpp>
@@ -49,7 +50,8 @@ using namespace monad::vm;
 using namespace monad::vm::runtime;
 using namespace monad::vm::utils::evm_as;
 
-using traits = EvmTraits<EvmRevision::Osaka>;
+using micro_benchmarks::BenchmarkBuilderData;
+using traits = micro_benchmarks::BenchmarkTraits;
 
 enum class OutputFormat
 {
@@ -671,18 +673,6 @@ static uint256_t rand_uint256()
         0, std::numeric_limits<uint64_t>::max());
     return {d(gen), d(gen), d(gen), d(gen)};
 }
-
-struct BenchmarkBuilderData
-{
-    std::string title;
-    size_t num_inputs;
-    bool has_output;
-    size_t iteration_count;
-    std::optional<EvmBuilder<traits>> baseline_seq = std::nullopt;
-    std::vector<EvmBuilder<traits>> subject_seqs;
-    std::optional<std::vector<EvmBuilder<traits>>> effect_free_subject_seqs =
-        std::nullopt;
-};
 
 struct BenchmarkBuilder
 {
@@ -1475,6 +1465,11 @@ int main(int argc, char **argv)
         .make_calldata([](size_t num_inputs) {
             return std::vector<uint8_t>(10'000 * num_inputs * 32, 1);
         })
+        .run_throughput_benchmark()
+        .run_latency_benchmark();
+
+    BenchmarkBuilder(args, results, micro_benchmarks::mul_benchmark())
+        .make_calldata(micro_benchmarks::mul_benchmark_calldata)
         .run_throughput_benchmark()
         .run_latency_benchmark();
 

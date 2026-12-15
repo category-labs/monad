@@ -25,6 +25,7 @@ target_sources(vm-unit-tests PRIVATE
     evm-as_tests.cpp
     monad_vm_interface_tests.cpp
     monad_vm_memory_pool_tests.cpp
+    mul_benchmark_tests.cpp
     mocked_host_tests.cpp
     opcode_table_tests.cpp
     utils_tests.cpp

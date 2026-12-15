@@ -18,10 +18,28 @@
 #if !defined(MONAD_ZKVM_ZISK)
     #include_next <category/vm/interpreter/handler_policy.hpp>
 #else
-// On ZisK, pass the table base in a seventh register argument to avoid
-// reloading it at each dispatch.
-    #define MONAD_VM_TBL_TYPE , void const *
-    #define MONAD_VM_TBL_PARAM , void const *table_base
-    #define MONAD_VM_TBL_ARG , table_base
-    #define MONAD_VM_TABLE_REF (static_cast<InstrEval const *>(table_base))
+
+namespace monad::vm::interpreter
+{
+    struct HandlerPolicy
+    {
+        // Applies F to the argument types handlers thread through the
+        // tail-call chain after the common ones. On ZisK, pass the table base
+        // in a seventh register argument to avoid reloading it at each
+        // dispatch. It is a void const * to avoid a recursive handler type.
+        template <template <typename...> typename F>
+        using apply = F<void const *>;
+
+        // The table a handler dispatches through, given the instruction table
+        // and the threaded arguments: the threaded base, cast back to a
+        // pointer to table entries.
+        template <typename Table>
+        [[gnu::always_inline]] static typename Table::value_type const *
+        dispatch_table(Table const &, void const *const base) noexcept
+        {
+            return static_cast<typename Table::value_type const *>(base);
+        }
+    };
+}
+
 #endif

@@ -27,6 +27,27 @@ namespace monad::vm::interpreter
 {
     namespace
     {
+        // Call the first handler, resolving the table once for the tail-call
+        // chain: each argument the handler policy threads through it is
+        // initialized with the table's entries.
+        template <typename... DispatchArgs>
+        [[gnu::always_inline]] inline void enter(
+            InstrEvalWith<DispatchArgs...> const handler, runtime::Context &ctx,
+            Intercode const &analysis, uint256_t const *const stack_bottom,
+            StackTop const stack_top, int64_t const gas_remaining,
+            uint8_t const *const instr_ptr,
+            [[maybe_unused]] InstrEval const *const entries)
+        {
+            handler(
+                ctx,
+                analysis,
+                stack_bottom,
+                stack_top,
+                gas_remaining,
+                instr_ptr,
+                DispatchArgs{entries}...);
+        }
+
         template <Traits traits>
         void core_loop(
             void *, runtime::Context *ctx, Intercode const *analysis,
@@ -40,17 +61,15 @@ namespace monad::vm::interpreter
             if constexpr (debug_enabled) {
                 trace(*analysis, gas_remaining, instr_ptr);
             }
-            // Resolve the table once for the tail-call chain.
-#if defined(MONAD_ZKVM_ZISK)
-            auto const *const table_base = instruction_table<traits>.data();
-#endif
-            instruction_table<traits>[*instr_ptr](
+            enter(
+                instruction_table<traits>[*instr_ptr],
                 *ctx,
                 *analysis,
                 stack_bottom,
                 stack_top,
                 gas_remaining,
-                instr_ptr MONAD_VM_TBL_ARG);
+                instr_ptr,
+                instruction_table<traits>.data());
         }
     }
 

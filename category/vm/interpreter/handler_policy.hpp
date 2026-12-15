@@ -18,9 +18,23 @@
 // Host settings of the interpreter handlers. Guest builds override them through
 // their shadow header.
 
-// All dispatching handlers must use MONAD_VM_TBL_PARAM and MONAD_VM_TBL_ARG,
-// which pass no table base here: handlers read the table directly.
-#define MONAD_VM_TBL_TYPE
-#define MONAD_VM_TBL_PARAM
-#define MONAD_VM_TBL_ARG
-#define MONAD_VM_TABLE_REF instruction_table<traits>
+namespace monad::vm::interpreter
+{
+    struct HandlerPolicy
+    {
+        // Applies F to the argument types handlers thread through the
+        // tail-call chain after the common ones. None here, so handlers take
+        // only the common arguments.
+        template <template <typename...> typename F>
+        using apply = F<>;
+
+        // The table a handler dispatches through, given the instruction table
+        // and the threaded arguments: the instruction table itself.
+        template <typename Table>
+        [[gnu::always_inline]] static constexpr Table const &
+        dispatch_table(Table const &instruction_table) noexcept
+        {
+            return instruction_table;
+        }
+    };
+}

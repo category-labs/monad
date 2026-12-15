@@ -40,6 +40,8 @@ namespace
     template <monad::Traits traits>
     consteval bool opcode_tables_agree()
     {
+        // Naming the type selects invalid's handler-policy arguments.
+        constexpr InstrEval unavailable = invalid;
         for (std::size_t i = 0; i < 256; ++i) {
             auto const opcode = static_cast<EvmOpCode>(i);
             bool const unknown = is_unknown_opcode_info<traits>(opcode);
@@ -49,7 +51,7 @@ namespace
             if (!unknown && opcode_table<traits>[i].name != name) {
                 return false;
             }
-            if (unknown != (instruction_table<traits>[i] == invalid)) {
+            if (unknown != (instruction_table<traits>[i] == unavailable)) {
                 return false;
             }
         }

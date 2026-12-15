@@ -35,7 +35,7 @@ TEST(NodeCache, works)
     NodeCache::ConstAccessor acc;
 
     auto make_node = [&](uint32_t v) {
-        monad::byte_string value(84, 0);
+        monad::byte_string value(76, 0);
         memcpy(value.data(), &v, 4);
         std::shared_ptr<Node> node =
             monad::mpt::make_node(0, {}, {}, std::move(value), 0, 0);
@@ -44,7 +44,7 @@ TEST(NodeCache, works)
     };
     auto get_acc_value = [&] -> uint32_t {
         auto const view(acc->second->val.first->value());
-        MONAD_ASSERT(84 == view.size());
+        MONAD_ASSERT(76 == view.size());
         return *(uint32_t const *)view.data();
     };
     node_cache.insert(virtual_chunk_offset_t(1, 0, 1), make_node(0x123));
@@ -84,7 +84,7 @@ TEST(NodeCache, works)
     memcpy(large_value.data(), "hihi", 4);
     auto const node =
         monad::mpt::make_node(0, {}, {}, std::move(large_value), 0, 0);
-    EXPECT_EQ(node->get_mem_size(), 272);
+    EXPECT_EQ(node->get_mem_size(), 280);
     node_cache.insert(virtual_chunk_offset_t(6, 0, 1), node);
     // Everything else should get evicted
     EXPECT_EQ(node_cache.size(), 1);

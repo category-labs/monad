@@ -101,7 +101,8 @@ function(add_sharded_test name)
       PROPERTIES
         COST 1000
         ENVIRONMENT
-        "GTEST_TOTAL_SHARDS=${ETHEREUM_TEST_SHARDS};GTEST_SHARD_INDEX=${shard}")
+        "GTEST_TOTAL_SHARDS=${ETHEREUM_TEST_SHARDS};GTEST_SHARD_INDEX=${shard};ASAN_OPTIONS=abort_on_error=1;UBSAN_OPTIONS=halt_on_error=1,print_stacktrace=1;TSAN_OPTIONS=external_symbolizer_path=/usr/bin/llvm-symbolizer"
+    )
   endforeach()
 endfunction()
 

@@ -62,8 +62,9 @@ namespace
 
     struct ParameterSet
     {
-        std::string_view name; // as FIPS 204 and ACVP give it
+        std::string_view name; // as FIPS 204, ACVP and Wycheproof give it
         std::string_view precompile; // MIP-27's name for it
+        char const *wycheproof_file;
         size_t public_key_size;
         size_t signature_size;
         VerifyFn verify;
@@ -72,6 +73,7 @@ namespace
     constexpr std::array<ParameterSet, 3> PARAMETER_SETS{{
         {"ML-DSA-44",
          "VERIFY_MLDSA44",
+         "wycheproof_mldsa_44_verify.json",
          ml_dsa::MLDSA44_PUBLIC_KEY_SIZE,
          ml_dsa::MLDSA44_SIGNATURE_SIZE,
          verify_sized<
@@ -79,6 +81,7 @@ namespace
              ml_dsa::mldsa44_verify>},
         {"ML-DSA-65",
          "VERIFY_MLDSA65",
+         "wycheproof_mldsa_65_verify.json",
          ml_dsa::MLDSA65_PUBLIC_KEY_SIZE,
          ml_dsa::MLDSA65_SIGNATURE_SIZE,
          verify_sized<
@@ -86,6 +89,7 @@ namespace
              ml_dsa::mldsa65_verify>},
         {"ML-DSA-87",
          "VERIFY_MLDSA87",
+         "wycheproof_mldsa_87_verify.json",
          ml_dsa::MLDSA87_PUBLIC_KEY_SIZE,
          ml_dsa::MLDSA87_SIGNATURE_SIZE,
          verify_sized<
@@ -103,6 +107,21 @@ namespace
         MONAD_ABORT("no such ML-DSA parameter set");
     }
 
+    // Some Wycheproof vectors hold a key or a signature of the wrong size,
+    // which the fixed-size interface cannot be given: a caller rejects those
+    // before verifying
+    bool verify_any_size(
+        ParameterSet const &p, byte_string const &public_key,
+        byte_string const &signature, byte_string const &ctx,
+        byte_string const &message)
+    {
+        if (public_key.size() != p.public_key_size ||
+            signature.size() != p.signature_size) {
+            return false;
+        }
+        return p.verify(public_key, signature, ctx, message);
+    }
+
     nlohmann::json load_vectors(char const *const file)
     {
         auto const path = test_resource::ml_dsa_vectors_dir / file;
@@ -111,8 +130,13 @@ namespace
         return nlohmann::json::parse(in);
     }
 
+    // A hex field, empty where the vector leaves it out, as Wycheproof does
+    // the context
     byte_string unhex(nlohmann::json const &j, char const *const key)
     {
+        if (!j.contains(key)) {
+            return {};
+        }
         std::string const hex = j.at(key);
         return from_hex(std::string_view{hex}).value();
     }
@@ -345,4 +369,37 @@ TEST(MlDsa, accepts_255_byte_context)
         }
     }
     EXPECT_EQ(tests, 6);
+}
+
+// Wycheproof's verification vectors: edge cases of the hint encoding, the
+// infinity norm, rounding, the sampling of the matrix and of the challenge,
+// and the lengths of the key, the signature and the context
+TEST(MlDsa, wycheproof_vectors)
+{
+    for (auto const &p : PARAMETER_SETS) {
+        auto const doc = load_vectors(p.wycheproof_file);
+        ASSERT_EQ(doc.at("algorithm").get<std::string>(), p.name);
+
+        size_t tests = 0;
+        for (auto const &group : doc.at("testGroups")) {
+            auto const public_key = unhex(group, "publicKey");
+            for (auto const &t : group.at("tests")) {
+                std::string const result = t.at("result");
+                ASSERT_TRUE(result == "valid" || result == "invalid")
+                    << p.name << " tcId " << t.at("tcId").get<int>();
+                ++tests;
+                EXPECT_EQ(
+                    verify_any_size(
+                        p,
+                        public_key,
+                        unhex(t, "sig"),
+                        unhex(t, "ctx"),
+                        unhex(t, "msg")),
+                    result == "valid")
+                    << p.name << " tcId " << t.at("tcId").get<int>() << " ("
+                    << t.at("comment").get<std::string>() << ")";
+            }
+        }
+        EXPECT_EQ(tests, doc.at("numberOfTests").get<size_t>()) << p.name;
+    }
 }

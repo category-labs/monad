@@ -23,7 +23,18 @@
   255-byte context, the longest FIPS 204 allows: one deterministic and one
   hedged signature for each parameter set. Each is a valid signature, kept
   without its private key and signing randomness. Public domain.
+- `wycheproof_mldsa_44_verify.json`, `wycheproof_mldsa_65_verify.json`,
+  `wycheproof_mldsa_87_verify.json`: the Wycheproof ML-DSA verification
+  vectors (`C2SP/wycheproof`, `testvectors_v1/mldsa_44_verify_test.json`,
+  `mldsa_65_verify_test.json` and `mldsa_87_verify_test.json` at commit
+  `cb2308fa39a7451e03405ef4796d62dc9924d82d`), every test kept: 180, 210
+  and 241 tests, valid and invalid. Only the fields the verifier reads and
+  each test's comment and flags are kept; the file headers and notes and
+  the DER encodings of the public keys are dropped. Licensed under the
+  Apache License, Version 2.0
+  (<https://github.com/C2SP/wycheproof/blob/main/LICENSE>); modified from
+  the upstream files as described here.
 
-`scripts/fetch-ml-dsa-vectors.py` regenerates the ACVP files from that
-commit, checking each upstream file against a pinned SHA-256, and with
-`--check` confirms that the files here match.
+`scripts/fetch-ml-dsa-vectors.py` regenerates the ACVP and Wycheproof files
+from those commits, checking each upstream file against a pinned SHA-256,
+and with `--check` confirms that the files here match.

@@ -13,13 +13,14 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-"""Regenerate the NIST ACVP vectors in test/data/ml_dsa.
+"""Regenerate the NIST ACVP and Wycheproof vectors in test/data/ml_dsa.
 
-Takes the ML-DSA vectors from NIST's ACVP-Server repository at the commit
-pinned below, checks each upstream file against its pinned SHA-256, and
-writes the parts category/crypto/ml_dsa_test.cpp reads. The ACVP files keep
-only the groups that sign through the pure external interface without an
-external mu, the only one ml_dsa.hpp offers:
+Takes the ML-DSA vectors from NIST's ACVP-Server repository and from C2SP's
+Wycheproof repository at the commits pinned below, checks each upstream file
+against its pinned SHA-256, and writes the parts
+category/crypto/ml_dsa_test.cpp reads. The ACVP files keep only the groups
+that sign through the pure external interface without an external mu, the
+only one ml_dsa.hpp offers:
 
     acvp_sigver.json                    every test of those groups of the
                                         signature verification vectors
@@ -27,14 +28,18 @@ external mu, the only one ml_dsa.hpp offers:
                                         signature generation vectors whose
                                         context is 255 bytes, the longest
                                         FIPS 204 allows
+    wycheproof_mldsa_{44,65,87}_verify.json
+                                        every Wycheproof verification test,
+                                        without the DER encodings of the
+                                        public keys
 
 CLI:
     python3 scripts/fetch-ml-dsa-vectors.py           # rewrite
     python3 scripts/fetch-ml-dsa-vectors.py --check   # compare only
 
-To take newer upstream files, change the commit and the SHA-256 values
-together, and the commit named in test/data/ml_dsa/README.md with them. A
-failed hash check prints the hash it found.
+To take newer upstream files, change the commit and the SHA-256 values of a
+repository together, and the commit named in test/data/ml_dsa/README.md with
+them. A failed hash check prints the hash it found.
 """
 
 from __future__ import annotations
@@ -50,6 +55,9 @@ from typing import Callable, NamedTuple
 ACVP_REPO = "usnistgov/ACVP-Server"
 # Release v1.1.0.44.
 ACVP_COMMIT = "c719d09ba78c58c8a2083f0967c23fafb2e088bc"
+
+WYCHEPROOF_REPO = "C2SP/wycheproof"
+WYCHEPROOF_COMMIT = "cb2308fa39a7451e03405ef4796d62dc9924d82d"
 
 MAX_CONTEXT_SIZE = 255
 
@@ -123,6 +131,25 @@ def extract_acvp_siggen(upstream: dict, path: str) -> dict:
     )
 
 
+def extract_wycheproof(upstream: dict, path: str) -> dict:
+    fields = ("tcId", "comment", "flags", "msg", "ctx", "sig", "result")
+    return {
+        "source": f"{WYCHEPROOF_REPO} {path}",
+        "algorithm": upstream["algorithm"],
+        "numberOfTests": upstream["numberOfTests"],
+        "testGroups": [
+            {
+                "publicKey": group["publicKey"],
+                "tests": [
+                    {k: test[k] for k in fields if k in test}
+                    for test in group["tests"]
+                ],
+            }
+            for group in upstream["testGroups"]
+        ],
+    }
+
+
 class Vectors(NamedTuple):
     repo: str
     commit: str
@@ -130,6 +157,18 @@ class Vectors(NamedTuple):
     upstream_sha256: str
     output: str
     extract: Callable[[dict, str], dict]
+
+
+def wycheproof(parameter_set: int, upstream_sha256: str) -> Vectors:
+    name = f"mldsa_{parameter_set}_verify"
+    return Vectors(
+        repo=WYCHEPROOF_REPO,
+        commit=WYCHEPROOF_COMMIT,
+        upstream_path=f"testvectors_v1/{name}_test.json",
+        upstream_sha256=upstream_sha256,
+        output=f"wycheproof_{name}.json",
+        extract=extract_wycheproof,
+    )
 
 
 VECTORS = (
@@ -156,6 +195,15 @@ VECTORS = (
         ),
         output="acvp_siggen.json",
         extract=extract_acvp_siggen,
+    ),
+    wycheproof(
+        44, "f70759c95146ff3057ae9708438f6e8d25ba822e3af11d2e87bb20d9a9c39d0e"
+    ),
+    wycheproof(
+        65, "1ca235f61928421a173a171780beb00264ae9155dc33c52a11e1766cc7979034"
+    ),
+    wycheproof(
+        87, "54adffe10f6dad7941ffd97f77ad4e5c85cb3a54d44cf5ce1c95cb1757b9ba14"
     ),
 )
 

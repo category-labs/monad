@@ -2205,19 +2205,20 @@ namespace monad::vm::interpreter
     // Extension
     template <Traits traits>
     MONAD_VM_INSTRUCTION_CALL void extension(
-        runtime::Context &ctx, Intercode const &analysis,
-        uint256_t const *const stack_bottom, StackTop const stack_top,
+        runtime::Context &ctx, MONAD_VM_DISPATCH_STATE_PARAM,
+        uint256_t const *const stack_lower_bound, StackTop const stack_top,
         int64_t const gas_remaining, uint8_t const *const instr_ptr,
         void const *table_base)
     {
         auto const impl =
-            instr_ptr + 1 < analysis.code() + analysis.size()
+            instr_ptr + 1 <
+                    MONAD_VM_CODE_VIEW.code() + MONAD_VM_CODE_VIEW.size()
                 ? extension_instruction_table<traits>[instr_ptr[1]]
                 : invalid;
         MONAD_VM_MUST_TAIL return impl(
             ctx,
-            analysis,
-            stack_bottom,
+            MONAD_VM_DISPATCH_STATE_ARG,
+            stack_lower_bound,
             stack_top,
             gas_remaining,
             instr_ptr,
@@ -2308,10 +2309,6 @@ namespace monad::vm::interpreter
             runtime::StatusCode const code, runtime::Context &ctx,
             StackTop stack_top, int64_t const gas_remaining)
         {
-            // Reject deferred gas exhaustion before returning or reverting.
-            if (MONAD_UNLIKELY(gas_remaining < 0)) {
-                ctx.exit(OutOfGas);
-            }
             for (auto *result_loc : {&ctx.result.offset, &ctx.result.size}) {
                 std::copy_n(
                     as_bytes(*stack_top),
@@ -2367,10 +2364,6 @@ namespace monad::vm::interpreter
     {
         fuzz_tstore_stack(
             ctx, stack_lower_bound, stack_top, MONAD_VM_CODE_VIEW.size());
-        // Reject deferred gas exhaustion before reporting success.
-        if (MONAD_UNLIKELY(gas_remaining < 0)) {
-            ctx.exit(OutOfGas);
-        }
         ctx.gas_remaining = gas_remaining;
         handler_exit(ctx, Success);
     }

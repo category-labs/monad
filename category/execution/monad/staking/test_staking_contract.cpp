@@ -1857,6 +1857,56 @@ TEST_F(StakeLatest, two_validators_remove_self)
     compare_sets(contract.vars.valset_consensus, expected_full_valset);
 }
 
+TEST_F(StakeLatest, snapshot_clears_removed_valset_execution_slots)
+{
+    auto const auth_address = 0xdeadbeef_address;
+
+    std::vector<u64_be> ids;
+    for (uint32_t i = 0; i < 3; ++i) {
+        auto const res = add_validator(
+            auth_address,
+            ACTIVE_VALIDATOR_STAKE,
+            0 /* commission */,
+            bytes32_t{i + 1});
+        ASSERT_FALSE(res.has_error());
+        ids.push_back(res.value().id);
+    }
+    skip_to_next_epoch();
+    ASSERT_EQ(contract.vars.valset_execution.length(), 3);
+
+    // The first and the last validator in the execution set become inactive.
+    // The last one is removed by popping its own slot, the first one is
+    // replaced by the swapped-in last element.
+    EXPECT_FALSE(undelegate(ids[0], auth_address, 1, ACTIVE_VALIDATOR_STAKE)
+                     .has_error());
+    EXPECT_FALSE(undelegate(ids[2], auth_address, 1, ACTIVE_VALIDATOR_STAKE)
+                     .has_error());
+    EXPECT_FALSE(syscall_snapshot().has_error());
+
+    ASSERT_EQ(contract.vars.valset_execution.length(), 1);
+    EXPECT_EQ(contract.vars.valset_execution.get(0).load(), ids[1]);
+    // Slots beyond the array length must be empty.
+    EXPECT_EQ(contract.vars.valset_execution.get(1).load().native(), 0);
+    EXPECT_EQ(contract.vars.valset_execution.get(2).load().native(), 0);
+}
+
+TEST_F(StakeLatest, snapshot_clears_only_valset_execution_slot)
+{
+    auto const auth_address = 0xdeadbeef_address;
+    auto const res = add_validator(auth_address, ACTIVE_VALIDATOR_STAKE);
+    ASSERT_FALSE(res.has_error());
+    auto const val = res.value();
+    skip_to_next_epoch();
+    ASSERT_EQ(contract.vars.valset_execution.length(), 1);
+
+    EXPECT_FALSE(undelegate(val.id, auth_address, 1, ACTIVE_VALIDATOR_STAKE)
+                     .has_error());
+    EXPECT_FALSE(syscall_snapshot().has_error());
+
+    EXPECT_EQ(contract.vars.valset_execution.length(), 0);
+    EXPECT_EQ(contract.vars.valset_execution.get(0).load().native(), 0);
+}
+
 TEST_F(StakeLatest, validator_constant_validator_set)
 {
     auto const auth_address = 0xdeadbeef_address;

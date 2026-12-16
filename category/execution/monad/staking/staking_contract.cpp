@@ -1863,7 +1863,11 @@ Result<void> StakingContract::syscall_snapshot(
         u64_be const id_to_remove = slot_to_replace.load();
         remove_from_valset(id_to_remove);
         auto const swapped_id = vars.valset_execution.pop();
-        slot_to_replace.store(swapped_id);
+        // If the removed element was the last one, pop() already cleared its
+        // slot; storing again would leave a stale entry past the array length.
+        if (*it != vars.valset_execution.length()) {
+            slot_to_replace.store(swapped_id);
+        }
     }
 
     vars.in_epoch_delay_period.store(true);

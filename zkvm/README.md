@@ -186,11 +186,12 @@ python3 ../guest/test/run_output_buffer_selftest.py \
     --ziskemu "$HOME/.zisk-1.5/bin/ziskemu"
 ```
 
-The ELF runs twenty-two case groups with the guest VM and its no-op `free`: nested
+The ELF runs twenty-three case groups with the guest VM and its no-op `free`: nested
 IDENTITY and RETURN/REVERT, CREATE/CREATE2, sequential copies of results,
 output-buffer growth/zero fill, mixed producer size boundaries and invalid
 output requests. Heap checks verify that 4,096 warm requests do
-not advance the bump allocator. The next four groups are block-scale attacks
+not advance the bump allocator. One group runs a witness code in place, from
+the input. The next four groups are block-scale attacks
 that would take most of the guest heap or more without reuse: 128 KiB IDENTITY
 outputs and 8 KiB RETURN outputs over 60 M gas, and 28 transactions that each
 grow a full 8 MiB transaction memory, by the same amount or by one more word

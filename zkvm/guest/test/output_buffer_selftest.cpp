@@ -15,14 +15,18 @@
 
 // Run the same nested EVM scenarios as the host VM tests, with the guest's
 // VM, output-buffer mirrors and no-op free. No witness is needed.
+#include <category/execution/ethereum/rlp/execution_witness.hpp>
 #include <category/vm/runtime/output_buffer.hpp>
 #include <test/vm/utils/return_data_scenarios.hpp>
 #include <zkvm/core/zisk_alloc.hpp>
 #include <zkvm/guest/test/heap_attack_cases.hpp>
+#include <zkvm/state/borrowed_varcode.hpp>
 
 #include <io-interface/zkvm_io.h>
 
+#include <algorithm>
 #include <limits>
+#include <span>
 
 namespace
 {
@@ -77,6 +81,41 @@ namespace
         }
         return ZISK_BUMP_HEAP_POS == warm_heap &&
                call_output_buffer.data == shared_data;
+    }
+
+    // Runs, in place, a code that returns itself. The input holds a selector
+    // and the code's length, padded to 8 bytes to keep the code aligned, then
+    // the code and its zero padding.
+    bool
+    check_borrowed_code(monad::vm::VM &vm, std::span<uint8_t const> const input)
+    {
+        using namespace monad::vm;
+        if (input.size() < 8 || input[1] == 0 ||
+            input.size() - 8 < input[1] + monad::WITNESS_CODE_ZERO_PADDING) {
+            return false;
+        }
+        auto const code = input.subspan(8, input[1]);
+        auto const varcode =
+            monad::zkvm::borrowed_varcode({code.data(), code.size()});
+        auto const &intercode = *varcode->intercode();
+        // The JUMPDEST bytes at 4, 5 and 15 are PUSH data.
+        if (intercode.code() != code.data() || intercode.is_jumpdest(4) ||
+            intercode.is_jumpdest(5) || intercode.is_jumpdest(15)) {
+            return false;
+        }
+        test::heap_attacks::AttackHost host{vm, {}};
+        auto memory = vm.message_memory_ref();
+        Message message{};
+        message.kind = CallKind::Call;
+        message.gas = 1000;
+        message.memory_handle = memory.get();
+        message.memory = memory.get();
+        message.memory_capacity = vm.message_memory_capacity();
+        auto const result = vm.execute<test::heap_attacks::AttackTraits>(
+            host, &message, monad::bytes32_t{}, varcode);
+        return result.status_code == monad::CallStatus::Success &&
+               std::ranges::equal(
+                   std::span{result.output_data, result.output_size}, code);
     }
 }
 
@@ -137,6 +176,7 @@ extern "C" void monad_zkvm_execute_witness()
         test::return_data::check_empty_and_failed_outputs(vm) &&
         runtime::call_output_buffer.data == before.data &&
         runtime::call_output_buffer.capacity == before.capacity);
+    check(check_borrowed_code(vm, {input, input_size}));
     // Block-scale attacks last: the heap must stop moving after one message.
     check(test::heap_attacks::check_block_identity_calls(vm));
     check(test::heap_attacks::check_block_return_calls(vm));

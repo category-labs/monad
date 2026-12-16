@@ -39,12 +39,18 @@ CASES = (
     "RETURN / IDENTITY alternation at size boundaries",
     "REVERT / IDENTITY alternation at size boundaries",
     "empty outputs, invalid offsets/sizes and unpaid expansion",
+    "witness code run in place",
     "IDENTITY calls over a 60 M gas block, heap still after one message",
     "RETURN calls over a 60 M gas block, heap still after one message",
     "grown EVM memory over 28 transactions, heap still after the first",
     "EVM memory rising a word per transaction, heap still after the first",
     "17.4 MiB in one capped transaction, second growth within the first buffer",
 )
+
+# Jumps over 0x5b push data, then returns its own code, which ends with a
+# truncated PUSH32.
+BORROWED_CODE = bytes.fromhex("600656615b5b5b385f5f39385ff37f5b")
+CODE_ZERO_PADDING = 33
 
 
 def main():
@@ -56,7 +62,9 @@ def main():
         directory = Path(tmp)
         input_path = directory / "input"
         output_path = directory / "output"
-        input_path.write_bytes(b"\0")
+        input_path.write_bytes(
+            bytes([0, len(BORROWED_CODE)]).ljust(8, b"\0")
+            + BORROWED_CODE + bytes(CODE_ZERO_PADDING))
         result = subprocess.run(
             [args.ziskemu, "-e", str(args.elf), "--legacy-inputs", str(input_path),
              "-o", str(output_path)], capture_output=True, text=True, timeout=120,

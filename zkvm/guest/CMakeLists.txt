@@ -695,6 +695,14 @@ else()
         intx::intx unordered_dense GTest::Main zkevm-standards)
     gtest_discover_tests(monad-zkvm-output-buffer-test DISCOVERY_MODE PRE_TEST)
 
+    add_executable(monad-zkvm-borrowed-intercode-test
+        x86/test/borrowed_intercode_tests.cpp
+        zisk/borrowed_varcode.cpp)
+    monad_compile_options(monad-zkvm-borrowed-intercode-test)
+    target_link_libraries(monad-zkvm-borrowed-intercode-test PRIVATE
+        monad_execution GTest::Main)
+    gtest_discover_tests(monad-zkvm-borrowed-intercode-test DISCOVERY_MODE PRE_TEST)
+
     # Exercise guest memory-buffer reuse and real frame ownership methods.
     # No host runtime is linked: it would use free rather than the guest cache.
     add_executable(monad-zkvm-memory-buffer-test
@@ -804,9 +812,13 @@ add_library(monad-zkvm-state OBJECT
 monad_compile_options(monad-zkvm-state)
 if(DEFINED MONAD_ZKVM_GUEST_TARGET)
     monad_riscv_compile_options(monad-zkvm-state)
+    target_sources(monad-zkvm-state PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/zisk/borrowed_varcode.cpp")
     target_link_libraries(monad-zkvm-state
         PRIVATE monad-core monad_execution_ethereum)
 else()
+    target_sources(monad-zkvm-state PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/../state/borrowed_varcode_host.cpp")
     target_link_libraries(monad-zkvm-state PRIVATE monad_execution)
 endif()
 

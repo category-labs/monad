@@ -35,6 +35,7 @@
 #include <category/vm/evm/storage_status.hpp>
 #include <category/vm/vm.hpp>
 #include <zkvm/state/account_state.hpp>
+#include <zkvm/state/borrowed_varcode.hpp>
 #include <zkvm/state/slot_map.hpp>
 
 #include <algorithm>
@@ -727,7 +728,11 @@ namespace zkvm
     State::varcode_of(CodeEntry &entry, bytes32_t const &code_hash)
     {
         if (MONAD_UNLIKELY(!entry.varcode)) {
-            entry.varcode = vm_.try_insert_varcode_raw(code_hash, entry.bytes);
+            // A witness code is read in place; the empty code has no bytes.
+            entry.varcode =
+                entry.bytes.data() != nullptr
+                    ? borrowed_varcode(entry.bytes)
+                    : vm_.try_insert_varcode_raw(code_hash, entry.bytes);
         }
         return entry.varcode;
     }

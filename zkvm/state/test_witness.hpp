@@ -32,6 +32,7 @@
 #include <category/vm/vm.hpp>
 #include <zkvm/state/state.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstring>

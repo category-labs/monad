@@ -22,6 +22,7 @@
 #include <category/mpt/trie.hpp>
 #include <category/mpt/util.hpp>
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cstdint>
@@ -48,6 +49,7 @@ Node::SharedPtr create_node_add_new_branch(
             child.branch = (unsigned char)i;
             child.ptr = std::move(new_child);
             child.subtrie_min_version = calc_min_version(*child.ptr);
+            child.min_touched = child.ptr->subtrie_min_touched(false);
             child.offset = async_write_node_set_spare(aux, *child.ptr, true);
             child.min_offsets = calc_min_offsets(
                 *child.ptr, aux.physical_to_virtual(child.offset));
@@ -56,6 +58,7 @@ Node::SharedPtr create_node_add_new_branch(
         else if (mask & bit) {
             auto &child = children[j];
             child.branch = (unsigned char)i;
+            child.min_touched = node->child_min_touched(old_j);
             child.ptr = node->move_next(old_j);
             child.subtrie_min_version = node->subtrie_min_version(old_j);
             child.min_offsets = node->min_offsets(old_j);
@@ -89,6 +92,7 @@ Node::SharedPtr create_node_with_two_children(
         auto &child = children[!zero_comes_first];
         child.ptr = std::move(child0);
         child.subtrie_min_version = calc_min_version(*child.ptr);
+        child.min_touched = child.ptr->subtrie_min_touched(false);
         child.branch = branch0;
         child.offset = async_write_node_set_spare(aux, *child.ptr, true);
         child.min_offsets = calc_min_offsets(*child.ptr);
@@ -97,6 +101,7 @@ Node::SharedPtr create_node_with_two_children(
         auto &child = children[zero_comes_first];
         child.ptr = std::move(child1);
         child.subtrie_min_version = calc_min_version(*child.ptr);
+        child.min_touched = child.ptr->subtrie_min_touched(false);
         child.branch = branch1;
         child.offset = async_write_node_set_spare(aux, *child.ptr, true);
         child.min_offsets = calc_min_offsets(*child.ptr);
@@ -134,6 +139,7 @@ Node::SharedPtr copy_trie_impl(
         ChildData child{
             .ptr = std::move(new_node), .branch = dest_prefix.get(0)};
         child.subtrie_min_version = calc_min_version(*child.ptr);
+        child.min_touched = child.ptr->subtrie_min_touched(false);
         child.offset = async_write_node_set_spare(aux, *child.ptr, true);
         child.min_offsets =
             calc_min_offsets(*child.ptr, aux.physical_to_virtual(child.offset));
@@ -264,6 +270,10 @@ Node::SharedPtr copy_trie_impl(
             p->set_fnext(i, async_write_node_set_spare(aux, node, true));
             p->set_min_offsets(i, calc_min_offsets(node));
             p->set_subtrie_min_version(i, calc_min_version(node));
+            p->set_child_min_touched(
+                i,
+                std::min(
+                    p->child_min_touched(i), node.subtrie_min_touched(false)));
             parents_and_indexes.pop();
         }
     }

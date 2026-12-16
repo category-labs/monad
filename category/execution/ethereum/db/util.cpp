@@ -389,6 +389,14 @@ bool OnDiskMachine::cache() const
              table == TableType::TxHash || table == TableType::BlockHash));
 }
 
+// Commit rewrites the accounts and slots written in recent blocks far more
+// often than others, and execution reads them through DbCache, which leaves
+// their paths unloaded.
+bool OnDiskMachine::cache_recent() const
+{
+    return table == TableType::State;
+}
+
 bool OnDiskMachine::compact() const
 {
     return depth >= prefix_len();

@@ -215,24 +215,32 @@ impl MonadExecutor {
             block_override_vec_ctx: block_overrides.as_mut_ptr() as *mut std::ffi::c_void,
         });
 
+        let config = ffi::monad_eth_simulate_config {
+            chain_config,
+            revision: ffi::MONAD_ETH_SIMULATE_REVISION_DEFAULT,
+            gas_limit,
+            max_blocks,
+            max_output_size,
+            validation,
+            emit_native_transfer_logs,
+            event_record_opts: ffi::monad_executor_event_record_options {
+                exec_event_ring: std::ptr::null_mut(),
+                emit_mock_consensus_events: false,
+            },
+        };
+
         unsafe {
             ffi::monad_executor_eth_simulate_submit(
                 self.eth_call_executor,
-                chain_config,
+                &config,
                 ffi::monad_byte_view::from_slice(&rlp_encoded_senders),
                 ffi::monad_byte_view::from_slice(&rlp_encoded_txns),
                 block_number,
                 ffi::monad_byte_view::from_slice(&rlp_encoded_block_header),
                 ffi::monad_byte_view::from_slice(&rlp_encoded_block_id),
                 ffi::monad_byte_view::from_slice(&rlp_encoded_grandparent_id),
-                gas_limit,
-                max_blocks,
-                max_output_size,
                 state_overrides.as_mut_ptr(),
                 block_overrides.as_mut_ptr(),
-                validation,
-                emit_native_transfer_logs,
-                std::ptr::null(),
                 Some(eth_simulate_v1_submit_callback),
                 Box::into_raw(sender_ctx) as *mut std::ffi::c_void,
             );

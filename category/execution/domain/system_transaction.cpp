@@ -37,9 +37,9 @@
 
 MONAD_DOMAIN_ANONYMOUS_NAMESPACE_BEGIN
 
-constexpr uint32_t RELAY_L1_MESSAGE_SELECTOR =
-    abi_encode_selector("relayL1Message(uint64,address,address,bytes,uint256)");
-static_assert(RELAY_L1_MESSAGE_SELECTOR == 0x70c0a876);
+constexpr uint32_t RELAY_L1_MESSAGE_SELECTOR = abi_encode_selector(
+    "relayL1Message((uint64,uint64,address,address,bytes,uint256))");
+static_assert(RELAY_L1_MESSAGE_SELECTOR == 0x085c18b5);
 
 // Private key of SYSTEM_SENDER. It is public by design: monad-bft signs L1
 // system transactions with the same key.
@@ -79,21 +79,25 @@ MONAD_DOMAIN_ANONYMOUS_NAMESPACE_END
 MONAD_DOMAIN_NAMESPACE_BEGIN
 
 byte_string encode_relay_l1_message(
-    uint64_t const source_chain_id, Address const &from, Address const &to,
-    byte_string_view const data, uint64_t const message_nonce)
+    uint64_t const source_chain_id, uint64_t const destination_chain_id,
+    Address const &from, Address const &to, byte_string_view const data,
+    uint64_t const message_nonce)
 {
     byte_string calldata{
         static_cast<uint8_t>(RELAY_L1_MESSAGE_SELECTOR >> 24),
         static_cast<uint8_t>(RELAY_L1_MESSAGE_SELECTOR >> 16),
         static_cast<uint8_t>(RELAY_L1_MESSAGE_SELECTOR >> 8),
         static_cast<uint8_t>(RELAY_L1_MESSAGE_SELECTOR)};
-    AbiEncoder encoder;
-    encoder.add_uint(u64_be{source_chain_id});
-    encoder.add_address(from);
-    encoder.add_address(to);
-    encoder.add_bytes(data);
-    encoder.add_uint(u256_be{uint256_t{message_nonce}});
-    calldata += encoder.encode_final();
+    AbiEncoder message;
+    message.add_uint(u64_be{source_chain_id});
+    message.add_uint(u64_be{destination_chain_id});
+    message.add_address(from);
+    message.add_address(to);
+    message.add_bytes(data);
+    message.add_uint(u256_be{uint256_t{message_nonce}});
+    // The message is a dynamic tuple, so the head holds its offset.
+    calldata += abi_encode_uint(u256_be{uint256_t{sizeof(bytes32_t)}});
+    calldata += message.encode_final();
     return calldata;
 }
 
@@ -112,7 +116,7 @@ Transaction make_domain_system_transaction(
         .to = spoke,
         .type = TransactionType::legacy,
         .data = encode_relay_l1_message(
-            source_chain_id, from, to, data, message_nonce)};
+            source_chain_id, domain_chain_id, from, to, data, message_nonce)};
     tx.sc.signature = sign_as_system_sender(tx);
     return tx;
 }

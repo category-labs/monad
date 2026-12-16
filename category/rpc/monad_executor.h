@@ -29,6 +29,10 @@ extern "C"
 
 static uint64_t const MONAD_ETH_CALL_LOW_GAS_LIMIT = 8'100'000;
 
+// The standard `monad_eth_simulate_config::revision`: the chain derives each
+// simulated block's fork.
+static int32_t const MONAD_ETH_SIMULATE_REVISION_DEFAULT = -1;
+
 struct monad_event_ring;
 struct monad_executor;
 
@@ -41,7 +45,8 @@ struct monad_byte_view
     size_t size;
 };
 
-// Execution event recording options
+// Execution event recording options. A null `exec_event_ring` disables
+// recording.
 struct monad_executor_event_record_options
 {
     struct monad_event_ring *exec_event_ring;
@@ -144,17 +149,44 @@ void monad_executor_run_transactions(
     void (*complete)(monad_executor_result *, void *user), void *user,
     enum monad_tracer_config);
 
+// Configurable knobs for an `eth_simulateV1` request. The caller is responsible
+// for initializing every field accordingly.
+struct monad_eth_simulate_config
+{
+    enum monad_chain_config chain_config;
+    // This field must be assigned either a valid `EvmRevision` or the
+    // special value `MONAD_ETH_SIMULATE_REVISION_DEFAULT`. The former enables
+    // pinning the chain config to a particular revision irrespectively of block
+    // number / timestamp. This is useful for testing. The latter derives the
+    // revision from the block number / timestamp.
+    int32_t revision;
+    // Maximum total gas used across all simulated blocks.
+    uint64_t gas_limit;
+    // Maximum number of simulated blocks, including synthetic gap blocks.
+    size_t max_blocks;
+    // Maximum size in bytes of the CBOR response, enforced approximately via
+    // the size of the in-memory result.
+    size_t max_output_size;
+    // eth_simulateV1's `validation`: whether transactions are validated
+    // strictly. Without it, a block without a base fee override has a zero
+    // base fee rather than its parent's.
+    bool validation;
+    // Emit logs for native value transfers (eth_simulateV1 `traceTransfers`).
+    bool emit_native_transfer_logs;
+    // Record the simulated blocks as execution events. The event ring must
+    // outlive the request.
+    struct monad_executor_event_record_options event_record_opts;
+};
+
 void monad_executor_eth_simulate_submit(
-    struct monad_executor *, enum monad_chain_config,
+    struct monad_executor *,
+    struct monad_eth_simulate_config const *const config,
     struct monad_byte_view rlp_senders, struct monad_byte_view rlp_calls,
     uint64_t block_number, struct monad_byte_view rlp_header,
     struct monad_byte_view rlp_block_id,
-    struct monad_byte_view rlp_grandparent_block_id, uint64_t gas_limit,
-    size_t max_blocks, size_t max_output_size,
+    struct monad_byte_view rlp_grandparent_block_id,
     struct monad_state_override_vec const *const state_overrides,
     struct monad_block_override_vec const *const block_overrides,
-    bool validation, bool emit_native_transfer_logs,
-    struct monad_executor_event_record_options const *,
     void (*complete)(monad_executor_result *, void *user), void *user);
 
 #ifdef __cplusplus

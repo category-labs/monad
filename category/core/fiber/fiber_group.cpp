@@ -58,6 +58,14 @@ FiberGroup::FiberGroup(FiberThreadPool &pool, unsigned const n_fibers)
                         properties->set_priority(task.priority);
                         boost::this_fiber::yield();
                         task.task();
+                        // Destroy the task here rather than in the next
+                        // `channel_.pop()`: there its destructor would run
+                        // under the channel's lock, and one that blocks (e.g.
+                        // `~boost::fibers::promise`) would stall every fiber in
+                        // the group. Do it before resetting the priority, so a
+                        // destructor that suspends resumes at the task's
+                        // priority rather than ahead of queued work.
+                        task = PriorityTask{};
                         properties->set_priority(0);
                     }
                 }};

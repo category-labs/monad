@@ -28,6 +28,7 @@
 #include <bit>
 #include <cstddef>
 #include <limits>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -73,6 +74,17 @@ size_t value_size(byte_string_fixed<8> const &)
 size_t value_size(byte_string_fixed<256> const &)
 {
     return 514; // 0x0000...
+}
+
+// The size of an optional header field, which is only reported if present.
+template <typename T>
+size_t
+optional_field_size(std::string_view const key, std::optional<T> const &value)
+{
+    if (!value.has_value()) {
+        return 0;
+    }
+    return key.size() + sizeof(nlohmann::json::value_t) + value_size(*value);
 }
 
 MONAD_ANONYMOUS_NAMESPACE_END
@@ -230,9 +242,6 @@ namespace rpc::eth_simulateV1
             (eth_simulate_json::receipts_root.size() +
              sizeof(nlohmann::json::value_t) +
              value_size(block.header.receipts_root)) +
-            (eth_simulate_json::withdrawals_root.size() +
-             sizeof(nlohmann::json::value_t) +
-             value_size(block.header.withdrawals_root.value_or(NULL_HASH))) +
             (eth_simulate_json::logs_bloom.size() +
              sizeof(nlohmann::json::value_t) +
              value_size(block.header.logs_bloom)) +
@@ -259,9 +268,27 @@ namespace rpc::eth_simulateV1
              value_size(block.header.prev_randao)) +
             (eth_simulate_json::nonce.size() + sizeof(nlohmann::json::value_t) +
              value_size(block.header.nonce)) +
-            (eth_simulate_json::base_fee_per_gas.size() +
-             sizeof(nlohmann::json::value_t) +
-             value_size(block.header.base_fee_per_gas.value_or(0))) +
+            optional_field_size(
+                eth_simulate_json::base_fee_per_gas,
+                block.header.base_fee_per_gas) +
+            optional_field_size(
+                eth_simulate_json::withdrawals_root,
+                block.header.withdrawals_root) +
+            optional_field_size(
+                eth_simulate_json::blob_gas_used, block.header.blob_gas_used) +
+            optional_field_size(
+                eth_simulate_json::excess_blob_gas,
+                block.header.excess_blob_gas) +
+            optional_field_size(
+                eth_simulate_json::parent_beacon_block_root,
+                block.header.parent_beacon_block_root) +
+            optional_field_size(
+                eth_simulate_json::requests_hash, block.header.requests_hash) +
+            optional_field_size(
+                eth_simulate_json::block_access_list_hash,
+                block.header.block_access_list_hash) +
+            optional_field_size(
+                eth_simulate_json::slot_number, block.header.slot_number) +
             (eth_simulate_json::uncles.size() +
              sizeof(nlohmann::json::array_t) +
              block.ommers.size() * (sizeof(nlohmann::json::value_t) +
@@ -286,7 +313,7 @@ namespace rpc::eth_simulateV1
                  (eth_simulate_json::amount.size() +
                   sizeof(nlohmann::json::value_t) +
                   value_size(withdrawal.amount)) +
-                 (eth_simulate_json::recipient.size() +
+                 (eth_simulate_json::address.size() +
                   sizeof(nlohmann::json::value_t) +
                   value_size(withdrawal.recipient)));
         }

@@ -78,13 +78,20 @@ namespace rpc::eth_simulateV1
         inline constexpr std::string_view mix_hash = "mixHash";
         inline constexpr std::string_view nonce = "nonce";
         inline constexpr std::string_view base_fee_per_gas = "baseFeePerGas";
+        inline constexpr std::string_view blob_gas_used = "blobGasUsed";
+        inline constexpr std::string_view excess_blob_gas = "excessBlobGas";
+        inline constexpr std::string_view parent_beacon_block_root =
+            "parentBeaconBlockRoot";
+        inline constexpr std::string_view requests_hash = "requestsHash";
+        inline constexpr std::string_view block_access_list_hash =
+            "blockAccessListHash";
+        inline constexpr std::string_view slot_number = "slotNumber";
         inline constexpr std::string_view uncles = "uncles";
         inline constexpr std::string_view transactions = "transactions";
         inline constexpr std::string_view withdrawals = "withdrawals";
         inline constexpr std::string_view index = "index";
         inline constexpr std::string_view validator_index = "validatorIndex";
         inline constexpr std::string_view amount = "amount";
-        inline constexpr std::string_view recipient = "recipient";
     }
 
     // Estimates the in-memory contribution of one eth_simulateV1 output entry.

@@ -19,5 +19,8 @@
 // choices. The guest's shadow of this header,
 // zkvm/category/vm/runtime/inline_policy.hpp, sets its own.
 
+// On execute_call_message's definition.
+#define MONAD_EXECUTE_CALL_MESSAGE_INLINE
+
 // On call_impl's definition.
 #define MONAD_VM_CALL_IMPL_INLINE

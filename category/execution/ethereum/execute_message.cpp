@@ -36,6 +36,7 @@
 #include <category/vm/evm/result.hpp>
 #include <category/vm/evm/revision.hpp>
 #include <category/vm/evm/traits.hpp>
+#include <category/vm/runtime/inline_policy.hpp>
 
 #include <cstdint>
 #include <optional>
@@ -316,7 +317,7 @@ vm::Result execute_create_message(
 EXPLICIT_TRAITS(execute_create_message);
 
 template <Traits traits>
-vm::Result execute_call_message(
+MONAD_EXECUTE_CALL_MESSAGE_INLINE vm::Result execute_call_message(
     StateHost<traits> *const host, State &state, vm::Message const &msg)
 {
     MONAD_ASSERT(

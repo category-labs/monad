@@ -26,12 +26,17 @@
 #include <category/vm/runtime/runtime.hpp>
 #include <category/vm/runtime/types.hpp>
 
+#ifdef MONAD_COMPILER_TESTING
+    #include <category/vm/compiler/ir/x86/verifier.hpp>
+#endif
+
 #include <asmjit/x86.h>
 #include <asmjit/x86/x86_assembler.h>
 
 #include <format>
 #include <memory>
 #include <string_view>
+#include <vector>
 
 namespace monad::vm::compiler::native
 {
@@ -1080,5 +1085,10 @@ namespace monad::vm::compiler::native
         // current instruction.
         int32_t touched_memory_end_;
         std::unique_ptr<int32_t[]> final_stack_dep_counts_;
+#ifdef MONAD_COMPILER_TESTING
+        std::vector<VerifierBlock> verifier_blocks_;
+        uint32_t verifier_blocks_end_{0};
+        uint32_t verifier_code_end_{0};
+#endif
     };
 }

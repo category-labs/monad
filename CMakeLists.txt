@@ -75,6 +75,16 @@ pkg_check_modules(zstd REQUIRED IMPORTED_TARGET libzstd)
 set(ASMJIT_STATIC ON)
 add_subdirectory(third_party/asmjit)
 
+# Zydis, for decoding the JIT's output in compiler testing builds
+if(MONAD_COMPILER_TESTING)
+  block()
+    set(CMAKE_POLICY_DEFAULT_CMP0077 NEW)
+    set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+    set(ZYDIS_FEATURE_ENCODER OFF)
+    add_subdirectory(third_party/zydis EXCLUDE_FROM_ALL SYSTEM)
+  endblock()
+endif()
+
 # AWS-LC, for P256VERIFY. Always static and global symbols are exported with
 # an AWS_ prefix, so that its OpenSSL-named API cannot clash with another
 # libcrypto in the same process.

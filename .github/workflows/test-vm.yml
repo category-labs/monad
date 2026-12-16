@@ -22,6 +22,7 @@ on:
       - 'third_party/evmc'
       - 'third_party/intx'
       - 'third_party/monad-execution-specs'
+      - 'third_party/zydis'
   workflow_dispatch:
 
 permissions:

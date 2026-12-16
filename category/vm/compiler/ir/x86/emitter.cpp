@@ -32,6 +32,10 @@
 #include <category/vm/runtime/types.hpp>
 #include <category/vm/utils/debug.hpp>
 
+#ifdef MONAD_COMPILER_TESTING
+    #include <category/vm/compiler/ir/x86/verifier.hpp>
+#endif
+
 #include <asmjit/axl/commons.h>
 #include <asmjit/core/build_defs.h>
 #include <asmjit/core/code_holder.h>
@@ -663,6 +667,9 @@ namespace monad::vm::compiler::native
 
     entrypoint_t Emitter::finish_contract(asmjit::JitRuntime &rt)
     {
+#ifdef MONAD_COMPILER_TESTING
+        verifier_blocks_end_ = static_cast<uint32_t>(as_.offset());
+#endif
         contract_epilogue();
 
         if (!load_bounded_le_handlers_.empty()) {
@@ -675,6 +682,10 @@ namespace monad::vm::compiler::native
         }
 
         error_block(error_label_, runtime::StatusCode::Error);
+#ifdef MONAD_COMPILER_TESTING
+        // The jump table that follows is data, not code.
+        verifier_code_end_ = static_cast<uint32_t>(as_.offset());
+#endif
 
         // By putting jump table in the text section, we can use the
         // `code_holder_.label_offset` function to compute the relative
@@ -748,6 +759,18 @@ namespace monad::vm::compiler::native
         if (err != asmjit::kErrorOk) {
             fail_with_error(err);
         }
+
+#ifdef MONAD_COMPILER_TESTING
+        MONAD_ASSERT(code_holder_.text_section()->offset() == 0);
+        MONAD_ASSERT(
+            verifier_code_end_ <= code_holder_.text_section()->real_size());
+        verify_native_code(
+            {.code =
+                 {std::bit_cast<uint8_t const *>(contract_main),
+                  verifier_code_end_},
+             .blocks = verifier_blocks_,
+             .blocks_end = verifier_blocks_end_});
+#endif
 
         return contract_main;
     }
@@ -1035,6 +1058,11 @@ namespace monad::vm::compiler::native
 
     bool Emitter::begin_new_block(basic_blocks::Block const &b)
     {
+#ifdef MONAD_COMPILER_TESTING
+        verifier_blocks_.push_back(
+            {.native_offset = static_cast<uint32_t>(as_.offset()),
+             .evm_offset = static_cast<uint32_t>(b.offset)});
+#endif
         checked_debug_comment("  0x{:02x}:", b.offset);
         if (keep_stack_in_next_block_) {
             // `touched_memory_end_` is only valid if this block has no

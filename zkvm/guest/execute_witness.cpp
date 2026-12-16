@@ -18,6 +18,7 @@
 #include <zkvm/guest/keccak_accel.hpp>
 #include <zkvm/guest/map_hash.hpp>
 #include <zkvm/guest/witness_block_hash_buffer.hpp>
+#include <zkvm/state/account_state.hpp>
 
 #include <category/core/assert.h>
 #include <category/core/byte_string.hpp>
@@ -34,7 +35,6 @@
 #include <category/execution/ethereum/rlp/execution_witness.hpp>
 #include <category/execution/ethereum/state3/state.hpp>
 #include <category/execution/ethereum/validate_block.hpp>
-#include <category/vm/code.hpp>
 #include <category/vm/evm/revision.hpp>
 #include <category/vm/evm/switch_traits.hpp>
 #include <category/vm/vm.hpp>
@@ -42,6 +42,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <span>
 #include <utility>
 #include <vector>
@@ -74,26 +75,31 @@ extern "C" void monad_zkvm_execute_witness(void)
     monad::vm::VM vm;
     monad::State::CodeTable codes;
     {
+        // A misaligned witness slice is hashed from this buffer, so that
+        // Keccak's word loads stay aligned. It grows by doubling to the
+        // largest such code and is reused: the heap never frees.
+        std::vector<uint64_t> aligned;
         monad::byte_string_view encoded = witness.value().encoded_codes;
         while (!encoded.empty()) {
             auto const bytes = monad::rlp::parse_string_metadata(encoded);
             MONAD_ASSERT(bytes.has_value());
-            // Hash the intercode's existing aligned copy: witness slices may
-            // be misaligned. Keccak's 136-byte blocks keep word loads aligned,
-            // and no additional copy is needed.
-            auto const code = monad::vm::make_shared_intercode(bytes.value());
-            // Check alignment and, in debug builds, unchanged bytecode.
-            // The hash excludes the surrounding padding.
-            MONAD_ASSERT((reinterpret_cast<uintptr_t>(code->code()) & 7) == 0);
-            MONAD_DEBUG_ASSERT(
-                std::ranges::equal(code->code_span(), bytes.value()));
+            auto const code = bytes.value();
+            void const *words = code.data();
+            if ((reinterpret_cast<uintptr_t>(words) & 7) != 0) {
+                size_t const n = (code.size() + 7) / 8;
+                if (aligned.size() < n) {
+                    aligned.resize(std::max(n, 2 * aligned.size()));
+                }
+                std::memcpy(aligned.data(), code.data(), code.size());
+                words = aligned.data();
+            }
             // Avoid memo lookup and insertion costs when hashing bytecode.
             // Repeated states are safe to recompute.
             monad::bytes32_t code_hash;
-            monad_keccak256_nomemo(
-                code->code(), bytes.value().size(), code_hash.bytes);
-            codes.try_emplace(
-                code_hash, vm.try_insert_varcode(code_hash, code));
+            monad_keccak256_nomemo(words, code.size(), code_hash.bytes);
+            // The entry keeps a view of the input: the State builds the
+            // Intercode when a frame first needs it.
+            codes.try_emplace(code_hash, monad::zkvm::CodeEntry{{}, code});
         }
     }
 

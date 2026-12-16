@@ -69,7 +69,8 @@ TEST(ZkvmState, AbsentAccountReadsAsEmpty)
 TEST(ZkvmState, PresentAccountDecodesLeaf)
 {
     Account const acct{.balance = 1234, .code_hash = CODE_HASH, .nonce = 7};
-    Fixture f{account_blob(ADDR, acct), codes({{CODE_HASH, varcode(CODE)}})};
+    Fixture f{
+        account_blob(ADDR, acct), codes({{CODE_HASH, witness_code(CODE)}})};
     auto &s = f.state;
     EXPECT_TRUE(s.account_exists(ADDR));
     EXPECT_FALSE(s.account_is_dead(ADDR));
@@ -217,7 +218,7 @@ TEST(ZkvmStateDeathTest, UnprovenStorageAbortsOnRead)
 
 TEST(ZkvmState, CodeTableServesWitnessCode)
 {
-    Fixture f{empty_blob(), codes({{CODE_HASH, varcode(CODE)}})};
+    Fixture f{empty_blob(), codes({{CODE_HASH, witness_code(CODE)}})};
     auto &s = f.state;
     EXPECT_EQ(s.read_code(NULL_HASH)->intercode()->size(), 0);
     EXPECT_EQ(s.read_code(CODE_HASH)->intercode()->size(), CODE.size());
@@ -240,7 +241,7 @@ TEST(ZkvmState, CodeAccessorsServeTheRow)
 {
     Fixture f{
         account_blob(ADDR, Account{.code_hash = CODE_HASH}),
-        codes({{CODE_HASH, varcode(CODE)}})};
+        codes({{CODE_HASH, witness_code(CODE)}})};
     auto &s = f.state;
     EXPECT_EQ(s.get_code_size(ADDR), CODE.size());
     EXPECT_EQ(s.get_code(ADDR), s.read_code(CODE_HASH));
@@ -259,7 +260,7 @@ TEST(ZkvmState, CodeCacheFollowsTheCodeHash)
     // rollback that restores the earlier hash, each re-resolve.
     Fixture f{
         account_blob(ADDR, Account{.nonce = 1}),
-        codes({{CODE_HASH, varcode(CODE)}})};
+        codes({{CODE_HASH, witness_code(CODE)}})};
     auto &s = f.state;
     EXPECT_EQ(s.get_code_size(ADDR), 0);
     s.set_code(ADDR, byte_string_view{CODE.data(), CODE.size()});

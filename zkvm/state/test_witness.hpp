@@ -210,6 +210,13 @@ namespace monad::zkvm::test
         return std::make_shared<vm::Varcode>(vm::make_shared_intercode(code));
     }
 
+    // A witness code as the guest loads it: a view of bytes that outlive the
+    // State, and no Varcode until a frame needs one.
+    inline CodeEntry witness_code(std::vector<uint8_t> const &code)
+    {
+        return CodeEntry{{}, byte_string_view{code.data(), code.size()}};
+    }
+
     using CodeTable = State::CodeTable;
 
     inline CodeTable

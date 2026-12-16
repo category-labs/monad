@@ -33,12 +33,29 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 
 MONAD_NAMESPACE_BEGIN
 
 namespace zkvm
 {
     class Journal;
+
+    // A code of the block's code table. A witness code views its bytes in
+    // the input, which outlives the block; its Intercode is built the first
+    // time a frame runs it, so a code the block only measures, copies or
+    // never reaches takes no heap. A deployed code has its Varcode at once.
+    struct CodeEntry
+    {
+        vm::SharedVarcode varcode;
+        byte_string_view bytes;
+
+        std::span<uint8_t const> code() const
+        {
+            return varcode ? varcode->intercode()->code_span()
+                           : std::span<uint8_t const>{bytes};
+        }
+    };
 
     // Unproven: the witness proves neither presence nor absence; aborts on use.
     enum class AccountResolution : uint8_t
@@ -148,7 +165,7 @@ namespace zkvm
         mpt::NodeId storage_root{mpt::NULL_ID};
         // Code table entry, valid while `resolved_code_hash` equals the
         // account's code hash.
-        vm::SharedVarcode const *code{nullptr};
+        CodeEntry *code{nullptr};
         bytes32_t resolved_code_hash{};
         SlotMap<SlotState> storage;
         SlotMap<TransientSlot> transient_storage;

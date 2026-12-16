@@ -57,8 +57,8 @@ namespace zkvm
         friend class StateBase<State>;
 
     public:
-        using CodeTable = ankerl::unordered_dense::segmented_map<
-            bytes32_t, vm::SharedVarcode>;
+        using CodeTable =
+            ankerl::unordered_dense::segmented_map<bytes32_t, CodeEntry>;
 
     private:
         // Pre-state until commit, post-state after.
@@ -98,7 +98,13 @@ namespace zkvm
         // Aborts on an unproven account.
         std::optional<Account> const &recent_account(Address const &);
 
+        // The account's code-table entry, through the row's cache.
+        CodeEntry &entry_of(AccountState &, Account const &);
+        // The account's code for execution, built on first use.
         vm::SharedVarcode const &code_of(AccountState &, Account const &);
+        // An entry's Varcode, built from its witness bytes on first use.
+        vm::SharedVarcode const &
+        varcode_of(CodeEntry &, bytes32_t const &code_hash);
 
         // MIP-8 does not apply to the guest: the `page` instantiation aborts.
         template <bool page>

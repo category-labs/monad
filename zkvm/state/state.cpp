@@ -37,6 +37,8 @@
 #include <zkvm/state/account_state.hpp>
 #include <zkvm/state/slot_map.hpp>
 
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <limits>
@@ -70,10 +72,7 @@ namespace zkvm
         // truncates.
         MONAD_ASSERT(incarnation() != WITNESS_INCARNATION);
         empty_code_ =
-            &codes_
-                 .try_emplace(
-                     NULL_HASH, vm_.try_insert_varcode_raw(NULL_HASH, {}))
-                 .first->second;
+            &varcode_of(codes_.try_emplace(NULL_HASH).first->second, NULL_HASH);
         epoch_account_states_.reserve(EPOCH_ACCOUNT_STATES_RESERVE);
     }
 
@@ -724,17 +723,25 @@ namespace zkvm
     ////////////////////////////////////////
     // Code
 
+    vm::SharedVarcode const &
+    State::varcode_of(CodeEntry &entry, bytes32_t const &code_hash)
+    {
+        if (MONAD_UNLIKELY(!entry.varcode)) {
+            entry.varcode = vm_.try_insert_varcode_raw(code_hash, entry.bytes);
+        }
+        return entry.varcode;
+    }
+
     vm::SharedVarcode State::read_code(bytes32_t const &code_hash)
     {
         auto const it = codes_.find(code_hash);
         if (MONAD_UNLIKELY(it == codes_.end())) {
             MONAD_ABORT("zkvm State: code not in the witness");
         }
-        return it->second;
+        return varcode_of(it->second, code_hash);
     }
 
-    vm::SharedVarcode const &
-    State::code_of(AccountState &account_state, Account const &acct)
+    CodeEntry &State::entry_of(AccountState &account_state, Account const &acct)
     {
         if (account_state.code == nullptr ||
             account_state.resolved_code_hash != acct.code_hash) {
@@ -746,6 +753,12 @@ namespace zkvm
             account_state.resolved_code_hash = acct.code_hash;
         }
         return *account_state.code;
+    }
+
+    vm::SharedVarcode const &
+    State::code_of(AccountState &account_state, Account const &acct)
+    {
+        return varcode_of(entry_of(account_state, acct), acct.code_hash);
     }
 
     vm::SharedVarcode State::get_code(Address const &address)
@@ -765,7 +778,7 @@ namespace zkvm
         if (MONAD_UNLIKELY(!acct.has_value())) {
             return 0;
         }
-        return code_of(account_state, *acct)->intercode()->size();
+        return entry_of(account_state, *acct).code().size();
     }
 
     size_t State::copy_code(
@@ -777,9 +790,13 @@ namespace zkvm
         if (MONAD_UNLIKELY(!acct.has_value())) {
             return 0;
         }
-        return code_of(account_state, *acct)
-            ->intercode()
-            ->copy_code(offset, buffer, buffer_size);
+        auto const code = entry_of(account_state, *acct).code();
+        if (offset > code.size()) {
+            return 0;
+        }
+        auto const n = std::min(code.size() - offset, buffer_size);
+        std::copy_n(code.data() + offset, n, buffer);
+        return n;
     }
 
     void State::set_code(Address const &address, byte_string_view const code)
@@ -792,7 +809,8 @@ namespace zkvm
         auto const code_hash = to_bytes(keccak256(code));
         if (!codes_.contains(code_hash)) {
             codes_.try_emplace(
-                code_hash, vm_.try_insert_varcode_raw(code_hash, code));
+                code_hash,
+                CodeEntry{vm_.try_insert_varcode_raw(code_hash, code), {}});
         }
         journal_.code_hash(account_state, acct->code_hash);
         acct->code_hash = code_hash;

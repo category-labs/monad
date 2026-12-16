@@ -2,3 +2,4 @@
 build
 docker
 .claude/worktrees
+fuzz-corpus/

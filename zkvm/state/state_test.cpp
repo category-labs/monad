@@ -225,6 +225,38 @@ TEST(ZkvmState, CodeTableServesWitnessCode)
     EXPECT_EQ(s.read_code(CODE_HASH), s.read_code(CODE_HASH));
 }
 
+TEST(ZkvmState, WitnessCodesPastTheCopyBudgetAreBorrowed)
+{
+    std::vector<uint8_t> const first(5, 0x5b);
+    std::vector<uint8_t> const second(6, 0x5b);
+    std::vector<uint8_t> const third(2, 0x5b);
+    std::vector<uint8_t> const fourth(1, 0x5b);
+    auto const hash = [](std::vector<uint8_t> const &code) {
+        return to_bytes(keccak256(byte_string_view{code.data(), code.size()}));
+    };
+    Fixture f{
+        empty_blob(),
+        codes(
+            {{hash(first), witness_code(first)},
+             {hash(second), witness_code(second)},
+             {hash(third), witness_code(third)},
+             {hash(fourth), witness_code(fourth)}}),
+        first.size() + third.size()};
+    // The host VM caches only the codes charged to the copy budget.
+    auto const cached = [&](std::vector<uint8_t> const &code) {
+        auto const bytes =
+            f.state.read_code(hash(code))->intercode()->code_span();
+        EXPECT_TRUE(std::ranges::equal(bytes, code));
+        return f.vm.find_varcode(hash(code)).has_value();
+    };
+    EXPECT_TRUE(cached(first));
+    // Skipping `second` leaves exactly enough room for `third`.
+    EXPECT_FALSE(cached(second));
+    EXPECT_TRUE(cached(third));
+    EXPECT_FALSE(cached(fourth));
+    EXPECT_EQ(f.state.read_code(hash(second)), f.state.read_code(hash(second)));
+}
+
 TEST(ZkvmStateDeathTest, MissingCodeAborts)
 {
     GTEST_FLAG_SET(death_test_style, "threadsafe");
@@ -244,10 +276,14 @@ TEST(ZkvmState, CodeAccessorsServeTheRow)
         codes({{CODE_HASH, witness_code(CODE)}})};
     auto &s = f.state;
     EXPECT_EQ(s.get_code_size(ADDR), CODE.size());
-    EXPECT_EQ(s.get_code(ADDR), s.read_code(CODE_HASH));
     std::array<uint8_t, 8> buf{};
     EXPECT_EQ(s.copy_code(ADDR, 1, buf.data(), buf.size()), CODE.size() - 1);
     EXPECT_TRUE(std::equal(CODE.begin() + 1, CODE.end(), buf.begin()));
+    // Neither builds a Varcode; get_code does.
+    EXPECT_FALSE(f.vm.find_varcode(CODE_HASH).has_value());
+    auto const code = s.get_code(ADDR);
+    EXPECT_TRUE(f.vm.find_varcode(CODE_HASH).has_value());
+    EXPECT_EQ(code, s.read_code(CODE_HASH));
     // An absent account has no code and no row cache to consult.
     EXPECT_EQ(s.get_code_size(OTHER), 0);
     EXPECT_EQ(s.copy_code(OTHER, 0, buf.data(), buf.size()), 0);

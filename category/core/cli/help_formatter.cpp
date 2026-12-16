@@ -64,6 +64,19 @@ namespace cli
             return s;
         }
 
+        std::string positional_usage(CLI::Option const *const opt)
+        {
+            std::string positional = std::format(
+                "{}{}{}",
+                opt->get_required() ? "<" : "[",
+                to_placeholder(opt->get_name(true, false)),
+                opt->get_required() ? ">" : "]");
+            if (opt->get_expected_max() != 1) {
+                positional += "...";
+            }
+            return positional;
+        }
+
         bool is_option_group(CLI::App const *const sub)
         {
             return dynamic_cast<CLI::Option_group const *>(sub) != nullptr;
@@ -139,16 +152,18 @@ namespace cli
             styled(ANSI_BOLD_UNDERLINE, "Usage:"),
             styled(ANSI_BOLD, name));
 
+        auto const positionals =
+            app->get_options([](CLI::Option const *const o) {
+                return o->get_positional() && !o->get_group().empty();
+            });
+        for (auto const *opt : positionals) {
+            out += std::format(" {}", positional_usage(opt));
+        }
+
         auto const real_subs = app->get_subcommands(
             [](CLI::App const *const s) { return !is_option_group(s); });
         if (!real_subs.empty()) {
             out += " [COMMAND]";
-        }
-
-        auto const positionals = app->get_options(
-            [](CLI::Option const *const o) { return o->get_positional(); });
-        if (!positionals.empty()) {
-            out += " <ARGS>...";
         }
 
         out += '\n';
@@ -204,8 +219,10 @@ namespace cli
             return s;
         };
 
-        auto const positionals = app->get_options(
-            [](CLI::Option const *const o) { return o->get_positional(); });
+        auto const positionals =
+            app->get_options([](CLI::Option const *const o) {
+                return o->get_positional() && !o->get_group().empty();
+            });
         std::vector<CLI::Option const *> opts;
         collect_options(app, opts, /*is_nested=*/false);
 
@@ -223,8 +240,7 @@ namespace cli
         CLI::Option const *const opt, bool const is_positional) const
     {
         if (is_positional) {
-            return std::format(
-                "  <{}>", to_placeholder(opt->get_name(true, false)));
+            return std::format("  {}", positional_usage(opt));
         }
 
         auto const &snames = opt->get_snames();

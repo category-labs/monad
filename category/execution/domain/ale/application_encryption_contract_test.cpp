@@ -22,7 +22,10 @@
 #include <category/core/runtime/uint256.hpp>
 #include <category/execution/domain/ale/application_encryption_contract.hpp>
 #include <category/execution/domain/ale/application_encryption_error.hpp>
+#include <category/execution/domain/derive_domain_block.hpp>
 #include <category/execution/domain/hpke.hpp>
+#include <category/execution/domain/inputs.hpp>
+#include <category/execution/domain/system_transaction.hpp>
 #include <category/execution/ethereum/block_hash_buffer.hpp>
 #include <category/execution/ethereum/core/contract/abi_decode.hpp>
 #include <category/execution/ethereum/core/contract/abi_decode_error.hpp>
@@ -997,7 +1000,7 @@ TEST_F(
                  byte_string{0x57, 0x60, 0xb0, 0x4f} +
                      seal_message_input(plaintext),
                  plaintext,
-                 sealed_message_ad(
+                 domain::private_domain_message_ad(
                      SOURCE_DOMAIN, DESTINATION_DOMAIN, MESSAGE_SEQUENCE)},
          }) {
         SCOPED_TRACE(test_case.name);
@@ -1075,9 +1078,9 @@ TEST_F(
 {
     state.set_nonce(SPOKE_CA, 1);
     state.set_storage(SPOKE_CA, DESTINATION_KEY_SLOT, RECIPIENT_KEY);
-    auto const ad =
-        sealed_message_ad(SOURCE_DOMAIN, DESTINATION_DOMAIN, MESSAGE_SEQUENCE);
-    auto const wrong_ad = sealed_message_ad(
+    auto const ad = domain::private_domain_message_ad(
+        SOURCE_DOMAIN, DESTINATION_DOMAIN, MESSAGE_SEQUENCE);
+    auto const wrong_ad = domain::private_domain_message_ad(
         SOURCE_DOMAIN, DESTINATION_DOMAIN, MESSAGE_SEQUENCE + 1);
 
     for (size_t const size : {0uz, 1uz, 31uz, 32uz, 33uz, 65uz}) {
@@ -1102,6 +1105,44 @@ TEST_F(
             recipient_key, payload.substr(0, 32), {}, ad, payload.substr(32));
         ASSERT_TRUE(opened.has_value());
         EXPECT_EQ(opened.value(), plaintext);
+        auto const destination_key = load_test_key(RECIPIENT_PRIVATE_KEY);
+        domain::DomainInputs const inputs{
+            .registered = true,
+            .inputs = {domain::EncryptedDomainMessage{
+                .source_chain_id = SOURCE_DOMAIN,
+                .source_nonce = MESSAGE_SEQUENCE,
+                .ciphertext = byte_string{payload},
+                .nonce = 9,
+                .fee = domain::DOMAIN_GAS_PRICE * 300'000}}};
+        auto const derived = domain::derive_domain_block(
+            inputs,
+            {.chain_id = DESTINATION_DOMAIN, .spoke = SPOKE_CA},
+            0,
+            [&](byte_string_view const tx) {
+                return destination_key.open_transaction(DESTINATION_DOMAIN, tx);
+            },
+            [&](uint64_t const source,
+                uint256_t const &nonce,
+                byte_string_view const ciphertext) {
+                return destination_key.open(
+                    ciphertext,
+                    domain::private_domain_message_ad(
+                        source, DESTINATION_DOMAIN, nonce));
+            });
+        ASSERT_TRUE(derived.has_value());
+        ASSERT_TRUE(derived.value().has_value());
+        EXPECT_EQ(
+            derived.value()->transactions,
+            (std::vector{domain::make_domain_system_transaction(
+                DESTINATION_DOMAIN,
+                SPOKE_CA,
+                domain::DOMAIN_GAS_PRICE,
+                300'000,
+                SOURCE_DOMAIN,
+                MESSAGE_FROM,
+                MESSAGE_TO,
+                byte_string(size, 0xab),
+                9)}));
         EXPECT_TRUE(domain::detail::hpke_base_open_x25519(
                         recipient_key,
                         payload.substr(0, 32),
@@ -1253,7 +1294,8 @@ TEST(ApplicationEncryptionMessageEncoding, matches_abi_fixtures)
             "6d6f6e61642d63726f73732d646f6d61696e2d656e6372797074696f6e2d7631")
             .value();
     EXPECT_EQ(
-        sealed_message_ad(SOURCE_DOMAIN, DESTINATION_DOMAIN, MESSAGE_SEQUENCE),
+        domain::private_domain_message_ad(
+            SOURCE_DOMAIN, DESTINATION_DOMAIN, MESSAGE_SEQUENCE),
         expected_ad);
 
     // The original sender and transaction origin occupy distinct head words.

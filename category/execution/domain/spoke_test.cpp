@@ -33,7 +33,7 @@ TEST(DomainSpoke, code_is_what_the_constructor_deploys)
             5328559,
             20143,
             0x1111111111111111111111111111111111111111_address))),
-        0xe20e6879acea2b66d9a59563941fa2c8e70a8bbdf8e5f51e2840c57008e52a3b_bytes32);
+        0xb7faa0a06ed78a0eb2ea40a4ad75eab827de575c33c8c78966e180c7664c8b46_bytes32);
 }
 
 TEST(DomainSpoke, code_depends_on_each_argument)

@@ -139,9 +139,9 @@ namespace
         // Non-indexed `(uint256 sourceNonce, bytes ciphertext, uint256
         // nonce, uint256 fee)`.
         byte_string encoded;
-        encoded += abi_encode_uint(u256_be{7});
+        encoded += abi_encode_uint(u256_be{(uint256_t{1} << 200) | 7});
         encoded += abi_encode_uint(u256_be{4 * 32});
-        encoded += abi_encode_uint(u256_be{0});
+        encoded += abi_encode_uint(u256_be{13});
         encoded += abi_encode_uint(u256_be{9});
         encoded += abi_encode_bytes(ciphertext);
         return EventBuilder(
@@ -233,7 +233,6 @@ TEST(ScanDomainInputs, extracts_solidity_reference_l1_message)
 
 TEST(ScanDomainInputs, records_encrypted_messages)
 {
-    // Even an empty ciphertext counts as a separate input.
     std::array const receipts{receipt_with(
         {make_encrypted_message(byte_string{1, 2, 3}),
          make_encrypted_message(byte_string{})})};
@@ -243,7 +242,19 @@ TEST(ScanDomainInputs, records_encrypted_messages)
     ASSERT_TRUE(result.has_value());
     EXPECT_EQ(
         result.value(),
-        inputs_of({EncryptedDomainMessage{}, EncryptedDomainMessage{}}));
+        inputs_of(
+            {EncryptedDomainMessage{
+                 .source_chain_id = NETWORK_CHAIN_ID,
+                 .source_nonce = (uint256_t{1} << 200) | 7,
+                 .ciphertext = {1, 2, 3},
+                 .nonce = 13,
+                 .fee = 9},
+             EncryptedDomainMessage{
+                 .source_chain_id = NETWORK_CHAIN_ID,
+                 .source_nonce = (uint256_t{1} << 200) | 7,
+                 .ciphertext = {},
+                 .nonce = 13,
+                 .fee = 9}}));
 }
 
 TEST(ScanDomainInputs, keeps_receipt_and_log_order)
@@ -367,4 +378,12 @@ TEST(ScanDomainInputs, rejects_malformed_events_of_the_domain)
         std::array const receipts{receipt_with({log})};
         EXPECT_TRUE(scan(receipts).has_error());
     }
+}
+
+TEST(ScanDomainInputs, rejects_noncanonical_encrypted_source_chain_id)
+{
+    auto log = make_encrypted_message(byte_string{1});
+    log.topics[2].bytes[0] = 1;
+    std::array const receipts{receipt_with({log})};
+    EXPECT_TRUE(scan(receipts).has_error());
 }

@@ -48,12 +48,6 @@ byte_string sealed_blob_randomness_input(
     Address const &caller, bytes32_t const &destination_key,
     byte_string_view ad, byte_string_view blob, bytes32_t const &mode_seed);
 
-// abi.encode("monad-cross-domain-encryption-v1", uint64 source_domain,
-// uint64 destination_domain, uint256 sequence_number).
-byte_string sealed_message_ad(
-    uint64_t source_domain, uint64_t destination_domain,
-    uint256_t const &sequence_number);
-
 // abi.encode("monad-cross-domain-randomness-v1", uint256 sequence_number,
 // address from, address tx_origin, uint64 tx_nonce, uint64 call_sequence,
 // bytes destination_key, bytes ad, bytes plaintext, bytes mode_seed).

@@ -251,6 +251,15 @@ Result<void> PrivateDomainDeriver::derive_inputs(
             cursor_.next_block,
             [this](byte_string_view const payload) {
                 return key_.open_transaction(domain_.chain_id, payload);
+            },
+            [this](
+                uint64_t const source_chain_id,
+                uint256_t const &source_nonce,
+                byte_string_view const ciphertext) {
+                return key_.open(
+                    ciphertext,
+                    private_domain_message_ad(
+                        source_chain_id, domain_.chain_id, source_nonce));
             }));
     if (block.has_value()) {
         BOOST_OUTCOME_TRY(on_block(*block));

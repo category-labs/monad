@@ -38,7 +38,9 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <span>
+#include <utility>
 
 MONAD_DOMAIN_ANONYMOUS_NAMESPACE_BEGIN
 
@@ -251,11 +253,31 @@ Result<void> add_hub_event(
             .fee = fee.native()});
         break;
     }
-    case HubEvent::EncryptedMessageRecorded:
-        // Validate the ciphertext encoding without retaining the ciphertext.
-        BOOST_OUTCOME_TRYV(abi_decode_event_bytes(log_data, head_words, 1));
-        inputs.inputs.emplace_back(EncryptedDomainMessage{});
+    case HubEvent::EncryptedMessageRecorded: {
+        BOOST_OUTCOME_TRY(
+            auto const source_chain_id,
+            abi_decode_word<u256_be>(
+                to_byte_string_view(log.topics[2].bytes), 0));
+        if (source_chain_id.native() > std::numeric_limits<uint64_t>::max()) {
+            return AbiDecodeError::InvalidEncoding;
+        }
+        BOOST_OUTCOME_TRY(
+            auto const source_nonce, abi_decode_word<u256_be>(log_data, 0));
+        BOOST_OUTCOME_TRY(
+            auto const nonce, abi_decode_word<u256_be>(log_data, 2));
+        BOOST_OUTCOME_TRY(
+            auto const fee, abi_decode_word<u256_be>(log_data, 3));
+        BOOST_OUTCOME_TRY(
+            auto const ciphertext,
+            abi_decode_event_bytes(log_data, head_words, 1));
+        inputs.inputs.emplace_back(EncryptedDomainMessage{
+            .source_chain_id = static_cast<uint64_t>(source_chain_id.native()),
+            .source_nonce = source_nonce.native(),
+            .ciphertext = byte_string{ciphertext},
+            .nonce = nonce.native(),
+            .fee = fee.native()});
         break;
+    }
     }
     return outcome::success();
 }

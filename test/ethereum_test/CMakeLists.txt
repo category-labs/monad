@@ -89,11 +89,14 @@ monad_compile_options(monad-ethereum-test)
 target_link_libraries(monad-ethereum-test PRIVATE monad_unit_test_common)
 
 # Shard the long spec suites and start them first so ctest -j keeps every core
-# busy.
-set(ETHEREUM_TEST_SHARDS 4)
-
-function(add_sharded_test name)
-  math(EXPR last_shard "${ETHEREUM_TEST_SHARDS} - 1")
+# busy. Each fork's suite is cut into SHARDS ctest tests, <name>_0 onwards,
+# sized so they take about as long as each other: under ASan, cancun, prague,
+# osaka and the Monad forks take four to seven times as long as the forks
+# before cancun. gtest deals the tests out round-robin, so a few slow tests
+# can still land in one shard; more shards make that less likely and less
+# costly.
+function(add_sharded_test name shards)
+  math(EXPR last_shard "${shards} - 1")
   foreach(shard RANGE ${last_shard})
     add_test(NAME ${name}_${shard} ${ARGN})
     set_tests_properties(
@@ -101,12 +104,12 @@ function(add_sharded_test name)
       PROPERTIES
         COST 1000
         ENVIRONMENT
-        "GTEST_TOTAL_SHARDS=${ETHEREUM_TEST_SHARDS};GTEST_SHARD_INDEX=${shard}")
+        "GTEST_TOTAL_SHARDS=${shards};GTEST_SHARD_INDEX=${shard}")
   endforeach()
 endfunction()
 
 function(add_ethereum_test)
-  set(ONE_VALUE_ARGS FORK)
+  set(ONE_VALUE_ARGS FORK SHARDS)
   cmake_parse_arguments(ADD_ETHEREUM_TEST "" "${ONE_VALUE_ARGS}" "" ${ARGN})
 
   set(EXCLUSION_FILE
@@ -118,12 +121,13 @@ function(add_ethereum_test)
   set(FILTER "-:${TESTS_EXCLUDED}")
 
   add_sharded_test(${ADD_ETHEREUM_TEST_FORK}_monad_ethereum_test
+                   ${ADD_ETHEREUM_TEST_SHARDS}
                    COMMAND monad-ethereum-test --fork ${ADD_ETHEREUM_TEST_FORK}
                            --record-exec-events --gtest_filter=${FILTER})
 endfunction()
 
 function(add_monad_test)
-  set(ONE_VALUE_ARGS FORK)
+  set(ONE_VALUE_ARGS FORK SHARDS)
   cmake_parse_arguments(ADD_MONAD_TEST "" "${ONE_VALUE_ARGS}" "" ${ARGN})
 
   set(EXCLUSION_FILE
@@ -135,6 +139,7 @@ function(add_monad_test)
   set(FILTER "-:${TESTS_EXCLUDED}")
 
   add_sharded_test(${ADD_MONAD_TEST_FORK}_monad_ethereum_test
+                   ${ADD_MONAD_TEST_SHARDS}
                    COMMAND monad-ethereum-test --fork ${ADD_MONAD_TEST_FORK}
                           # TODO: not ready yet
                           #  --record-exec-events
@@ -142,16 +147,16 @@ function(add_monad_test)
                            --gtest_filter=${FILTER})
 endfunction()
 
-add_monad_test(FORK MONAD_EIGHT)
-add_monad_test(FORK MONAD_NINE)
-add_monad_test(FORK MONAD_TEN)
+add_monad_test(FORK MONAD_EIGHT SHARDS 8)
+add_monad_test(FORK MONAD_NINE SHARDS 8)
+add_monad_test(FORK MONAD_TEN SHARDS 8)
 
-add_monad_test(FORK MONAD_NEXT_AMSTERDAM)
+add_monad_test(FORK MONAD_NEXT_AMSTERDAM SHARDS 8)
 
-add_ethereum_test(FORK berlin)
-add_ethereum_test(FORK london)
-add_ethereum_test(FORK paris)
-add_ethereum_test(FORK shanghai)
-add_ethereum_test(FORK cancun)
-add_ethereum_test(FORK prague)
-add_ethereum_test(FORK osaka)
+add_ethereum_test(FORK berlin SHARDS 1)
+add_ethereum_test(FORK london SHARDS 1)
+add_ethereum_test(FORK paris SHARDS 1)
+add_ethereum_test(FORK shanghai SHARDS 1)
+add_ethereum_test(FORK cancun SHARDS 8)
+add_ethereum_test(FORK prague SHARDS 8)
+add_ethereum_test(FORK osaka SHARDS 8)

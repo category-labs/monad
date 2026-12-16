@@ -354,7 +354,7 @@ namespace
         std::size_t runs = std::numeric_limits<std::size_t>::max();
         bool print_stats = false;
         FuzzerVmTag implementation = FuzzerVmTag::Compiler;
-        monad_revision revision = MONAD_EIGHT;
+        monad_revision revision = MONAD_TEN;
         std::optional<std::string> focus_path = std::nullopt;
         std::optional<GeneratorFocus> focus = std::nullopt;
 
@@ -410,7 +410,7 @@ static arguments parse_args(int const argc, char **const argv)
         "Print message result statistics when logging");
 
     auto const rev_map =
-        std::map<std::string, monad_revision>{{"MONAD_EIGHT", MONAD_EIGHT}};
+        std::map<std::string, monad_revision>{{"MONAD_TEN", MONAD_TEN}};
     app.add_option(
            "--revision",
            args.revision,
@@ -483,9 +483,15 @@ static CallStatus fuzz_iteration(
         spec_state->test_state.trie_db.state_root() ==
         monad_state->test_state.trie_db.state_root());
 
+    // The spec reads memory_capacity as the MIP-3 memory budget of the call,
+    // not the size of the memory buffer, which is kept small to exercise
+    // memory resizing in the VM under test.
+    auto spec_msg = msg;
+    spec_msg.memory_capacity = 8 * 1024 * 1024;
+
     TransitionState spec_tstate{spec_state};
-    auto const spec_result =
-        transition<traits>(spec_tstate, msg, block_hash_buffer, block_header);
+    auto const spec_result = transition<traits>(
+        spec_tstate, spec_msg, block_hash_buffer, block_header);
 
     TransitionState monad_tstate{monad_state};
     auto const monad_result = [&] {
@@ -726,8 +732,8 @@ static void run_switch(
     monad_revision rev, monad::vm::MemoryPool &memory_pool,
     std::size_t const run_index, arguments const &args)
 {
-    MONAD_ASSERT(rev == MONAD_EIGHT);
-    do_run<MonadTraits<MONAD_EIGHT>>(memory_pool, run_index, args);
+    MONAD_ASSERT(rev == MONAD_TEN);
+    do_run<MonadTraits<MONAD_TEN>>(memory_pool, run_index, args);
 }
 
 static void run_loop(int argc, char **argv)

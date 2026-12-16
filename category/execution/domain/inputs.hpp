@@ -1,0 +1,93 @@
+// Copyright (C) 2025-26 Category Labs, Inc.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+#pragma once
+
+#include <category/core/address.hpp>
+#include <category/core/byte_string.hpp>
+#include <category/core/bytes.hpp>
+#include <category/core/int.hpp>
+#include <category/execution/domain/config.hpp>
+
+#include <cstdint>
+#include <optional>
+#include <variant>
+#include <vector>
+
+MONAD_DOMAIN_NAMESPACE_BEGIN
+
+// DomainHub emits DomainTransactionSequenced when sequenceToDomain succeeds,
+// whether called directly or through another contract.
+struct SequencedDomainPayload
+{
+    // The rlpTx argument contains the HPKE envelope for one domain transaction.
+    byte_string payload{};
+    // Wei paid for the transaction on L1.
+    uint256_t fee{};
+
+    friend bool operator==(
+        SequencedDomainPayload const &,
+        SequencedDomainPayload const &) = default;
+};
+
+// For each L1MessageRecorded event, the hub authenticates source_chain_id
+// and from. For direct sends, these identify the L1 chain and caller. For
+// relayed messages, they identify the source domain and original sender.
+struct L1DomainMessage
+{
+    uint64_t source_chain_id{};
+    Address from{};
+    Address to{};
+    byte_string data{};
+    uint256_t nonce{};
+    // Wei paid for the delivery on L1.
+    uint256_t fee{};
+
+    friend bool
+    operator==(L1DomainMessage const &, L1DomainMessage const &) = default;
+};
+
+// An EncryptedMessageRecorded event triggers block production even though
+// the domain does not yet deliver encrypted messages.
+struct EncryptedDomainMessage
+{
+    friend bool operator==(
+        EncryptedDomainMessage const &,
+        EncryptedDomainMessage const &) = default;
+};
+
+using DomainInput = std::variant<
+    SequencedDomainPayload, L1DomainMessage, EncryptedDomainMessage>;
+
+// All inputs needed to derive a domain block from a single L1 block.
+struct DomainInputs
+{
+    // L1 header fields. The slot number is present only when the header
+    // includes it (EIP-7843).
+    uint64_t l1_block_number{};
+    uint64_t timestamp{};
+    bytes32_t prev_randao{};
+    std::optional<uint64_t> slot_number{};
+
+    // Whether the L1 block registers the domain.
+    bool registered{};
+    // Inputs follow DomainHub log order, which preserves message nonce order.
+    std::vector<DomainInput> inputs{};
+
+    friend bool
+    operator==(DomainInputs const &, DomainInputs const &) = default;
+};
+
+MONAD_DOMAIN_NAMESPACE_END

@@ -71,9 +71,10 @@ namespace zkvm
 
     State::State(
         mpt::OffsetTrie trie, CodeTable codes, vm::VM &vm,
-        uint64_t const block_number)
+        uint64_t const block_number, size_t const code_copy_budget)
         : trie_{std::move(trie)}
         , codes_{std::move(codes)}
+        , code_copy_budget_{code_copy_budget}
         , vm_{vm}
         , accounts_{ACCOUNTS_RESERVE}
         , block_number_{block_number}
@@ -737,11 +738,20 @@ namespace zkvm
     State::varcode_of(CodeEntry &entry, bytes32_t const &code_hash)
     {
         if (MONAD_UNLIKELY(!entry.varcode)) {
-            // A witness code is read in place; the empty code has no bytes.
-            entry.varcode =
-                entry.bytes.data() != nullptr
-                    ? borrowed_varcode(entry.bytes)
-                    : vm_.try_insert_varcode_raw(code_hash, entry.bytes);
+            // The interpreter reads a code cheaper in RAM than in the input,
+            // so a witness code is copied there when a frame first needs it,
+            // until the copies reach the budget. Past it the code is read in
+            // place, and only its JUMPDEST bitmap takes heap. The empty code
+            // has no bytes in the witness.
+            if (entry.bytes.data() == nullptr ||
+                entry.bytes.size() <= code_copy_budget_ - copied_code_bytes_) {
+                copied_code_bytes_ += entry.bytes.size();
+                entry.varcode =
+                    vm_.try_insert_varcode_raw(code_hash, entry.bytes);
+            }
+            else {
+                entry.varcode = borrowed_varcode(entry.bytes);
+            }
         }
         return entry.varcode;
     }

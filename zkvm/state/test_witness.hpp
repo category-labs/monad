@@ -34,6 +34,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <deque>
@@ -244,9 +245,16 @@ namespace monad::zkvm::test
         vm::VM vm;
         State state;
 
-        explicit Fixture(byte_string bytes, CodeTable table = codes())
+        explicit Fixture(
+            byte_string bytes, CodeTable table = codes(),
+            size_t const code_copy_budget = State::DEFAULT_CODE_COPY_BUDGET)
             : blob{std::move(bytes)}
-            , state{mpt::OffsetTrie{blob}, std::move(table), vm, BLOCK}
+            , state{
+                  mpt::OffsetTrie{blob},
+                  std::move(table),
+                  vm,
+                  BLOCK,
+                  code_copy_budget}
         {
         }
     };

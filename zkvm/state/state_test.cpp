@@ -29,6 +29,7 @@
 #include <category/execution/ethereum/core/receipt.hpp>
 #include <category/vm/evm/access_status.hpp>
 #include <category/vm/evm/storage_status.hpp>
+#include <category/vm/interpreter/intercode.hpp>
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
@@ -223,6 +224,58 @@ TEST(ZkvmState, CodeTableServesWitnessCode)
     EXPECT_EQ(s.read_code(NULL_HASH)->intercode()->size(), 0);
     EXPECT_EQ(s.read_code(CODE_HASH)->intercode()->size(), CODE.size());
     EXPECT_EQ(s.read_code(CODE_HASH), s.read_code(CODE_HASH));
+}
+
+TEST(ZkvmState, WitnessCodesPastTheCopyBudgetAreReadInPlace)
+{
+    std::vector<uint8_t> const first{0x5b, 0x60, 0x5b, 0x5b, 0x00};
+    // A 0x5b in PUSH data, a JUMPDEST, then a truncated PUSH32.
+    std::vector<uint8_t> const second{0x60, 0x5b, 0x5b, 0x7f, 0x5b, 0x5b};
+    std::vector<uint8_t> const third{0x5b, 0x00};
+    std::vector<uint8_t> const fourth{0x00};
+    auto const hash = [](std::vector<uint8_t> const &code) {
+        return to_bytes(keccak256(byte_string_view{code.data(), code.size()}));
+    };
+    auto const entry_1 = witness_code(first);
+    auto const entry_2 = witness_code(second);
+    auto const entry_3 = witness_code(third);
+    auto const entry_4 = witness_code(fourth);
+    Fixture f{
+        empty_blob(),
+        codes(
+            {{hash(first), entry_1},
+             {hash(second), entry_2},
+             {hash(third), entry_3},
+             {hash(fourth), entry_4}}),
+        first.size() + third.size()};
+    auto &s = f.state;
+    auto const in_place = [&s, &hash](
+                              std::vector<uint8_t> const &code,
+                              zkvm::CodeEntry const &entry) {
+        return s.read_code(hash(code))->intercode()->code() ==
+               entry.bytes.data();
+    };
+    EXPECT_FALSE(in_place(first, entry_1));
+    // Does not fit what is left, and takes nothing from it: `third` still
+    // fits, exactly, and leaves no room for one more byte.
+    EXPECT_TRUE(in_place(second, entry_2));
+    EXPECT_FALSE(in_place(third, entry_3));
+    EXPECT_TRUE(in_place(fourth, entry_4));
+    // A code keeps the Varcode of its first read.
+    EXPECT_FALSE(in_place(first, entry_1));
+    EXPECT_EQ(s.read_code(hash(second)), s.read_code(hash(second)));
+
+    // Read in place or copied, the interpreter sees the same code.
+    vm::interpreter::Intercode const copy{second};
+    auto const code = s.read_code(hash(second));
+    auto const &borrowed = *code->intercode();
+    ASSERT_EQ(borrowed.size(), copy.size());
+    size_t const padded =
+        copy.size() + vm::interpreter::Intercode::borrowed_zero_padding;
+    EXPECT_TRUE(std::equal(copy.code(), copy.code() + padded, borrowed.code()));
+    for (size_t pc = 0; pc <= copy.size(); ++pc) {
+        EXPECT_EQ(borrowed.is_jumpdest(pc), copy.is_jumpdest(pc)) << pc;
+    }
 }
 
 TEST(ZkvmStateDeathTest, MissingCodeAborts)

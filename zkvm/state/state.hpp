@@ -60,6 +60,10 @@ namespace zkvm
         using CodeTable =
             ankerl::unordered_dense::segmented_map<bytes32_t, CodeEntry>;
 
+        // Witness code a block may copy to RAM; see varcode_of. The 200
+        // mainnet blocks measured copy at most 5.7 MB.
+        static constexpr size_t DEFAULT_CODE_COPY_BUDGET = size_t{32} << 20;
+
     private:
         // Pre-state until commit, post-state after.
         mpt::OffsetTrie trie_;
@@ -67,6 +71,10 @@ namespace zkvm
         // shrinks.
         CodeTable codes_;
         vm::SharedVarcode const *empty_code_{nullptr};
+        // Bytes of witness code the block may copy to RAM, and has copied so
+        // far: see varcode_of.
+        size_t const code_copy_budget_;
+        size_t copied_code_bytes_{0};
         vm::VM &vm_;
 
         AccountStateMap accounts_;
@@ -120,7 +128,9 @@ namespace zkvm
     public:
         // seed_map_hash must be called before building the CodeTable or the
         // State.
-        State(mpt::OffsetTrie, CodeTable, vm::VM &, uint64_t block_number);
+        State(
+            mpt::OffsetTrie, CodeTable, vm::VM &, uint64_t block_number,
+            size_t code_copy_budget = DEFAULT_CODE_COPY_BUDGET);
 
         State(State &&) = delete;
         State(State const &) = delete;

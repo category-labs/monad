@@ -53,12 +53,18 @@ struct DomainConfig
 using DomainTransactionOpener =
     std::function<Result<byte_string>(byte_string_view payload)>;
 
+// Opens a message with its source domain and source nonce authenticated.
+// The destination domain is bound by the caller, as for transactions.
+using DomainMessageOpener = std::function<Result<byte_string>(
+    uint64_t source_chain_id, uint256_t const &source_nonce,
+    byte_string_view ciphertext)>;
+
 // Derives at most one block of a domain from its inputs in one L1 block; see
 // PROTOCOL.md in category-labs/monad-domains. `next_domain_block` is the number
 // that block gets, 0 before the domain's registration is derived. Fails if the
 // registration is not the domain's first input or is repeated.
 Result<std::optional<DerivedDomainBlock>> derive_domain_block(
     DomainInputs const &, DomainConfig const &, uint64_t next_domain_block,
-    DomainTransactionOpener const &);
+    DomainTransactionOpener const &, DomainMessageOpener const &);
 
 MONAD_DOMAIN_NAMESPACE_END

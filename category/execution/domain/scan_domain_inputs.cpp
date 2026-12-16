@@ -38,6 +38,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <span>
 #include <utility>
 
@@ -63,12 +64,12 @@ static_assert(
     L1_MESSAGE_RECORDED_SIGNATURE ==
     0x5407b49426d6ce93eaf2b804f06575113f1ce26f67ada45a1307db40662a528a_bytes32);
 
-constexpr bytes32_t ENCRYPTED_L1_MESSAGE_RECORDED_SIGNATURE =
-    abi_encode_event_signature("EncryptedL1MessageRecorded(uint64,"
-                               "uint64,address,bytes,uint256,uint256)");
+constexpr bytes32_t ENCRYPTED_MESSAGE_RECORDED_SIGNATURE =
+    abi_encode_event_signature("EncryptedMessageRecorded(uint64,"
+                               "uint64,uint256,bytes,uint256,uint256)");
 static_assert(
-    ENCRYPTED_L1_MESSAGE_RECORDED_SIGNATURE ==
-    0xb2679e875836e5ada3566e7b1304e7638ec7301653b9fbcb920dbe0aee7b4831_bytes32);
+    ENCRYPTED_MESSAGE_RECORDED_SIGNATURE ==
+    0x14dc905122d2021a2b19c1b63408e249684fc8edbaa2b6dd3d23829ba4ed5f62_bytes32);
 
 constexpr size_t ABI_WORD_SIZE = 32;
 
@@ -114,11 +115,11 @@ constexpr std::array HUB_EVENTS{
         .signature = L1_MESSAGE_RECORDED_SIGNATURE,
         .topic_count = 4,
         .head_words = 5},
-    // topics: signature, domainChainId, from
-    // head:   sourceChainId, offset(ciphertext), nonce, fee
+    // topics: signature, domainChainId, sourceChainId
+    // head:   sourceNonce, offset(ciphertext), nonce, fee
     HubEventSpec{
         .event = HubEvent::EncryptedMessageRecorded,
-        .signature = ENCRYPTED_L1_MESSAGE_RECORDED_SIGNATURE,
+        .signature = ENCRYPTED_MESSAGE_RECORDED_SIGNATURE,
         .topic_count = 3,
         .head_words = 4},
 };
@@ -253,11 +254,30 @@ Result<void> add_hub_event(
             .fee = fee.native()});
         break;
     }
-    case HubEvent::EncryptedMessageRecorded:
-        // Only checked: this version delivers none.
-        BOOST_OUTCOME_TRYV(abi_decode_event_bytes(log_data, head_words, 1));
-        inputs.inputs.emplace_back(EncryptedL1DomainMessage{});
+    case HubEvent::EncryptedMessageRecorded: {
+        BOOST_OUTCOME_TRY(
+            auto const source_chain_id,
+            abi_decode_word<u256_be>(
+                to_byte_string_view(log.topics[2].bytes), 0));
+        if (source_chain_id.native() > std::numeric_limits<uint64_t>::max()) {
+            return AbiDecodeError::InvalidEncoding;
+        }
+        BOOST_OUTCOME_TRY(
+            auto const source_nonce, abi_decode_word<u256_be>(log_data, 0));
+        BOOST_OUTCOME_TRY(
+            auto const nonce, abi_decode_word<u256_be>(log_data, 2));
+        BOOST_OUTCOME_TRY(
+            auto const fee, abi_decode_word<u256_be>(log_data, 3));
+        BOOST_OUTCOME_TRY(
+            auto ciphertext, abi_decode_event_bytes(log_data, head_words, 1));
+        inputs.inputs.emplace_back(EncryptedL1DomainMessage{
+            .source_chain_id = static_cast<uint64_t>(source_chain_id.native()),
+            .source_nonce = source_nonce.native(),
+            .ciphertext = std::move(ciphertext),
+            .nonce = nonce.native(),
+            .fee = fee.native()});
         break;
+    }
     }
     return outcome::success();
 }
@@ -297,7 +317,7 @@ Result<DomainInputs> scan_domain_inputs(
             to_byte_string_view(DOMAIN_TRANSACTION_SEQUENCED_SIGNATURE.bytes)},
         BloomProbe{to_byte_string_view(L1_MESSAGE_RECORDED_SIGNATURE.bytes)},
         BloomProbe{
-            to_byte_string_view(ENCRYPTED_L1_MESSAGE_RECORDED_SIGNATURE.bytes)},
+            to_byte_string_view(ENCRYPTED_MESSAGE_RECORDED_SIGNATURE.bytes)},
     };
 
     for (auto const &receipt : receipts) {

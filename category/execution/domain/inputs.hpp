@@ -59,10 +59,16 @@ struct L1DomainMessage
     operator==(L1DomainMessage const &, L1DomainMessage const &) = default;
 };
 
-// One DomainHub.EncryptedL1MessageRecorded event. It is not delivered, but
-// still gives the domain a block.
+// One DomainHub.EncryptedMessageRecorded event. The source nonce authenticates
+// the ciphertext; the destination hub nonce orders its delivery.
 struct EncryptedL1DomainMessage
 {
+    uint64_t source_chain_id{};
+    uint256_t source_nonce{};
+    byte_string ciphertext{};
+    uint256_t nonce{};
+    uint256_t fee{};
+
     friend bool operator==(
         EncryptedL1DomainMessage const &,
         EncryptedL1DomainMessage const &) = default;

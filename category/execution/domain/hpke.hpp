@@ -17,6 +17,7 @@
 
 #include <category/core/byte_string.hpp>
 #include <category/core/bytes.hpp>
+#include <category/core/int.hpp>
 #include <category/core/result.hpp>
 #include <category/execution/domain/config.hpp>
 
@@ -63,6 +64,12 @@ namespace detail
 // Associated data a sequenced transaction of `domain_chain_id` is sealed with:
 // abi.encode("monad-transaction-encryption-v1", uint64 domain_chain_id).
 byte_string private_domain_transaction_ad(uint64_t domain_chain_id);
+
+// abi.encode("monad-cross-domain-encryption-v1", uint64 source_domain,
+// uint64 destination_domain, uint256 sequence_number).
+byte_string private_domain_message_ad(
+    uint64_t source_domain, uint64_t destination_domain,
+    uint256_t const &sequence_number);
 
 // One private domain's RFC 9180 key and deterministic PRF keys.
 class PrivateDomainKey

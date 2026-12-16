@@ -45,8 +45,6 @@ MONAD_ANONYMOUS_NAMESPACE_BEGIN
 constexpr std::string_view SEALED_BLOB_AD_LABEL = "monad-sealed-blob-v1";
 constexpr std::string_view SEALED_BLOB_RANDOMNESS_LABEL =
     "monad-precompile-randomness-v1";
-constexpr std::string_view SEALED_MESSAGE_AD_LABEL =
-    "monad-cross-domain-encryption-v1";
 constexpr std::string_view SEALED_MESSAGE_RANDOMNESS_LABEL =
     "monad-cross-domain-randomness-v1";
 constexpr std::string_view SALT_PRF_LABEL = "monad-precompile-salt-v1";
@@ -162,18 +160,6 @@ byte_string sealed_blob_randomness_input(
     encoder.add_bytes(ad);
     encoder.add_bytes(blob);
     encoder.add_bytes(mode_seed);
-    return encoder.encode_final();
-}
-
-byte_string sealed_message_ad(
-    uint64_t const source_domain, uint64_t const destination_domain,
-    uint256_t const &sequence_number)
-{
-    AbiEncoder encoder;
-    encoder.add_string(SEALED_MESSAGE_AD_LABEL);
-    encoder.add_uint(u64_be{source_domain});
-    encoder.add_uint(u64_be{destination_domain});
-    encoder.add_uint(u256_be{sequence_number});
     return encoder.encode_final();
 }
 
@@ -330,7 +316,7 @@ Result<byte_string> ApplicationEncryptionContract::precompile_seal_message(
             destination_domain.native()));
 
     auto const sequence = sequence_number.native();
-    auto const ad = sealed_message_ad(
+    auto const ad = domain::private_domain_message_ad(
         encryption_context_.domain_chain_id,
         destination_domain.native(),
         sequence);

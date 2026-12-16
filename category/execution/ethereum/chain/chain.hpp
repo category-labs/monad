@@ -15,6 +15,7 @@
 
 #pragma once
 
+#include <category/core/address.hpp>
 #include <category/core/bytes.hpp>
 #include <category/core/config.hpp>
 #include <category/core/int.hpp>
@@ -65,5 +66,15 @@ struct ChainContext<T>
         return ctx;
     }
 };
+
+// Whether the context's execution mode is a private domain's, and whether a
+// transaction in it is from DOMAIN_SYSTEM_RELAYER. Only Monad has private
+// domains: see private_domain in execution_modalities.hpp.
+template <Traits traits>
+bool is_private_domain(ChainContext<traits> const &);
+
+template <Traits traits>
+bool is_domain_system_relayer(
+    ChainContext<traits> const &, Address const &sender);
 
 MONAD_NAMESPACE_END

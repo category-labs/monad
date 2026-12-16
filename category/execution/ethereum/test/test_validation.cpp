@@ -52,7 +52,7 @@ struct SimulationTestAccess
 {
     static constexpr Simulation make(bool const strict_validation)
     {
-        return Simulation{strict_validation};
+        return Simulation{strict_validation, ChainKind::Public};
     }
 };
 

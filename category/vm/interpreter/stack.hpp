@@ -29,6 +29,58 @@ namespace monad::vm::interpreter
 {
     using enum runtime::StatusCode;
 
+    // Charges Instr's static gas. False if that exhausts the gas.
+    template <uint8_t Instr, Traits traits>
+    [[gnu::always_inline]] inline bool has_gas(int64_t &gas_remaining)
+    {
+        static_assert(!compiler::has_operand_dependent_stack_effect(Instr));
+        static constexpr auto info = compiler::opcode_table<traits>[Instr];
+
+        if constexpr (info.min_gas > 0) {
+            gas_remaining -= info.min_gas;
+            return gas_remaining >= 0;
+        }
+        return true;
+    }
+
+    // False if Instr would underflow or overflow the stack.
+    template <uint8_t Instr, Traits traits>
+    [[gnu::always_inline]] inline bool
+    has_stack(uint256_t const *const stack_bottom, StackTop const stack_top)
+    {
+        static_assert(!compiler::has_operand_dependent_stack_effect(Instr));
+        static constexpr auto info = compiler::opcode_table<traits>[Instr];
+
+        if constexpr (info.min_stack == 0 && info.stack_increase == 0) {
+            return true;
+        }
+
+        auto const stack_size = stack_top.next_slot() - stack_bottom;
+        MONAD_DEBUG_ASSERT(stack_size <= 1024);
+
+        if constexpr (info.min_stack > 0) {
+            if (stack_size < info.min_stack) {
+                return false;
+            }
+        }
+
+        if constexpr (info.stack_increase > 0) {
+            static constexpr auto delta = info.stack_increase - info.min_stack;
+            static constexpr auto max_safe_size = 1024 - delta;
+
+            // We only need to emit the overflow check if this instruction could
+            // actually cause an overflow; if the instruction could only leave
+            // the stack with >1024 elements if it _began_ with >1024, then we
+            // assume that the input stack was valid and elide the check.
+            if constexpr (max_safe_size < 1024) {
+                if (stack_size > max_safe_size) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
     struct Eip8024Operands
     {
         ptrdiff_t n;

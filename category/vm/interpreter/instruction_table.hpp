@@ -15,7 +15,6 @@
 
 #pragma once
 
-#include <category/core/assert.h>
 #include <category/core/int.hpp>
 #include <category/core/runtime/uint256.hpp>
 #include <category/vm/evm/opcodes.hpp>
@@ -73,50 +72,17 @@
 #define MONAD_VM_NEXT_PUSH(OP) MONAD_VM_NEXT_N(OP, ((OP) - PUSH0) + 1)
 #define MONAD_VM_NEXT_IMM(OP) MONAD_VM_NEXT_N(OP, 2)
 
-// Expand musttail in the handler to avoid return-address saves on the fast
-// path. The guest exits via longjmp, so it does not need the handler's stack
-// frame.
+// The gas and stack checks are has_gas and has_stack. Their exits are expanded
+// here because musttail must be a return statement of the handler itself;
+// tail-calling Context::exit avoids return-address saves on the fast path.
 #define MONAD_VM_CHECK(OP)                                                     \
     do {                                                                       \
-        static_assert(!compiler::has_operand_dependent_stack_effect(OP));      \
-        static constexpr auto info = compiler::opcode_table<traits>[OP];       \
-                                                                               \
-        if constexpr (info.min_gas > 0) {                                      \
-            gas_remaining -= info.min_gas;                                     \
-                                                                               \
-            if (MONAD_UNLIKELY(gas_remaining < 0)) {                           \
-                MONAD_VM_MUST_TAIL return ctx.exit(OutOfGas);                  \
-            }                                                                  \
+        if (MONAD_UNLIKELY((!has_gas<OP, traits>(gas_remaining)))) {           \
+            MONAD_VM_MUST_TAIL return ctx.exit(OutOfGas);                      \
         }                                                                      \
-                                                                               \
-        if constexpr (info.min_stack == 0 && info.stack_increase == 0) {       \
-            break;                                                             \
-        }                                                                      \
-                                                                               \
-        auto const stack_size = stack_top.next_slot() - stack_bottom;          \
-        MONAD_DEBUG_ASSERT(stack_size <= 1024);                                \
-                                                                               \
-        if constexpr (info.min_stack > 0) {                                    \
-            if (MONAD_UNLIKELY(stack_size < info.min_stack)) {                 \
-                MONAD_VM_MUST_TAIL return ctx.exit(Error);                     \
-            }                                                                  \
-        }                                                                      \
-                                                                               \
-        if constexpr (info.stack_increase > 0) {                               \
-            static constexpr auto delta =                                      \
-                info.stack_increase - info.min_stack;                          \
-            static constexpr auto max_safe_size = 1024 - delta;                \
-                                                                               \
-            /* We only need to emit the overflow check if this instruction     \
-             * could actually cause an overflow; if the instruction could only \
-             * leave the stack with >1024 elements if it _began_ with >1024,   \
-             * then we assume that the input stack was valid and elide the     \
-             * check. */                                                       \
-            if constexpr (max_safe_size < 1024) {                              \
-                if (MONAD_UNLIKELY(stack_size > max_safe_size)) {              \
-                    MONAD_VM_MUST_TAIL return ctx.exit(Error);                 \
-                }                                                              \
-            }                                                                  \
+        if (MONAD_UNLIKELY(                                                    \
+                (!has_stack<OP, traits>(stack_bottom, stack_top)))) {          \
+            MONAD_VM_MUST_TAIL return ctx.exit(Error);                         \
         }                                                                      \
     }                                                                          \
     while (false)

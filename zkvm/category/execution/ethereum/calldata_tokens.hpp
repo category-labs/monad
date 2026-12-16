@@ -28,12 +28,13 @@ MONAD_NAMESPACE_BEGIN
 
 namespace detail
 {
-    inline CalldataTokens count_calldata_tokens(Transaction const &tx) noexcept
+    inline CalldataTokens
+    count_calldata_tokens(byte_string_view const data) noexcept
     {
         // Count aligned words between byte-wise head and tail scans, summing
         // nonzero bits first and converting them to a byte count once.
-        auto const *cursor = tx.data.data();
-        size_t remaining_bytes = tx.data.size();
+        auto const *cursor = data.data();
+        size_t remaining_bytes = data.size();
         uint64_t zeros = 0;
         while (remaining_bytes != 0 &&
                (reinterpret_cast<uintptr_t>(cursor) & 7) != 0) {
@@ -55,8 +56,13 @@ namespace detail
         for (; remaining_bytes != 0; ++cursor, --remaining_bytes) {
             zeros += (*cursor == 0x00);
         }
-        auto const nonzeros = tx.data.size() - zeros;
+        auto const nonzeros = data.size() - zeros;
         return CalldataTokens{zeros, nonzeros};
+    }
+
+    inline CalldataTokens count_calldata_tokens(Transaction const &tx) noexcept
+    {
+        return count_calldata_tokens(byte_string_view{tx.data});
     }
 }
 

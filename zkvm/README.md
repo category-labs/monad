@@ -167,3 +167,26 @@ python3 ../guest/test/run_uint256_zisk_test.py \
 
 The last three cases feed the guest a wrong division hint and pass only if it
 halts.
+
+## Testing guest calldata counting
+
+`MONAD_ZKVM_CALLDATA_SELFTEST=ON` runs the production guest counter,
+including RV64 Zbb `orc.b`, against a scalar byte-by-byte reference. The
+suite covers empty inputs, every alignment, eight-byte boundaries, zero,
+nonzero, mixed and random data, and every byte value in each word lane.
+It also checks the Transaction overload and public `tokens_in_calldata`.
+No host replacement of the intrinsic is used. Run with a `ziskemu` matching
+the ZisK version pinned in Cargo.lock (`--ziskemu /path/to/ziskemu`).
+
+```sh
+cd zkvm/zisk
+MONAD_ZKVM_CALLDATA_SELFTEST=ON cargo build --release --locked \
+    --target riscv64ima-zisk-zkvm-elf --target-dir target/calldata-selftest \
+    --bin monad-zkvm-zisk
+python3 ../guest/test/run_calldata_tokens_zisk_test.py \
+    target/calldata-selftest/riscv64ima-zisk-zkvm-elf/release/monad-zkvm-zisk
+```
+
+The runner requires a completion marker, zero failures and the expected
+comparison count for each of three input seeds. This mode is mutually
+exclusive with `MONAD_ZKVM_UINT256_SELFTEST`.

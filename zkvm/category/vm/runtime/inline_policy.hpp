@@ -17,6 +17,10 @@
 
 // Guest shadow of category/vm/runtime/inline_policy.hpp.
 
+// Inline execute_call_message into its callers, the runtime's call
+// functions among them: out of line, every CALL pays a call to its body.
+#define MONAD_EXECUTE_CALL_MESSAGE_INLINE [[gnu::always_inline]] inline
+
 // Inline call_impl into each call opcode: no argument or result copies, and
 // each caller's constant call kind and flags remove unused branches.
 #define MONAD_VM_CALL_IMPL_INLINE [[gnu::always_inline]] inline

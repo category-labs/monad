@@ -113,6 +113,7 @@ namespace monad
         { T::mip_4_active() } -> std::same_as<bool>;
         { T::mip_7_active() } -> std::same_as<bool>;
         { T::mip_8_active() } -> std::same_as<bool>;
+        { T::monad_tx_active() } -> std::same_as<bool>;
         { T::mip_11_active() } -> std::same_as<bool>;
         { T::can_create_inside_delegated() } -> std::same_as<bool>;
         { T::charges_gas_limit() } -> std::same_as<bool>;
@@ -339,6 +340,11 @@ namespace monad
         }
 
         static consteval bool mip_8_active() noexcept
+        {
+            return false;
+        }
+
+        static consteval bool monad_tx_active() noexcept
         {
             return false;
         }
@@ -632,6 +638,11 @@ namespace monad
         static consteval bool mip_4_active() noexcept
         {
             return Rev >= MONAD_NINE;
+        }
+
+        static consteval bool monad_tx_active() noexcept
+        {
+            return Rev == MONAD_NEXT;
         }
 
         static consteval bool mip_11_active() noexcept

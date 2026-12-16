@@ -37,9 +37,9 @@
 #include <category/execution/ethereum/validate_block.hpp>
 #include <category/vm/evm/revision.hpp>
 #include <category/vm/evm/switch_traits.hpp>
+#include <category/vm/interpreter/intercode.hpp>
 #include <category/vm/vm.hpp>
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -75,28 +75,25 @@ extern "C" void monad_zkvm_execute_witness(void)
     monad::vm::VM vm;
     monad::State::CodeTable codes;
     {
-        // A misaligned witness slice is hashed from this buffer, so that
-        // Keccak's word loads stay aligned. It grows by doubling to the
-        // largest such code and is reused: the heap never frees.
-        std::vector<uint64_t> aligned;
-        monad::byte_string_view encoded = witness.value().encoded_codes;
-        while (!encoded.empty()) {
-            auto const bytes = monad::rlp::parse_string_metadata(encoded);
-            MONAD_ASSERT(bytes.has_value());
-            auto const code = bytes.value();
-            void const *words = code.data();
-            if ((reinterpret_cast<uintptr_t>(words) & 7) != 0) {
-                size_t const n = (code.size() + 7) / 8;
-                if (aligned.size() < n) {
-                    aligned.resize(std::max(n, 2 * aligned.size()));
-                }
-                std::memcpy(aligned.data(), code.data(), code.size());
-                words = aligned.data();
-            }
+        // The input is 8-byte aligned, so is every witness code (see
+        // execution_witness.hpp), each followed by the zero padding an
+        // Intercode reads past its end: the guest hashes each code in place,
+        // and may run it there.
+        static_assert(
+            monad::WITNESS_CODE_ZERO_PADDING ==
+            monad::vm::interpreter::Intercode::borrowed_zero_padding);
+        auto records =
+            monad::witness_code_records(witness.value().encoded_codes);
+        MONAD_ASSERT(records.has_value());
+        while (!records.value().empty()) {
+            auto const next = monad::next_witness_code(records.value());
+            MONAD_ASSERT(next.has_value());
+            auto const code = next.value();
+            MONAD_ASSERT((reinterpret_cast<uintptr_t>(code.data()) & 7) == 0);
             // Avoid memo lookup and insertion costs when hashing bytecode.
             // Repeated states are safe to recompute.
             monad::bytes32_t code_hash;
-            monad_keccak256_nomemo(words, code.size(), code_hash.bytes);
+            monad_keccak256_nomemo(code.data(), code.size(), code_hash.bytes);
             // The entry keeps a view of the input: the State builds the
             // Intercode when a frame first needs it.
             codes.try_emplace(code_hash, monad::zkvm::CodeEntry{{}, code});

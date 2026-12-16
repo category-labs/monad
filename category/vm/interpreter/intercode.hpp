@@ -57,7 +57,21 @@ namespace monad::vm::interpreter
         // One bit per code byte, packed into 64-bit words.
         using JumpdestMap = std::vector<uint64_t>;
 
+        // Zero bytes a borrowed code must be followed by.
+        static constexpr size_t borrowed_zero_padding = end_padding_size;
+
+        // Tag of the constructor that reads the code in place.
+        struct Borrow
+        {
+        };
+
         explicit Intercode(std::span<uint8_t const> const);
+
+        // Reads `code` in place instead of copying it. The caller guarantees
+        // what the copy would provide: `code.data()` 8-byte aligned, the 30
+        // bytes before it readable, `borrowed_zero_padding` zero bytes after
+        // it, and all of them alive and unchanged as long as this Intercode.
+        Intercode(Borrow, std::span<uint8_t const>);
 
         Intercode(uint8_t const *const code, size_t const code_size)
             : Intercode{std::span<uint8_t const>{code, code_size}}
@@ -110,6 +124,8 @@ namespace monad::vm::interpreter
         uint8_t *padded_code_;
         code_size_t code_size_;
         JumpdestMap jumpdest_map_;
+        // False when padded_code_ is borrowed, not allocated.
+        bool owned_{true};
 
         // Allocates the code buffer with its padding zeroed and the code bytes
         // uninitialized; returns a pointer to the first code byte.

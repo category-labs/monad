@@ -32,9 +32,11 @@
 #include <category/vm/vm.hpp>
 #include <zkvm/state/state.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstring>
+#include <deque>
 #include <initializer_list>
 #include <memory>
 #include <utility>
@@ -210,11 +212,21 @@ namespace monad::zkvm::test
         return std::make_shared<vm::Varcode>(vm::make_shared_intercode(code));
     }
 
-    // A witness code as the guest loads it: a view of bytes that outlive the
-    // State, and no Varcode until a frame needs one.
+    // A witness code as the guest loads it: a view of 8-byte aligned bytes
+    // followed by zeros, that outlive the State, and no Varcode until a frame
+    // needs one. The bytes are kept for the life of the test binary.
     inline CodeEntry witness_code(std::vector<uint8_t> const &code)
     {
-        return CodeEntry{{}, byte_string_view{code.data(), code.size()}};
+        static std::deque<std::vector<uint64_t>> kept;
+        constexpr size_t lead = 32;
+        auto &words = kept.emplace_back(
+            (lead + code.size() +
+             vm::interpreter::Intercode::borrowed_zero_padding + 7) /
+                8,
+            0);
+        auto *const bytes = reinterpret_cast<uint8_t *>(words.data()) + lead;
+        std::copy(code.begin(), code.end(), bytes);
+        return CodeEntry{{}, byte_string_view{bytes, code.size()}};
     }
 
     using CodeTable = State::CodeTable;

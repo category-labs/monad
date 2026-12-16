@@ -33,6 +33,7 @@
 #include <category/vm/code.hpp>
 #include <category/vm/evm/access_status.hpp>
 #include <category/vm/evm/storage_status.hpp>
+#include <category/vm/interpreter/intercode.hpp>
 #include <category/vm/vm.hpp>
 #include <zkvm/state/account_state.hpp>
 #include <zkvm/state/slot_map.hpp>
@@ -42,6 +43,7 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <span>
 #include <utility>
@@ -57,6 +59,14 @@ namespace zkvm
         constexpr size_t EPOCH_ACCOUNT_STATES_RESERVE = 256;
 
         bytes32_t const ZERO{};
+
+        // A Varcode whose Intercode reads `code` in place: `code` must meet
+        // the requirements of Intercode's borrowing constructor.
+        vm::SharedVarcode borrowed_varcode(byte_string_view const code)
+        {
+            return std::make_shared<vm::Varcode>(
+                vm::make_shared_intercode(vm::Intercode::Borrow{}, code));
+        }
     }
 
     State::State(
@@ -727,7 +737,11 @@ namespace zkvm
     State::varcode_of(CodeEntry &entry, bytes32_t const &code_hash)
     {
         if (MONAD_UNLIKELY(!entry.varcode)) {
-            entry.varcode = vm_.try_insert_varcode_raw(code_hash, entry.bytes);
+            // A witness code is read in place; the empty code has no bytes.
+            entry.varcode =
+                entry.bytes.data() != nullptr
+                    ? borrowed_varcode(entry.bytes)
+                    : vm_.try_insert_varcode_raw(code_hash, entry.bytes);
         }
         return entry.varcode;
     }

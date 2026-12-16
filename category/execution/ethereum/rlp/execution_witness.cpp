@@ -29,6 +29,9 @@
 #include <boost/outcome/try.hpp>
 
 #include <algorithm>
+#include <bit>
+#include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <span>
 #include <vector>
@@ -67,6 +70,55 @@ Result<ExecutionWitness> parse_execution_witness(byte_string_view witness_bytes)
     return w;
 }
 
+Result<byte_string_view>
+witness_code_records(byte_string_view const encoded_codes)
+{
+    if (encoded_codes.empty()) {
+        return encoded_codes;
+    }
+    size_t const filler = 1 + size_t{encoded_codes[0]};
+    if (MONAD_UNLIKELY(filler > encoded_codes.size())) {
+        return rlp::DecodeError::InputTooShort;
+    }
+    return encoded_codes.substr(filler);
+}
+
+Result<byte_string_view> next_witness_code(byte_string_view &records)
+{
+    static_assert(std::endian::native == std::endian::little);
+    if (MONAD_UNLIKELY(records.size() < sizeof(uint64_t))) {
+        return rlp::DecodeError::InputTooShort;
+    }
+    uint64_t code_size;
+    std::memcpy(&code_size, records.data(), sizeof(code_size));
+    records.remove_prefix(sizeof(code_size));
+    if (MONAD_UNLIKELY(code_size > records.size())) {
+        return rlp::DecodeError::InputTooShort;
+    }
+    size_t const padded = witness_code_padded_size(code_size);
+    if (MONAD_UNLIKELY(padded > records.size())) {
+        return rlp::DecodeError::InputTooShort;
+    }
+    // Bytes up to the next multiple of 8, then whole words: padded is one.
+    unsigned char nonzero = 0;
+    size_t i = code_size;
+    for (; (i & 7) != 0; ++i) {
+        nonzero |= records[i];
+    }
+    uint64_t nonzero_words = 0;
+    for (; i < padded; i += sizeof(uint64_t)) {
+        uint64_t word;
+        std::memcpy(&word, records.data() + i, sizeof(word));
+        nonzero_words |= word;
+    }
+    if (MONAD_UNLIKELY((nonzero | nonzero_words) != 0)) {
+        return rlp::DecodeError::NonCanonical;
+    }
+    byte_string_view const code = records.substr(0, code_size);
+    records.remove_prefix(padded);
+    return code;
+}
+
 byte_string encode_execution_witness(
     byte_string_view const block_rlp, byte_string_view const nodes,
     std::span<byte_string const> const codes,
@@ -82,9 +134,9 @@ byte_string encode_execution_witness(
 
     // Pre-calc: payload size of every nested list, then total output size.
     size_t const nodes_payload = nodes.size();
-    size_t codes_payload = 0;
+    size_t codes_records = 0;
     for (auto const &c : codes) {
-        codes_payload += rlp::string_length(c);
+        codes_records += sizeof(uint64_t) + witness_code_padded_size(c.size());
     }
     size_t headers_payload = 0;
     for (auto const &h : headers) {
@@ -99,11 +151,33 @@ byte_string encode_execution_witness(
             ? grandparent_senders_and_authorities->size() * addr_string_size
             : 0;
 
-    size_t const outer_payload =
-        rlp::string_length(block_rlp) + rlp::list_length(nodes_payload) +
-        rlp::list_length(codes_payload) + rlp::list_length(headers_payload) +
-        rlp::list_length(parent_payload) +
-        rlp::list_length(grandparent_payload);
+    // The filler of field [2] puts its first code, hence every code, at an
+    // offset that is a multiple of 8. Each step of the filler moves the codes
+    // by one byte, or two where a list prefix grows: sixteen steps reach
+    // every residue.
+    size_t const before_codes =
+        rlp::string_length(block_rlp) + rlp::list_length(nodes_payload);
+    size_t const after_codes = rlp::list_length(headers_payload) +
+                               rlp::list_length(parent_payload) +
+                               rlp::list_length(grandparent_payload);
+    auto const prefix_length = [](size_t const payload) {
+        return rlp::list_length(payload) - payload;
+    };
+    size_t filler = 0;
+    size_t codes_payload = 0;
+    size_t outer_payload = 0;
+    for (;; ++filler) {
+        MONAD_ASSERT(filler < 16);
+        codes_payload = 1 + filler + codes_records;
+        outer_payload =
+            before_codes + rlp::list_length(codes_payload) + after_codes;
+        size_t const first_code = prefix_length(outer_payload) + before_codes +
+                                  prefix_length(codes_payload) + 1 + filler +
+                                  sizeof(uint64_t);
+        if (first_code % 8 == 0) {
+            break;
+        }
+    }
 
     byte_string result;
     result.resize_and_overwrite(
@@ -124,10 +198,19 @@ byte_string encode_execution_witness(
         d = d.subspan(nodes.size());
     }
 
-    // [2] codes — each raw bytecode wrapped as RLP string
+    // [2] codes — filler, then length, bytes and zero padding of each
     d = rlp::encode_list_prefix(d, codes_payload);
+    d[0] = static_cast<unsigned char>(filler);
+    std::memset(d.data() + 1, 0, filler);
+    d = d.subspan(1 + filler);
     for (auto const &c : codes) {
-        d = rlp::encode_string(d, c);
+        uint64_t const code_size = c.size();
+        std::memcpy(d.data(), &code_size, sizeof(code_size));
+        d = d.subspan(sizeof(code_size));
+        size_t const padded = witness_code_padded_size(c.size());
+        std::memcpy(d.data(), c.data(), c.size());
+        std::memset(d.data() + c.size(), 0, padded - c.size());
+        d = d.subspan(padded);
     }
 
     // [3] headers — each pre-encoded header wrapped as RLP string

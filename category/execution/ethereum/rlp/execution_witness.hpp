@@ -36,13 +36,22 @@ MONAD_NAMESPACE_BEGIN
 ///   [0] block_rlp                     RLP-encoded block
 ///   [1] nodes                         offset-format node blob (see
 ///                                     offset_trie.hpp) in a list envelope
-///   [2] [code...]                     RLP list of contract bytecodes
+///   [2] codes                         contract bytecodes laid out for use
+///                                     in place (see below) in a list
+///                                     envelope
 ///   [3] [header...]                   RLP list of ancestor block headers
 ///   [4] [address...]                  Parent sender+authority set
 ///   [5] [address...]                  Grandparent sender+authority set
 ///
 /// Fields [4] and [5] can be left unpopulated for chains/revisions where
 /// can_sender_dip_into_reserve is not active (EVM traits, pre-MONAD_FOUR).
+///
+/// Field [2] holds a byte p, p filler bytes, then for each code its length n
+/// as a little-endian u64, its n bytes, and zero bytes up to the next
+/// multiple of 8 at least WITNESS_CODE_ZERO_PADDING bytes past the code. The
+/// encoder picks p so that every code starts at an offset of the witness that
+/// is a multiple of 8: a reader that holds the witness at an 8-byte aligned
+/// address can hash each code, and run it, where it lies.
 struct ExecutionWitness
 {
     byte_string_view block_rlp;
@@ -55,6 +64,23 @@ struct ExecutionWitness
 
 Result<ExecutionWitness>
 parse_execution_witness(byte_string_view witness_bytes);
+
+/// Zero bytes that follow every code of field [2]: 32 for a truncated PUSH32
+/// and 1 for the STOP past the last instruction.
+inline constexpr size_t WITNESS_CODE_ZERO_PADDING = 33;
+
+/// Bytes a code of `code_size` bytes takes in field [2] after its length.
+constexpr size_t witness_code_padded_size(size_t const code_size)
+{
+    return (code_size + WITNESS_CODE_ZERO_PADDING + 7) & ~size_t{7};
+}
+
+/// The code records of field [2], past its filler.
+Result<byte_string_view> witness_code_records(byte_string_view encoded_codes);
+
+/// Takes the next code off `records`: checks its length against what is left
+/// and that its padding is zero, which the code's hash does not cover.
+Result<byte_string_view> next_witness_code(byte_string_view &records);
 
 byte_string encode_execution_witness(
     byte_string_view block_rlp, byte_string_view nodes,

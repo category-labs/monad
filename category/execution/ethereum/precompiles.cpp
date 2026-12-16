@@ -115,6 +115,13 @@ std::optional<PrecompiledContract> resolve_precompile(Address const &address)
         CASE(0x0100, p256_verify_gas_cost, p256_verify_execute);
     }
 
+    // Monad precompiles
+    if constexpr (traits::mip_27_active()) {
+        CASE(0x1004, mldsa44_verify_gas_cost, mldsa44_verify_execute);
+        CASE(0x1005, mldsa65_verify_gas_cost, mldsa65_verify_execute);
+        CASE(0x1006, mldsa87_verify_gas_cost, mldsa87_verify_execute);
+    }
+
 #undef CASE
 
     return std::nullopt;
@@ -429,6 +436,35 @@ PrecompileResult p256_verify_execute(byte_string_view const input)
         return {CallStatus::Success, nullptr, 0};
     }
     return {CallStatus::Success, result.data, result.size};
+}
+
+namespace
+{
+    // MIP-27: the output is always one 32-byte word and the call never fails
+    // once its gas is paid
+    template <auto Impl>
+    PrecompileResult mldsa_verify_execute(byte_string_view const input)
+    {
+        auto *const out = static_cast<uint8_t *>(std::malloc(32));
+        MONAD_ASSERT(out != nullptr);
+        auto const result = Impl(input, std::span<uint8_t, 32>{out, 32});
+        return {CallStatus::Success, result.data, result.size};
+    }
+}
+
+PrecompileResult mldsa44_verify_execute(byte_string_view const input)
+{
+    return mldsa_verify_execute<mldsa44_verify_impl>(input);
+}
+
+PrecompileResult mldsa65_verify_execute(byte_string_view const input)
+{
+    return mldsa_verify_execute<mldsa65_verify_impl>(input);
+}
+
+PrecompileResult mldsa87_verify_execute(byte_string_view const input)
+{
+    return mldsa_verify_execute<mldsa87_verify_impl>(input);
 }
 
 PrecompileResult identity_execute(byte_string_view const input)

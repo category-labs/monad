@@ -70,11 +70,14 @@
 
 namespace monad::vm::interpreter
 {
-    // Use void const * to avoid a recursive InstrEval type; dispatch casts it
-    // back to a pointer to table entries.
-    using InstrEval = void MONAD_VM_INSTRUCTION_CALL (*)(
+    // A handler taking DispatchArgs after the arguments common to all
+    // handler policies.
+    template <typename... DispatchArgs>
+    using InstrEvalWith = void MONAD_VM_INSTRUCTION_CALL (*)(
         runtime::Context &, Intercode const &, uint256_t const *, StackTop,
-        int64_t, uint8_t const *MONAD_VM_TBL_TYPE);
+        int64_t, uint8_t const *, DispatchArgs...);
+
+    using InstrEval = HandlerPolicy::apply<InstrEvalWith>;
 
     using InstrTable = std::array<InstrEval, 256>;
 }

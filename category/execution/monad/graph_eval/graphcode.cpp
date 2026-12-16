@@ -325,6 +325,63 @@ GraphEvalError ScalarValidator::validate_fn<ScalarFn::ISqrt>(
     return GraphEvalError::Success;
 }
 
+template <>
+GraphEvalError ScalarValidator::validate_fn<ScalarFn::BAnd>(
+    std::monostate const &,
+    std::array<Dtype, FnArity<ScalarFn::BAnd>> const &args, Dtype &out)
+{
+    return binop_fn(args, out);
+}
+
+template <>
+GraphEvalError ScalarValidator::validate_fn<ScalarFn::BOr>(
+    std::monostate const &,
+    std::array<Dtype, FnArity<ScalarFn::BOr>> const &args, Dtype &out)
+{
+    return binop_fn(args, out);
+}
+
+template <>
+GraphEvalError ScalarValidator::validate_fn<ScalarFn::BXor>(
+    std::monostate const &,
+    std::array<Dtype, FnArity<ScalarFn::BXor>> const &args, Dtype &out)
+{
+    return binop_fn(args, out);
+}
+
+template <>
+GraphEvalError ScalarValidator::validate_fn<ScalarFn::BNot>(
+    std::monostate const &,
+    std::array<Dtype, FnArity<ScalarFn::BNot>> const &args, Dtype &out)
+{
+    out = args[0];
+    return GraphEvalError::Success;
+}
+
+template <>
+GraphEvalError ScalarValidator::validate_fn<ScalarFn::Shr>(
+    uint8_t const &shift, std::array<Dtype, FnArity<ScalarFn::Shr>> const &args,
+    Dtype &out)
+{
+    if (shift > 8 * dtype_size(args[0])) {
+        return GraphEvalError::GraphValidationError;
+    }
+    out = args[0];
+    return GraphEvalError::Success;
+}
+
+template <>
+GraphEvalError ScalarValidator::validate_fn<ScalarFn::Shl>(
+    uint8_t const &shift, std::array<Dtype, FnArity<ScalarFn::Shl>> const &args,
+    Dtype &out)
+{
+    if (shift > 8 * dtype_size(args[0])) {
+        return GraphEvalError::GraphValidationError;
+    }
+    out = args[0];
+    return GraphEvalError::Success;
+}
+
 GraphEvalError ScalarValidator::validate(Dtype &out)
 {
     uint8_t n_constants;
@@ -643,8 +700,8 @@ GraphEvalError GraphcodeValidator::validate_op<Opcode::QMatMul>(TensorType &out)
     MONAD_GRAPH_EVAL_TRY(read_next(code_, frac_bits));
     Dtype out_dtype;
     MONAD_GRAPH_EVAL_TRY(read_next(code_, out_dtype));
-    // Up to 64, whatever out_dtype's width
-    if (frac_bits > 64) {
+    // Up to out_dtype's bit width
+    if (frac_bits > 8 * dtype_size(out_dtype)) {
         return GraphEvalError::GraphValidationError;
     }
     std::array<TensorType const *, OpArity<Opcode::QMatMul>> inputs;

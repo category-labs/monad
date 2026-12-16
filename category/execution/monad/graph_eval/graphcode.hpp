@@ -268,6 +268,7 @@ enum class ScalarFn : uint8_t
     Min,
     Max,
     Saturate, /* Dtype dtype */
+    // TODO: think about truncating conversion
 
     QMul, /* uint8_t frac_bits */
     QDiv, /* uint8_t frac_bits */
@@ -275,6 +276,16 @@ enum class ScalarFn : uint8_t
     QInvSqrt, /* uint8_t frac_bits */
 
     ISqrt,
+
+    // Bitwise
+    BAnd,
+    BOr,
+    BXor,
+    BNot,
+
+    // Shifts
+    Shr,
+    Shl,
 
     Invalid
 };
@@ -373,6 +384,36 @@ struct ScalarFnInfo<ScalarFn::ISqrt> : ScalarFnInfoImpl<std::monostate, 1>
 {
 };
 
+template <>
+struct ScalarFnInfo<ScalarFn::BAnd> : ScalarFnInfoImpl<std::monostate, 2>
+{
+};
+
+template <>
+struct ScalarFnInfo<ScalarFn::BOr> : ScalarFnInfoImpl<std::monostate, 2>
+{
+};
+
+template <>
+struct ScalarFnInfo<ScalarFn::BXor> : ScalarFnInfoImpl<std::monostate, 2>
+{
+};
+
+template <>
+struct ScalarFnInfo<ScalarFn::BNot> : ScalarFnInfoImpl<std::monostate, 1>
+{
+};
+
+template <>
+struct ScalarFnInfo<ScalarFn::Shr> : ScalarFnInfoImpl<uint8_t, 1>
+{
+};
+
+template <>
+struct ScalarFnInfo<ScalarFn::Shl> : ScalarFnInfoImpl<uint8_t, 1>
+{
+};
+
 [[gnu::always_inline]] inline GraphEvalError
 read_next(std::span<uint8_t const> &input, ScalarFn &out)
 {
@@ -431,6 +472,18 @@ inline auto visit_fn(ScalarFn const fn, F &&f)
         return f.template operator()<ScalarFn::QInvSqrt>();
     case ScalarFn::ISqrt:
         return f.template operator()<ScalarFn::ISqrt>();
+    case ScalarFn::BAnd:
+        return f.template operator()<ScalarFn::BAnd>();
+    case ScalarFn::BOr:
+        return f.template operator()<ScalarFn::BOr>();
+    case ScalarFn::BXor:
+        return f.template operator()<ScalarFn::BXor>();
+    case ScalarFn::BNot:
+        return f.template operator()<ScalarFn::BNot>();
+    case ScalarFn::Shr:
+        return f.template operator()<ScalarFn::Shr>();
+    case ScalarFn::Shl:
+        return f.template operator()<ScalarFn::Shl>();
     case ScalarFn::Invalid:
         MONAD_ABORT();
     }

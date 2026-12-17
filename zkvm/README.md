@@ -168,6 +168,15 @@ python3 ../guest/test/run_uint256_zisk_test.py \
 The last three cases feed the guest a wrong division hint and pass only if it
 halts.
 
+### Offset-trie lookup selftest
+
+Build the ZisK guest with `MONAD_ZKVM_MPT_SELFTEST=ON`, then run
+`python3 zkvm/guest/test/run_offset_trie_zisk_test.py <ELF> --ziskemu <ziskemu>`.
+This replaces witness execution with 780 differential lookups against a
+nibble-by-nibble oracle: odd/even branch exits, missing children, extensions,
+leaf mismatches, and nonzero unused leaf padding. The output carries an
+`MPT1` completion marker, failure count and case count.
+
 ## Testing guest calldata counting
 
 `MONAD_ZKVM_CALLDATA_SELFTEST=ON` runs the production guest counter,
@@ -189,4 +198,5 @@ python3 ../guest/test/run_calldata_tokens_zisk_test.py \
 
 The runner requires a completion marker, zero failures and the expected
 comparison count for each of three input seeds. This mode is mutually
-exclusive with `MONAD_ZKVM_UINT256_SELFTEST`.
+exclusive with `MONAD_ZKVM_UINT256_SELFTEST` and
+`MONAD_ZKVM_MPT_SELFTEST`.

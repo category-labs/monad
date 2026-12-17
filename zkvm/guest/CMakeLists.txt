@@ -608,7 +608,11 @@ if(DEFINED MONAD_ZKVM_GUEST_TARGET)
         "Run the uint256 tests instead of executing a witness" OFF)
     option(MONAD_ZKVM_CALLDATA_SELFTEST
         "Run the guest calldata counter tests instead of executing a witness" OFF)
-    if(MONAD_ZKVM_UINT256_SELFTEST AND MONAD_ZKVM_CALLDATA_SELFTEST)
+    option(MONAD_ZKVM_MPT_SELFTEST
+        "Run offset-trie lookup tests instead of executing a witness" OFF)
+    if((MONAD_ZKVM_UINT256_SELFTEST AND MONAD_ZKVM_CALLDATA_SELFTEST)
+       OR (MONAD_ZKVM_UINT256_SELFTEST AND MONAD_ZKVM_MPT_SELFTEST)
+       OR (MONAD_ZKVM_CALLDATA_SELFTEST AND MONAD_ZKVM_MPT_SELFTEST))
         message(FATAL_ERROR "Select only one guest self-test entry point")
     endif()
     if(MONAD_ZKVM_CALLDATA_SELFTEST AND NOT MONAD_ZKVM_GUEST_TARGET STREQUAL "zisk")
@@ -617,6 +621,10 @@ if(DEFINED MONAD_ZKVM_GUEST_TARGET)
     if(MONAD_ZKVM_CALLDATA_SELFTEST)
         set(_guest_entry_source
             "${CMAKE_CURRENT_SOURCE_DIR}/test/calldata_tokens_zisk_test.cpp")
+    endif()
+    if(MONAD_ZKVM_MPT_SELFTEST)
+        set(_guest_entry_source
+            "${CMAKE_CURRENT_SOURCE_DIR}/test/offset_trie_zisk_test.cpp")
     endif()
     if(MONAD_ZKVM_UINT256_SELFTEST)
         set(_guest_entry_source

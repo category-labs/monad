@@ -304,9 +304,15 @@ inline unsigned path_byte_length(unsigned n)
     return (n + 1) / 2;
 }
 
+// Paths are stored right-aligned: an odd-length path starts in the low half
+// of its first byte, and the high half is padding that no reader looks at.
+// A leaf path therefore lies on the same byte grid as the key it ends, and
+// its bytes after the first are the tail of its compact encoding.
 inline NibblesView path_view(unsigned char const *const p)
 {
-    return NibblesView{0u, path_length(p), p + 1};
+    unsigned const nibble_count = path_length(p);
+    unsigned const padding = nibble_count & 1;
+    return NibblesView{padding, nibble_count + padding, p + 1};
 }
 
 template <typename C>

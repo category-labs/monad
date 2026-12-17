@@ -24,6 +24,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <vector>
 
 MONAD_GRAPH_EVAL_NAMESPACE_BEGIN
 
@@ -31,11 +32,13 @@ MONAD_GRAPH_EVAL_NAMESPACE_BEGIN
 // Scalar node of a run uses the same memory. Defined in interpreter.cpp
 struct ScalarRegisters;
 
-// Runs graphcode that validated, on its inputs, allocating nothing and
-// checking nothing the validator checked. Each node's data is where the
-// validator's node location says: the arena for inputs and most ops, the
-// input's data for a Reshape, and the code itself for a Literal, unaligned.
-// The outputs are returned in an array and point into the arena or the code.
+// Runs graphcode that validated, on its inputs, allocating nothing but its
+// table of node addresses, and checking nothing the validator checked. It
+// doesn't run LOOPs, and fails on one with MethodNotSupported. Each node's
+// data is in the arena for inputs and most ops, one after the other as the
+// validator counts them, the input's data for a Reshape, and the code itself
+// for a Literal, unaligned. The outputs are returned in an array and point
+// into the arena or the code.
 //
 // A Scalar node is computed a chunk of 256 of its output's elements at a
 // time. Its registers, in the order the bytecode numbers them, are its
@@ -58,10 +61,17 @@ class Interpreter
     State &state_;
     std::span<TensorInput const> const inputs_;
     uint8_t *const arena_;
+    // Each node's data, by id, as the run works it out
+    std::vector<uint8_t *> addresses_;
+    // The arena memory after the last node's
+    uint8_t *top_;
 
     // Node `id`'s tensor, in the arena or, for a Literal, in the code. Only
     // the node's own op writes it, so a tensor in the code is never written
     Tensor node(size_t id) const;
+
+    // Arena memory for `bytes` bytes, rounded up to TENSOR_DATA_ALIGNMENT
+    uint8_t *allocate(uint64_t bytes);
 
     Result<void> check_inputs() const;
     Result<void> load_inputs();

@@ -33,7 +33,12 @@ constexpr uint64_t ARENA_SIZE = uint64_t{64} * 1024 * 1024;
 
 constexpr std::size_t MAX_GRAPH_INPUTS = 8;
 constexpr std::size_t MAX_GRAPH_OUTPUTS = 8;
+// Bounds the graph's top-level ops and every LOOP's body ops together
 constexpr std::size_t MAX_GRAPH_OPS = 16 * 1024; /* Arbitrary. */
+
+// A LOOP's carried inputs, each of which takes two regions of the arena, so
+// that a LOOP's regions fit in a uint32_t mask
+constexpr std::size_t MAX_LOOP_INPUTS = 16;
 
 constexpr std::size_t MAX_CONCAT_INPUTS = 16;
 

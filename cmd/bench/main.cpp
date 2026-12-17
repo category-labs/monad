@@ -468,15 +468,18 @@ namespace
         auto *const arena = static_cast<uint8_t *>(
             std::aligned_alloc(TENSOR_DATA_ALIGNMENT, ARENA_SIZE));
         MONAD_ASSERT(arena);
-        // Lite's register file for Scalar nodes, allocated with the arena
+        // Lite's register file for Scalar nodes and its table of node
+        // addresses, an entry per node, allocated with the arena
         auto const registers = std::make_unique<ScalarRegisterFile>();
+        std::vector<uint8_t *> addresses(fc.n_nodes());
 
         // One call in an interpreter, Interpreter or
         // Lite, which copies the inputs into its arena
         auto const run = [&]<typename Engine>(std::string const &name) {
             auto engine = [&] {
                 if constexpr (std::is_same_v<Engine, Lite>) {
-                    return Engine{fc, state, tensor_inputs, arena, *registers};
+                    return Engine{
+                        fc, state, tensor_inputs, arena, addresses, *registers};
                 }
                 else {
                     return Engine{fc, state, tensor_inputs, arena};

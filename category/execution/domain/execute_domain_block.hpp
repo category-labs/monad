@@ -45,8 +45,9 @@ MONAD_DOMAIN_NAMESPACE_BEGIN
 
 struct DerivedDomainBlock;
 
-// The chain a private domain executes as: the L1's revisions, under the
-// domain's chain id, which CHAINID returns and transactions must carry.
+// The chain a private domain executes as: the L1's revisions, or MONAD_NEXT
+// while the L1 is on a stable one, under the domain's chain id, which CHAINID
+// returns and transactions must carry.
 class DomainChain final : public MonadChain
 {
     MonadChain const &l1_chain_;

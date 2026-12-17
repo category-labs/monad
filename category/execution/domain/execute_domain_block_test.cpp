@@ -421,3 +421,41 @@ TEST(DomainExecutionInputs, follow_the_derived_block_and_the_revision)
     EXPECT_EQ(next.block_access_list_hash, bytes32_t{});
     EXPECT_EQ(next.slot_number, 3);
 }
+
+TEST(DomainChainRevision, is_never_a_stable_revision)
+{
+    struct L1 final : MonadChain
+    {
+        monad_revision revision;
+
+        explicit L1(monad_revision const revision)
+            : revision{revision}
+        {
+        }
+
+        uint256_t get_chain_id() const override
+        {
+            return NETWORK_CHAIN_ID;
+        }
+
+        monad_revision get_monad_revision(uint64_t) const override
+        {
+            return revision;
+        }
+
+        GenesisState get_genesis_state() const override
+        {
+            return GenesisState{};
+        }
+    };
+
+    for (auto const &[l1_revision, expected] :
+         {std::pair{MONAD_NINE, MONAD_NEXT},
+          std::pair{MONAD_TEN, MONAD_NEXT},
+          std::pair{MONAD_NEXT, MONAD_NEXT},
+          std::pair{MONAD_NEXT_AMSTERDAM, MONAD_NEXT_AMSTERDAM}}) {
+        L1 const l1{l1_revision};
+        DomainChain const domain{l1, DOMAIN};
+        EXPECT_EQ(domain.get_monad_revision(0), expected);
+    }
+}

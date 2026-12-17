@@ -68,7 +68,11 @@ uint256_t DomainChain::get_chain_id() const
 
 monad_revision DomainChain::get_monad_revision(uint64_t const timestamp) const
 {
-    return l1_chain_.get_monad_revision(timestamp);
+    // The spoke seals and salts its messages with the encryption precompile,
+    // which no stable revision has yet.
+    auto const l1_revision = l1_chain_.get_monad_revision(timestamp);
+    return l1_revision <= MONAD_LATEST_STABLE_REVISION ? MONAD_NEXT
+                                                       : l1_revision;
 }
 
 GenesisState DomainChain::get_genesis_state() const

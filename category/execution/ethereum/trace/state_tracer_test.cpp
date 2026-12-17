@@ -38,6 +38,7 @@
 #include <category/execution/monad/reserve_balance.hpp>
 #include <category/vm/code.hpp>
 #include <category/vm/evm/access_status.hpp>
+#include <category/vm/evm/call_status.hpp>
 #include <monad/test/traits_test.hpp>
 
 #include <category/core/address.hpp>
@@ -527,9 +528,6 @@ TEST(PrestateTracer, geth_example_prestate)
 
     auto const *const json_str = R"(
     {
-        "0x0000000000000000000000000000000000000002":{
-            "balance":"0x0"
-        },
         "0x008b3b2f992c0e14edaa6e2c662bec549caa8df1":{
             "balance":"0x2638035a26d133809"
         },
@@ -1858,9 +1856,7 @@ TEST(PrestateTracer, prestate_omit_beneficiary)
         trace::PrestateTracer tracer{trace, ADDR_A};
         tracer.encode(s.original(), s);
 
-        auto const *const json_str = "null";
-
-        EXPECT_EQ(trace, nlohmann::json::parse(json_str));
+        EXPECT_EQ(trace, nlohmann::json::object());
     }
 
     {
@@ -1906,9 +1902,7 @@ TEST(PrestateTracer, prestate_empty_block_no_reward)
         trace::PrestateTracer tracer{trace, ADDR_A};
         tracer.encode(s.original(), s);
 
-        auto const *const json_str = "null";
-
-        EXPECT_EQ(trace, nlohmann::json::parse(json_str));
+        EXPECT_EQ(trace, nlohmann::json::object());
     }
 
     {
@@ -1924,6 +1918,211 @@ TEST(PrestateTracer, prestate_empty_block_no_reward)
         })";
 
         EXPECT_EQ(trace, nlohmann::json::parse(json_str));
+    }
+}
+
+TEST(PrestateTracer, omit_empty_accounts_keep_nonempty)
+{
+    OriginalAccountState absent_zero{std::nullopt};
+    absent_zero.storage_ = absent_zero.storage_.insert({key1, bytes32_t{}});
+
+    OriginalAccountState empty_zero{Account{}};
+    empty_zero.storage_ = empty_zero.storage_.insert({key1, bytes32_t{}});
+
+    OriginalAccountState storage_only{Account{}};
+    storage_only.storage_ = storage_only.storage_.insert({key1, value1});
+
+    trace::Map<Address, OriginalAccountState> prestate{};
+    prestate.emplace(Address{0x10}, OriginalAccountState{std::nullopt});
+    prestate.emplace(Address{0x11}, absent_zero);
+    prestate.emplace(Address{0x12}, OriginalAccountState{Account{}});
+    prestate.emplace(Address{0x13}, empty_zero);
+    prestate.emplace(
+        Address{0x14}, OriginalAccountState{Account{.code_hash = A_CODE_HASH}});
+    prestate.emplace(Address{0x15}, OriginalAccountState{Account{.nonce = 1}});
+    prestate.emplace(
+        Address{0x16}, OriginalAccountState{Account{.balance = 1}});
+    prestate.emplace(Address{0x17}, storage_only);
+
+    mpt::Db db{std::make_unique<InMemoryMachine>()};
+    TrieDb tdb{db};
+    vm::VM vm;
+    commit_sequential(
+        tdb, StateDeltas{}, Code{{A_CODE_HASH, A_ICODE}}, BlockHeader{});
+    BlockState bs(tdb, vm);
+    State s(bs, Incarnation{0, 0});
+
+    auto const res = state_to_json(prestate, s, std::nullopt);
+    EXPECT_EQ(res.size(), 4u) << res.dump();
+    auto const k14 = std::format("0x{}", to_hex(Address{0x14}));
+    auto const k15 = std::format("0x{}", to_hex(Address{0x15}));
+    auto const k16 = std::format("0x{}", to_hex(Address{0x16}));
+    auto const k17 = std::format("0x{}", to_hex(Address{0x17}));
+    ASSERT_TRUE(res.contains(k14)) << res.dump();
+    EXPECT_EQ(res.at(k14).value("balance", ""), "0x0");
+    EXPECT_TRUE(res.at(k14).contains("code"));
+    EXPECT_EQ(
+        res.value(k15, nlohmann::json{}),
+        nlohmann::json::parse(R"({"balance":"0x0","nonce":1})"));
+    EXPECT_EQ(
+        res.value(k16, nlohmann::json{}),
+        nlohmann::json::parse(R"({"balance":"0x1"})"));
+    ASSERT_TRUE(res.contains(k17)) << res.dump();
+    ASSERT_TRUE(res.at(k17).contains("storage")) << res.dump();
+    EXPECT_EQ(
+        res.at(k17).at("storage").value(std::format("0x{}", to_hex(key1)), ""),
+        std::format("0x{}", to_hex(value1)));
+}
+
+TEST(PrestateTracer, prestate_create_and_create2)
+{
+    using Trait = MonadTraits<MONAD_NEXT>;
+    static constexpr auto from{
+        0xf8636377b7a998b51a3cf2bd711b870b3ab0ad56_address};
+    // PUSH1 0 PUSH1 0 MSTORE8 PUSH1 1 PUSH1 0 RETURN (deploys 0x00)
+    auto const deploy_stop = from_hex("600060005360016000f3").value();
+    // PUSH1 0 PUSH1 0 REVERT
+    auto const revert_init = from_hex("60006000fd").value();
+    auto const hex_addr = [](Address const &a) {
+        return std::format("0x{}", to_hex(a));
+    };
+
+    struct Traces
+    {
+        nlohmann::json pre;
+        nlohmann::json diff;
+    };
+
+    auto const run_tx = [&](StateDeltas init,
+                            Code const &codes,
+                            std::optional<Address> const to,
+                            byte_string const &data,
+                            CallStatus const expected_status) -> Traces {
+        mpt::Db db{std::make_unique<InMemoryMachine>()};
+        TrieDb tdb{db};
+        vm::VM vm;
+        init.emplace(
+            from,
+            StateDelta{
+                .account = {
+                    std::nullopt, Account{.balance = 20_ether, .nonce = 1}}});
+        BlockHeader const header{};
+        commit_sequential(tdb, init, codes, header);
+
+        BlockState bs{tdb, vm};
+        State state{bs, Incarnation{0, 0}};
+        Transaction const tx{
+            .nonce = 1,
+            .max_fee_per_gas = 1,
+            .gas_limit = 500'000,
+            .to = to,
+            .data = data,
+        };
+        NoopCallTracer call_tracer;
+        StateTracer noop_tracer{};
+        BlockHashBufferFinalized const bhb;
+        uint256_t const base_fee{0};
+        auto const chain_ctx = ChainContext<Trait>::debug_empty();
+        StateHost<Trait> host{
+            call_tracer,
+            noop_tracer,
+            EMPTY_TX_CONTEXT,
+            bhb,
+            state,
+            tx,
+            base_fee,
+            0,
+            chain_ctx};
+        auto const result = ExecuteTransactionNoValidation<Trait>{
+            MonadTestnet{}, tx, from, {}, header}(state, host);
+        EXPECT_EQ(result.status_code, expected_status);
+
+        Traces traces;
+        PrestateTracer{traces.pre, header.beneficiary}.encode(
+            state.original(), state);
+        StateDiffTracer diff_tracer{traces.diff};
+        diff_tracer.encode(diff_tracer.trace(state), state);
+        return traces;
+    };
+
+    // 1. Direct reverting deployment omits empty target.
+    {
+        auto const target = hex_addr(create_contract_address(from, 1));
+        auto const [pre, diff] =
+            run_tx({}, {}, std::nullopt, revert_init, CallStatus::Revert);
+        EXPECT_TRUE(pre.contains(hex_addr(from))) << pre.dump();
+        EXPECT_FALSE(pre.contains(target)) << pre.dump();
+        ASSERT_TRUE(diff.contains("pre") && diff.contains("post"))
+            << diff.dump();
+        EXPECT_FALSE(diff.at("pre").contains(target)) << diff.dump();
+        EXPECT_FALSE(diff.at("post").contains(target)) << diff.dump();
+    }
+
+    // 2. Nested CREATE (factory -> B -> D, factory -> C) and CREATE2
+    //    (ok/revert x empty/funded) from a zero-balance, zero-nonce factory.
+    {
+        auto const b_init =
+            from_hex("69600060005360016000f3600052600a60166000f050"
+                     "600060005360016000f3")
+                .value();
+        auto const factory_code =
+            from_hex("7f").value() + b_init +
+            from_hex("600052602060006000f050"
+                     "69600060005360016000f3600052600a60166000f050"
+                     "69600060005360016000f36000526001600a60166000f550"
+                     "6460006000fd60005260026005601b6000f550"
+                     "69600060005360016000f36000526003600a60166000f550"
+                     "6460006000fd60005260046005601b6000f55000")
+                .value();
+        auto const f_hash = to_bytes(keccak256(factory_code));
+        constexpr auto factory = Address{0x1111};
+        auto const b = create_contract_address(factory, 0);
+        auto const c = create_contract_address(factory, 1);
+        auto const d = create_contract_address(b, 1);
+        auto const d_hash = keccak256(deploy_stop);
+        auto const r_hash = keccak256(revert_init);
+        auto const c2_ok = create2_contract_address(
+            factory, store_be_as<bytes32_t>(uint256_t{1}), d_hash);
+        auto const c2_fail = create2_contract_address(
+            factory, store_be_as<bytes32_t>(uint256_t{2}), r_hash);
+        auto const c2_fund_ok = create2_contract_address(
+            factory, store_be_as<bytes32_t>(uint256_t{3}), d_hash);
+        auto const c2_fund_fail = create2_contract_address(
+            factory, store_be_as<bytes32_t>(uint256_t{4}), r_hash);
+
+        auto const [pre, diff] = run_tx(
+            StateDeltas{
+                {factory,
+                 {.account = {std::nullopt, Account{.code_hash = f_hash}}}},
+                {c2_fund_ok,
+                 {.account = {std::nullopt, Account{.balance = 0x55}}}},
+                {c2_fund_fail,
+                 {.account = {std::nullopt, Account{.balance = 0x77}}}}},
+            Code{{f_hash, vm::make_shared_intercode(factory_code)}},
+            factory,
+            {},
+            CallStatus::Success);
+
+        EXPECT_TRUE(pre.contains(hex_addr(factory))) << pre.dump();
+        for (Address const &empty_addr : {b, c, d, c2_ok, c2_fail}) {
+            EXPECT_FALSE(pre.contains(hex_addr(empty_addr))) << pre.dump();
+        }
+        EXPECT_EQ(
+            pre.value(hex_addr(c2_fund_ok), nlohmann::json{}),
+            nlohmann::json::parse(R"({"balance":"0x55"})"));
+        EXPECT_EQ(
+            pre.value(hex_addr(c2_fund_fail), nlohmann::json{}),
+            nlohmann::json::parse(R"({"balance":"0x77"})"));
+        ASSERT_TRUE(diff.contains("post")) << diff.dump();
+        for (Address const &deployed : {b, c, d, c2_ok, c2_fund_ok}) {
+            auto const key = hex_addr(deployed);
+            ASSERT_TRUE(diff.at("post").contains(key)) << diff.dump();
+            EXPECT_EQ(diff.at("post").at(key).value("code", ""), "0x00");
+        }
+        for (Address const &reverted : {c2_fail, c2_fund_fail}) {
+            EXPECT_FALSE(diff.at("post").contains(hex_addr(reverted)))
+                << diff.dump();
+        }
     }
 }
 

@@ -330,15 +330,15 @@ TEST(ApplicationEncryptionPrecompile, gas_cost_rounds_input_words)
          }) {
         SCOPED_TRACE(method.name);
         for (auto const &test_case : {
-                 TestCase{0, 26'200, 4'500},
-                 TestCase{1, 26'216, 4'506},
-                 TestCase{31, 26'216, 4'506},
-                 TestCase{32, 26'216, 4'506},
-                 TestCase{33, 26'232, 4'512},
-                 TestCase{63, 26'232, 4'512},
-                 TestCase{64, 26'232, 4'512},
-                 TestCase{65, 26'248, 4'518},
-                 TestCase{1'024, 26'712, 4'692},
+                 TestCase{0, 16'100, 4'500},
+                 TestCase{1, 16'116, 4'506},
+                 TestCase{31, 16'116, 4'506},
+                 TestCase{32, 16'116, 4'506},
+                 TestCase{33, 16'132, 4'512},
+                 TestCase{63, 16'132, 4'512},
+                 TestCase{64, 16'132, 4'512},
+                 TestCase{65, 16'148, 4'518},
+                 TestCase{1'024, 16'612, 4'692},
              }) {
             SCOPED_TRACE(test_case.input_size);
             // Pricing includes malformed ABI input and ignores its contents.
@@ -393,13 +393,13 @@ TEST_F(ApplicationEncryptionContractTest, dispatch_enforces_gas_cost)
 
     // Seal, sealMessage and Unseal have 8, 9 and 7 ABI words. Salt has none.
     for (auto const &test_case : {
-             TestCase{"seal", seal_calldata(), MESSAGE_FROM, 26'328},
+             TestCase{"seal", seal_calldata(), MESSAGE_FROM, 16'228},
              TestCase{
                  "sealMessage",
                  byte_string{0x57, 0x60, 0xb0, 0x4f} +
                      seal_message_input(message_plaintext(byte_string{0xab})),
                  SPOKE_CA,
-                 26'344},
+                 16'244},
              TestCase{
                  "unseal",
                  byte_string{0x8f, 0x5b, 0x97, 0xf5} +
@@ -670,7 +670,7 @@ TEST_F(
     auto const result = execute_seal();
     ASSERT_EQ(result.status_code, CallStatus::Success);
     EXPECT_EQ(host.call_sequence_, 7);
-    EXPECT_EQ(result.gas_left, PRECOMPILE_GAS_LIMIT - 26'328);
+    EXPECT_EQ(result.gas_left, PRECOMPILE_GAS_LIMIT - 16'228);
     EXPECT_EQ(result.gas_refund, 0);
 
     // Python cryptography 50.0.2, RFC 9180 labeled HKDF and independently
@@ -1065,7 +1065,7 @@ TEST_F(
             MonadTraits<MONAD_NEXT>>(remaining);
 
     EXPECT_EQ(method, &ApplicationEncryptionContract::precompile_seal_message);
-    EXPECT_EQ(cost, 26'344);
+    EXPECT_EQ(cost, 16'244);
     EXPECT_EQ(remaining, byte_string_view{arguments});
 }
 

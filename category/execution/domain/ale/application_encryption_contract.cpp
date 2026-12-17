@@ -67,10 +67,9 @@ static_assert(PrecompileSelector::SEAL_BLOB == 0x607c42c9);
 static_assert(PrecompileSelector::UNSEAL_BLOB == 0x8f5b97f5);
 static_assert(PrecompileSelector::SALT == 0xbfa0b133);
 
-// TODO: Benchmark and agree the final gas schedule.
-// Sealing includes a cold spoke account lookup and one cold storage read.
-constexpr uint64_t SEAL_MESSAGE_OP_COST = 8'000 + 10'100 + 8'100;
-constexpr uint64_t SEAL_BLOB_OP_COST = 8'000 + 10'100 + 8'100;
+// The mandatory spoke policy has loaded the account. Budget one cold read.
+constexpr uint64_t SEAL_MESSAGE_OP_COST = 8'000 + 8'100;
+constexpr uint64_t SEAL_BLOB_OP_COST = 8'000 + 8'100;
 constexpr uint64_t UNSEAL_BLOB_OP_COST = 4'500;
 // Provisional fixed cost for Salt's 320-byte HMAC input; no storage lookup.
 constexpr uint64_t SALT_OP_COST = 500;

@@ -103,6 +103,17 @@ struct MessagePayloadHeader
 
 static_assert(sizeof(MessagePayloadHeader) == 56);
 
+// What opens the payload of an encrypted message input, before the
+// ciphertext.
+struct EncryptedMessagePayloadHeader
+{
+    u64_be source_chain_id;
+    u64_be source_nonce;
+    u64_be nonce;
+};
+
+static_assert(sizeof(EncryptedMessagePayloadHeader) == 24);
+
 // Reads the storage word `word` as a `Word`.
 template <typename Word>
     requires(sizeof(Word) == sizeof(bytes32_t))

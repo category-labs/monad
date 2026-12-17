@@ -230,6 +230,18 @@ namespace
         return result;
     }
 
+    byte_string encrypted_message_payload(
+        uint64_t const source_chain_id, uint64_t const source_nonce,
+        uint64_t const nonce, byte_string_view const ciphertext)
+    {
+        byte_string result(24, 0);
+        store_be(result.data(), source_chain_id);
+        store_be(result.data() + 8, source_nonce);
+        store_be(result.data() + 16, nonce);
+        result.append(ciphertext);
+        return result;
+    }
+
     PendingDomainInputs read(FakeHub const &hub)
     {
         auto const pending =
@@ -319,7 +331,8 @@ TEST(InputQueue, decodes_every_input_kind)
         message_payload(
             20143, Address{0x1111}, Address{0x2222}, 5, bytes(70, 3)));
     hub.push_input(2, 11, message_payload(1, Address{}, Address{}, 6, {}));
-    hub.push_input(3, 12, bytes(100, 4));
+    hub.push_input(
+        3, 12, encrypted_message_payload(0x520000004eaf, 3, 7, bytes(100, 4)));
     hub.open_block(2, 109);
     hub.push_input(1, 13, bytes(62, 5));
 
@@ -351,7 +364,12 @@ TEST(InputQueue, decodes_every_input_kind)
                 .data = {},
                 .nonce = 6,
                 .fee = 11},
-            EncryptedDomainMessage{}}));
+            EncryptedDomainMessage{
+                .source_chain_id = 0x520000004eaf,
+                .source_nonce = 3,
+                .ciphertext = bytes(100, 4),
+                .nonce = 7,
+                .fee = 12}}));
 
     auto const &second = pending.blocks[2];
     EXPECT_EQ(second.l1_block_number, 109);
@@ -453,6 +471,13 @@ TEST(InputQueue, rejects_a_queue_the_hub_cannot_have_written)
         FakeHub hub;
         hub.open_block(0, 100);
         hub.push_input(2, 7, bytes(55, 1));
+        expect_malformed(hub);
+    }
+    {
+        // An encrypted message shorter than its fixed fields.
+        FakeHub hub;
+        hub.open_block(0, 100);
+        hub.push_input(3, 7, bytes(23, 1));
         expect_malformed(hub);
     }
     {

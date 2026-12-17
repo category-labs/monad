@@ -116,8 +116,19 @@ decode_input(uint8_t const kind, uint256_t const &fee, byte_string payload)
             .nonce = header.nonce.native(),
             .fee = fee}};
     }
-    case ENCRYPTED_MESSAGE:
-        return DomainInput{EncryptedDomainMessage{}};
+    case ENCRYPTED_MESSAGE: {
+        if (payload.size() < sizeof(EncryptedMessagePayloadHeader)) {
+            return DomainDerivationError::MalformedInputQueue;
+        }
+        auto const header =
+            unaligned_load<EncryptedMessagePayloadHeader>(payload.data());
+        return DomainInput{EncryptedDomainMessage{
+            .source_chain_id = header.source_chain_id.native(),
+            .source_nonce = header.source_nonce.native(),
+            .ciphertext = payload.substr(sizeof(EncryptedMessagePayloadHeader)),
+            .nonce = header.nonce.native(),
+            .fee = fee}};
+    }
     default:
         return DomainDerivationError::MalformedInputQueue;
     }

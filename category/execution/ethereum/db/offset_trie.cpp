@@ -21,7 +21,6 @@
 #include <category/core/bytes.hpp>
 #include <category/core/cases.hpp>
 #include <category/core/likely.h>
-#include <category/core/nibble.h>
 #include <category/core/rlp/encode.hpp>
 #include <category/execution/ethereum/core/account.hpp>
 #include <category/execution/ethereum/core/rlp/bytes_rlp.hpp>
@@ -470,8 +469,8 @@ namespace
     }
 
     // Append a path as nodes store it: a 1-byte nibble count then
-    // ceil(nlen/2) packed nibbles, left-aligned (nibble 0 in the high
-    // nibble of the first byte) — exactly what path_view reads back.
+    // ceil(nlen/2) packed nibbles, right-aligned (the last nibble in the low
+    // half of the last byte) — exactly what path_view reads back.
     void append_path(byte_string &b, NibblesView const path)
     {
         unsigned const nlen = path.nibble_size();
@@ -479,9 +478,7 @@ namespace
         b.push_back(static_cast<unsigned char>(nlen));
         size_t const start = b.size();
         b.resize(start + (nlen + 1) / 2, 0);
-        for (unsigned i = 0; i < nlen; ++i) {
-            set_nibble(b.data() + start, i, path.get(i));
-        }
+        copy_nibbles(b.data() + start, nlen & 1, path);
     }
 
     unsigned common_prefix_length(NibblesView const a, NibblesView const b)

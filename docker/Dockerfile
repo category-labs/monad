@@ -59,7 +59,12 @@ ADD --checksum=sha256:a19da286fec086ecd82ce06057e0afa3219d4f28bc1e07a3adffad2e1b
     https://github.com/monad-developers/execution-specs/releases/download/tests-monad@v1.3.0/fixtures_monad.tar.gz \
     /fixtures/
 
-FROM base AS build_and_test
+# Configures and builds the tree, with the spec test fixtures in place, but
+# runs nothing; build_and_test runs the tests on top. Podman cannot build
+# build_and_test: its test step needs RUN --security=insecure for io_uring,
+# which only BuildKit supports. So podman users, such as the sanitizer job in
+# category-infra's Jenkins, build this stage and run the tests in a container.
+FROM base AS build
 
 COPY --from=test_fixtures /fixtures /fixtures
 ENV MONAD_TEST_FIXTURES_DIR=/fixtures
@@ -78,6 +83,11 @@ RUN cd src && CC=${CC:?} CXX=${CXX:?} CMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE:?} CMA
 
 RUN cd src && ./scripts/build.sh
 
+FROM build AS build_and_test
+
+ARG CC
+ARG CXX
+ARG CMAKE_BUILD_TYPE
 # Regex of test names for ctest to leave out; empty for none
 ARG CTEST_EXCLUDE_REGEX
 

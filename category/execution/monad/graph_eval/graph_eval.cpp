@@ -153,12 +153,14 @@ Result<std::vector<T>> abi_decode_dynamic_array_tail(
     return result;
 }
 
-// Thread-local memory arena, and the register file Lite's Scalar nodes use,
-// allocated with it
+// Thread-local memory arena, and, allocated with it, the register file Lite's
+// Scalar nodes use and Lite's table of node addresses
 struct ThreadArena
 {
     uint8_t *const data;
     std::unique_ptr<ScalarRegisterFile> const registers;
+    // Grown to the largest graph's node count, and kept
+    std::vector<uint8_t *> addresses;
 
     ThreadArena()
         : data(static_cast<uint8_t *>(
@@ -202,7 +204,16 @@ Result<GraphOutputs> run_graph(
     // directly
     auto const eval_start = std::chrono::steady_clock::now();
     ThreadArena &arena = thread_arena();
-    Lite lite{*graphcode, state, inputs, arena.data, *arena.registers};
+    if (arena.addresses.size() < graphcode->n_nodes()) {
+        arena.addresses.resize(graphcode->n_nodes());
+    }
+    Lite lite{
+        *graphcode,
+        state,
+        inputs,
+        arena.data,
+        arena.addresses,
+        *arena.registers};
     auto outputs = lite.run();
     eval_ns = nanoseconds_since(eval_start);
     return outputs;

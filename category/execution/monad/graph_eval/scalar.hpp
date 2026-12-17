@@ -28,8 +28,10 @@ struct alignas(TENSOR_DATA_ALIGNMENT) ScalarRegisterFile
     uint8_t registers[MAX_SCALAR_REGISTERS][SCALAR_BLOCK_BYTE_SIZE];
 };
 
+// Runs Scalar node `out_id`, whose params start at `code`, and moves `code`
+// past them. `addresses` has each node's data, the output's included
 GraphEvalError eval_scalar(
-    Graphcode const &graphcode, uint8_t const *&code, uint8_t *arena,
+    Graphcode const &graphcode, uint8_t const *&code, uint8_t *const *addresses,
     ScalarRegisterFile &file, node_id_t out_id);
 
 MONAD_GRAPH_EVAL_NAMESPACE_END

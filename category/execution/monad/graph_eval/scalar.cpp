@@ -1391,13 +1391,15 @@ MONAD_GRAPH_EVAL_ANONYMOUS_NAMESPACE_END
 MONAD_GRAPH_EVAL_NAMESPACE_BEGIN
 
 GraphEvalError eval_scalar(
-    Graphcode const &graphcode, uint8_t const *&code, uint8_t *arena,
-    ScalarRegisterFile &file, node_id_t out_id)
+    Graphcode const &graphcode, uint8_t const *&code,
+    uint8_t *const *const addresses, ScalarRegisterFile &file,
+    node_id_t const out_id)
 {
     auto const &output_type = graphcode.node_type(out_id);
     auto const &output_shape = output_type.shape();
     auto const output_size = output_shape.size();
-    uint8_t *const output_ptr = graphcode.node_address_in_arena(out_id, arena);
+    // In the arena: Lite gave the node memory of its own
+    uint8_t *const output_ptr = addresses[out_id];
     auto const first_block_size = std::min(output_size, SCALAR_BLOCK_SIZE);
     auto const n_blocks =
         (output_size + (SCALAR_BLOCK_SIZE - 1)) / SCALAR_BLOCK_SIZE;
@@ -1423,7 +1425,7 @@ GraphEvalError eval_scalar(
     for (size_t i = 0; i < n_inputs; i++) {
         auto const input_id = take<node_id_t>(code);
         auto const &input_type = graphcode.node_type(input_id);
-        uint8_t const *input_ptr = graphcode.node_address(input_id, arena);
+        uint8_t const *input_ptr = addresses[input_id];
 
         register_dtypes[i] = input_type.dtype();
         if (input_type.shape().size() == output_size) {

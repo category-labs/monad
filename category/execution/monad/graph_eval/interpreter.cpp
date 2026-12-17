@@ -616,6 +616,14 @@ FnResult run_fn(
                 }
                 apply1<T, T>(a, out, ISqrtF{});
             }
+            else if constexpr (
+                Fn == ScalarFn::BAnd || Fn == ScalarFn::BOr ||
+                Fn == ScalarFn::BXor || Fn == ScalarFn::BNot ||
+                Fn == ScalarFn::Shr || Fn == ScalarFn::Shl) {
+                // TODO: kernels for the bitwise and shift fns
+                MONAD_ASSERT(
+                    false, "the interpreter has no bitwise or shift kernels");
+            }
             else {
                 static_assert(false, "a fn without a kernel");
             }
@@ -772,17 +780,23 @@ Interpreter::Interpreter(
     , state_(state)
     , inputs_(inputs)
     , arena_(arena)
+    , addresses_(graphcode.n_nodes())
+    , top_(arena_)
 {
 }
 
 Tensor Interpreter::node(size_t const id) const
 {
-    uint32_t const location = graphcode_.node_location(id);
-    uint8_t const *const data =
-        (location & CODE_LOCATION)
-            ? graphcode_.ops() + (location & ~CODE_LOCATION)
-            : arena_ + location;
-    return Tensor{graphcode_.node_type(id), const_cast<uint8_t *>(data)};
+    return Tensor{graphcode_.node_type(id), addresses_[id]};
+}
+
+// The arena memory the validator counts: nodes one after the other, as no
+// graph this runs has a LOOP to free any
+uint8_t *Interpreter::allocate(uint64_t const bytes)
+{
+    uint8_t *const data = top_;
+    top_ += arena_bytes(bytes);
+    return data;
 }
 
 // The call's inputs must have the graph's input types
@@ -808,6 +822,7 @@ Result<void> Interpreter::load_inputs()
 {
     for (size_t i = 0; i < inputs_.size(); i++) {
         TensorInput const &input = inputs_[i];
+        addresses_[i] = allocate(input.type.size_bytes());
         Tensor tensor = node(i);
         if (auto const *const data =
                 std::get_if<byte_string_view>(&input.source)) {
@@ -1299,20 +1314,26 @@ Result<void> Interpreter::run_op(
     auto const input = [&] { return node(take<uint16_t>(code)); };
     switch (op) {
     case Opcode::Scalar:
+        addresses_[id] = allocate(graphcode_.node_type(id).size_bytes());
         return run_scalar(code, id, file);
     case Opcode::Literal:
-        // In place: its node location is its data in the code
+        // In place: its data in the code
         skip<TensorType>(code);
+        addresses_[id] = const_cast<uint8_t *>(code);
         skip_bytes(code, graphcode_.node_type(id).size_bytes());
         return outcome::success();
     case Opcode::Reshape:
-        // A view: its node location is its input's
+        // A view of its input's data
         skip<Shape>(code);
-        skip<uint16_t>(code);
+        addresses_[id] = addresses_[take<uint16_t>(code)];
         return outcome::success();
+    case Opcode::Loop:
+        // Only Lite runs LOOPs
+        return GraphEvalError::MethodNotSupported;
     default:
         break;
     }
+    addresses_[id] = allocate(graphcode_.node_type(id).size_bytes());
     Tensor out = node(id);
     switch (op) {
     case Opcode::TensorRef: {
@@ -1390,6 +1411,7 @@ Result<void> Interpreter::run_op(
     case Opcode::Scalar:
     case Opcode::Literal:
     case Opcode::Reshape:
+    case Opcode::Loop:
         // Handled above
     case Opcode::Invalid:
         break;

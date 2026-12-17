@@ -28,6 +28,7 @@
 #include <category/execution/domain/hpke.hpp>
 #include <category/execution/domain/inputs.hpp>
 #include <category/execution/domain/system_transaction.hpp>
+#include <category/execution/ethereum/core/contract/abi_encode.hpp>
 #include <category/execution/ethereum/core/rlp/transaction_rlp.hpp>
 #include <category/execution/ethereum/core/signature.hpp>
 #include <category/execution/ethereum/core/transaction.hpp>
@@ -206,7 +207,13 @@ namespace
     derive(DomainInputs const &inputs, uint64_t const next_domain_block = 5)
     {
         return derive_domain_block(
-            inputs, CONFIG, next_domain_block, stub_open);
+            inputs,
+            CONFIG,
+            next_domain_block,
+            stub_open,
+            [](uint64_t, uint256_t const &, byte_string_view payload) {
+                return stub_open(payload);
+            });
     }
 }
 
@@ -330,7 +337,7 @@ TEST(DeriveDomainBlock, keeps_block_when_every_item_is_dropped)
     EXPECT_TRUE(derived.senders.empty());
 }
 
-TEST(DeriveDomainBlock, encrypted_message_alone_yields_a_block)
+TEST(DeriveDomainBlock, failed_encrypted_message_keeps_block_and_nonce_gap)
 {
     auto const result = derive(l1_block(
         {EncryptedL1DomainMessage{},
@@ -378,4 +385,74 @@ TEST(DeriveDomainBlock, fails_on_a_second_registration)
 
     ASSERT_TRUE(result.has_error());
     EXPECT_EQ(result.error(), DomainDerivationError::AlreadyRegistered);
+}
+
+TEST(DeriveDomainBlock, delivers_encrypted_messages_in_hub_order)
+{
+    AbiEncoder encoder;
+    encoder.add_address(MESSAGE_FROM);
+    encoder.add_address(MESSAGE_TO);
+    encoder.add_bytes(byte_string{0xab});
+    auto const ciphertext = seal(encoder.encode_final());
+    auto const encrypted = [&](uint256_t const nonce, uint256_t const fee) {
+        return EncryptedL1DomainMessage{
+            .source_chain_id = NETWORK_CHAIN_ID,
+            .source_nonce = (uint256_t{1} << 200) | 7,
+            .ciphertext = ciphertext,
+            .nonce = nonce,
+            .fee = fee};
+    };
+    auto const result = derive(l1_block(
+        {encrypted(3, MESSAGE_FEE),
+         sequenced_tx(domain_tx(0)),
+         message(byte_string{0xaa}, 4),
+         encrypted(5, DOMAIN_GAS_PRICE * 250'000 + 1),
+         encrypted(uint256_t{1} << 64, MESSAGE_FEE)}));
+    ASSERT_TRUE(result.has_value());
+    ASSERT_TRUE(result.value().has_value());
+    EXPECT_EQ(
+        result.value()->transactions,
+        (std::vector{
+            domain_tx(0),
+            delivery(byte_string{0xab}, 3),
+            delivery(byte_string{0xaa}, 4),
+            delivery(byte_string{0xab}, 5, 250'000)}));
+    EXPECT_EQ(result.value()->senders.size(), 4);
+    EXPECT_EQ(result.value()->senders[1], DOMAIN_SYSTEM_RELAYER);
+}
+
+TEST(DeriveDomainBlock, rejects_malformed_encrypted_message_plaintext)
+{
+    AbiEncoder encoder;
+    encoder.add_address(MESSAGE_FROM);
+    encoder.add_address(MESSAGE_TO);
+    encoder.add_bytes(byte_string{0xab});
+    auto const valid = encoder.encode_final();
+    std::vector<byte_string> malformed{
+        byte_string{}, valid.substr(0, 95), valid.substr(0, 127)};
+    auto dirty_address = valid;
+    dirty_address[0] = 1;
+    malformed.push_back(dirty_address);
+    auto bad_offset = valid;
+    bad_offset[95] = 64;
+    malformed.push_back(bad_offset);
+    auto bad_length = valid;
+    bad_length[96] = 0xff;
+    malformed.push_back(bad_length);
+    auto padding = valid;
+    padding.back() = 1;
+    malformed.push_back(padding);
+    auto trailing = valid;
+    trailing.push_back(0);
+    malformed.push_back(trailing);
+    for (auto const &plaintext : malformed) {
+        auto const result = derive(l1_block({EncryptedL1DomainMessage{
+            .source_chain_id = NETWORK_CHAIN_ID,
+            .ciphertext = seal(plaintext),
+            .nonce = 0,
+            .fee = MESSAGE_FEE}}));
+        ASSERT_TRUE(result.has_value());
+        ASSERT_TRUE(result.value().has_value());
+        EXPECT_TRUE(result.value()->transactions.empty());
+    }
 }

@@ -67,6 +67,7 @@ MONAD_AWS_RENAME(PEM_read_bio_PrivateKey)
 #include <category/core/assert.h>
 #include <category/core/byte_string.hpp>
 #include <category/core/bytes.hpp>
+#include <category/core/int.hpp>
 #include <category/core/likely.h>
 #include <category/core/result.hpp>
 #include <category/execution/domain/config.hpp>
@@ -367,6 +368,18 @@ Result<byte_string> PrivateDomainKey::open(
 
     return hpke_base_open(
         *key_, payload.substr(0, KEY_SIZE), {}, ad, payload.substr(KEY_SIZE));
+}
+
+byte_string private_domain_message_ad(
+    uint64_t const source_domain, uint64_t const destination_domain,
+    uint256_t const &sequence_number)
+{
+    AbiEncoder encoder;
+    encoder.add_string("monad-cross-domain-encryption-v1");
+    encoder.add_uint(u64_be{source_domain});
+    encoder.add_uint(u64_be{destination_domain});
+    encoder.add_uint(u256_be{sequence_number});
+    return encoder.encode_final();
 }
 
 Result<byte_string> PrivateDomainKey::open_transaction(

@@ -446,3 +446,82 @@ TEST_F(PrivateDomainDeriverTest, fails_on_inputs_before_registration)
     EXPECT_EQ(derived.error(), DomainDerivationError::NotRegistered);
     EXPECT_EQ(deriver.cursor(), DerivationCursor{});
 }
+
+TEST_F(
+    PrivateDomainDeriverTest,
+    decrypts_forwarded_messages_and_drops_invalid_ones)
+{
+    constexpr auto public_key =
+        0x7b4e909bbe7ffe44c465a220037d608ee35897d31ef972f07f74892cb0f73f13_bytes32;
+    constexpr uint64_t source = 0x520000004eaf;
+    uint256_t const source_nonce = (uint256_t{1} << 200) | 7;
+    byte_string const data{0xca, 0xfe};
+    AbiEncoder plaintext;
+    plaintext.add_address(MESSAGE_FROM);
+    plaintext.add_address(MESSAGE_TO);
+    plaintext.add_bytes(data);
+    auto const sealed = key_->seal(
+        plaintext.encode_final(),
+        public_key,
+        private_domain_message_ad(source, DOMAIN, source_nonce),
+        byte_string{1});
+    ASSERT_TRUE(sealed.has_value());
+    auto const event = [&](byte_string_view const ciphertext,
+                           uint64_t const source_id,
+                           uint256_t const &source_seq,
+                           uint64_t const delivery_nonce) {
+        byte_string encoded;
+        encoded += abi_encode_uint(u256_be{source_seq});
+        encoded += abi_encode_uint(u256_be{4 * 32});
+        encoded += abi_encode_uint(u256_be{delivery_nonce});
+        encoded += abi_encode_uint(u256_be{DOMAIN_GAS_PRICE * 300'000});
+        encoded += abi_encode_bytes(ciphertext);
+        return EventBuilder(
+                   HUB,
+                   abi_encode_event_signature(
+                       "EncryptedMessageRecorded(uint64,uint64,uint256,bytes,"
+                       "uint256,uint256)"))
+            .add_topic(abi_encode_uint(u64_be{DOMAIN}))
+            .add_topic(abi_encode_uint(u64_be{source_id}))
+            .add_data(encoded)
+            .build();
+    };
+    auto tampered = sealed.value();
+    tampered.back() ^= 1;
+    auto const wrong_destination = key_->seal(
+        plaintext.encode_final(),
+        public_key,
+        private_domain_message_ad(source, DOMAIN + 1, source_nonce),
+        byte_string{2});
+    ASSERT_TRUE(wrong_destination.has_value());
+    l1_.add({registered()});
+    l1_.add(
+        {event(sealed.value(), source, source_nonce, 0),
+         event(tampered, source, source_nonce, 1),
+         event(sealed.value(), source + 1, source_nonce, 2),
+         event(sealed.value(), source, source_nonce + 1, 3),
+         event(wrong_destination.value(), source, source_nonce, 4),
+         message(data, 5)});
+    l1_.add({event(tampered, source, source_nonce, 6)});
+    l1_.finalized = 2;
+    auto deriver = make_deriver();
+    auto const blocks = derive_all(deriver);
+    ASSERT_EQ(blocks.size(), 3);
+    auto const expected = make_domain_system_transaction(
+        DOMAIN,
+        DOMAIN_SPOKE,
+        DOMAIN_GAS_PRICE,
+        300'000,
+        source,
+        MESSAGE_FROM,
+        MESSAGE_TO,
+        data,
+        0);
+    EXPECT_EQ(
+        blocks[1].transactions, (std::vector{expected, delivery(data, 5)}));
+    EXPECT_EQ(
+        blocks[1].senders,
+        (std::vector{DOMAIN_SYSTEM_RELAYER, DOMAIN_SYSTEM_RELAYER}));
+    EXPECT_TRUE(blocks[2].transactions.empty());
+    EXPECT_EQ(deriver.cursor().next_block, 3);
+}

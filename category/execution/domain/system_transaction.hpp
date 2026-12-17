@@ -30,12 +30,14 @@ MONAD_DOMAIN_NAMESPACE_BEGIN
 // spoke. Mirrors DomainSpoke.SYSTEM_RELAYER.
 inline constexpr Address DOMAIN_SYSTEM_RELAYER = SYSTEM_SENDER;
 
-// Calldata of DomainSpoke.relayL1Message(uint64 sourceChainId, address from,
+// Calldata of DomainSpoke.relayL1Message(MessageLib.Message message), where
+// Message is (uint64 sourceChainId, uint64 destinationChainId, address from,
 // address to, bytes data, uint256 nonce). `message_nonce` is the hub's
 // per-domain message nonce.
 byte_string encode_relay_l1_message(
-    uint64_t source_chain_id, Address const &from, Address const &to,
-    byte_string_view data, uint64_t message_nonce);
+    uint64_t source_chain_id, uint64_t destination_chain_id,
+    Address const &from, Address const &to, byte_string_view data,
+    uint64_t message_nonce);
 
 // Builds the transaction that delivers one L1 message to the domain spoke,
 // signed by DOMAIN_SYSTEM_RELAYER. The transaction nonce is the hub's

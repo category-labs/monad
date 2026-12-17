@@ -136,21 +136,21 @@ namespace
 
     Receipt::Log make_encrypted_message(byte_string_view const ciphertext)
     {
-        // Non-indexed `(uint64 sourceChainId, bytes ciphertext, uint256
+        // Non-indexed `(uint256 sourceNonce, bytes ciphertext, uint256
         // nonce, uint256 fee)`.
         byte_string encoded;
-        encoded += abi_encode_uint(u64_be{NETWORK_CHAIN_ID});
+        encoded += abi_encode_uint(u256_be{(uint256_t{1} << 200) | 7});
         encoded += abi_encode_uint(u256_be{4 * 32});
-        encoded += abi_encode_uint(u256_be{0});
+        encoded += abi_encode_uint(u256_be{13});
         encoded += abi_encode_uint(u256_be{9});
         encoded += abi_encode_bytes(ciphertext);
         return EventBuilder(
                    HUB,
                    abi_encode_event_signature(
-                       "EncryptedL1MessageRecorded(uint64,uint64,address,"
+                       "EncryptedMessageRecorded(uint64,uint64,uint256,"
                        "bytes,uint256,uint256)"))
             .add_topic(abi_encode_uint(u64_be{DOMAIN}))
-            .add_topic(abi_encode_address(MESSAGE_FROM))
+            .add_topic(abi_encode_uint(u64_be{NETWORK_CHAIN_ID}))
             .add_data(encoded)
             .build();
     }
@@ -233,8 +233,6 @@ TEST(ScanDomainInputs, extracts_solidity_reference_l1_message)
 
 TEST(ScanDomainInputs, records_encrypted_l1_messages)
 {
-    // Not delivered, but each one is an input, which gives the domain a
-    // block.
     std::array const receipts{receipt_with(
         {make_encrypted_message(byte_string{1, 2, 3}),
          make_encrypted_message(byte_string{})})};
@@ -244,7 +242,19 @@ TEST(ScanDomainInputs, records_encrypted_l1_messages)
     ASSERT_TRUE(result.has_value());
     EXPECT_EQ(
         result.value(),
-        inputs_of({EncryptedL1DomainMessage{}, EncryptedL1DomainMessage{}}));
+        inputs_of(
+            {EncryptedL1DomainMessage{
+                 .source_chain_id = NETWORK_CHAIN_ID,
+                 .source_nonce = (uint256_t{1} << 200) | 7,
+                 .ciphertext = {1, 2, 3},
+                 .nonce = 13,
+                 .fee = 9},
+             EncryptedL1DomainMessage{
+                 .source_chain_id = NETWORK_CHAIN_ID,
+                 .source_nonce = (uint256_t{1} << 200) | 7,
+                 .ciphertext = {},
+                 .nonce = 13,
+                 .fee = 9}}));
 }
 
 TEST(ScanDomainInputs, keeps_receipt_and_log_order)
@@ -368,4 +378,12 @@ TEST(ScanDomainInputs, rejects_malformed_events_of_the_domain)
         std::array const receipts{receipt_with({log})};
         EXPECT_TRUE(scan(receipts).has_error());
     }
+}
+
+TEST(ScanDomainInputs, rejects_noncanonical_encrypted_source_chain_id)
+{
+    auto log = make_encrypted_message(byte_string{1});
+    log.topics[2].bytes[0] = 1;
+    std::array const receipts{receipt_with({log})};
+    EXPECT_TRUE(scan(receipts).has_error());
 }

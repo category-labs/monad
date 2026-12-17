@@ -13,6 +13,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+#include <category/core/int.hpp>
 #include <category/core/runtime/uint256.hpp>
 
 #include <intx/intx.hpp>
@@ -147,6 +148,15 @@ TEST(uint256, sar)
     ASSERT_EQ(sar(i, x), 0);
 }
 
+TEST(uint256, countl_zero)
+{
+    ASSERT_EQ(countl_zero(uint256_t{0}), uint256_t::num_bits);
+    for (size_t n = 0; n < uint256_t::num_bits; ++n) {
+        ASSERT_EQ(countl_zero(uint256_t{1} << n), uint256_t::num_bits - 1 - n);
+        ASSERT_EQ(countl_zero(~uint256_t{0} >> n), n);
+    }
+}
+
 template <size_t N>
 void test_bit_width()
 {
@@ -156,9 +166,40 @@ void test_bit_width()
     }
 }
 
+template <size_t N>
+constexpr words_t<N> words_with_bit(size_t const bit)
+{
+    words_t<N> value{};
+    value[bit / 64] = uint64_t{1} << (bit % 64);
+    return value;
+}
+
+template <size_t N>
+consteval bool test_words_bit_width()
+{
+    for (size_t bit = 0; bit < N * 64; ++bit) {
+        if (bit_width(words_with_bit<N>(bit)) != bit + 1) {
+            return false;
+        }
+    }
+    if constexpr (N > 1) {
+        return test_words_bit_width<N - 1>();
+    }
+    return true;
+}
+
 TEST(uint256, bit_width)
 {
+    constexpr uint256_t zero{0};
+    ASSERT_EQ(bit_width(zero), 0);
+    ASSERT_EQ(bit_width(zero.as_words()), 0);
     test_bit_width<255>();
+
+    for (size_t n = 0; n < uint256_t::num_bits; ++n) {
+        ASSERT_EQ(bit_width(~uint256_t{0} >> n), uint256_t::num_bits - n);
+    }
+
+    static_assert(test_words_bit_width<9>());
 }
 
 ::intx::uint256 from_words(std::array<uint64_t, 4> const words)
@@ -481,12 +522,12 @@ TEST(uint256, arithmetic)
 }
 
 template <size_t R, size_t M, size_t N>
-void check_truncating_mul(
+void check_mul_truncating(
     words_t<M> const &x, words_t<N> const &y,
     words_t<M + N> const &full) noexcept
 {
-    auto const prod_rt = monad::uint256::intrinsics::truncating_mul<R>(x, y);
-    auto const prod_ce = monad::uint256::portable::truncating_mul<R>(x, y);
+    auto const prod_rt = monad::uint256::intrinsics::mul_truncating<R>(x, y);
+    auto const prod_ce = monad::uint256::portable::mul_truncating<R>(x, y);
     for (size_t i = 0; i < R; i++) {
         ASSERT_EQ(prod_rt[i], full[i]);
         ASSERT_EQ(prod_ce[i], full[i]);
@@ -518,8 +559,8 @@ TEST(uint256, multiplication)
             words_t<2> product{
                 static_cast<uint64_t>(product_u128),
                 static_cast<uint64_t>(product_u128 >> 64)};
-            check_truncating_mul<1, 1, 1>({x}, {y}, product);
-            check_truncating_mul<2, 1, 1>({x}, {y}, product);
+            check_mul_truncating<1, 1, 1>({x}, {y}, product);
+            check_mul_truncating<2, 1, 1>({x}, {y}, product);
         }
     }
     // 2-word x 1-word
@@ -536,13 +577,13 @@ TEST(uint256, multiplication)
             auto const intx_product = intx_umul_words(x, y);
             ASSERT_EQ(intx_product[3], 0UL);
 
-            check_truncating_mul<1>(x, y, intx_product);
-            check_truncating_mul<2>(x, y, intx_product);
-            check_truncating_mul<3>(x, y, intx_product);
+            check_mul_truncating<1>(x, y, intx_product);
+            check_mul_truncating<2>(x, y, intx_product);
+            check_mul_truncating<3>(x, y, intx_product);
 
-            check_truncating_mul<1>(y, x, intx_product);
-            check_truncating_mul<2>(y, x, intx_product);
-            check_truncating_mul<3>(y, x, intx_product);
+            check_mul_truncating<1>(y, x, intx_product);
+            check_mul_truncating<2>(y, x, intx_product);
+            check_mul_truncating<3>(y, x, intx_product);
         }
     }
     // 2-word x 2-word
@@ -550,15 +591,15 @@ TEST(uint256, multiplication)
         for (auto const &y : two_word_inputs) {
             auto const intx_product = intx_umul_words(x, y);
 
-            check_truncating_mul<1>(x, y, intx_product);
-            check_truncating_mul<2>(x, y, intx_product);
-            check_truncating_mul<3>(x, y, intx_product);
-            check_truncating_mul<4>(x, y, intx_product);
+            check_mul_truncating<1>(x, y, intx_product);
+            check_mul_truncating<2>(x, y, intx_product);
+            check_mul_truncating<3>(x, y, intx_product);
+            check_mul_truncating<4>(x, y, intx_product);
 
-            check_truncating_mul<1>(y, x, intx_product);
-            check_truncating_mul<2>(y, x, intx_product);
-            check_truncating_mul<3>(y, x, intx_product);
-            check_truncating_mul<4>(y, x, intx_product);
+            check_mul_truncating<1>(y, x, intx_product);
+            check_mul_truncating<2>(y, x, intx_product);
+            check_mul_truncating<3>(y, x, intx_product);
+            check_mul_truncating<4>(y, x, intx_product);
         }
     }
     // 4-word x 4-word
@@ -569,16 +610,48 @@ TEST(uint256, multiplication)
 
             auto const intx_product = intx_umul_words(x, y);
 
-            check_truncating_mul<1>(x, y, intx_product);
-            check_truncating_mul<2>(x, y, intx_product);
-            check_truncating_mul<3>(x, y, intx_product);
-            check_truncating_mul<4>(x, y, intx_product);
-            check_truncating_mul<5>(x, y, intx_product);
-            check_truncating_mul<6>(x, y, intx_product);
-            check_truncating_mul<7>(x, y, intx_product);
-            check_truncating_mul<8>(x, y, intx_product);
+            check_mul_truncating<1>(x, y, intx_product);
+            check_mul_truncating<2>(x, y, intx_product);
+            check_mul_truncating<3>(x, y, intx_product);
+            check_mul_truncating<4>(x, y, intx_product);
+            check_mul_truncating<5>(x, y, intx_product);
+            check_mul_truncating<6>(x, y, intx_product);
+            check_mul_truncating<7>(x, y, intx_product);
+            check_mul_truncating<8>(x, y, intx_product);
         }
     }
+}
+
+TEST(uint256, division_zero_extends_short_dividend)
+{
+    constexpr words_t<2> dividend{0x0123456789abcdef, 1};
+    constexpr words_t<4> divisor{0, 0, 1, 0};
+    constexpr words_t<2> expected_quotient{0, 0};
+    constexpr words_t<4> expected_remainder{dividend[0], dividend[1], 0, 0};
+
+    constexpr auto consteval_result = udivrem(dividend, divisor);
+    static_assert(consteval_result.quot == expected_quotient);
+    static_assert(consteval_result.rem == expected_remainder);
+
+    auto const runtime_result = udivrem(dividend, divisor);
+    EXPECT_EQ(runtime_result.quot, expected_quotient);
+    EXPECT_EQ(runtime_result.rem, expected_remainder);
+}
+
+TEST(uint256, division_denormalizes_significant_remainder_words)
+{
+    constexpr words_t<2> dividend{0, 2};
+    constexpr words_t<4> divisor{1, 1, 0, 0};
+    constexpr words_t<2> expected_quotient{1, 0};
+    constexpr words_t<4> expected_remainder{~uint64_t{0}, 0, 0, 0};
+
+    constexpr auto consteval_result = udivrem(dividend, divisor);
+    static_assert(consteval_result.quot == expected_quotient);
+    static_assert(consteval_result.rem == expected_remainder);
+
+    auto const runtime_result = udivrem(dividend, divisor);
+    EXPECT_EQ(runtime_result.quot, expected_quotient);
+    EXPECT_EQ(runtime_result.rem, expected_remainder);
 }
 
 TEST(uint256, division)
@@ -686,6 +759,16 @@ TEST(uint256, bitwise)
     }
 }
 
+// Arithmetic right shift: complement a negative value, shift it logically,
+// then complement the result.
+uint256_t sar_reference(::intx::uint256 const &shift, uint256_t const &x)
+{
+    auto const reference_value = to_intx(x);
+    bool const negative = (x[3] >> 63) != 0;
+    return from_intx(
+        negative ? ~(~reference_value >> shift) : reference_value >> shift);
+}
+
 TEST(uint256, shifts)
 {
     for (auto const &x : test_inputs) {
@@ -695,10 +778,13 @@ TEST(uint256, shifts)
 
             auto shr = x >> shift;
             ASSERT_EQ(shr, from_intx(to_intx(x) >> shift));
+
+            ASSERT_EQ(sar(shift, x), sar_reference(shift, x));
         }
         for (auto const &y : test_inputs) {
             ASSERT_EQ(x << y, from_intx(to_intx(x) << to_intx(y)));
             ASSERT_EQ(x >> y, from_intx(to_intx(x) >> to_intx(y)));
+            ASSERT_EQ(sar(y, x), sar_reference(to_intx(y), x));
         }
     }
 }
@@ -706,25 +792,25 @@ TEST(uint256, shifts)
 TEST(uint256, load_store)
 {
     for (auto x : test_inputs) {
-        auto *le_bytes = std::bit_cast<uint8_t(*)[32]>(x.as_bytes());
-        ASSERT_EQ(x, uint256_t::load_le_unsafe(x.as_bytes()));
-        ASSERT_EQ(x, uint256_t::load_le(*le_bytes));
+        auto *le_bytes = std::bit_cast<uint8_t(*)[32]>(as_bytes(x));
+        ASSERT_EQ(x, load_le_unsafe<uint256_t>(as_bytes(x)));
+        ASSERT_EQ(x, load_le<uint256_t>(*le_bytes));
 
         uint8_t le_stored[32];
-        x.store_le(le_stored);
+        store_le(le_stored, x);
         ASSERT_EQ(0, std::memcmp(le_bytes, le_stored, 32));
-        ASSERT_EQ(x, uint256_t::load_le(le_stored));
+        ASSERT_EQ(x, load_le<uint256_t>(le_stored));
 
-        auto const x_be = x.to_be();
+        auto const x_be = bswap(x);
 
-        auto *be_bytes = std::bit_cast<uint8_t(*)[32]>(x_be.as_bytes());
-        ASSERT_EQ(x, uint256_t::load_be_unsafe(x_be.as_bytes()));
-        ASSERT_EQ(x, uint256_t::load_be(*be_bytes));
+        auto *be_bytes = std::bit_cast<uint8_t(*)[32]>(as_bytes(x_be));
+        ASSERT_EQ(x, load_be_unsafe<uint256_t>(as_bytes(x_be)));
+        ASSERT_EQ(x, load_be<uint256_t>(*be_bytes));
 
         uint8_t be_stored[32];
-        x.store_be(be_stored);
+        store_be(be_stored, x);
         ASSERT_EQ(0, std::memcmp(be_bytes, be_stored, 32));
-        ASSERT_EQ(x, uint256_t::load_be(be_stored));
+        ASSERT_EQ(x, load_be<uint256_t>(be_stored));
     }
 }
 

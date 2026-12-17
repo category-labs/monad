@@ -13,16 +13,19 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+#include <category/async/config.hpp>
 #include <category/async/util.hpp>
+#include <category/core/assert.h>
 #include <category/core/blake3.hpp>
 #include <category/core/bytes.hpp>
 #include <category/core/keccak.hpp>
 #include <category/execution/ethereum/block_hash_buffer.hpp>
+#include <category/execution/ethereum/block_hash_buffer/util.hpp>
 #include <category/execution/ethereum/core/block.hpp>
 #include <category/execution/ethereum/core/rlp/block_rlp.hpp>
 #include <category/execution/ethereum/db/trie_db.hpp>
 #include <category/execution/ethereum/db/util.hpp>
-#include <category/execution/monad/core/monad_block.hpp>
+#include <category/execution/ethereum/state2/state_deltas.hpp>
 #include <category/mpt/db.hpp>
 #include <category/mpt/ondisk_db_config.hpp>
 #include <category/mpt/util.hpp>
@@ -32,7 +35,9 @@
 #include <stdlib.h>
 #include <unistd.h> // for ftruncate
 
+#include <cstdint>
 #include <filesystem>
+#include <memory>
 
 using namespace monad;
 using namespace monad::test;
@@ -212,12 +217,13 @@ TEST(BlockHashBufferTest, init_from_db)
 
     mpt::Db db{
         std::make_unique<OnDiskMachine>(),
-        mpt::OnDiskDbConfig{.append = false, .dbname_paths = {path}}};
+        mpt::OnDiskDbConfig{
+            .append = false, .dbname_path = path, .chunk_capacity = 24}};
     TrieDb tdb{db};
 
     BlockHashBufferFinalized expected;
     for (uint64_t i = 0; i < 256; ++i) {
-        commit_sequential(tdb, sd({}), {}, BlockHeader{.number = i});
+        commit_sequential(tdb, StateDeltas({}), {}, BlockHeader{.number = i});
         expected.set(
             i,
             to_bytes(

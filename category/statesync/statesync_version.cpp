@@ -13,11 +13,14 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+#include <category/execution/monad/db/storage_page.hpp>
 #include <category/statesync/statesync_version.h>
 
-// Modify when there are changes to the protocol
+#include <cstdint>
 
-constexpr uint32_t MONAD_STATESYNC_VERSION = 1;
+// Page records put no page-key shift on the wire: both peers agree on it by
+// protocol version, so a shift change needs a new version.
+static_assert(monad::storage_page_t::PAGE_KEY_SHIFT == 7);
 
 uint32_t monad_statesync_version()
 {
@@ -26,5 +29,6 @@ uint32_t monad_statesync_version()
 
 bool monad_statesync_client_compatible(uint32_t const version)
 {
-    return version <= MONAD_STATESYNC_VERSION && version >= 1;
+    return version >= MONAD_STATESYNC_VERSION_MIN &&
+           version <= MONAD_STATESYNC_VERSION;
 }

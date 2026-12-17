@@ -14,14 +14,17 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #include <category/core/address.hpp>
+#include <category/core/int.hpp>
 #include <category/core/runtime/uint256.hpp>
 #include <category/vm/compiler/ir/basic_blocks.hpp>
+#include <category/vm/compiler/ir/x86.hpp>
 #include <category/vm/compiler/ir/x86/emitter.hpp>
 #include <category/vm/compiler/ir/x86/types.hpp>
 #include <category/vm/compiler/ir/x86/virtual_stack.hpp>
 #include <category/vm/compiler/types.hpp>
 #include <category/vm/evm/opcodes.hpp>
 #include <category/vm/evm/traits.hpp>
+#include <category/vm/evm/tx_context.hpp>
 #include <category/vm/interpreter/intercode.hpp>
 #include <category/vm/runtime/allocator.hpp>
 #include <category/vm/runtime/math.hpp>
@@ -31,20 +34,19 @@
 
 #include "test_params.hpp"
 
-#include <asmjit/core/globals.h>
-#include <asmjit/core/jitruntime.h>
-
-#include <evmc/evmc.h>
-#include <evmc/evmc.hpp>
+#include <asmjit/core/error.h>
+#include <asmjit/core/jit_runtime.h>
 
 #include <gtest/gtest.h>
 
 #include <cstdint>
-#include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <limits>
 #include <memory>
+#include <string>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -77,7 +79,7 @@ namespace
         add_asm_log_path(CompilerConfig c, std::string const log_path)
         {
             if (!c.asm_log_path &&
-                monad::vm::compiler::test::params.dump_asm_on_failure) {
+                monad::vm::test::params.dump_asm_on_failure) {
                 c.asm_log_path = log_path.c_str();
             }
             return c;
@@ -103,7 +105,7 @@ namespace
             // Flush the debug logger in case the code segfaults before the
             // Emitter destructor is called.
             flush_debug_logger();
-            if (monad::vm::compiler::test::params.dump_asm_on_failure) {
+            if (monad::vm::test::params.dump_asm_on_failure) {
                 std::cout << "See disassembly at:\n  " << log_path_storage_
                           << std::endl;
             }
@@ -137,7 +139,7 @@ namespace
     }
 
     monad::vm::test::TestContext test_context(
-        evmc_tx_context const *const tx_context,
+        TxContext const *const tx_context,
         int64_t const gas_remaining = (uint64_t{1} << 63) - 1)
     {
         return monad::vm::test::TestContext{[&](auto &x) {
@@ -151,19 +153,9 @@ namespace
         }};
     }
 
-    struct TestStackMemoryDeleter
+    auto test_stack_memory()
     {
-        void operator()(uint8_t *const p) const
-        {
-            std::free(p);
-        }
-    } test_stack_memory_deleter;
-
-    std::unique_ptr<uint8_t, TestStackMemoryDeleter> test_stack_memory()
-    {
-        return {
-            reinterpret_cast<uint8_t *>(std::aligned_alloc(32, 32 * 1024)),
-            test_stack_memory_deleter};
+        return EvmStackAllocator{0}.allocate();
     }
 
     std::vector<Emitter::LocationType> const all_locations = {
@@ -293,7 +285,7 @@ namespace
         emit.return_();
 
         entrypoint_t entry = emit.finish_contract(rt);
-        evmc_tx_context tx_context{};
+        TxContext tx_context{};
         auto ctx = test_context(&tx_context);
         auto const &ret = ctx->result;
 
@@ -302,7 +294,7 @@ namespace
 
         ASSERT_EQ(ret.status, runtime::StatusCode::Success);
         if (dup) {
-            ASSERT_EQ(uint256_t::load_le(ret.offset), result)
+            ASSERT_EQ(load_le<uint256_t>(ret.offset), result)
                 << std::format(
                        "Left operand: {} ({}), ",
                        left,
@@ -313,7 +305,7 @@ namespace
                        Emitter::location_type_to_string(right_loc));
         }
         else {
-            ASSERT_EQ(uint256_t::load_le(ret.offset), 0)
+            ASSERT_EQ(load_le<uint256_t>(ret.offset), 0)
                 << std::format(
                        "Left operand: {} ({}), ",
                        left,
@@ -323,7 +315,7 @@ namespace
                        right,
                        Emitter::location_type_to_string(right_loc));
         }
-        ASSERT_EQ(uint256_t::load_le(ret.size), result)
+        ASSERT_EQ(load_le<uint256_t>(ret.size), result)
             << std::format(
                    "Left operand: {} ({}), ",
                    left,
@@ -334,7 +326,7 @@ namespace
                    Emitter::location_type_to_string(right_loc));
     }
 
-    template <Traits traits = EvmTraits<MONAD_ETH_LATEST_STABLE_REVISION>>
+    template <Traits traits = EvmTraits<EvmRevision::LatestStable>>
     void pure_una_instr_test_instance(
         asmjit::JitRuntime &rt, PureEmitterInstr instr, uint256_t const &input,
         Emitter::LocationType loc, uint256_t const &result,
@@ -373,7 +365,7 @@ namespace
         emit.return_();
 
         entrypoint_t entry = emit.finish_contract(rt);
-        evmc_tx_context tx_context{};
+        TxContext tx_context{};
         auto ctx = test_context(&tx_context);
         auto const &ret = ctx->result;
 
@@ -382,12 +374,12 @@ namespace
 
         ASSERT_EQ(ret.status, runtime::StatusCode::Success);
         if (dup) {
-            ASSERT_EQ(uint256_t::load_le(ret.offset), result);
+            ASSERT_EQ(load_le<uint256_t>(ret.offset), result);
         }
         else {
-            ASSERT_EQ(uint256_t::load_le(ret.offset), 0);
+            ASSERT_EQ(load_le<uint256_t>(ret.offset), 0);
         }
-        ASSERT_EQ(uint256_t::load_le(ret.size), result);
+        ASSERT_EQ(load_le<uint256_t>(ret.size), result);
     }
 
     void pure_bin_instr_test(
@@ -473,7 +465,7 @@ namespace
         emit.return_();
 
         entrypoint_t entry = emit.finish_contract(rt);
-        evmc_tx_context tx_context{};
+        TxContext tx_context{};
         auto ctx = test_context(&tx_context);
         auto const &ret = ctx->result;
 
@@ -481,7 +473,7 @@ namespace
         entry(&*ctx, stack_memory.get());
 
         ASSERT_EQ(ret.status, runtime::StatusCode::Success);
-        ASSERT_EQ(uint256_t::load_le(ret.offset), expected_gas)
+        ASSERT_EQ(load_le<uint256_t>(ret.offset), expected_gas)
             << std::format(
                    "Left operand: {} ({}), ",
                    left,
@@ -525,7 +517,7 @@ namespace
             rt, opcode, [&](Emitter &e) { (e.*instr)(); }, left, right, result);
     }
 
-    template <Traits traits = EvmTraits<MONAD_ETH_LATEST_STABLE_REVISION>>
+    template <Traits traits = EvmTraits<EvmRevision::LatestStable>>
     void pure_una_instr_test(
         asmjit::JitRuntime &rt, EvmOpCode opcode, PureEmitterInstr instr,
         uint256_t const &input, uint256_t const &result)
@@ -608,15 +600,15 @@ namespace
         emit.return_();
 
         entrypoint_t entry = emit.finish_contract(rt);
-        evmc_tx_context tx_context{};
+        TxContext tx_context{};
         auto ctx = test_context(&tx_context);
         auto const &ret = ctx->result;
 
         auto stack_memory = test_stack_memory();
         entry(&*ctx, stack_memory.get());
 
-        ASSERT_EQ(uint256_t::load_le(ret.offset), 2);
-        ASSERT_EQ(uint256_t::load_le(ret.size), 1);
+        ASSERT_EQ(load_le<uint256_t>(ret.offset), 2);
+        ASSERT_EQ(load_le<uint256_t>(ret.size), 1);
     }
 
     basic_blocks::BasicBlocksIR get_jumpi_ir(
@@ -752,7 +744,7 @@ namespace
         emit.revert();
 
         entrypoint_t entry = emit.finish_contract(rt);
-        evmc_tx_context tx_context{};
+        TxContext tx_context{};
         auto ctx = test_context(&tx_context);
         auto const &ret = ctx->result;
 
@@ -765,8 +757,8 @@ namespace
         else {
             ASSERT_EQ(ret.status, runtime::StatusCode::Success);
         }
-        ASSERT_EQ(uint256_t::load_le(ret.offset), dest);
-        ASSERT_EQ(uint256_t::load_le(ret.size), cond);
+        ASSERT_EQ(load_le<uint256_t>(ret.offset), dest);
+        ASSERT_EQ(load_le<uint256_t>(ret.size), cond);
     }
 
     void block_epilogue_test(
@@ -843,7 +835,7 @@ namespace
         emit.return_();
 
         entrypoint_t entry = emit.finish_contract(rt);
-        evmc_tx_context tx_context{};
+        TxContext tx_context{};
         auto ctx = test_context(&tx_context);
         auto const &ret = ctx->result;
 
@@ -851,8 +843,8 @@ namespace
         entry(&*ctx, stack_memory.get());
 
         ASSERT_EQ(ret.status, runtime::StatusCode::Success);
-        ASSERT_EQ(uint256_t::load_le(ret.offset), 869);
-        ASSERT_EQ(uint256_t::load_le(ret.size), 2);
+        ASSERT_EQ(load_le<uint256_t>(ret.offset), 869);
+        ASSERT_EQ(load_le<uint256_t>(ret.size), 2);
     }
 
     void runtime_test_12_arg_fun(
@@ -888,7 +880,7 @@ TEST(Emitter, empty)
     TestEmitter emit{rt, code_size_t{}};
 
     entrypoint_t entry = emit.finish_contract(rt);
-    evmc_tx_context tx_context{};
+    TxContext tx_context{};
     auto ctx = test_context(&tx_context);
     auto const &ret = ctx->result;
 
@@ -906,7 +898,7 @@ TEST(Emitter, stop)
     emit.stop();
 
     entrypoint_t entry = emit.finish_contract(rt);
-    evmc_tx_context tx_context{};
+    TxContext tx_context{};
     auto ctx = test_context(&tx_context);
     auto const &ret = ctx->result;
 
@@ -920,7 +912,8 @@ TEST(Emitter, fail_with_error)
     asmjit::JitRuntime const rt;
     TestEmitter emit{rt, bin<1>};
     // Test that asmjit error handler is in place:
-    EXPECT_THROW(emit.fail_with_error(asmjit::kErrorOk), Emitter::Error);
+    EXPECT_THROW(
+        emit.fail_with_error(asmjit::Error::kInvalidState), Emitter::Error);
 }
 
 TEST(Emitter, invalid_instruction)
@@ -930,7 +923,7 @@ TEST(Emitter, invalid_instruction)
     emit.invalid_instruction();
 
     entrypoint_t entry = emit.finish_contract(rt);
-    evmc_tx_context tx_context{};
+    TxContext tx_context{};
     auto ctx = test_context(&tx_context);
     auto const &ret = ctx->result;
 
@@ -939,123 +932,17 @@ TEST(Emitter, invalid_instruction)
     ASSERT_EQ(ret.status, runtime::StatusCode::Error);
 }
 
-TEST(Emitter, gas_decrement_static_work_no_check_1)
+TEST(Emitter, gas_decrement_and_check)
 {
     asmjit::JitRuntime rt;
     TestEmitter emit{rt, code_size_t{}};
-    emit.gas_decrement_static_work(2);
-    emit.gas_decrement_static_work(2);
+    emit.gas_decrement_and_check(5);
+    emit.gas_decrement_and_check(1);
+    emit.gas_decrement_and_check(1);
     emit.stop();
 
     entrypoint_t entry = emit.finish_contract(rt);
-    evmc_tx_context tx_context{};
-    auto ctx = test_context(&tx_context, 5);
-    auto const &ret = ctx->result;
-
-    entry(&*ctx, nullptr);
-
-    ASSERT_EQ(ctx->gas_remaining, 1);
-    ASSERT_EQ(ret.status, runtime::StatusCode::Success);
-}
-
-TEST(Emitter, gas_decrement_static_work_no_check_2)
-{
-    asmjit::JitRuntime rt;
-    TestEmitter emit{rt, code_size_t{}};
-    emit.gas_decrement_static_work(
-        Emitter::STATIC_WORK_GAS_CHECK_THRESHOLD - 1);
-    emit.gas_decrement_static_work(1);
-    emit.stop();
-
-    entrypoint_t entry = emit.finish_contract(rt);
-    evmc_tx_context tx_context{};
-    auto ctx =
-        test_context(&tx_context, Emitter::STATIC_WORK_GAS_CHECK_THRESHOLD - 1);
-    auto const &ret = ctx->result;
-
-    entry(&*ctx, nullptr);
-
-    ASSERT_EQ(ctx->gas_remaining, -1);
-    ASSERT_EQ(ret.status, runtime::StatusCode::Error);
-}
-
-TEST(Emitter, gas_decrement_static_work_check_non_negative_1)
-{
-    asmjit::JitRuntime rt;
-    TestEmitter emit{rt, code_size_t{}};
-    emit.gas_decrement_static_work(Emitter::STATIC_WORK_GAS_CHECK_THRESHOLD);
-    emit.gas_decrement_static_work(1);
-    emit.stop();
-
-    entrypoint_t entry = emit.finish_contract(rt);
-    evmc_tx_context tx_context{};
-    auto ctx =
-        test_context(&tx_context, Emitter::STATIC_WORK_GAS_CHECK_THRESHOLD);
-    auto const &ret = ctx->result;
-
-    entry(&*ctx, nullptr);
-
-    ASSERT_EQ(ctx->gas_remaining, -1);
-    ASSERT_EQ(ret.status, runtime::StatusCode::Success);
-}
-
-TEST(Emitter, gas_decrement_static_work_check_non_negative_2)
-{
-    asmjit::JitRuntime rt;
-    TestEmitter emit{rt, code_size_t{}};
-    emit.gas_decrement_static_work(Emitter::STATIC_WORK_GAS_CHECK_THRESHOLD);
-    emit.gas_decrement_static_work(1);
-    emit.stop();
-
-    entrypoint_t entry = emit.finish_contract(rt);
-    evmc_tx_context tx_context{};
-    auto ctx =
-        test_context(&tx_context, Emitter::STATIC_WORK_GAS_CHECK_THRESHOLD + 1);
-    auto const &ret = ctx->result;
-
-    entry(&*ctx, nullptr);
-
-    ASSERT_EQ(ctx->gas_remaining, 0);
-    ASSERT_EQ(ret.status, runtime::StatusCode::Success);
-}
-
-TEST(Emitter, gas_decrement_static_work_check_non_negative_3)
-{
-    asmjit::JitRuntime rt;
-    TestEmitter emit{rt, code_size_t{}};
-    emit.gas_decrement_static_work(
-        Emitter::STATIC_WORK_GAS_CHECK_THRESHOLD - 1);
-    emit.gas_decrement_static_work(
-        Emitter::STATIC_WORK_GAS_CHECK_THRESHOLD - 1);
-    emit.gas_decrement_static_work(
-        Emitter::STATIC_WORK_GAS_CHECK_THRESHOLD - 1);
-    emit.gas_decrement_static_work(13);
-    emit.gas_decrement_static_work(Emitter::STATIC_WORK_GAS_CHECK_THRESHOLD);
-    emit.stop();
-
-    entrypoint_t entry = emit.finish_contract(rt);
-    evmc_tx_context tx_context{};
-    auto ctx =
-        test_context(&tx_context, 4 * Emitter::STATIC_WORK_GAS_CHECK_THRESHOLD);
-    auto const &ret = ctx->result;
-
-    entry(&*ctx, nullptr);
-
-    ASSERT_EQ(ctx->gas_remaining, -10);
-    ASSERT_EQ(ret.status, runtime::StatusCode::Error);
-}
-
-TEST(Emitter, gas_decrement_unbounded_work)
-{
-    asmjit::JitRuntime rt;
-    TestEmitter emit{rt, code_size_t{}};
-    emit.gas_decrement_unbounded_work(5);
-    emit.gas_decrement_unbounded_work(1);
-    emit.gas_decrement_unbounded_work(1);
-    emit.stop();
-
-    entrypoint_t entry = emit.finish_contract(rt);
-    evmc_tx_context tx_context{};
+    TxContext tx_context{};
     auto ctx = test_context(&tx_context, 5);
     auto const &ret = ctx->result;
 
@@ -1080,15 +967,15 @@ TEST(Emitter, return_)
     emit.return_();
 
     entrypoint_t entry = emit.finish_contract(rt);
-    evmc_tx_context tx_context{};
+    TxContext tx_context{};
     auto ctx = test_context(&tx_context);
     auto const &ret = ctx->result;
 
     entry(&*ctx, nullptr);
 
     ASSERT_EQ(ret.status, runtime::StatusCode::Success);
-    ASSERT_EQ(uint256_t::load_le(ret.offset), offset_value);
-    ASSERT_EQ(uint256_t::load_le(ret.size), size_value);
+    ASSERT_EQ(load_le<uint256_t>(ret.offset), offset_value);
+    ASSERT_EQ(load_le<uint256_t>(ret.size), size_value);
 }
 
 TEST(Emitter, revert)
@@ -1105,15 +992,15 @@ TEST(Emitter, revert)
     emit.revert();
 
     entrypoint_t entry = emit.finish_contract(rt);
-    evmc_tx_context tx_context{};
+    TxContext tx_context{};
     auto ctx = test_context(&tx_context);
     auto const &ret = ctx->result;
 
     entry(&*ctx, nullptr);
 
     ASSERT_EQ(ret.status, runtime::StatusCode::Revert);
-    ASSERT_EQ(uint256_t::load_le(ret.offset), offset_value);
-    ASSERT_EQ(uint256_t::load_le(ret.size), size_value);
+    ASSERT_EQ(load_le<uint256_t>(ret.offset), offset_value);
+    ASSERT_EQ(load_le<uint256_t>(ret.size), size_value);
 }
 
 TEST(Emitter, mov_stack_index_to_avx_reg)
@@ -1165,7 +1052,7 @@ TEST(Emitter, mov_stack_index_to_avx_reg)
     emit.return_();
 
     entrypoint_t entry = emit.finish_contract(rt);
-    evmc_tx_context tx_context{};
+    TxContext tx_context{};
     auto ctx = test_context(&tx_context);
     auto const &ret = ctx->result;
 
@@ -1173,8 +1060,8 @@ TEST(Emitter, mov_stack_index_to_avx_reg)
     entry(&*ctx, stack_memory.get());
 
     ASSERT_EQ(ret.status, runtime::StatusCode::Success);
-    ASSERT_EQ(uint256_t::load_le(ret.offset), 2);
-    ASSERT_EQ(uint256_t::load_le(ret.size), 1);
+    ASSERT_EQ(load_le<uint256_t>(ret.offset), 2);
+    ASSERT_EQ(load_le<uint256_t>(ret.size), 1);
 }
 
 TEST(Emitter, mov_literal_to_ymm)
@@ -1218,7 +1105,7 @@ TEST(Emitter, mov_literal_to_ymm)
             emit.return_();
 
             entrypoint_t entry = emit.finish_contract(rt);
-            evmc_tx_context tx_context{};
+            TxContext tx_context{};
             auto ctx = test_context(&tx_context);
             auto const &ret = ctx->result;
 
@@ -1226,8 +1113,8 @@ TEST(Emitter, mov_literal_to_ymm)
             entry(&*ctx, stack_memory.get());
 
             ASSERT_EQ(ret.status, runtime::StatusCode::Success);
-            ASSERT_EQ(uint256_t::load_le(ret.offset), lit1);
-            ASSERT_EQ(uint256_t::load_le(ret.size), lit0);
+            ASSERT_EQ(load_le<uint256_t>(ret.offset), lit1);
+            ASSERT_EQ(load_le<uint256_t>(ret.size), lit0);
         }
     }
 }
@@ -1281,7 +1168,7 @@ TEST(Emitter, mov_stack_index_to_general_reg)
     emit.return_();
 
     entrypoint_t entry = emit.finish_contract(rt);
-    evmc_tx_context tx_context{};
+    TxContext tx_context{};
     auto ctx = test_context(&tx_context);
     auto const &ret = ctx->result;
 
@@ -1289,8 +1176,8 @@ TEST(Emitter, mov_stack_index_to_general_reg)
     entry(&*ctx, stack_memory.get());
 
     ASSERT_EQ(ret.status, runtime::StatusCode::Success);
-    ASSERT_EQ(uint256_t::load_le(ret.offset), 2);
-    ASSERT_EQ(uint256_t::load_le(ret.size), 1);
+    ASSERT_EQ(load_le<uint256_t>(ret.offset), 2);
+    ASSERT_EQ(load_le<uint256_t>(ret.size), 1);
 }
 
 TEST(Emitter, mov_stack_index_to_stack_offset)
@@ -1354,7 +1241,7 @@ TEST(Emitter, mov_stack_index_to_stack_offset)
     emit.return_();
 
     entrypoint_t entry = emit.finish_contract(rt);
-    evmc_tx_context tx_context{};
+    TxContext tx_context{};
     auto ctx = test_context(&tx_context);
     auto const &ret = ctx->result;
 
@@ -1362,8 +1249,8 @@ TEST(Emitter, mov_stack_index_to_stack_offset)
     entry(&*ctx, stack_memory.get());
 
     ASSERT_EQ(ret.status, runtime::StatusCode::Success);
-    ASSERT_EQ(uint256_t::load_le(ret.offset), 2);
-    ASSERT_EQ(uint256_t::load_le(ret.size), 1);
+    ASSERT_EQ(load_le<uint256_t>(ret.offset), 2);
+    ASSERT_EQ(load_le<uint256_t>(ret.size), 1);
 }
 
 TEST(Emitter, discharge_deferred_comparison)
@@ -1406,7 +1293,7 @@ TEST(Emitter, discharge_deferred_comparison)
     ASSERT_FALSE(stack.has_deferred_comparison());
 
     entrypoint_t entry = emit.finish_contract(rt);
-    evmc_tx_context tx_context{};
+    TxContext tx_context{};
     auto ctx = test_context(&tx_context);
     auto const &ret = ctx->result;
 
@@ -1414,8 +1301,8 @@ TEST(Emitter, discharge_deferred_comparison)
     entry(&*ctx, stack_memory.get());
 
     ASSERT_EQ(ret.status, runtime::StatusCode::Success);
-    ASSERT_EQ(uint256_t::load_le(ret.offset), 0);
-    ASSERT_EQ(uint256_t::load_le(ret.size), 1);
+    ASSERT_EQ(load_le<uint256_t>(ret.offset), 0);
+    ASSERT_EQ(load_le<uint256_t>(ret.size), 1);
 }
 
 TEST(Emitter, discharge_negated_deferred_comparison)
@@ -1497,7 +1384,7 @@ TEST(Emitter, discharge_negated_deferred_comparison)
     ASSERT_FALSE(stack.has_deferred_comparison());
 
     entrypoint_t entry = emit.finish_contract(rt);
-    evmc_tx_context tx_context{};
+    TxContext tx_context{};
     auto ctx = test_context(&tx_context);
     auto const &ret = ctx->result;
 
@@ -1505,8 +1392,8 @@ TEST(Emitter, discharge_negated_deferred_comparison)
     entry(&*ctx, stack_memory.get());
 
     ASSERT_EQ(ret.status, runtime::StatusCode::Success);
-    ASSERT_EQ(uint256_t::load_le(ret.offset), 0);
-    ASSERT_EQ(uint256_t::load_le(ret.size), 1);
+    ASSERT_EQ(load_le<uint256_t>(ret.offset), 0);
+    ASSERT_EQ(load_le<uint256_t>(ret.size), 1);
 }
 
 TEST(Emitter, lt)
@@ -2408,7 +2295,7 @@ TEST(Emitter, exp)
         for (int i = 0; i < rep_count; ++i) {
             emit.push(513); // some exponent over 512
             emit.push(13); // base (with popcount != 1)
-            emit.exp<EvmTraits<MONAD_ETH_LATEST_STABLE_REVISION>>(
+            emit.exp<EvmTraits<EvmRevision::LatestStable>>(
                 std::numeric_limits<int32_t>::max());
             emit.pop();
             ASSERT_EQ(
@@ -2420,7 +2307,7 @@ TEST(Emitter, exp)
         emit.push(0);
         emit.return_();
         entrypoint_t entry = emit.finish_contract(rt);
-        evmc_tx_context tx_context{};
+        TxContext tx_context{};
         auto ctx = test_context(&tx_context);
         auto const &ret = ctx->result;
 
@@ -2463,7 +2350,7 @@ TEST(Emitter, exp)
                 rt,
                 EXP,
                 [&](Emitter &em) {
-                    (em.exp<EvmTraits<MONAD_ETH_LATEST_STABLE_REVISION>>(
+                    (em.exp<EvmTraits<EvmRevision::LatestStable>>(
                         std::numeric_limits<int32_t>::max()));
                 },
                 {b},
@@ -2473,13 +2360,13 @@ TEST(Emitter, exp)
                 rt,
                 EXP,
                 [&](Emitter &em) {
-                    (em.exp<EvmTraits<MONAD_ETH_LATEST_STABLE_REVISION>>(
+                    (em.exp<EvmTraits<EvmRevision::LatestStable>>(
                         std::numeric_limits<int32_t>::max()));
                 },
                 {b},
                 {e},
                 runtime::exp_dynamic_gas_cost_multiplier<
-                    EvmTraits<MONAD_ETH_LATEST_STABLE_REVISION>>() *
+                    EvmTraits<EvmRevision::LatestStable>>() *
                     count_significant_bytes(e));
         }
     }
@@ -2856,7 +2743,7 @@ TEST(Emitter, shl)
         0x100f0e0d0c0b0a09,
         0x8887868584838281,
         0x908f8e8d8c8b8a89};
-    for (uint64_t i = 0; i <= 260; i += 4) {
+    for (uint64_t i = 0; i <= 260; ++i) {
         uint256_t shifts[5] = {
             i,
             i | (uint256_t{1} << 65),
@@ -2925,7 +2812,7 @@ TEST(Emitter, shr)
         0x100f0e0d0c0b0a09,
         0x8887868584838281,
         0x908f8e8d8c8b8a89};
-    for (uint64_t i = 0; i <= 260; i += 4) {
+    for (uint64_t i = 0; i <= 260; ++i) {
         uint256_t shifts[5] = {
             i,
             i | (uint256_t{1} << 65),
@@ -3028,7 +2915,7 @@ TEST(Emitter, sar)
         0x100f0e0d0c0b0a09,
         0x8887868584838281,
         0x908f8e8d8c8b8a89};
-    for (uint64_t i = 0; i <= 260; i += 4) {
+    for (uint64_t i = 0; i <= 260; ++i) {
         uint256_t shifts[5] = {
             i,
             i | (uint256_t{1} << 65),
@@ -3086,30 +2973,182 @@ TEST(Emitter, sar_max)
     ASSERT_EQ(emit.get_stack().get(0), e);
 }
 
+TEST(Emitter, shift_literal_by_non_literal_without_free_general_reg)
+{
+    asmjit::JitRuntime rt;
+    uint256_t const value{
+        0x0807060504030201,
+        0x100f0e0d0c0b0a09,
+        0x8887868584838281,
+        0x908f8e8d8c8b8a89};
+
+    auto const test = [&](EvmOpCode const opcode,
+                          PureEmitterInstrPtr const instr,
+                          uint256_t const &shift,
+                          uint256_t const &expected) {
+        auto ir = basic_blocks::BasicBlocksIR::unsafe_from(
+            {PUSH0, PUSH0, PUSH0, PUSH0, PUSH0, opcode, PUSH0, RETURN});
+        TestEmitter emit{rt, ir.codesize};
+        (void)emit.begin_new_block(ir.blocks()[0]);
+        for (int32_t i = 0; i < 3; ++i) {
+            emit.push(i);
+            mov_literal_to_location_type(
+                emit, i, Emitter::LocationType::GeneralReg);
+        }
+        ASSERT_FALSE(emit.get_stack().has_free_general_reg());
+        emit.push(value);
+        emit.push(shift);
+        mov_literal_to_location_type(emit, 4, Emitter::LocationType::AvxReg);
+        (emit.*instr)();
+        emit.push(0);
+        emit.return_();
+
+        entrypoint_t entry = emit.finish_contract(rt);
+        TxContext tx_context{};
+        auto ctx = test_context(&tx_context);
+        auto const &ret = ctx->result;
+        auto stack_memory = test_stack_memory();
+        entry(&*ctx, stack_memory.get());
+
+        ASSERT_EQ(ret.status, runtime::StatusCode::Success);
+        ASSERT_EQ(load_le<uint256_t>(ret.size), expected);
+    };
+
+    for (uint64_t const s : {0u, 1u, 63u, 129u, 255u, 256u}) {
+        test(SHL, &Emitter::shl, s, value << s);
+        test(SHR, &Emitter::shr, s, value >> s);
+        test(SAR, &Emitter::sar, s, sar(s, value));
+    }
+}
+
 TEST(Emitter, clz)
 {
     asmjit::JitRuntime rt;
 
     // Test zero case
-    pure_una_instr_test<EvmTraits<MONAD_ETH_OSAKA>>(
+    pure_una_instr_test<EvmTraits<EvmRevision::Osaka>>(
         rt, CLZ, &Emitter::clz, 0, 256);
 
     // Test all leading zeros
     for (uint64_t i = 0; i < 256; ++i) {
         // 1 hot bit at different positions
         uint256_t value{uint256_t{1} << (255 - i)};
-        pure_una_instr_test<EvmTraits<MONAD_ETH_OSAKA>>(
+        pure_una_instr_test<EvmTraits<EvmRevision::Osaka>>(
             rt, CLZ, &Emitter::clz, value, countl_zero(value));
 
         // All ones except leading zeros
         value = ~uint256_t{0} >> i;
-        pure_una_instr_test<EvmTraits<MONAD_ETH_OSAKA>>(
+        pure_una_instr_test<EvmTraits<EvmRevision::Osaka>>(
             rt, CLZ, &Emitter::clz, value, countl_zero(value));
 
         // Test with some random bits set after the leading one
         value = value | (uint256_t{0xDEADBEEF} << (i * 4));
-        pure_una_instr_test<EvmTraits<MONAD_ETH_OSAKA>>(
+        pure_una_instr_test<EvmTraits<EvmRevision::Osaka>>(
             rt, CLZ, &Emitter::clz, value, countl_zero(value));
+    }
+}
+
+TEST(Emitter, clz_without_free_regs)
+{
+    asmjit::JitRuntime rt;
+
+    auto const test = [&](Emitter::LocationType loc, uint256_t const &value) {
+        std::vector<uint8_t> bytecode(
+            1 + GENERAL_REG_COUNT + AVX_REG_COUNT, PUSH0);
+        for (auto const op : {CLZ, PUSH0, RETURN}) {
+            bytecode.push_back(op);
+        }
+        auto ir = basic_blocks::BasicBlocksIR::unsafe_from<
+            EvmTraits<EvmRevision::Osaka>>(std::move(bytecode));
+        TestEmitter emit{rt, ir.codesize};
+        (void)emit.begin_new_block(ir.blocks()[0]);
+
+        // The input takes the first register of its kind, which is the first
+        // candidate for spilling.
+        emit.push(value);
+        mov_literal_to_location_type(emit, 0, loc);
+        int32_t const general_reg_count =
+            GENERAL_REG_COUNT - (loc == Emitter::LocationType::GeneralReg);
+        int32_t const avx_reg_count =
+            AVX_REG_COUNT - (loc == Emitter::LocationType::AvxReg);
+        int32_t i = 1;
+        for (; i <= general_reg_count; ++i) {
+            emit.push(i);
+            mov_literal_to_location_type(
+                emit, i, Emitter::LocationType::GeneralReg);
+        }
+        for (; i <= general_reg_count + avx_reg_count; ++i) {
+            emit.push(i);
+            mov_literal_to_location_type(
+                emit, i, Emitter::LocationType::AvxReg);
+        }
+        ASSERT_FALSE(emit.get_stack().has_free_general_reg());
+        ASSERT_FALSE(emit.get_stack().has_free_avx_reg());
+        emit.swap(static_cast<uint8_t>(i - 1));
+
+        auto const input = emit.get_stack().get(i - 1);
+        emit.clz();
+        if (loc == Emitter::LocationType::AvxReg) {
+            ASSERT_TRUE(input->avx_reg().has_value());
+        }
+        emit.push(0);
+        emit.return_();
+
+        entrypoint_t entry = emit.finish_contract(rt);
+        TxContext tx_context{};
+        auto ctx = test_context(&tx_context);
+        auto const &ret = ctx->result;
+        auto stack_memory = test_stack_memory();
+        entry(&*ctx, stack_memory.get());
+
+        ASSERT_EQ(ret.status, runtime::StatusCode::Success);
+        ASSERT_EQ(load_le<uint256_t>(ret.size), countl_zero(value));
+    };
+
+    for (auto const loc :
+         {Emitter::LocationType::StackOffset,
+          Emitter::LocationType::GeneralReg,
+          Emitter::LocationType::AvxReg}) {
+        for (auto const n : {0u, 100u, 256u}) {
+            test(loc, std::numeric_limits<uint256_t>::max() >> n);
+        }
+    }
+}
+
+TEST(Emitter, clz_with_deferred_comparison)
+{
+    auto ir =
+        basic_blocks::BasicBlocksIR::unsafe_from<EvmTraits<EvmRevision::Osaka>>(
+            {PUSH0, PUSH0, PUSH0, LT, SWAP1, CLZ, RETURN});
+    asmjit::JitRuntime rt;
+
+    for (auto const loc : all_locations) {
+        for (auto const &[a, b] : {std::pair{1, 2}, std::pair{2, 1}}) {
+            TestEmitter emit{rt, ir.codesize};
+            (void)emit.begin_new_block(ir.blocks()[0]);
+            emit.push(std::numeric_limits<uint256_t>::max());
+            mov_literal_to_location_type(emit, 0, loc);
+            emit.push(b);
+            mov_literal_to_location_type(
+                emit, 1, Emitter::LocationType::StackOffset);
+            emit.push(a);
+            emit.lt();
+            emit.swap(1);
+            ASSERT_TRUE(emit.get_stack().has_deferred_comparison_at(0));
+            emit.clz();
+            emit.return_();
+
+            entrypoint_t entry = emit.finish_contract(rt);
+            TxContext tx_context{};
+            auto ctx = test_context(&tx_context);
+            auto const &ret = ctx->result;
+            auto stack_memory = test_stack_memory();
+            entry(&*ctx, stack_memory.get());
+
+            ASSERT_EQ(ret.status, runtime::StatusCode::Success);
+            ASSERT_EQ(load_le<uint256_t>(ret.offset), 0);
+            ASSERT_EQ(load_le<uint256_t>(ret.size), a < b);
+        }
     }
 }
 
@@ -3162,15 +3201,15 @@ TEST(Emitter, call_runtime_12_arg_fun)
     emit.return_();
 
     entrypoint_t entry = emit.finish_contract(rt);
-    evmc_tx_context tx_context{};
+    TxContext tx_context{};
     auto ctx = test_context(&tx_context, 10);
     auto const &ret = ctx->result;
 
     auto stack_memory = test_stack_memory();
     entry(&*ctx, stack_memory.get());
 
-    ASSERT_EQ(uint256_t::load_le(ret.offset), 5);
-    ASSERT_EQ(uint256_t::load_le(ret.size), 0);
+    ASSERT_EQ(load_le<uint256_t>(ret.offset), 5);
+    ASSERT_EQ(load_le<uint256_t>(ret.size), 0);
 }
 
 TEST(Emitter, call_runtime_11_arg_fun)
@@ -3200,15 +3239,15 @@ TEST(Emitter, call_runtime_11_arg_fun)
     emit.return_();
 
     entrypoint_t entry = emit.finish_contract(rt);
-    evmc_tx_context tx_context{};
+    TxContext tx_context{};
     auto ctx = test_context(&tx_context, 10);
     auto const &ret = ctx->result;
 
     auto stack_memory = test_stack_memory();
     entry(&*ctx, stack_memory.get());
 
-    ASSERT_EQ(uint256_t::load_le(ret.offset), 5);
-    ASSERT_EQ(uint256_t::load_le(ret.size), 0);
+    ASSERT_EQ(load_le<uint256_t>(ret.offset), 5);
+    ASSERT_EQ(load_le<uint256_t>(ret.size), 0);
 }
 
 TEST(Emitter, runtime_exit)
@@ -3223,11 +3262,11 @@ TEST(Emitter, runtime_exit)
     emit.push(300);
     emit.push(10);
     emit.call_runtime(
-        9, true, runtime::exp<EvmTraits<MONAD_ETH_LATEST_STABLE_REVISION>>);
+        9, true, runtime::exp<EvmTraits<EvmRevision::LatestStable>>);
     emit.return_();
 
     entrypoint_t entry = emit.finish_contract(rt);
-    evmc_tx_context tx_context{};
+    TxContext tx_context{};
     auto ctx = test_context(&tx_context, 99);
     auto const &ret = ctx->result;
 
@@ -3249,7 +3288,7 @@ TEST(Emitter, address)
     emit.return_();
 
     entrypoint_t entry = emit.finish_contract(rt);
-    evmc_tx_context tx_context{};
+    TxContext tx_context{};
     auto ctx = test_context(&tx_context);
     auto const &ret = ctx->result;
 
@@ -3257,15 +3296,15 @@ TEST(Emitter, address)
         ctx->env.recipient.bytes[19 - i] = i + 1;
     }
     uint256_t result;
-    uint8_t *result_bytes = result.as_bytes();
+    uint8_t *result_bytes = as_bytes(result);
     for (uint8_t i = 0; i < 20; ++i) {
         result_bytes[i] = i + 1;
     }
 
     entry(&*ctx, nullptr);
 
-    ASSERT_EQ(uint256_t::load_le(ret.offset), result);
-    ASSERT_EQ(uint256_t::load_le(ret.size), result);
+    ASSERT_EQ(load_le<uint256_t>(ret.offset), result);
+    ASSERT_EQ(load_le<uint256_t>(ret.size), result);
 }
 
 TEST(Emitter, origin)
@@ -3280,7 +3319,7 @@ TEST(Emitter, origin)
     emit.return_();
 
     entrypoint_t entry = emit.finish_contract(rt);
-    evmc_tx_context tx_context{};
+    TxContext tx_context{};
     auto ctx = test_context(&tx_context);
     auto const &ret = ctx->result;
 
@@ -3288,8 +3327,8 @@ TEST(Emitter, origin)
 
     entry(&*ctx, nullptr);
 
-    ASSERT_EQ(uint256_t::load_le(ret.offset), 0x200);
-    ASSERT_EQ(uint256_t::load_le(ret.size), 0x200);
+    ASSERT_EQ(load_le<uint256_t>(ret.offset), 0x200);
+    ASSERT_EQ(load_le<uint256_t>(ret.size), 0x200);
 }
 
 TEST(Emitter, gasprice)
@@ -3304,7 +3343,7 @@ TEST(Emitter, gasprice)
     emit.return_();
 
     entrypoint_t entry = emit.finish_contract(rt);
-    evmc_tx_context tx_context{};
+    TxContext tx_context{};
     auto ctx = test_context(&tx_context);
     auto const &ret = ctx->result;
 
@@ -3312,8 +3351,8 @@ TEST(Emitter, gasprice)
 
     entry(&*ctx, nullptr);
 
-    ASSERT_EQ(uint256_t::load_le(ret.offset), 0x300);
-    ASSERT_EQ(uint256_t::load_le(ret.size), 0x300);
+    ASSERT_EQ(load_le<uint256_t>(ret.offset), 0x300);
+    ASSERT_EQ(load_le<uint256_t>(ret.size), 0x300);
 }
 
 TEST(Emitter, gaslimit)
@@ -3328,7 +3367,7 @@ TEST(Emitter, gaslimit)
     emit.return_();
 
     entrypoint_t entry = emit.finish_contract(rt);
-    evmc_tx_context tx_context{};
+    TxContext tx_context{};
     auto ctx = test_context(&tx_context);
     auto const &ret = ctx->result;
 
@@ -3336,8 +3375,8 @@ TEST(Emitter, gaslimit)
 
     entry(&*ctx, nullptr);
 
-    ASSERT_EQ(uint256_t::load_le(ret.offset), 4);
-    ASSERT_EQ(uint256_t::load_le(ret.size), 4);
+    ASSERT_EQ(load_le<uint256_t>(ret.offset), 4);
+    ASSERT_EQ(load_le<uint256_t>(ret.size), 4);
 }
 
 TEST(Emitter, coinbase)
@@ -3352,7 +3391,7 @@ TEST(Emitter, coinbase)
     emit.return_();
 
     entrypoint_t entry = emit.finish_contract(rt);
-    evmc_tx_context tx_context{};
+    TxContext tx_context{};
     auto ctx = test_context(&tx_context);
     auto const &ret = ctx->result;
 
@@ -3360,8 +3399,8 @@ TEST(Emitter, coinbase)
 
     entry(&*ctx, nullptr);
 
-    ASSERT_EQ(uint256_t::load_le(ret.offset), 0x500);
-    ASSERT_EQ(uint256_t::load_le(ret.size), 0x500);
+    ASSERT_EQ(load_le<uint256_t>(ret.offset), 0x500);
+    ASSERT_EQ(load_le<uint256_t>(ret.size), 0x500);
 }
 
 TEST(Emitter, timestamp)
@@ -3376,7 +3415,7 @@ TEST(Emitter, timestamp)
     emit.return_();
 
     entrypoint_t entry = emit.finish_contract(rt);
-    evmc_tx_context tx_context{};
+    TxContext tx_context{};
     auto ctx = test_context(&tx_context);
     auto const &ret = ctx->result;
 
@@ -3384,8 +3423,8 @@ TEST(Emitter, timestamp)
 
     entry(&*ctx, nullptr);
 
-    ASSERT_EQ(uint256_t::load_le(ret.offset), 6);
-    ASSERT_EQ(uint256_t::load_le(ret.size), 6);
+    ASSERT_EQ(load_le<uint256_t>(ret.offset), 6);
+    ASSERT_EQ(load_le<uint256_t>(ret.size), 6);
 }
 
 TEST(Emitter, number)
@@ -3400,7 +3439,7 @@ TEST(Emitter, number)
     emit.return_();
 
     entrypoint_t entry = emit.finish_contract(rt);
-    evmc_tx_context tx_context{};
+    TxContext tx_context{};
     auto ctx = test_context(&tx_context);
     auto const &ret = ctx->result;
 
@@ -3408,8 +3447,8 @@ TEST(Emitter, number)
 
     entry(&*ctx, nullptr);
 
-    ASSERT_EQ(uint256_t::load_le(ret.offset), 7);
-    ASSERT_EQ(uint256_t::load_le(ret.size), 7);
+    ASSERT_EQ(load_le<uint256_t>(ret.offset), 7);
+    ASSERT_EQ(load_le<uint256_t>(ret.size), 7);
 }
 
 TEST(Emitter, prevrandao)
@@ -3425,7 +3464,7 @@ TEST(Emitter, prevrandao)
     emit.return_();
 
     entrypoint_t entry = emit.finish_contract(rt);
-    evmc_tx_context tx_context{};
+    TxContext tx_context{};
     auto ctx = test_context(&tx_context);
     auto const &ret = ctx->result;
 
@@ -3433,8 +3472,8 @@ TEST(Emitter, prevrandao)
 
     entry(&*ctx, nullptr);
 
-    ASSERT_EQ(uint256_t::load_le(ret.offset), 0x800);
-    ASSERT_EQ(uint256_t::load_le(ret.size), 0x800);
+    ASSERT_EQ(load_le<uint256_t>(ret.offset), 0x800);
+    ASSERT_EQ(load_le<uint256_t>(ret.size), 0x800);
 }
 
 TEST(Emitter, chainid)
@@ -3449,7 +3488,7 @@ TEST(Emitter, chainid)
     emit.return_();
 
     entrypoint_t entry = emit.finish_contract(rt);
-    evmc_tx_context tx_context{};
+    TxContext tx_context{};
     auto ctx = test_context(&tx_context);
     auto const &ret = ctx->result;
 
@@ -3457,8 +3496,8 @@ TEST(Emitter, chainid)
 
     entry(&*ctx, nullptr);
 
-    ASSERT_EQ(uint256_t::load_le(ret.offset), 0x900);
-    ASSERT_EQ(uint256_t::load_le(ret.size), 0x900);
+    ASSERT_EQ(load_le<uint256_t>(ret.offset), 0x900);
+    ASSERT_EQ(load_le<uint256_t>(ret.size), 0x900);
 }
 
 TEST(Emitter, basefee)
@@ -3473,7 +3512,7 @@ TEST(Emitter, basefee)
     emit.return_();
 
     entrypoint_t entry = emit.finish_contract(rt);
-    evmc_tx_context tx_context{};
+    TxContext tx_context{};
     auto ctx = test_context(&tx_context);
     auto const &ret = ctx->result;
 
@@ -3481,8 +3520,8 @@ TEST(Emitter, basefee)
 
     entry(&*ctx, nullptr);
 
-    ASSERT_EQ(uint256_t::load_le(ret.offset), 0xa00);
-    ASSERT_EQ(uint256_t::load_le(ret.size), 0xa00);
+    ASSERT_EQ(load_le<uint256_t>(ret.offset), 0xa00);
+    ASSERT_EQ(load_le<uint256_t>(ret.size), 0xa00);
 }
 
 TEST(Emitter, blobbasefee)
@@ -3498,7 +3537,7 @@ TEST(Emitter, blobbasefee)
     emit.return_();
 
     entrypoint_t entry = emit.finish_contract(rt);
-    evmc_tx_context tx_context{};
+    TxContext tx_context{};
     auto ctx = test_context(&tx_context);
     auto const &ret = ctx->result;
 
@@ -3506,8 +3545,34 @@ TEST(Emitter, blobbasefee)
 
     entry(&*ctx, nullptr);
 
-    ASSERT_EQ(uint256_t::load_le(ret.offset), 0xb00);
-    ASSERT_EQ(uint256_t::load_le(ret.size), 0xb00);
+    ASSERT_EQ(load_le<uint256_t>(ret.offset), 0xb00);
+    ASSERT_EQ(load_le<uint256_t>(ret.size), 0xb00);
+}
+
+TEST(Emitter, slotnum)
+{
+    auto ir = basic_blocks::BasicBlocksIR::unsafe_from(
+        {SLOTNUM, SLOTNUM},
+        basic_blocks::ChainMarker<EvmTraits<EvmRevision::Amsterdam>>{});
+
+    asmjit::JitRuntime rt;
+    TestEmitter emit{rt, ir.codesize};
+    (void)emit.begin_new_block(ir.blocks()[0]);
+    emit.slotnum();
+    emit.slotnum();
+    emit.return_();
+
+    entrypoint_t entry = emit.finish_contract(rt);
+    TxContext tx_context{};
+    auto ctx = test_context(&tx_context);
+    auto const &ret = ctx->result;
+
+    tx_context.block_round = 8;
+
+    entry(&*ctx, nullptr);
+
+    ASSERT_EQ(load_le<uint256_t>(ret.offset), 8);
+    ASSERT_EQ(load_le<uint256_t>(ret.size), 8);
 }
 
 TEST(Emitter, caller)
@@ -3522,7 +3587,7 @@ TEST(Emitter, caller)
     emit.return_();
 
     entrypoint_t entry = emit.finish_contract(rt);
-    evmc_tx_context tx_context{};
+    TxContext tx_context{};
     auto ctx = test_context(&tx_context);
     auto const &ret = ctx->result;
 
@@ -3530,15 +3595,15 @@ TEST(Emitter, caller)
         ctx->env.sender.bytes[19 - i] = i + 1;
     }
     uint256_t result;
-    uint8_t *result_bytes = result.as_bytes();
+    uint8_t *result_bytes = as_bytes(result);
     for (uint8_t i = 0; i < 20; ++i) {
         result_bytes[i] = i + 1;
     }
 
     entry(&*ctx, nullptr);
 
-    ASSERT_EQ(uint256_t::load_le(ret.offset), result);
-    ASSERT_EQ(uint256_t::load_le(ret.size), result);
+    ASSERT_EQ(load_le<uint256_t>(ret.offset), result);
+    ASSERT_EQ(load_le<uint256_t>(ret.size), result);
 }
 
 TEST(Emitter, calldatasize)
@@ -3554,15 +3619,15 @@ TEST(Emitter, calldatasize)
     emit.return_();
 
     entrypoint_t entry = emit.finish_contract(rt);
-    evmc_tx_context tx_context{};
+    TxContext tx_context{};
     auto ctx = test_context(&tx_context);
     auto const &ret = ctx->result;
     ctx->env.input_data_size = 5;
 
     entry(&*ctx, nullptr);
 
-    ASSERT_EQ(uint256_t::load_le(ret.offset), 5);
-    ASSERT_EQ(uint256_t::load_le(ret.size), 5);
+    ASSERT_EQ(load_le<uint256_t>(ret.offset), 5);
+    ASSERT_EQ(load_le<uint256_t>(ret.size), 5);
 }
 
 TEST(Emitter, returndatasize)
@@ -3578,15 +3643,15 @@ TEST(Emitter, returndatasize)
     emit.return_();
 
     entrypoint_t entry = emit.finish_contract(rt);
-    evmc_tx_context tx_context{};
+    TxContext tx_context{};
     auto ctx = test_context(&tx_context);
     auto const &ret = ctx->result;
     ctx->env.return_data_size = 6;
 
     entry(&*ctx, nullptr);
 
-    ASSERT_EQ(uint256_t::load_le(ret.offset), 6);
-    ASSERT_EQ(uint256_t::load_le(ret.size), 6);
+    ASSERT_EQ(load_le<uint256_t>(ret.offset), 6);
+    ASSERT_EQ(load_le<uint256_t>(ret.size), 6);
 }
 
 TEST(Emitter, msize)
@@ -3601,15 +3666,15 @@ TEST(Emitter, msize)
     emit.return_();
 
     entrypoint_t entry = emit.finish_contract(rt);
-    evmc_tx_context tx_context{};
+    TxContext tx_context{};
     auto ctx = test_context(&tx_context);
     auto const &ret = ctx->result;
     ctx->memory.size = 0xffffffff;
 
     entry(&*ctx, nullptr);
 
-    ASSERT_EQ(uint256_t::load_le(ret.offset), 0xffffffff);
-    ASSERT_EQ(uint256_t::load_le(ret.size), 0xffffffff);
+    ASSERT_EQ(load_le<uint256_t>(ret.offset), 0xffffffff);
+    ASSERT_EQ(load_le<uint256_t>(ret.size), 0xffffffff);
 
     // Override back to 0 to prevent memory invariant violation
     ctx->memory.size = 0;
@@ -3682,7 +3747,7 @@ static void memory_instructions_test_impl()
         emit.return_();
 
         entrypoint_t entry = emit.finish_contract(rt);
-        evmc_tx_context tx_context{};
+        TxContext tx_context{};
         auto ctx = test_context(&tx_context);
         auto const &ret = ctx->result;
 
@@ -3691,15 +3756,15 @@ static void memory_instructions_test_impl()
 
         if (m8) {
             ASSERT_EQ(
-                uint256_t::load_le(ret.offset),
+                load_le<uint256_t>(ret.offset),
                 uint256_t(0, 0, 0, uint64_t{1} << 56));
             ASSERT_EQ(
-                uint256_t::load_le(ret.size),
+                load_le<uint256_t>(ret.size),
                 uint256_t(0, 0, 0, uint64_t{1} << 56));
         }
         else {
-            ASSERT_EQ(uint256_t::load_le(ret.offset), uint256_t(1, 2, 3, 4));
-            ASSERT_EQ(uint256_t::load_le(ret.size), uint256_t(1, 2, 3, 4));
+            ASSERT_EQ(load_le<uint256_t>(ret.offset), uint256_t(1, 2, 3, 4));
+            ASSERT_EQ(load_le<uint256_t>(ret.size), uint256_t(1, 2, 3, 4));
         }
     };
 
@@ -3792,7 +3857,7 @@ static void mstore_upper_bound_test_impl()
         emit.stop();
 
         entrypoint_t entry = emit.finish_contract(rt);
-        evmc_tx_context tx_context{};
+        TxContext tx_context{};
         auto ctx = test_context(&tx_context);
         auto const &ret = ctx->result;
         auto stack_memory = test_stack_memory();
@@ -3814,7 +3879,7 @@ static void mstore_upper_bound_test_impl()
         emit.stop();
 
         entrypoint_t entry = emit.finish_contract(rt);
-        evmc_tx_context tx_context{};
+        TxContext tx_context{};
         auto ctx = test_context(&tx_context);
         auto const &ret = ctx->result;
         auto stack_memory = test_stack_memory();
@@ -3860,7 +3925,7 @@ static void mload_upper_bound_test_impl()
         emit.stop();
 
         entrypoint_t entry = emit.finish_contract(rt);
-        evmc_tx_context tx_context{};
+        TxContext tx_context{};
         auto ctx = test_context(&tx_context);
         auto const &ret = ctx->result;
         auto stack_memory = test_stack_memory();
@@ -3881,7 +3946,7 @@ static void mload_upper_bound_test_impl()
         emit.stop();
 
         entrypoint_t entry = emit.finish_contract(rt);
-        evmc_tx_context tx_context{};
+        TxContext tx_context{};
         auto ctx = test_context(&tx_context);
         auto const &ret = ctx->result;
         auto stack_memory = test_stack_memory();
@@ -3899,9 +3964,165 @@ TEST(Emitter, mload_upper_bound)
     mload_upper_bound_test_impl<runtime::Memory::Version::MIP3>();
 }
 
+template <runtime::Memory::Version memory_version>
+static void memory_repeated_offset_test_impl()
+{
+    std::vector<uint8_t> bytecode{
+        PUSH1,  31,    PUSH1, 1,     DUP2,  MSTORE8, PUSH1, 2,       DUP2,
+        MSTORE, PUSH0, PUSH0, PUSH0, PUSH1, 3,       DUP5,  MSTORE8, POP,
+        POP,    POP,   DUP1,  MLOAD, MSIZE, SWAP1,   RETURN};
+    auto ir = basic_blocks::BasicBlocksIR::unsafe_from(bytecode);
+
+    for (auto loc : all_locations) {
+        asmjit::JitRuntime rt;
+        TestEmitter emit{rt, ir.codesize};
+        (void)emit.begin_new_block(ir.blocks().at(0));
+
+        emit.push(31);
+        mov_literal_to_location_type(emit, 0, loc);
+        emit.push(1);
+        emit.dup(2);
+        emit.mstore8<memory_version>();
+        emit.push(2);
+        emit.dup(2);
+        emit.mstore<memory_version>();
+        for (int32_t i = 1; i <= 3; ++i) {
+            emit.push(0);
+            mov_literal_to_location_type(
+                emit, i, Emitter::LocationType::GeneralReg);
+        }
+        emit.push(3);
+        mov_literal_to_location_type(
+            emit, 4, Emitter::LocationType::StackOffset);
+        emit.dup(5);
+        emit.mstore8<memory_version>();
+        emit.pop();
+        emit.pop();
+        emit.pop();
+        emit.dup(1);
+        emit.mload<memory_version>();
+        emit.msize();
+        emit.swap(1);
+        emit.return_();
+
+        entrypoint_t entry = emit.finish_contract(rt);
+        TxContext tx_context{};
+        auto ctx = test_context(&tx_context);
+        auto const &ret = ctx->result;
+        auto stack_memory = test_stack_memory();
+        entry(&*ctx, stack_memory.get());
+
+        ASSERT_EQ(ret.status, runtime::StatusCode::Success);
+        ASSERT_EQ(load_le<uint256_t>(ret.offset), (uint256_t{3} << 248) | 2);
+        ASSERT_EQ(load_le<uint256_t>(ret.size), 64);
+    }
+}
+
+TEST(Emitter, MemoryRepeatedOffset)
+{
+    memory_repeated_offset_test_impl<runtime::Memory::Version::V1>();
+    memory_repeated_offset_test_impl<runtime::Memory::Version::MIP3>();
+}
+
+template <runtime::Memory::Version memory_version>
+static void memory_repeated_literal_offset_test_impl()
+{
+    auto ir = basic_blocks::BasicBlocksIR::unsafe_from(
+        {PUSH1,    1,     PUSH1, 64,       MSTORE, PUSH1, 2,     PUSH1, 32,
+         MSTORE,   PUSH1, 64,    MLOAD,    PUSH1,  96,    MLOAD, ADD,   MSIZE,
+         PUSH1,    27,    JUMP,  JUMPDEST, PUSH2,  1,     0,     MLOAD, STOP,
+         JUMPDEST, PUSH1, 160,   MLOAD,    POP,    RETURN});
+
+    asmjit::JitRuntime rt;
+    TestEmitter emit{rt, ir.codesize};
+    for (auto const &[k, _] : ir.jump_dests()) {
+        emit.add_jump_dest(k);
+    }
+    (void)emit.begin_new_block(ir.blocks().at(0));
+    emit.push(1);
+    emit.push(64);
+    emit.mstore<memory_version>();
+    emit.push(2);
+    emit.push(32);
+    emit.mstore<memory_version>();
+    emit.push(64);
+    emit.mload<memory_version>();
+    emit.push(96);
+    emit.mload<memory_version>();
+    emit.add();
+    emit.msize();
+    emit.push(27);
+    emit.jump();
+    (void)emit.begin_new_block(ir.blocks().at(1));
+    emit.push(256);
+    emit.mload<memory_version>();
+    emit.stop();
+    (void)emit.begin_new_block(ir.blocks().at(2));
+    emit.push(160);
+    emit.mload<memory_version>();
+    emit.pop();
+    emit.return_();
+
+    entrypoint_t entry = emit.finish_contract(rt);
+    TxContext tx_context{};
+    auto ctx = test_context(&tx_context);
+    auto const &ret = ctx->result;
+    auto stack_memory = test_stack_memory();
+    entry(&*ctx, stack_memory.get());
+
+    ASSERT_EQ(ret.status, runtime::StatusCode::Success);
+    ASSERT_EQ(load_le<uint256_t>(ret.offset), 128);
+    ASSERT_EQ(load_le<uint256_t>(ret.size), 1);
+    ASSERT_EQ(ctx->memory.size, 192);
+}
+
+template <runtime::Memory::Version memory_version>
+static void memory_literal_offset_kept_fallthrough_test_impl()
+{
+    static constexpr std::array<uint8_t, 3> offsets{32, 32, 80};
+    std::vector<uint8_t> bytecode{PUSH1, 64, MLOAD, POP, PUSH0, PUSH0, JUMPI};
+    for (auto const off : offsets) {
+        bytecode.insert(bytecode.end(), {PUSH1, off, MLOAD, POP});
+    }
+    bytecode.push_back(STOP);
+    auto ir = basic_blocks::BasicBlocksIR::unsafe_from(bytecode);
+
+    asmjit::JitRuntime const rt;
+    TestEmitter emit{rt, ir.codesize};
+    (void)emit.begin_new_block(ir.blocks().at(0));
+    emit.push(64);
+    emit.mload<memory_version>();
+    emit.pop();
+    emit.push(0);
+    emit.push(0);
+    emit.jumpi(ir.blocks().at(1));
+    (void)emit.begin_new_block(ir.blocks().at(1));
+    std::vector<size_t> sizes{emit.estimate_size()};
+    for (auto const off : offsets) {
+        emit.push(off);
+        emit.mload<memory_version>();
+        emit.pop();
+        sizes.push_back(emit.estimate_size());
+    }
+    emit.stop();
+
+    ASSERT_EQ(sizes[1] - sizes[0], sizes[2] - sizes[1]);
+    ASSERT_GT(sizes[3] - sizes[2], sizes[2] - sizes[1]);
+}
+
+TEST(Emitter, MemoryRepeatedLiteralOffset)
+{
+    memory_repeated_literal_offset_test_impl<runtime::Memory::Version::V1>();
+    memory_repeated_literal_offset_test_impl<runtime::Memory::Version::MIP3>();
+    memory_literal_offset_kept_fallthrough_test_impl<
+        runtime::Memory::Version::V1>();
+    memory_literal_offset_kept_fallthrough_test_impl<
+        runtime::Memory::Version::MIP3>();
+}
+
 TEST(Emitter, calldataload)
 {
-    evmc_tx_context tx_context{};
+    TxContext tx_context{};
     auto ctx = test_context(&tx_context);
     uint8_t calldata[33];
     for (uint8_t i = 0; i < sizeof(calldata); ++i) {
@@ -3960,12 +4181,12 @@ TEST(Emitter, calldataload)
 
                 uint256_t expected;
                 std::memcpy(
-                    expected.as_bytes(),
+                    as_bytes(expected),
                     calldata + offset,
                     std::min(sizeof(expected), sizeof(calldata) - offset));
 
-                ASSERT_EQ(uint256_t::load_le(ret.offset), expected.to_be());
-                ASSERT_EQ(uint256_t::load_le(ret.size), expected.to_be());
+                ASSERT_EQ(load_be<uint256_t>(ret.offset), expected);
+                ASSERT_EQ(load_be<uint256_t>(ret.size), expected);
             }
         }
     }
@@ -3994,7 +4215,7 @@ TEST(Emitter, calldataload_not_bounded_by_bits)
         emit.return_();
 
         entrypoint_t entry = emit.finish_contract(rt);
-        evmc_tx_context tx_context{};
+        TxContext tx_context{};
         auto ctx = test_context(&tx_context);
         ctx->env.input_data = input_data.get();
         ctx->env.input_data_size = input_data_size;
@@ -4003,8 +4224,8 @@ TEST(Emitter, calldataload_not_bounded_by_bits)
         entry(&*ctx, stack_memory.get());
 
         ASSERT_EQ(ret.status, runtime::StatusCode::Success);
-        ASSERT_EQ(uint256_t::load_le(ret.offset), uint256_t{0xff} << 248);
-        ASSERT_EQ(uint256_t::load_le(ret.size), uint256_t{0xff} << 248);
+        ASSERT_EQ(load_le<uint256_t>(ret.offset), uint256_t{0xff} << 248);
+        ASSERT_EQ(load_le<uint256_t>(ret.size), uint256_t{0xff} << 248);
     }
 
     for (auto loc : all_locations) {
@@ -4020,7 +4241,7 @@ TEST(Emitter, calldataload_not_bounded_by_bits)
         emit.return_();
 
         entrypoint_t entry = emit.finish_contract(rt);
-        evmc_tx_context tx_context{};
+        TxContext tx_context{};
         auto ctx = test_context(&tx_context);
         ctx->env.input_data = input_data.get();
         ctx->env.input_data_size = input_data_size;
@@ -4029,8 +4250,8 @@ TEST(Emitter, calldataload_not_bounded_by_bits)
         entry(&*ctx, stack_memory.get());
 
         ASSERT_EQ(ret.status, runtime::StatusCode::Success);
-        ASSERT_EQ(uint256_t::load_le(ret.offset), 0);
-        ASSERT_EQ(uint256_t::load_le(ret.size), 0);
+        ASSERT_EQ(load_le<uint256_t>(ret.offset), 0);
+        ASSERT_EQ(load_le<uint256_t>(ret.size), 0);
     }
 
     for (auto loc : all_locations) {
@@ -4046,7 +4267,7 @@ TEST(Emitter, calldataload_not_bounded_by_bits)
         emit.return_();
 
         entrypoint_t entry = emit.finish_contract(rt);
-        evmc_tx_context tx_context{};
+        TxContext tx_context{};
         auto ctx = test_context(&tx_context);
         ctx->env.input_data = input_data.get();
         ctx->env.input_data_size = input_data_size;
@@ -4055,8 +4276,8 @@ TEST(Emitter, calldataload_not_bounded_by_bits)
         entry(&*ctx, stack_memory.get());
 
         ASSERT_EQ(ret.status, runtime::StatusCode::Success);
-        ASSERT_EQ(uint256_t::load_le(ret.offset), 0);
-        ASSERT_EQ(uint256_t::load_le(ret.size), 0);
+        ASSERT_EQ(load_le<uint256_t>(ret.offset), 0);
+        ASSERT_EQ(load_le<uint256_t>(ret.size), 0);
     }
 }
 
@@ -4072,14 +4293,14 @@ TEST(Emitter, gas)
     emit.return_();
 
     entrypoint_t entry = emit.finish_contract(rt);
-    evmc_tx_context tx_context{};
+    TxContext tx_context{};
     auto ctx = test_context(&tx_context, 10);
     auto const &ret = ctx->result;
 
     entry(&*ctx, nullptr);
 
-    ASSERT_EQ(uint256_t::load_le(ret.offset), 12);
-    ASSERT_EQ(uint256_t::load_le(ret.size), 12);
+    ASSERT_EQ(load_le<uint256_t>(ret.offset), 12);
+    ASSERT_EQ(load_le<uint256_t>(ret.size), 12);
 }
 
 TEST(Emitter, callvalue)
@@ -4094,7 +4315,7 @@ TEST(Emitter, callvalue)
     emit.return_();
 
     entrypoint_t entry = emit.finish_contract(rt);
-    evmc_tx_context tx_context{};
+    TxContext tx_context{};
     auto ctx = test_context(&tx_context);
     auto const &ret = ctx->result;
 
@@ -4102,15 +4323,15 @@ TEST(Emitter, callvalue)
         ctx->env.value.bytes[31 - i] = i + 1;
     }
     uint256_t result;
-    uint8_t *result_bytes = result.as_bytes();
+    uint8_t *result_bytes = as_bytes(result);
     for (uint8_t i = 0; i < 32; ++i) {
         result_bytes[i] = i + 1;
     }
 
     entry(&*ctx, nullptr);
 
-    ASSERT_EQ(uint256_t::load_le(ret.offset), result);
-    ASSERT_EQ(uint256_t::load_le(ret.size), result);
+    ASSERT_EQ(load_le<uint256_t>(ret.offset), result);
+    ASSERT_EQ(load_le<uint256_t>(ret.size), result);
 }
 
 TEST(Emitter, iszero)
@@ -4158,13 +4379,35 @@ TEST(Emitter, jump_bad_jumpdest)
     emit.jump();
 
     entrypoint_t entry = emit.finish_contract(rt);
-    evmc_tx_context tx_context{};
+    TxContext tx_context{};
     auto ctx = test_context(&tx_context);
     auto const &ret = ctx->result;
     auto stack_memory = test_stack_memory();
     entry(&*ctx, stack_memory.get());
 
     ASSERT_EQ(ret.status, runtime::StatusCode::Error);
+}
+
+TEST(Emitter, jump_unbound_jumpdest)
+{
+    auto ir =
+        basic_blocks::BasicBlocksIR::unsafe_from({PUSH1, 3, JUMP, JUMPDEST});
+
+    asmjit::JitRuntime rt;
+    TestEmitter emit{rt, ir.codesize};
+    emit.add_jump_dest(3);
+    (void)emit.begin_new_block(ir.blocks()[0]);
+    emit.push(3);
+    emit.jump();
+
+    try {
+        emit.finish_contract(rt);
+        FAIL();
+    }
+    catch (Emitter::Error const &e) {
+        EXPECT_STREQ(e.what(), "x86 emitter error: UnresolvedFixups");
+    }
+    EXPECT_EQ(rt.allocator().statistics().allocation_count(), 0u);
 }
 
 TEST(Emitter, jumpi)
@@ -4205,7 +4448,7 @@ TEST(Emitter, jumpi_bad_jumpdest)
     emit.jumpi(ir.blocks().at(1));
 
     entrypoint_t entry = emit.finish_contract(rt);
-    evmc_tx_context tx_context{};
+    TxContext tx_context{};
     auto ctx = test_context(&tx_context);
     auto const &ret = ctx->result;
     auto stack_memory = test_stack_memory();
@@ -4366,15 +4609,15 @@ TEST(Emitter, SpillInMovGeneralRegToAvxRegRegression)
     emit.return_();
 
     entrypoint_t entry = emit.finish_contract(rt);
-    evmc_tx_context tx_context{};
+    TxContext tx_context{};
     auto ctx = test_context(&tx_context);
     auto const &ret = ctx->result;
     auto stack_memory = test_stack_memory();
     entry(&*ctx, stack_memory.get());
 
     ASSERT_EQ(ret.status, runtime::StatusCode::Success);
-    ASSERT_EQ(uint256_t::load_le(ret.offset), 16);
-    ASSERT_EQ(uint256_t::load_le(ret.size), 15);
+    ASSERT_EQ(load_le<uint256_t>(ret.offset), 16);
+    ASSERT_EQ(load_le<uint256_t>(ret.size), 15);
 }
 
 TEST(Emitter, ReleaseSrcAndDestRegression)
@@ -4402,11 +4645,274 @@ TEST(Emitter, ReleaseSrcAndDestRegression)
     emit.stop();
 
     entrypoint_t entry = emit.finish_contract(rt);
-    evmc_tx_context tx_context{};
+    TxContext tx_context{};
     auto ctx = test_context(&tx_context);
     auto const &ret = ctx->result;
     auto stack_memory = test_stack_memory();
     entry(&*ctx, stack_memory.get());
 
     ASSERT_EQ(ret.status, runtime::StatusCode::Success);
+}
+
+TEST(Emitter, AsmLogLabelsEachInstruction)
+{
+    auto const path = std::filesystem::temp_directory_path() /
+                      "monad_vm_asm_log_labels_each_instruction.s";
+    std::vector<uint8_t> const bytecode{
+        CALLVALUE,
+        PUSH1,
+        0x0e,
+        JUMPI,
+        CALLVALUE,
+        CALLVALUE,
+        MSTORE,
+        CALLVALUE,
+        CALLDATALOAD,
+        CALLVALUE,
+        SLOAD,
+        CALLVALUE,
+        CALLVALUE,
+        JUMP,
+        JUMPDEST,
+        STOP};
+    auto const ir = basic_blocks::BasicBlocksIR::unsafe_from(bytecode);
+
+    CompilerConfig config{};
+    config.asm_log_path = path.c_str();
+    (void)compile_basic_blocks<EvmTraits<EvmRevision::LatestStable>>(
+        std::make_shared<asmjit::JitRuntime>(), ir, config);
+
+    std::ifstream log{path};
+    std::vector<std::string> labels;
+    for (std::string line; std::getline(log, line);) {
+        if (line.starts_with("//")) {
+            labels.push_back(line);
+        }
+    }
+    std::filesystem::remove(path);
+
+    std::vector<std::string> const expected{
+        "//   0x00:",
+        "// stack bound check",
+        "// gas decrement",
+        "//       0x00: CALLVALUE",
+        "//       0x01: PUSH1 0xe",
+        "//     0x03: JumpI 1",
+        "//   0x04:",
+        "// stack bound check",
+        "// gas decrement",
+        "//       0x04: CALLVALUE",
+        "//       0x05: CALLVALUE",
+        "//       0x06: MSTORE",
+        "// offset bound check",
+        "// memory expansion check",
+        "//       0x07: CALLVALUE",
+        "//       0x08: CALLDATALOAD",
+        "// offset bound check",
+        "//       0x09: CALLVALUE",
+        "//       0x0a: SLOAD",
+        "// runtime call",
+        "//       0x0b: CALLVALUE",
+        "//       0x0c: CALLVALUE",
+        "//     0x0d: Jump",
+        "// write to final stack offsets",
+        "// adjust by stack delta",
+        "// jump table lookup",
+        "//   0x0e:",
+        "// gas decrement",
+        "//     0x0f: Stop",
+        "// calldataload bounded loads"};
+    EXPECT_EQ(labels, expected);
+}
+
+TEST(Emitter, WriteGeneralRegWordsToFinalStackOffsets)
+{
+    uint256_t const x{1, 2, 3, 4};
+    for (bool const spilled : {false, true}) {
+        for (bool const avx_full : {false, true}) {
+            int32_t const n = avx_full ? AVX_REG_COUNT - 1 : 0;
+            std::vector<uint8_t> bytecode(static_cast<size_t>(n) + 1, PUSH0);
+            bytecode.insert(bytecode.end(), {DUP1, JUMPDEST, RETURN});
+            auto ir = basic_blocks::BasicBlocksIR::unsafe_from(bytecode);
+
+            asmjit::JitRuntime rt;
+            TestEmitter emit{rt, ir.codesize};
+            (void)emit.begin_new_block(ir.blocks().at(0));
+
+            Stack &stack = emit.get_stack();
+
+            for (int32_t i = 0; i < n; ++i) {
+                emit.push(i);
+                mov_literal_to_location_type(
+                    emit, i, Emitter::LocationType::AvxReg);
+            }
+            emit.push(x);
+            mov_literal_to_location_type(
+                emit, n, Emitter::LocationType::GeneralReg);
+            if (spilled) {
+                emit.mov_stack_index_to_stack_offset(n);
+                (void)stack.spill_general_reg(stack.get(n));
+                ASSERT_EQ(
+                    stack.get(n)->stack_offset()->moved_from, PrevLoc::GprReg);
+            }
+            emit.dup(1);
+            emit.fallthrough();
+
+            (void)emit.begin_new_block(ir.blocks().at(1));
+            emit.return_();
+
+            entrypoint_t entry = emit.finish_contract(rt);
+            TxContext tx_context{};
+            auto ctx = test_context(&tx_context);
+            auto const &ret = ctx->result;
+            auto stack_memory = test_stack_memory();
+            entry(&*ctx, stack_memory.get());
+
+            ASSERT_EQ(ret.status, runtime::StatusCode::Success);
+            ASSERT_EQ(load_le<uint256_t>(ret.offset), x);
+            ASSERT_EQ(load_le<uint256_t>(ret.size), x);
+        }
+    }
+}
+
+namespace
+{
+    basic_blocks::BasicBlocksIR make_push_block_ir(unsigned const depth)
+    {
+        std::vector<uint8_t> code;
+        code.reserve(2 * depth);
+        for (unsigned i = 0; i < depth; ++i) {
+            code.push_back(static_cast<uint8_t>(PUSH1));
+            code.push_back(0);
+        }
+        return basic_blocks::BasicBlocksIR::unsafe_from(code);
+    }
+
+    uint256_t literal_at(Stack &stack, int32_t const index)
+    {
+        auto const e = stack.get(index);
+        EXPECT_TRUE(e->literal().has_value());
+        return e->literal().value().value;
+    }
+}
+
+// literal_at takes an absolute index (0 is the bottom); exchange(n, m) swaps
+// the items n+1 and m+1 from the top.
+
+TEST(Emitter, exchange_swaps_second_and_third)
+{
+    auto ir = make_push_block_ir(3);
+    asmjit::JitRuntime rt;
+    TestEmitter emit{rt, ir.codesize};
+    (void)emit.begin_new_block(ir.blocks()[0]);
+
+    emit.push(0x33);
+    emit.push(0x22);
+    emit.push(0x11);
+
+    Stack &stack = emit.get_stack();
+    emit.exchange(1, 2);
+
+    EXPECT_EQ(literal_at(stack, 0), 0x22);
+    EXPECT_EQ(literal_at(stack, 1), 0x33);
+    EXPECT_EQ(literal_at(stack, 2), 0x11);
+
+    (void)emit.finish_contract(rt);
+}
+
+TEST(Emitter, exchange_swaps_deep_pair_and_leaves_others)
+{
+    auto ir = make_push_block_ir(6);
+    asmjit::JitRuntime rt;
+    TestEmitter emit{rt, ir.codesize};
+    (void)emit.begin_new_block(ir.blocks()[0]);
+
+    emit.push(0x66);
+    emit.push(0x55);
+    emit.push(0x44);
+    emit.push(0x33);
+    emit.push(0x22);
+    emit.push(0x11);
+
+    Stack &stack = emit.get_stack();
+    ASSERT_EQ(literal_at(stack, 3), 0x33);
+    ASSERT_EQ(literal_at(stack, 1), 0x55);
+
+    emit.exchange(2, 4);
+
+    EXPECT_EQ(literal_at(stack, 3), 0x55);
+    EXPECT_EQ(literal_at(stack, 1), 0x33);
+    EXPECT_EQ(literal_at(stack, 0), 0x66);
+    EXPECT_EQ(literal_at(stack, 2), 0x44);
+    EXPECT_EQ(literal_at(stack, 4), 0x22);
+    EXPECT_EQ(literal_at(stack, 5), 0x11);
+
+    (void)emit.finish_contract(rt);
+}
+
+TEST(Emitter, exchange_across_location_types)
+{
+    for (auto const loc_third : all_locations) {
+        for (auto const loc_second : all_locations) {
+            auto ir = make_push_block_ir(3);
+            asmjit::JitRuntime rt;
+            TestEmitter emit{rt, ir.codesize};
+            (void)emit.begin_new_block(ir.blocks()[0]);
+
+            emit.push(0x33);
+            emit.push(0x22);
+            emit.push(0x11);
+
+            Stack &stack = emit.get_stack();
+            // The stack retains ownership, so these raw pointers stay valid.
+            auto const *third = stack.get(0).get();
+            auto const *second = stack.get(1).get();
+
+            mov_literal_to_location_type(emit, 0, loc_third);
+            mov_literal_to_location_type(emit, 1, loc_second);
+
+            emit.exchange(1, 2);
+
+            EXPECT_EQ(stack.get(0).get(), second)
+                << "3rd@" << Emitter::location_type_to_string(loc_third)
+                << " 2nd@" << Emitter::location_type_to_string(loc_second);
+            EXPECT_EQ(stack.get(1).get(), third)
+                << "3rd@" << Emitter::location_type_to_string(loc_third)
+                << " 2nd@" << Emitter::location_type_to_string(loc_second);
+
+            (void)emit.finish_contract(rt);
+        }
+    }
+}
+
+TEST(Emitter, exchange_aliased_duplicated_element)
+{
+    auto ir = make_push_block_ir(4);
+    asmjit::JitRuntime rt;
+    TestEmitter emit{rt, ir.codesize};
+    (void)emit.begin_new_block(ir.blocks()[0]);
+
+    Stack &stack = emit.get_stack();
+
+    emit.push(0x30);
+    emit.push(0x20);
+    emit.dup(1);
+    emit.push(0x99);
+
+    auto shared = stack.get(1);
+    ASSERT_EQ(stack.get(1).get(), stack.get(2).get());
+    ASSERT_EQ(shared->stack_indices().size(), 2u);
+
+    emit.exchange(1, 2);
+
+    ASSERT_EQ(stack.get(1).get(), stack.get(2).get());
+    ASSERT_EQ(stack.get(1).get(), shared.get());
+    ASSERT_EQ(shared->stack_indices().size(), 2u);
+    ASSERT_TRUE(shared->literal().has_value());
+    ASSERT_EQ(shared->literal().value().value, 0x20);
+    EXPECT_EQ(literal_at(stack, 3), 0x99);
+    EXPECT_EQ(literal_at(stack, 0), 0x30);
+    shared.reset();
+
+    (void)emit.finish_contract(rt);
 }

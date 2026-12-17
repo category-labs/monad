@@ -20,11 +20,11 @@
 #include <category/core/address.hpp>
 #include <category/core/assert.h>
 #include <category/core/byte_string.hpp>
+#include <category/core/bytes32.h>
 #include <category/core/hex.hpp>
 #include <category/core/int.hpp>
 #include <category/core/keccak.hpp>
-
-#include <evmc/evmc.hpp>
+#include <category/core/seeded_fast_hash.hpp>
 
 #include <ankerl/unordered_dense.h>
 
@@ -35,23 +35,23 @@
 
 MONAD_NAMESPACE_BEGIN
 
-struct bytes32_t : evmc_bytes32
+struct bytes32_t : monad_bytes32
 {
     constexpr bytes32_t() noexcept
-        : evmc_bytes32{}
+        : monad_bytes32{}
     {
     }
 
     constexpr bytes32_t(bytes32_t const &) noexcept = default;
     constexpr bytes32_t &operator=(bytes32_t const &) noexcept = default;
 
-    explicit(false) constexpr bytes32_t(evmc_bytes32 const &other) noexcept
-        : evmc_bytes32{other}
+    explicit(false) constexpr bytes32_t(monad_bytes32 const &other) noexcept
+        : monad_bytes32{other}
     {
     }
 
     explicit constexpr bytes32_t(uint64_t const v) noexcept
-        : evmc_bytes32{}
+        : monad_bytes32{}
     {
         for (int i = 0; i < 8; ++i) {
             bytes[31 - i] = static_cast<uint8_t>(v >> (i * 8));
@@ -61,7 +61,7 @@ struct bytes32_t : evmc_bytes32
     template <std::same_as<uint8_t>... Bytes>
         requires(sizeof...(Bytes) >= 1 && sizeof...(Bytes) <= 32)
     explicit(false) constexpr bytes32_t(Bytes... bs) noexcept
-        : evmc_bytes32{{bs...}}
+        : monad_bytes32{{bs...}}
     {
     }
 
@@ -100,7 +100,7 @@ constexpr bytes32_t to_bytes(uint256_t const &n) noexcept
     return std::bit_cast<bytes32_t>(n);
 }
 
-constexpr bytes32_t to_bytes(hash256 const &n) noexcept
+constexpr bytes32_t to_bytes(monad_hash256 const &n) noexcept
 {
     return std::bit_cast<bytes32_t>(n);
 }
@@ -127,33 +127,28 @@ namespace literals
 
 using literals::operator""_bytes32;
 
-constexpr bytes32_t bytes32_from_hex(char const *const s)
-{
-    return from_hex<bytes32_t>(s).value();
-}
+constexpr bytes32_t NULL_HASH{
+    0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470_bytes32};
 
-constexpr bytes32_t NULL_HASH{bytes32_from_hex(
-    "c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470")};
-
-constexpr bytes32_t NULL_LIST_HASH{bytes32_from_hex(
-    "1dcc4de8dec75d7aab85b567b6ccd41ad312451b948a7413f0a142fd40d49347")};
+constexpr bytes32_t NULL_LIST_HASH{
+    0x1dcc4de8dec75d7aab85b567b6ccd41ad312451b948a7413f0a142fd40d49347_bytes32};
 
 // Root hash of an empty trie
-constexpr bytes32_t NULL_ROOT{bytes32_from_hex(
-    "56e81f171bcc55a6ff8345e692c0f86e5b48e01b996cadc001622fb5e363b421")};
+constexpr bytes32_t NULL_ROOT{
+    0x56e81f171bcc55a6ff8345e692c0f86e5b48e01b996cadc001622fb5e363b421_bytes32};
 
-constexpr bytes32_t NULL_HASH_BLAKE3{bytes32_from_hex(
-    "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262")};
+constexpr bytes32_t NULL_HASH_BLAKE3{
+    0xaf1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262_bytes32};
 
 MONAD_NAMESPACE_END
 
 template <>
 struct std::hash<monad::bytes32_t>
 {
-    size_t operator()(monad::bytes32_t const &x) const noexcept
+    [[gnu::always_inline]] inline size_t
+    operator()(monad::bytes32_t const &x) const noexcept
     {
-        return ankerl::unordered_dense::detail::wyhash::hash(
-            x.bytes, sizeof(x.bytes));
+        return monad::seeded_fast_hash(x.bytes);
     }
 };
 
@@ -162,7 +157,8 @@ struct ankerl::unordered_dense::hash<monad::bytes32_t>
 {
     using is_avalanching = void;
 
-    uint64_t operator()(monad::bytes32_t const &x) const noexcept
+    [[gnu::always_inline]] inline uint64_t
+    operator()(monad::bytes32_t const &x) const noexcept
     {
         return std::hash<monad::bytes32_t>{}(x);
     }

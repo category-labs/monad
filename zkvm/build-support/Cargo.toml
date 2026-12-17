@@ -1,0 +1,15 @@
+[package]
+name = "monad-zkvm-build-support"
+description = "Shared build.rs helper for the monad zkVM guest crates"
+version = "0.1.0"
+edition = "2021"
+
+# Standalone so it stays out of the backend cargo workspaces.
+[workspace]
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+cc = "1"
+cmake = "0.1"

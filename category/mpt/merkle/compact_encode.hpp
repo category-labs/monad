@@ -28,8 +28,7 @@
 
 MONAD_MPT_NAMESPACE_BEGIN
 
-inline constexpr unsigned
-compact_encode_len(unsigned const si, unsigned const ei)
+constexpr unsigned compact_encode_len(unsigned const si, unsigned const ei)
 {
     MONAD_ASSERT(ei >= si);
     return (ei - si) / 2 + 1;
@@ -37,7 +36,7 @@ compact_encode_len(unsigned const si, unsigned const ei)
 
 // Transform the nibbles to its compact encoding
 // https://ethereum.org/en/developers/docs/data-structures-and-encoding/patricia-merkle-trie/
-[[nodiscard]] constexpr byte_string_view compact_encode(
+constexpr void compact_encode_raw(
     unsigned char *const res, NibblesView const nibbles, bool const terminating)
 {
     unsigned i = 0;
@@ -52,12 +51,13 @@ compact_encode_len(unsigned const si, unsigned const ei)
         i = 1;
     }
 
-    unsigned res_ci = 2;
-    for (; i < nibbles.nibble_size(); i++) {
-        set_nibble(res, res_ci, nibbles.get(i));
-        ++res_ci;
-    }
+    copy_nibbles(res, 2, nibbles.substr(i));
+}
 
+[[nodiscard]] constexpr byte_string_view compact_encode(
+    unsigned char *const res, NibblesView const nibbles, bool const terminating)
+{
+    compact_encode_raw(res, nibbles, terminating);
     return byte_string_view{
         res, nibbles.nibble_size() ? (nibbles.nibble_size() / 2 + 1) : 1u};
 }

@@ -15,23 +15,30 @@
 
 #include <category/core/address.hpp>
 #include <category/core/assert.h>
-#include <category/core/basic_formatter.hpp>
 #include <category/core/config.hpp>
+#include <category/core/int.hpp>
 #include <category/core/keccak.hpp>
+#include <category/core/log.hpp>
+#include <category/core/monad_exception.hpp>
 #include <category/core/runtime/uint256.hpp>
 #include <category/execution/ethereum/core/receipt.hpp>
 #include <category/execution/ethereum/core/rlp/transaction_rlp.hpp>
 #include <category/execution/ethereum/core/transaction.hpp>
 #include <category/execution/ethereum/trace/call_frame.hpp>
 #include <category/execution/ethereum/trace/call_tracer.hpp>
+#include <category/vm/evm/call_status.hpp>
+#include <category/vm/evm/message.hpp>
+#include <category/vm/evm/result.hpp>
 
-#include <evmc/evmc.h>
-#include <evmc/evmc.hpp>
 #include <nlohmann/json.hpp>
 #include <nlohmann/json_fwd.hpp>
 
+#include <quill/bundled/fmt/ranges.h>
+
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <span>
 #include <stack>
@@ -52,7 +59,9 @@ namespace
         json = to_json(frames[pos]);
 
         while (pos + 1 < frames.size()) {
-            MONAD_ASSERT(json.contains("depth"));
+            MONAD_ASSERT_THROW(
+                json.contains("depth"),
+                "JSON object does not contain 'depth' key");
             if (frames[pos + 1].depth > json["depth"]) {
                 nlohmann::json j;
                 pos++;
@@ -66,9 +75,9 @@ namespace
     }
 }
 
-void NoopCallTracer::on_enter(evmc_message const &) {}
+void NoopCallTracer::on_enter(vm::Message const &) {}
 
-void NoopCallTracer::on_exit(evmc::Result const &) {}
+void NoopCallTracer::on_exit(vm::Result const &) {}
 
 void NoopCallTracer::on_log(Receipt::Log) {}
 
@@ -87,85 +96,202 @@ std::span<CallFrame const> NoopCallTracer::get_call_frames() const
 }
 
 CallTracer::CallTracer(Transaction const &tx, std::vector<CallFrame> &frames)
-    : frames_(frames)
-    , tx_(tx)
+    : CallTracer(tx, frames, std::numeric_limits<size_t>::max())
 {
-    frames_.reserve(128);
+}
+
+CallTracer::CallFramesStack::CallFramesStack(std::vector<CallFrame> &frames)
+    : frames_(frames)
+{
     positions_.push(0);
 }
 
-void CallTracer::on_enter(evmc_message const &msg)
+void CallTracer::CallFramesStack::advance_position()
 {
-    MONAD_ASSERT(!positions_.empty());
-
+    MONAD_ASSERT_THROW(!positions_.empty(), "Positions stack is empty");
     positions_.top()++;
+}
+
+CallFrame &CallTracer::CallFramesStack::top_frame()
+{
+    MONAD_ASSERT_THROW(!last_.empty(), "Last stack is empty");
+    return frames_.at(last_.top());
+}
+
+CallFrame &CallTracer::CallFramesStack::pop_frame()
+{
+    MONAD_ASSERT_THROW(!frames_.empty(), "Frames vector is empty");
+    MONAD_ASSERT_THROW(!last_.empty(), "Last stack is empty");
+    MONAD_ASSERT_THROW(!positions_.empty(), "Positions stack is empty");
+
+    auto &frame = frames_.at(last_.top());
+    last_.pop();
+    positions_.pop();
+    return frame;
+}
+
+CallFrame &CallTracer::CallFramesStack::push_frame(CallFrame &&frame)
+{
+    advance_position();
     positions_.push(0);
+    frames_.emplace_back(std::move(frame));
+    last_.push(frames_.size() - 1);
+    return frames_.back();
+}
+
+CallFrame &
+CallTracer::CallFramesStack::push_selfdestruct_frame(CallFrame &&frame)
+{
+    // A selfdestruct requires an active frame on the stack.
+    MONAD_ASSERT_THROW(!last_.empty(), "Last stack is empty");
+    advance_position();
+    frames_.emplace_back(std::move(frame));
+    return frames_.back();
+}
+
+bool CallTracer::CallFramesStack::has_active_frame() const
+{
+    return !last_.empty();
+}
+
+size_t CallTracer::CallFramesStack::position() const
+{
+    MONAD_ASSERT_THROW(!positions_.empty(), "Positions stack is empty");
+    return positions_.top();
+}
+
+void CallTracer::CallFramesStack::reset()
+{
+    last_ = std::stack<size_t>{};
+    positions_ = std::stack<size_t>{};
+    positions_.push(0);
+}
+
+CallTracer::BoundedSize::BoundedSize(size_t const max)
+    : max_(max)
+{
+}
+
+CallTracer::BoundedSize::operator bool() const noexcept
+{
+    return !exceeded_;
+}
+
+CallTracer::BoundedSize &
+CallTracer::BoundedSize::operator+=(size_t const additional_size) noexcept
+{
+    if (exceeded_) {
+        return *this;
+    }
+
+    if (additional_size > max_ - current_) {
+        exceeded_ = true;
+    }
+    else {
+        current_ += additional_size;
+    }
+
+    return *this;
+}
+
+void CallTracer::BoundedSize::reset() noexcept
+{
+    current_ = 0;
+    exceeded_ = false;
+}
+
+CallTracer::CallTracer(
+    Transaction const &tx, std::vector<CallFrame> &frames,
+    size_t const max_size)
+    : frames_(frames)
+    , frames_stack_(frames_)
+    , tx_(tx)
+    , size_(max_size)
+{
+    size_t const initial_capacity =
+        std::min<size_t>(128, max_size / sizeof(CallFrame));
+    frames_.reserve(initial_capacity);
+}
+
+void CallTracer::on_enter(vm::Message const &msg)
+{
+    size_ += sizeof(CallFrame);
+    size_ += msg.input_size;
+    if (!size_) {
+        return;
+    }
 
     auto const depth = static_cast<uint64_t>(msg.depth);
 
     // This is to conform with quicknode RPC
-    Address const from =
-        msg.kind == EVMC_DELEGATECALL || msg.kind == EVMC_CALLCODE
-            ? msg.recipient
-            : msg.sender;
+    Address const from = msg.kind == vm::CallKind::DelegateCall ||
+                                 msg.kind == vm::CallKind::CallCode
+                             ? msg.recipient
+                             : msg.sender;
 
     std::optional<Address> to;
-    if (msg.kind == EVMC_CALL) {
+    if (msg.kind == vm::CallKind::Call) {
         to = msg.recipient;
     }
-    else if (msg.kind == EVMC_DELEGATECALL || msg.kind == EVMC_CALLCODE) {
+    else if (
+        msg.kind == vm::CallKind::DelegateCall ||
+        msg.kind == vm::CallKind::CallCode) {
         to = msg.code_address;
     }
 
-    frames_.emplace_back(CallFrame{
+    frames_stack_.push_frame(CallFrame{
         .type =
             [kind = msg.kind] {
                 switch (kind) {
-                case EVMC_CALL:
+                case vm::CallKind::Call:
                     return CallType::CALL;
-                case EVMC_DELEGATECALL:
+                case vm::CallKind::DelegateCall:
                     return CallType::DELEGATECALL;
-                case EVMC_CALLCODE:
+                case vm::CallKind::CallCode:
                     return CallType::CALLCODE;
-                case EVMC_CREATE:
+                case vm::CallKind::Create:
                     return CallType::CREATE;
-                case EVMC_CREATE2:
+                case vm::CallKind::Create2:
                     return CallType::CREATE2;
-                case EVMC_EOFCREATE:
-                    MONAD_ABORT(); // unsupported
                 }
                 MONAD_ABORT(); // unreachable
             }(),
         .flags = msg.flags,
         .from = from,
         .to = to,
-        .value = uint256_t::load_be(msg.value.bytes),
+        .value = load_be<uint256_t>(msg.value),
         .gas = depth == 0 ? tx_.gas_limit : static_cast<uint64_t>(msg.gas),
         .gas_used = 0,
         .input = msg.input_data == nullptr
                      ? byte_string{}
                      : byte_string{msg.input_data, msg.input_size},
         .output = {},
-        .status = EVMC_FAILURE,
+        .status = CallStatus::Failure,
         .depth = depth,
         .logs = std::vector<CallFrame::Log>{},
     });
-
-    last_.push(frames_.size() - 1);
 }
 
-void CallTracer::on_exit(evmc::Result const &res)
+void CallTracer::on_exit(vm::Result const &res)
 {
-    MONAD_ASSERT(!frames_.empty());
-    MONAD_ASSERT(!last_.empty());
-    MONAD_ASSERT(!positions_.empty());
+    size_t const output_size = res.status_code == CallStatus::Success ||
+                                       res.status_code == CallStatus::Revert
+                                   ? res.output_size
+                                   : 0;
+    size_ += output_size;
+    if (!size_) {
+        return;
+    }
 
-    auto &frame = frames_.at(last_.top());
+    CallFrame &frame = frames_stack_.pop_frame();
 
-    MONAD_ASSERT(frame.gas >= static_cast<uint64_t>(res.gas_left));
+    MONAD_ASSERT_THROW(
+        frame.gas >= static_cast<uint64_t>(res.gas_left),
+        "Frame gas is less than remaining gas");
     frame.gas_used = frame.gas - static_cast<uint64_t>(res.gas_left);
 
-    if (res.status_code == EVMC_SUCCESS || res.status_code == EVMC_REVERT) {
+    if (res.status_code == CallStatus::Success ||
+        res.status_code == CallStatus::Revert) {
         frame.output = res.output_size == 0
                            ? byte_string{}
                            : byte_string{res.output_data, res.output_size};
@@ -177,34 +303,38 @@ void CallTracer::on_exit(evmc::Result const &res)
                        ? std::nullopt
                        : std::optional{res.create_address};
     }
-
-    last_.pop();
-    positions_.pop();
 }
 
 void CallTracer::on_log(Receipt::Log log)
 {
-    MONAD_ASSERT(!frames_.empty());
-    MONAD_ASSERT(!last_.empty());
-    MONAD_ASSERT(!positions_.empty());
+    size_ += sizeof(CallFrame::Log);
+    size_ += log.data.size();
+    for (auto const &topic : log.topics) {
+        size_ += sizeof(topic);
+    }
+    if (!size_) {
+        return;
+    }
 
-    auto &frame = frames_.at(last_.top());
-    MONAD_ASSERT(frame.logs.has_value());
+    auto &frame = frames_stack_.top_frame();
+    MONAD_ASSERT_THROW(
+        frame.logs.has_value(), "Frame logs are not initialized");
 
-    frame.logs->emplace_back(std::move(log), positions_.top());
+    frame.logs->emplace_back(std::move(log), frames_stack_.position());
 }
 
 void CallTracer::on_self_destruct(
     Address const &from, Address const &to,
     uint256_t const &transferred_balance)
 {
-    MONAD_ASSERT(!last_.empty());
-    MONAD_ASSERT(!positions_.empty());
-    positions_.top()++;
+    size_ += sizeof(CallFrame);
+    if (!size_) {
+        return;
+    }
 
-    auto const &parent = frames_.at(last_.top());
+    auto const &parent = frames_stack_.top_frame();
 
-    frames_.emplace_back(CallFrame{
+    frames_stack_.push_selfdestruct_frame(CallFrame{
         .type = CallType::SELFDESTRUCT,
         .flags = 0,
         .from = from,
@@ -214,7 +344,7 @@ void CallTracer::on_self_destruct(
         .gas_used = 0,
         .input = {},
         .output = {},
-        .status = EVMC_SUCCESS, // TODO
+        .status = CallStatus::Success, // TODO
         .depth = parent.depth + 1,
         .logs = std::vector<CallFrame::Log>{},
     });
@@ -222,18 +352,22 @@ void CallTracer::on_self_destruct(
 
 void CallTracer::on_finish(uint64_t const gas_used)
 {
-    MONAD_ASSERT(!frames_.empty());
-    MONAD_ASSERT(last_.empty());
+    if (!size_) {
+        return;
+    }
+
+    MONAD_ASSERT_THROW(!frames_.empty(), "Frames vector is empty");
+    MONAD_ASSERT_THROW(
+        !frames_stack_.has_active_frame(),
+        "There is an active frame on the stack");
     frames_.front().gas_used = gas_used;
 }
 
 void CallTracer::reset()
 {
     frames_.clear();
-    last_ = std::stack<size_t>{};
-
-    positions_ = std::stack<size_t>{};
-    positions_.push(0);
+    frames_stack_.reset();
+    size_.reset();
 }
 
 std::span<CallFrame const> CallTracer::get_call_frames() const
@@ -241,19 +375,27 @@ std::span<CallFrame const> CallTracer::get_call_frames() const
     return frames_;
 }
 
+void CallTracer::check_size_limit() const
+{
+    MONAD_ASSERT_THROW(
+        static_cast<bool>(size_),
+        "call trace size exceeds maximum allowed size");
+}
+
 nlohmann::json CallTracer::to_json() const
 {
-    MONAD_ASSERT(!frames_.empty());
-    MONAD_ASSERT(frames_[0].depth == 0);
-
-    size_t pos = 0;
-
+    check_size_limit();
     nlohmann::json res{};
     auto const hash = keccak256(rlp::encode_transaction(tx_));
     auto const key = fmt::format(
         "0x{:02x}", fmt::join(std::as_bytes(std::span(hash.bytes)), ""));
     nlohmann::json value{};
+
+    MONAD_ASSERT_THROW(!frames_.empty(), "Frames vector is empty");
+    MONAD_ASSERT_THROW(frames_[0].depth == 0, "First frame depth is not zero");
+    size_t pos = 0;
     to_json_helper(frames_, value, pos);
+
     res[key] = value;
 
     return res;

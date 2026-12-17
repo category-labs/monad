@@ -32,8 +32,14 @@
 
 namespace monad::uint256::intrinsics
 {
-    [[gnu::always_inline]] constexpr inline uint64_t
-    force(uint64_t expr) noexcept
+    [[gnu::always_inline]] constexpr void keep_live(uint64_t expr) noexcept
+    {
+        if !consteval {
+            asm volatile("" : : "r"(expr));
+        }
+    }
+
+    [[gnu::always_inline]] constexpr uint64_t force(uint64_t expr) noexcept
     {
         if !consteval {
             asm("" : "+r"(expr));
@@ -60,11 +66,12 @@ namespace monad::uint256::intrinsics
         unsigned long long borrow_out = 0;
         uint64_t const sub_borrow =
             __builtin_subcll(lhs, rhs, borrow_in, &borrow_out);
-        // If we do not force the result here, clang replaces the sub/sbb chain
-        // with a long series of comparisons and flag logic which is worse
         return result_with_carry{
-            .value = force(sub_borrow), .carry = static_cast<bool>(borrow_out)};
+            .value = sub_borrow, .carry = static_cast<bool>(borrow_out)};
     }
+
+    // shld and shrd are single instructions and accept a shift of zero.
+    inline constexpr bool native_double_shift = true;
 
     [[gnu::always_inline]]
     inline uint64_t
@@ -295,25 +302,25 @@ namespace monad::uint256::intrinsics
 
     template <size_t I, size_t R, size_t M, size_t N>
     [[gnu::always_inline]]
-    inline void truncating_mul_recur(
+    inline void mul_truncating_recur(
         words_t<M> const &x, words_t<N> const &y,
         words_t<R> &__restrict__ result) noexcept
     {
         if constexpr (I < N) {
             mul_add_line<I, R, M>(x, y[I], result);
-            truncating_mul_recur<I + 1, R, M>(x, y, result);
+            mul_truncating_recur<I + 1, R, M>(x, y, result);
         }
     }
 
     template <size_t R, size_t M, size_t N>
     [[gnu::always_inline]]
     inline words_t<R>
-    truncating_mul(words_t<M> const &x, words_t<N> const &y) noexcept
+    mul_truncating(words_t<M> const &x, words_t<N> const &y) noexcept
         requires(0 < R && 0 < M && 0 < N && R <= M + N)
     {
         words_t<R> result;
         mul_line<R>(x, y[0], result);
-        truncating_mul_recur<1, R, M, N>(x, y, result);
+        mul_truncating_recur<1, R, M, N>(x, y, result);
         return result;
     }
 

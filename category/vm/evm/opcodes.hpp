@@ -18,14 +18,11 @@
 #include <category/core/assert.h>
 #include <category/vm/evm/traits.hpp>
 
-#include <evmc/evmc.hpp>
-
 #include <array>
-#include <cstddef>
 #include <cstdint>
-#include <exception>
 #include <string_view>
 #include <tuple>
+#include <utility>
 
 namespace monad::vm::compiler
 {
@@ -44,7 +41,8 @@ namespace monad::vm::compiler
          * program.
          *
          * This value is 0 for all instructions other than the `PUSHN` family,
-         * each of which expects N bytes to follow.
+         * each of which expects N bytes to follow, and `DUPN`, `SWAPN` and
+         * `EXCHANGE`, which expect one.
          */
         uint8_t num_args;
 
@@ -74,7 +72,8 @@ namespace monad::vm::compiler
         /**
          * The index within a set of related opcodes for this instruction.
          *
-         * N for all PUSHN, SWAPN, DUPN and LOGN instructions, and 0 otherwise.
+         * N for all PUSHN, SWAP1-16, DUP1-16 and LOGN instructions, and 0
+         * otherwise.
          */
         uint8_t index;
     };
@@ -156,6 +155,7 @@ namespace monad::vm::compiler
         BASEFEE = 0x48,
         BLOBHASH = 0x49,
         BLOBBASEFEE = 0x4A,
+        SLOTNUM = 0x4B,
         POP = 0x50,
         MLOAD = 0x51,
         MSTORE = 0x52,
@@ -241,6 +241,10 @@ namespace monad::vm::compiler
         LOG2 = 0xA2,
         LOG3 = 0xA3,
         LOG4 = 0xA4,
+        EXTENSION = 0xAE,
+        DUPN = 0xE6,
+        SWAPN = 0xE7,
+        EXCHANGE = 0xE8,
         CREATE = 0xF0,
         CALL = 0xF1,
         CALLCODE = 0xF2,
@@ -252,13 +256,6 @@ namespace monad::vm::compiler
         SELFDESTRUCT = 0xFF
     };
 
-    consteval monad_eth_revision
-    previous_evm_revision(monad_eth_revision const rev)
-    {
-        MONAD_DEBUG_ASSERT(std::to_underlying(rev) > 0);
-        return monad_eth_revision(std::to_underlying(rev) - 1);
-    }
-
     /**
      * Placeholder value representing an opcode value not currently used by the
      * EVM specification. The value of `unknown_opcode_info` is significant, so
@@ -266,6 +263,17 @@ namespace monad::vm::compiler
      */
     constexpr auto unknown_opcode_info =
         OpCodeInfo{"UNKNOWN", 0, 0, false, false, 0, 0};
+
+    template <Traits traits>
+    consteval std::string_view eip_4399_name()
+    {
+        return traits::eip_4399_active() ? "PREVRANDAO" : "DIFFICULTY";
+    }
+
+    consteval OpCodeInfo when(bool const available, OpCodeInfo const info)
+    {
+        return available ? info : unknown_opcode_info;
+    }
 
     /**
      * Lookup table of opcode info for each possible 1-byte opcode value.
@@ -276,24 +284,11 @@ namespace monad::vm::compiler
      * revisions and become valid in later ones).
      */
     template <Traits traits>
-    consteval std::array<OpCodeInfo, 256> make_opcode_table() = delete;
-
-    template <Traits traits>
-    constexpr std::array<OpCodeInfo, 256> opcode_table =
-        make_opcode_table<traits>();
-
-    consteval inline void add_opcode(
-        uint8_t const opcode, std::array<OpCodeInfo, 256> &table,
-        OpCodeInfo const info)
+    consteval std::array<OpCodeInfo, 256> make_opcode_table()
     {
-        MONAD_DEBUG_ASSERT(table[opcode] == unknown_opcode_info);
-        table[opcode] = info;
-    }
+        static_assert(traits::evm_rev() >= EvmRevision::Berlin);
 
-    template <>
-    consteval std::array<OpCodeInfo, 256>
-    make_opcode_table<EvmTraits<MONAD_ETH_CONSTANTINOPLE>>()
-    {
+        // clang-format off
         return {
             OpCodeInfo{"STOP", 0, 0, 0, false, 0, 0}, // 0x00
             OpCodeInfo{"ADD", 0, 2, 1, false, 3, 0}, // 0x01
@@ -326,7 +321,7 @@ namespace monad::vm::compiler
             OpCodeInfo{"SHL", 0, 2, 1, false, 3, 0}, // 0x1B,
             OpCodeInfo{"SHR", 0, 2, 1, false, 3, 0}, // 0x1C,
             OpCodeInfo{"SAR", 0, 2, 1, false, 3, 0}, // 0x1D,
-            unknown_opcode_info,
+            when(traits::eip_7939_active(), {"CLZ", 0, 1, 1, false, 5, 0}), // 0x1E,
             unknown_opcode_info,
 
             OpCodeInfo{"SHA3", 0, 2, 1, true, 30, 0}, // 0x20,
@@ -347,7 +342,7 @@ namespace monad::vm::compiler
             unknown_opcode_info,
 
             OpCodeInfo{"ADDRESS", 0, 0, 1, false, 2, 0}, // 0x30,
-            OpCodeInfo{"BALANCE", 0, 1, 1, true, 400, 0}, // 0x31,
+            OpCodeInfo{"BALANCE", 0, 1, 1, true, 100, 0}, // 0x31,
             OpCodeInfo{"ORIGIN", 0, 0, 1, false, 2, 0}, // 0x32,
             OpCodeInfo{"CALLER", 0, 0, 1, false, 2, 0}, // 0x33,
             OpCodeInfo{"CALLVALUE", 0, 0, 1, false, 2, 0}, // 0x34,
@@ -357,24 +352,24 @@ namespace monad::vm::compiler
             OpCodeInfo{"CODESIZE", 0, 0, 1, false, 2, 0}, // 0x38,
             OpCodeInfo{"CODECOPY", 0, 3, 0, true, 3, 0}, // 0x39,
             OpCodeInfo{"GASPRICE", 0, 0, 1, false, 2, 0}, // 0x3A,
-            OpCodeInfo{"EXTCODESIZE", 0, 1, 1, true, 700, 0}, // 0x3B,
-            OpCodeInfo{"EXTCODECOPY", 0, 4, 0, true, 700, 0}, // 0x3C,
+            OpCodeInfo{"EXTCODESIZE", 0, 1, 1, true, 100, 0}, // 0x3B,
+            OpCodeInfo{"EXTCODECOPY", 0, 4, 0, true, 100, 0}, // 0x3C,
             OpCodeInfo{"RETURNDATASIZE", 0, 0, 1, false, 2, 0}, // 0x3D,
             OpCodeInfo{"RETURNDATACOPY", 0, 3, 0, true, 3, 0}, // 0x3E,
-            OpCodeInfo{"EXTCODEHASH", 0, 1, 1, true, 400, 0}, // 0x3F,
+            OpCodeInfo{"EXTCODEHASH", 0, 1, 1, true, 100, 0}, // 0x3F,
 
             OpCodeInfo{"BLOCKHASH", 0, 1, 1, false, 20, 0}, // 0x40,
             OpCodeInfo{"COINBASE", 0, 0, 1, false, 2, 0}, // 0x41,
             OpCodeInfo{"TIMESTAMP", 0, 0, 1, false, 2, 0}, // 0x42,
             OpCodeInfo{"NUMBER", 0, 0, 1, false, 2, 0}, // 0x43,
-            OpCodeInfo{"DIFFICULTY", 0, 0, 1, false, 2, 0}, // 0x44,
+            OpCodeInfo{eip_4399_name<traits>(), 0, 0, 1, false, 2, 0}, // 0x44,
             OpCodeInfo{"GASLIMIT", 0, 0, 1, false, 2, 0}, // 0x45,
-            unknown_opcode_info,
-            unknown_opcode_info,
-            unknown_opcode_info,
-            unknown_opcode_info,
-            unknown_opcode_info,
-            unknown_opcode_info,
+            OpCodeInfo{"CHAINID", 0, 0, 1, false, 2, 0}, // 0x46,
+            OpCodeInfo{"SELFBALANCE", 0, 0, 1, false, 5, 0}, // 0x47,
+            when(traits::eip_3198_active(), {"BASEFEE", 0, 0, 1, false, 2, 0}), // 0x48,
+            when(traits::eip_4844_opcodes_active(), {"BLOBHASH", 0, 1, 1, false, 3, 0}), // 0x49,
+            when(traits::eip_4844_opcodes_active(), {"BLOBBASEFEE", 0, 0, 1, false, 2, 0}), // 0x4A,
+            when(traits::eip_7843_active(), {"SLOTNUM", 0, 0, 1, false, 2, 0}), // 0x4B,
             unknown_opcode_info,
             unknown_opcode_info,
             unknown_opcode_info,
@@ -384,18 +379,18 @@ namespace monad::vm::compiler
             OpCodeInfo{"MLOAD", 0, 1, 1, true, 3, 0}, // 0x51,
             OpCodeInfo{"MSTORE", 0, 2, 0, true, 3, 0}, // 0x52,
             OpCodeInfo{"MSTORE8", 0, 2, 0, true, 3, 0}, // 0x53,
-            OpCodeInfo{"SLOAD", 0, 1, 1, true, 200, 0}, // 0x54,
-            OpCodeInfo{"SSTORE", 0, 2, 0, true, 200, 0}, // 0x55,
+            OpCodeInfo{"SLOAD", 0, 1, 1, true, 100, 0}, // 0x54,
+            OpCodeInfo{"SSTORE", 0, 2, 0, true, traits::base_sstore_cost(), 0}, // 0x55,
             OpCodeInfo{"JUMP", 0, 1, 0, false, 8, 0}, // 0x56,
             OpCodeInfo{"JUMPI", 0, 2, 0, false, 10, 0}, // 0x57,
             OpCodeInfo{"PC", 0, 0, 1, false, 2, 0}, // 0x58,
             OpCodeInfo{"MSIZE", 0, 0, 1, false, 2, 0}, // 0x59,
             OpCodeInfo{"GAS", 0, 0, 1, false, 2, 0}, // 0x5A,
             OpCodeInfo{"JUMPDEST", 0, 0, 0, false, 1, 0}, // 0x5B,
-            unknown_opcode_info,
-            unknown_opcode_info,
-            unknown_opcode_info,
-            unknown_opcode_info,
+            when(traits::eip_1153_active(), {"TLOAD", 0, 1, 1, false, 100, 0}), // 0x5C,
+            when(traits::eip_1153_active(), {"TSTORE", 0, 2, 0, false, 100, 0}), // 0x5D,
+            when(traits::eip_5656_active(), {"MCOPY", 0, 3, 0, true, 3, 0}), // 0x5E,
+            when(traits::eip_3855_active(), {"PUSH0", 0, 0, 1, false, 2, 0}), // 0x5F,
 
             OpCodeInfo{"PUSH1", 1, 0, 1, false, 3, 1}, // 0x60,
             OpCodeInfo{"PUSH2", 2, 0, 1, false, 3, 2}, // 0x61,
@@ -479,7 +474,7 @@ namespace monad::vm::compiler
             unknown_opcode_info,
             unknown_opcode_info,
             unknown_opcode_info,
-            unknown_opcode_info,
+            when(traits::mip_7_active(), {"EXTENSION", 0, 0, 0, false, 0, 0}), // 0xAE
             unknown_opcode_info,
 
             unknown_opcode_info, // 0xB0
@@ -539,9 +534,11 @@ namespace monad::vm::compiler
             unknown_opcode_info,
             unknown_opcode_info,
             unknown_opcode_info,
-            unknown_opcode_info,
-            unknown_opcode_info,
-            unknown_opcode_info,
+            // EIP-8024: the stack fields are placeholders except for their
+            // difference, the net stack delta. See eip8024_stack_effect.
+            when(traits::eip_8024_active(), {"DUPN", 1, 0, 1, false, 3, 0}), // 0xE6,
+            when(traits::eip_8024_active(), {"SWAPN", 1, 0, 0, false, 3, 0}), // 0xE7,
+            when(traits::eip_8024_active(), {"EXCHANGE", 1, 0, 0, false, 3, 0}), // 0xE8,
             unknown_opcode_info,
             unknown_opcode_info,
             unknown_opcode_info,
@@ -551,228 +548,28 @@ namespace monad::vm::compiler
             unknown_opcode_info,
 
             OpCodeInfo{"CREATE", 0, 3, 1, true, 32000, 0}, // 0xF0,
-            OpCodeInfo{"CALL", 0, 7, 1, true, 700, 0}, // 0xF1,
-            OpCodeInfo{"CALLCODE", 0, 7, 1, true, 700, 0}, // 0xF2,
+            OpCodeInfo{"CALL", 0, 7, 1, true, 100, 0}, // 0xF1,
+            OpCodeInfo{"CALLCODE", 0, 7, 1, true, 100, 0}, // 0xF2,
             OpCodeInfo{"RETURN", 0, 2, 0, true, 0, 0}, // 0xF3,
-            OpCodeInfo{"DELEGATECALL", 0, 6, 1, true, 700, 0}, // 0xF4,
+            OpCodeInfo{"DELEGATECALL", 0, 6, 1, true, 100, 0}, // 0xF4,
             OpCodeInfo{"CREATE2", 0, 4, 1, true, 32000, 0}, // 0xF5,
             unknown_opcode_info,
             unknown_opcode_info,
             unknown_opcode_info,
             unknown_opcode_info,
-            OpCodeInfo{"STATICCALL", 0, 6, 1, true, 700, 0}, // 0xFA,
+            OpCodeInfo{"STATICCALL", 0, 6, 1, true, 100, 0}, // 0xFA,
             unknown_opcode_info,
             unknown_opcode_info,
             OpCodeInfo{"REVERT", 0, 2, 0, true, 0, 0}, // 0xFD,
             unknown_opcode_info,
             OpCodeInfo{"SELFDESTRUCT", 0, 1, 0, true, 5000, 0} // 0xFF,
         };
+        // clang-format on
     }
 
-    template <>
-    consteval std::array<OpCodeInfo, 256>
-    make_opcode_table<EvmTraits<MONAD_ETH_PETERSBURG>>()
-    {
-        auto table = make_opcode_table<
-            EvmTraits<previous_evm_revision(MONAD_ETH_PETERSBURG)>>();
-
-        // EIP-1283 reverted
-        table[SSTORE].min_gas = 5000;
-
-        return table;
-    }
-
-    template <>
-    consteval std::array<OpCodeInfo, 256>
-    make_opcode_table<EvmTraits<MONAD_ETH_ISTANBUL>>()
-    {
-        auto table = make_opcode_table<
-            EvmTraits<previous_evm_revision(MONAD_ETH_ISTANBUL)>>();
-
-        add_opcode(0x46, table, {"CHAINID", 0, 0, 1, false, 2, 0});
-        add_opcode(0x47, table, {"SELFBALANCE", 0, 0, 1, false, 5, 0});
-
-        // EIP-2200
-        table[SLOAD].min_gas = 800;
-        table[SSTORE].min_gas = 800;
-
-        // EIP-1884
-        table[BALANCE].min_gas = 700;
-        table[EXTCODEHASH].min_gas = 700;
-
-        return table;
-    }
-
-    template <>
-    consteval std::array<OpCodeInfo, 256>
-    make_opcode_table<EvmTraits<MONAD_ETH_BERLIN>>()
-    {
-        auto table = make_opcode_table<
-            EvmTraits<previous_evm_revision(MONAD_ETH_BERLIN)>>();
-
-        // EIP-2929
-        table[SLOAD].min_gas = 100;
-        table[SSTORE].min_gas = 100;
-        table[BALANCE].min_gas = 100;
-        table[EXTCODECOPY].min_gas = 100;
-        table[EXTCODEHASH].min_gas = 100;
-        table[EXTCODESIZE].min_gas = 100;
-        table[CALL].min_gas = 100;
-        table[CALLCODE].min_gas = 100;
-        table[DELEGATECALL].min_gas = 100;
-        table[STATICCALL].min_gas = 100;
-
-        return table;
-    }
-
-    template <>
-    consteval std::array<OpCodeInfo, 256>
-    make_opcode_table<EvmTraits<MONAD_ETH_LONDON>>()
-    {
-        auto table = make_opcode_table<
-            EvmTraits<previous_evm_revision(MONAD_ETH_LONDON)>>();
-
-        add_opcode(0x48, table, {"BASEFEE", 0, 0, 1, false, 2, 0});
-
-        return table;
-    }
-
-    template <>
-    consteval std::array<OpCodeInfo, 256>
-    make_opcode_table<EvmTraits<MONAD_ETH_PARIS>>()
-    {
-        auto table = make_opcode_table<
-            EvmTraits<previous_evm_revision(MONAD_ETH_PARIS)>>();
-
-        table[0x44].name = "PREVRANDAO";
-
-        return table;
-    }
-
-    template <>
-    consteval std::array<OpCodeInfo, 256>
-    make_opcode_table<EvmTraits<MONAD_ETH_SHANGHAI>>()
-    {
-        auto table = make_opcode_table<
-            EvmTraits<previous_evm_revision(MONAD_ETH_SHANGHAI)>>();
-
-        add_opcode(0x5F, table, {"PUSH0", 0, 0, 1, false, 2, 0});
-
-        return table;
-    }
-
-    template <>
-    consteval std::array<OpCodeInfo, 256>
-    make_opcode_table<EvmTraits<MONAD_ETH_CANCUN>>()
-    {
-        auto table = make_opcode_table<
-            EvmTraits<previous_evm_revision(MONAD_ETH_CANCUN)>>();
-
-        add_opcode(0x49, table, {"BLOBHASH", 0, 1, 1, false, 3, 0});
-        add_opcode(0x4A, table, {"BLOBBASEFEE", 0, 0, 1, false, 2, 0});
-        add_opcode(0x5C, table, {"TLOAD", 0, 1, 1, false, 100, 0});
-        add_opcode(0x5D, table, {"TSTORE", 0, 2, 0, false, 100, 0});
-        add_opcode(0x5E, table, {"MCOPY", 0, 3, 0, true, 3, 0});
-
-        return table;
-    }
-
-    template <>
-    consteval std::array<OpCodeInfo, 256>
-    make_opcode_table<EvmTraits<MONAD_ETH_PRAGUE>>()
-    {
-        return make_opcode_table<
-            EvmTraits<previous_evm_revision(MONAD_ETH_PRAGUE)>>();
-    }
-
-    template <>
-    consteval std::array<OpCodeInfo, 256>
-    make_opcode_table<EvmTraits<MONAD_ETH_OSAKA>>()
-    {
-        auto table = make_opcode_table<
-            EvmTraits<previous_evm_revision(MONAD_ETH_OSAKA)>>();
-
-        // https://eips.ethereum.org/EIPS/eip-7939
-        add_opcode(0x1E, table, {"CLZ", 0, 1, 1, false, 5, 0});
-        return table;
-    }
-
-    template <>
-    consteval std::array<OpCodeInfo, 256>
-    make_opcode_table<MonadTraits<MONAD_ZERO>>()
-    {
-        return make_opcode_table<MonadTraits<MONAD_ZERO>::evm_base>();
-    }
-
-    template <>
-    consteval std::array<OpCodeInfo, 256>
-    make_opcode_table<MonadTraits<MONAD_ONE>>()
-    {
-        return make_opcode_table<MonadTraits<MONAD_ONE>::evm_base>();
-    }
-
-    template <>
-    consteval std::array<OpCodeInfo, 256>
-    make_opcode_table<MonadTraits<MONAD_TWO>>()
-    {
-        return make_opcode_table<MonadTraits<MONAD_TWO>::evm_base>();
-    }
-
-    template <>
-    consteval std::array<OpCodeInfo, 256>
-    make_opcode_table<MonadTraits<MONAD_THREE>>()
-    {
-        return make_opcode_table<MonadTraits<MONAD_THREE>::evm_base>();
-    }
-
-    template <>
-    consteval std::array<OpCodeInfo, 256>
-    make_opcode_table<MonadTraits<MONAD_FOUR>>()
-    {
-        return make_opcode_table<MonadTraits<MONAD_FOUR>::evm_base>();
-    }
-
-    template <>
-    consteval std::array<OpCodeInfo, 256>
-    make_opcode_table<MonadTraits<MONAD_FIVE>>()
-    {
-        return make_opcode_table<MonadTraits<MONAD_FIVE>::evm_base>();
-    }
-
-    template <>
-    consteval std::array<OpCodeInfo, 256>
-    make_opcode_table<MonadTraits<MONAD_SIX>>()
-    {
-        return make_opcode_table<MonadTraits<MONAD_SIX>::evm_base>();
-    }
-
-    template <>
-    consteval std::array<OpCodeInfo, 256>
-    make_opcode_table<MonadTraits<MONAD_SEVEN>>()
-    {
-        return make_opcode_table<MonadTraits<MONAD_SEVEN>::evm_base>();
-    }
-
-    template <>
-    consteval std::array<OpCodeInfo, 256>
-    make_opcode_table<MonadTraits<MONAD_EIGHT>>()
-    {
-        return make_opcode_table<MonadTraits<MONAD_EIGHT>::evm_base>();
-    }
-
-    template <>
-    consteval std::array<OpCodeInfo, 256>
-    make_opcode_table<MonadTraits<MONAD_NINE>>()
-    {
-        return make_opcode_table<MonadTraits<MONAD_NINE>::evm_base>();
-    }
-
-    template <>
-    consteval std::array<OpCodeInfo, 256>
-    make_opcode_table<MonadTraits<MONAD_NEXT>>()
-    {
-        return make_opcode_table<MonadTraits<MONAD_NEXT>::evm_base>();
-    }
+    template <Traits traits>
+    constexpr std::array<OpCodeInfo, 256> opcode_table =
+        make_opcode_table<traits>();
 
     /**
      * Returns `true` if `opcode` is an invalid opcode at this revision.
@@ -789,6 +586,24 @@ namespace monad::vm::compiler
         return is_unknown_opcode_info<traits>(opcode_table<traits>[opcode]);
     }
 
+    template <Traits traits>
+    consteval std::array<OpCodeInfo, 256> make_extension_opcode_table()
+    {
+        std::array<OpCodeInfo, 256> table{};
+        table.fill(unknown_opcode_info);
+        return table;
+    }
+
+    template <Traits traits>
+    constexpr std::array<OpCodeInfo, 256> extension_opcode_table = [] {
+        auto const table = make_extension_opcode_table<traits>();
+        MONAD_ASSERT(table[JUMPDEST] == unknown_opcode_info);
+        for (unsigned i = PUSH1; i <= PUSH32; ++i) {
+            MONAD_ASSERT(table[i] == unknown_opcode_info);
+        }
+        return table;
+    }();
+
     /**
      * Returns `true` if `opcode` belongs to the `PUSHN` family of EVM opcodes.
      */
@@ -798,7 +613,7 @@ namespace monad::vm::compiler
     }
 
     /**
-     * Returns `true` if `opcode` belongs to the `SWAPN` family of EVM opcodes.
+     * Returns `true` if `opcode` is one of the SWAP1-SWAP16 opcodes.
      */
     constexpr bool is_swap_opcode(uint8_t const opcode)
     {
@@ -806,7 +621,7 @@ namespace monad::vm::compiler
     }
 
     /**
-     * Returns `true` if `opcode` belongs to the `DUPN` family of EVM opcodes.
+     * Returns `true` if `opcode` is one of the DUP1-DUP16 opcodes.
      */
     constexpr bool is_dup_opcode(uint8_t const opcode)
     {
@@ -821,8 +636,130 @@ namespace monad::vm::compiler
         return opcode >= LOG0 && opcode <= LOG4;
     }
 
+    constexpr bool is_eip8024_opcode(uint8_t const opcode)
+    {
+        return opcode == DUPN || opcode == SWAPN || opcode == EXCHANGE;
+    }
+
+    constexpr bool has_operand_dependent_stack_effect(uint8_t const opcode)
+    {
+        return is_eip8024_opcode(opcode);
+    }
+
+    // An allowed immediate is never JUMPDEST (0x5B) or PUSH1-32 (0x60-0x7F).
+    constexpr bool eip8024_single_disallowed(uint8_t const x)
+    {
+        return x > 90 && x < 128;
+    }
+
+    constexpr bool eip8024_pair_disallowed(uint8_t const x)
+    {
+        return x > 81 && x < 128;
+    }
+
+    constexpr bool
+    eip8024_immediate_valid(uint8_t const opcode, uint8_t const x)
+    {
+        return opcode == EXCHANGE ? !eip8024_pair_disallowed(x)
+                                  : !eip8024_single_disallowed(x);
+    }
+
+    constexpr uint8_t eip8024_decode_single(uint8_t const x)
+    {
+        MONAD_ASSERT(!eip8024_single_disallowed(x));
+        return static_cast<uint8_t>((x + 145u) & 255u);
+    }
+
+    constexpr std::pair<uint8_t, uint8_t> eip8024_decode_pair(uint8_t const x)
+    {
+        MONAD_ASSERT(!eip8024_pair_disallowed(x));
+        unsigned const nibbles = x ^ 143u;
+        unsigned const hi = nibbles >> 4;
+        unsigned const lo = nibbles & 15u;
+        if (hi < lo) {
+            return {static_cast<uint8_t>(hi + 1), static_cast<uint8_t>(lo + 1)};
+        }
+        return {static_cast<uint8_t>(lo + 1), static_cast<uint8_t>(29 - hi)};
+    }
+
+    // The logical operands of a valid immediate: {n, 0} for DUPN and SWAPN,
+    // {n, m} for EXCHANGE.
+    constexpr std::pair<uint8_t, uint8_t>
+    eip8024_operands(uint8_t const opcode, uint8_t const imm)
+    {
+        if (opcode == EXCHANGE) {
+            return eip8024_decode_pair(imm);
+        }
+        MONAD_ASSERT(opcode == DUPN || opcode == SWAPN);
+        return {eip8024_decode_single(imm), 0};
+    }
+
+    struct Eip8024StackEffect
+    {
+        uint8_t min_stack;
+        uint8_t stack_increase;
+    };
+
+    constexpr Eip8024StackEffect eip8024_stack_effect(
+        uint8_t const opcode, std::pair<uint8_t, uint8_t> const operands)
+    {
+        auto const [n, m] = operands;
+        if (opcode == DUPN) {
+            return {n, static_cast<uint8_t>(n + 1)};
+        }
+        if (opcode == SWAPN) {
+            return {static_cast<uint8_t>(n + 1), static_cast<uint8_t>(n + 1)};
+        }
+        MONAD_ASSERT(opcode == EXCHANGE);
+        return {static_cast<uint8_t>(m + 1), static_cast<uint8_t>(m + 1)};
+    }
+
+    constexpr bool eip8024_single_operand_valid(uint32_t const n)
+    {
+        return n >= 17 && n <= 235;
+    }
+
+    constexpr bool eip8024_pair_operand_valid(uint8_t const n, uint8_t const m)
+    {
+        return n >= 1 && n < m && (n + m) <= 30;
+    }
+
+    constexpr uint8_t eip8024_encode_single(uint32_t const n)
+    {
+        MONAD_ASSERT(eip8024_single_operand_valid(n));
+        return static_cast<uint8_t>((n + 111u) & 255u);
+    }
+
+    constexpr uint8_t eip8024_encode_pair(uint8_t const n, uint8_t const m)
+    {
+        MONAD_ASSERT(eip8024_pair_operand_valid(n, m));
+        uint8_t q;
+        uint8_t r;
+        if (m <= 16) {
+            q = static_cast<uint8_t>(n - 1);
+            r = static_cast<uint8_t>(m - 1);
+        }
+        else {
+            q = static_cast<uint8_t>(29 - m);
+            r = static_cast<uint8_t>(n - 1);
+        }
+        auto const k = static_cast<uint8_t>((q << 4) | r);
+        return static_cast<uint8_t>(k ^ 143);
+    }
+
+    // Inverse of eip8024_operands.
+    constexpr uint8_t eip8024_immediate(
+        uint8_t const opcode, std::pair<uint8_t, uint8_t> const operands)
+    {
+        if (opcode == EXCHANGE) {
+            return eip8024_encode_pair(operands.first, operands.second);
+        }
+        MONAD_ASSERT(opcode == DUPN || opcode == SWAPN);
+        return eip8024_encode_single(operands.first);
+    }
+
     /**
-     * Opcode must be the opcode of some DUPN instruction.
+     * Opcode must be one of DUP1-DUP16.
      * Returns `N`.
      */
     constexpr uint8_t get_dup_opcode_index(uint8_t const opcode)
@@ -833,7 +770,7 @@ namespace monad::vm::compiler
     }
 
     /**
-     * Opcode must be the opcode of some SWAPN instruction.
+     * Opcode must be one of SWAP1-SWAP16.
      * Returns `N`.
      */
     constexpr uint8_t get_swap_opcode_index(uint8_t const opcode)
@@ -849,7 +786,7 @@ namespace monad::vm::compiler
      */
     constexpr uint8_t get_push_opcode_index(uint8_t const opcode)
     {
-        MONAD_DEBUG_ASSERT(is_push_opcode(opcode));
+        MONAD_ASSERT(is_push_opcode(opcode));
         return opcode - PUSH0;
     }
 
@@ -864,7 +801,7 @@ namespace monad::vm::compiler
     }
 
     /**
-     * Opcode must be the opcode of some DUPN, SWAPN, PUSHN or LOGN instruction.
+     * Opcode must be one of DUP1-DUP16, SWAP1-SWAP16, PUSHN or LOGN.
      * Returns `N`.
      */
     constexpr uint8_t get_opcode_index(uint8_t const opcode)

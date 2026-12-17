@@ -28,11 +28,13 @@
 #include <category/mpt/find_request_sender.hpp>
 #include <category/mpt/nibbles_view.hpp>
 #include <category/mpt/node.hpp>
+#include <category/mpt/state_machine_kind.hpp>
 #include <category/mpt/traverse.hpp>
 #include <category/mpt/trie.hpp>
 #include <category/mpt/update.hpp>
 
 #include <memory>
+#include <optional>
 
 MONAD_MPT_NAMESPACE_BEGIN
 
@@ -40,6 +42,7 @@ struct OnDiskDbConfig;
 struct ReadOnlyOnDiskDbConfig;
 struct StateMachine;
 struct TraverseMachine;
+struct OrderedTraverseMachine;
 struct AsyncContext;
 
 namespace test
@@ -59,32 +62,19 @@ struct AsyncIOContext
     explicit AsyncIOContext(OnDiskDbConfig const &options);
 };
 
-class RODb
+struct DbStorageStats
 {
-    struct Impl;
-    std::unique_ptr<Impl> impl_;
-
-public:
-    explicit RODb(ReadOnlyOnDiskDbConfig const &);
-    ~RODb();
-
-    RODb(RODb const &) = delete;
-    RODb(RODb &&) = delete;
-    RODb &operator=(RODb const &) = delete;
-    RODb &operator=(RODb &&) = delete;
-
-    Result<NodeCursor>
-    find(NodeCursor const &, NibblesView, uint64_t block_id) const;
-    Result<NodeCursor> find(NibblesView prefix, uint64_t block_id) const;
-
-    uint64_t get_latest_version() const;
-    uint64_t get_earliest_version() const;
-    bool traverse(
-        NodeCursor const &, TraverseMachine &, uint64_t block_id,
-        size_t concurrency_limit = 4096);
+    uint64_t disk_capacity_bytes;
+    uint64_t disk_used_bytes;
 };
 
-// RW, ROBlocking, InMemory
+// A Db is bound to one timeline. The constructors below produce a primary
+// Db; a secondary Db is obtained from activate_secondary_timeline /
+// open_secondary_timeline. Both instances share the underlying UpdateAux
+// and worker thread via the on-disk service thread held inside the Impl.
+// During the dual-timeline migration the timelines differ in encoding and,
+// once post-fork commits go to the page-encoded timeline only, in which
+// versions they have on file.
 class Db
 {
 private:
@@ -93,24 +83,40 @@ private:
     struct Impl;
     class RWOnDisk;
     class ROOnDiskBlocking;
+    class ROOnDiskAsync;
     class InMemory;
 
     std::unique_ptr<Impl> impl_;
 
+    explicit Db(std::unique_ptr<Impl> impl);
+
 public:
-    explicit Db(std::unique_ptr<StateMachine>); // In-memory mode
-    Db(std::unique_ptr<StateMachine>, OnDiskDbConfig const &);
-    explicit Db(AsyncIOContext &);
+    explicit Db(std::unique_ptr<StateMachine>); // in-memory
+    Db(std::unique_ptr<StateMachine>, OnDiskDbConfig const &); // on-disk RW
+    // Production on-disk RW: reads the primary timeline's state_machine_kind
+    // from db_metadata (routed via primary_ring_idx, so it follows the role
+    // label across promote, not a fixed physical ring), constructs the
+    // StateMachine via the registry in category/mpt/state_machine_kind.hpp,
+    // and owns the SM internally. Caller must have registered the relevant
+    // kinds at process start (e.g. monad::register_ethereum_state_machines()).
+    explicit Db(OnDiskDbConfig const &);
+    // On-disk RO served by a dedicated service thread that owns the node
+    // cache and pumps the i/o. find/traverse may be called from fibers on
+    // any thread.
+    explicit Db(ReadOnlyOnDiskDbConfig const &);
+    explicit Db(
+        AsyncIOContext &,
+        timeline_id tid = timeline_id::primary); // on-disk RO blocking
 
     Db(Db const &) = delete;
-    Db(Db &&) = delete;
+    Db(Db &&) noexcept;
     Db &operator=(Db const &) = delete;
-    Db &operator=(Db &&) = delete;
+    Db &operator=(Db &&) noexcept;
     ~Db();
 
-    // The `block_id` parameter specify the version to read from, and is also
-    // used for version control validation. These calls may wait on a fiber
-    // future.
+    // `block_id` is both the version to read and the validity check.
+    // These calls may block on a fiber future and read from this Db's
+    // bound timeline. An empty key returns the start cursor as is.
     Result<NodeCursor>
     find(NodeCursor const &, NibblesView, uint64_t block_id) const;
     Result<NodeCursor> find(NibblesView prefix, uint64_t block_id) const;
@@ -152,6 +158,12 @@ public:
     bool
     traverse_blocking(NodeCursor const &, TraverseMachine &, uint64_t block_id);
 
+    // Parallel traversal that visits nodes in key order. Read-only Db only:
+    // the traversal drives AsyncIO on the calling thread.
+    bool traverse_ordered(
+        NodeCursor const &, OrderedTraverseMachine &, uint64_t block_id,
+        size_t concurrency_limit = 4096);
+
     // Variant that lets the caller supply a `children_of(mask) -> range`
     // factory controlling the order in which a node's children are visited.
     // The factory is invoked once per node; its returned range must own its
@@ -163,7 +175,12 @@ public:
     {
         MONAD_ASSERT(cursor.is_valid());
         return preorder_traverse_blocking(
-            aux(), *cursor.node, machine, block_id, std::move(children_of));
+            aux(),
+            *cursor.node,
+            machine,
+            block_id,
+            tid(),
+            std::move(children_of));
     }
 
     uint64_t get_latest_version() const;
@@ -182,14 +199,70 @@ public:
     bool is_on_disk() const;
     bool is_read_only() const;
 
+    // Storage-pool device accounting for on-disk Dbs; zeros when not on disk.
+    // Safe on a read-only handle while the writer is live.
+    DbStorageStats get_storage_stats() const;
+
+    // Timeline lifecycle (callable on the primary Db only).
+    //
+    // All three require the secondary Db (if one was issued) to be
+    // destroyed first; that invariant is asserted via the worker
+    // thread's shared_ptr refcount.
+
+    // Activate the secondary ring and return a Db bound to it. The
+    // secondary timeline starts empty; its compaction state and version
+    // bounds are seeded by the first secondary upsert.
+    [[nodiscard]] Db activate_secondary_timeline(
+        std::unique_ptr<StateMachine> secondary_machine);
+
+    // Attach to a secondary ring that was activated in a prior process
+    // and persisted on disk. Returns nullopt if no secondary is active.
+    [[nodiscard]] std::optional<Db>
+    open_secondary_timeline(std::unique_ptr<StateMachine> secondary_machine);
+
+    // Production variant: read the secondary timeline's persisted
+    // state_machine_kind from db_metadata (routed via primary_ring_idx ^ 1,
+    // so it tracks the secondary role across promote, not a fixed physical
+    // ring) and construct the StateMachine via the registry. Returns nullopt
+    // if no secondary is active. Stamping the kind is the operator's job
+    // (monad-mpt --activate-secondary --state-machine <kind>).
+    //
+    // On a read-only Db no StateMachine is built; the returned Db shares
+    // this Db's service thread and node cache.
+    [[nodiscard]] std::optional<Db> open_secondary_timeline();
+
+    // Swap primary and secondary slots. Clears the primary Db's
+    // StateMachine binding so a missed close+reopen (the expected next
+    // step) traps on the next upsert instead of silently using the old
+    // machine on the promoted trie.
+    void promote_secondary_to_primary();
+
+    void deactivate_secondary_timeline();
+
+    bool timeline_active(timeline_id tid) const;
+
+    // Whether `version` is on disk in this Db's bound timeline.
+    bool version_is_valid_ondisk(uint64_t version) const;
+
+    // The timeline this Db is bound to (primary for ctor-constructed
+    // and in-memory Dbs; secondary for Dbs returned by the activate /
+    // open_secondary_timeline factories).
+    timeline_id tid() const;
+
+    // Returns the state_machine_kind stamped on this Db's bound timeline
+    // in db_metadata. On-disk Dbs read it from the metadata superblock;
+    // in-memory Dbs return the kind() of the StateMachine they were
+    // constructed with.
+    state_machine_kind state_machine_type() const;
+
 private:
     friend struct test::DbAccessor;
     UpdateAux const &aux() const;
     UpdateAux &aux();
 };
 
-// The following are not threadsafe. Please use async get from the RODb owning
-// thread.
+// The following are not threadsafe. Please use async get from the thread that
+// owns the Db.
 
 struct AsyncContext
 {
@@ -197,6 +270,9 @@ struct AsyncContext
         uint64_t, std::vector<std::function<void(std::shared_ptr<Node>)>>>;
 
     UpdateAux &aux;
+    // Timeline of the Db this context was created from; the async senders
+    // route root lookups and version-validity checks through it.
+    timeline_id const tid;
     NodeCache node_cache;
     inflight_root_t inflight_roots;
     AsyncInflightNodes inflight_nodes;
@@ -283,6 +359,7 @@ inline detail::TraverseSender make_traverse_sender(
         std::move(traverse_root),
         std::move(machine),
         block_id,
+        context->tid,
         concurrency_limit};
 }
 

@@ -30,9 +30,6 @@
 #include <category/vm/evm/traits.hpp>
 #include <monad/test/config.hpp>
 
-#include <evmc/evmc.h>
-#include <evmc/evmc.hpp>
-
 #include <nlohmann/json.hpp>
 #include <nlohmann/json_fwd.hpp>
 
@@ -48,6 +45,8 @@
 #include <fstream>
 #include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
 MONAD_ANONYMOUS_NAMESPACE_BEGIN
 
@@ -55,7 +54,12 @@ template <Traits traits>
 void process_transaction(Transaction const &txn, nlohmann::json const &expected)
 {
     if (auto const result = static_validate_transaction<traits>(
-            txn, std::nullopt, std::nullopt, 1);
+            txn,
+            std::nullopt,
+            std::nullopt,
+            1,
+            default_blob_schedule<traits>(),
+            ExecutionMode{});
         result.has_error()) {
         EXPECT_TRUE(expected.contains("exception"));
     }
@@ -79,17 +83,18 @@ void process_transaction(Transaction const &txn, nlohmann::json const &expected)
 }
 
 void process_transaction(
-    std::variant<monad_eth_revision, monad_revision> const &revision,
+    std::variant<EvmRevision, monad_revision> const &revision,
     Transaction const &txn, nlohmann::json const &expected)
 {
-    if (std::holds_alternative<monad_eth_revision>(revision)) {
-        auto const rev = std::get<monad_eth_revision>(revision);
-        MONAD_ASSERT(rev != MONAD_ETH_CONSTANTINOPLE);
+    if (std::holds_alternative<EvmRevision>(revision)) {
+        auto const rev = std::get<EvmRevision>(revision);
         SWITCH_EVM_TRAITS(process_transaction, txn, expected);
+        MONAD_ASSERT(false);
     }
     else {
         auto const rev = std::get<monad_revision>(revision);
         SWITCH_MONAD_TRAITS(process_transaction, txn, expected);
+        MONAD_ASSERT(false);
     }
 }
 
@@ -145,7 +150,8 @@ void TransactionTest::TestBody()
     if (!executed && revision_.has_value()) {
         std::visit(
             [](auto const &r) {
-                GTEST_SKIP() << "no test cases found for revision=" << r;
+                GTEST_SKIP() << "no test cases found for revision="
+                             << std::to_underlying(r);
             },
             revision_.value());
     }
@@ -153,8 +159,7 @@ void TransactionTest::TestBody()
 
 void register_transaction_tests_path(
     std::filesystem::path const &root,
-    std::optional<std::variant<monad_eth_revision, monad_revision>> const
-        &revision)
+    std::optional<std::variant<EvmRevision, monad_revision>> const &revision)
 {
     namespace fs = std::filesystem;
     MONAD_ASSERT(fs::exists(root));
@@ -183,8 +188,14 @@ void register_transaction_tests_path(
     };
 
     if (fs::is_directory(root)) {
+        std::vector<fs::path> paths;
         for (auto const &entry : fs::recursive_directory_iterator{root}) {
-            register_test(entry.path());
+            paths.push_back(entry.path());
+        }
+        // gtest shards by registration index, so all shards must agree on it
+        std::ranges::sort(paths);
+        for (auto const &path : paths) {
+            register_test(path);
         }
     }
     else {
@@ -194,8 +205,7 @@ void register_transaction_tests_path(
 }
 
 void register_transaction_tests(
-    std::optional<std::variant<monad_eth_revision, monad_revision>> const
-        &revision)
+    std::optional<std::variant<EvmRevision, monad_revision>> const &revision)
 {
     register_transaction_tests_path(
         test_resource::ethereum_tests_dir / "TransactionTests", revision);

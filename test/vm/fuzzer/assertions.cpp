@@ -13,91 +13,132 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-#include "account.hpp"
-#include "state.hpp"
-
 #include <category/core/assert.h>
-
-#include <evmc/evmc.h>
-#include <evmc/evmc.hpp>
+#include <category/execution/ethereum/state3/state.hpp>
+#include <category/vm/evm/result.hpp>
 
 #include <algorithm>
 #include <span>
-
-using namespace evmone::state;
+#include <unordered_map>
 
 namespace monad::vm::fuzzing
 {
-    void assert_equal(StorageValue const &a, StorageValue const &b)
+    void assert_equal(
+        AccountState::StorageMap const &a, AccountState::StorageMap const &b)
     {
-        MONAD_ASSERT(a.current == b.current);
-        MONAD_ASSERT(a.original == b.original);
-        MONAD_ASSERT(a.access_status == b.access_status);
+        MONAD_ASSERT(a.size() == b.size());
+        for (auto const &[k, v] : a) {
+            auto const *found = b.find(k);
+            MONAD_ASSERT(found != nullptr);
+            MONAD_ASSERT(*found == v);
+        }
     }
 
-    void assert_equal(Account const &a, Account const &b)
+    static bool is_cached_read(
+        State const &s, Address const &k, bytes32_t const &key,
+        bytes32_t const &value)
     {
-        MONAD_ASSERT(a.transient_storage.size() == b.transient_storage.size());
-        for (auto const &[k, v] : a.transient_storage) {
-            auto const found = b.transient_storage.find(k);
-            MONAD_ASSERT(found != b.transient_storage.end());
-            MONAD_ASSERT(found->second == v);
+        auto const it = s.original().find(k);
+        if (it == s.original().end()) {
+            return false;
         }
-
-        MONAD_ASSERT(a.storage.size() == b.storage.size());
-        for (auto const &[k, v] : a.storage) {
-            auto const found = b.storage.find(k);
-            MONAD_ASSERT(found != b.storage.end());
-            assert_equal(v, found->second);
-        }
-
-        MONAD_ASSERT(a.nonce == b.nonce);
-        MONAD_ASSERT(a.balance == b.balance);
-        MONAD_ASSERT(a.code_hash == b.code_hash);
-        MONAD_ASSERT(a.destructed == b.destructed);
-        MONAD_ASSERT(a.erase_if_empty == b.erase_if_empty);
-        MONAD_ASSERT(a.just_created == b.just_created);
-        MONAD_ASSERT(a.access_status == b.access_status);
+        auto const *const original = it->second.storage_.find(key);
+        return original && *original == value;
     }
 
-    void assert_equal(State const &a, State const &b)
+    // A frame the compiler fails early can skip reads that the other side
+    // makes before failing; their cached originals reach the storage map
+    // when the account is next written.
+    static void assert_equal_storage(
+        Address const &k, State const &a, AccountState const &as,
+        State const &b, AccountState const &bs)
     {
-        auto const &a_accs = a.get_modified_accounts();
-        auto const &b_accs = b.get_modified_accounts();
-
-        MONAD_ASSERT(a_accs.size() == b_accs.size());
-        for (auto const &[k, v] : a_accs) {
-            auto const found = b_accs.find(k);
-            MONAD_ASSERT(found != b_accs.end());
-            assert_equal(v, found->second);
+        for (auto const &[key, v] : as.storage_) {
+            if (auto const *const found = bs.storage_.find(key)) {
+                MONAD_ASSERT(*found == v);
+            }
+            else {
+                MONAD_ASSERT(is_cached_read(a, k, key, v));
+            }
+        }
+        for (auto const &[key, v] : bs.storage_) {
+            if (!as.storage_.find(key)) {
+                MONAD_ASSERT(is_cached_read(b, k, key, v));
+            }
         }
     }
 
     void assert_equal(
-        evmc::Result const &evmone_result, evmc::Result const &compiler_result,
+        Address const &k, State &a, AccountState const &as, State &b,
+        AccountState const &bs)
+    {
+        MONAD_ASSERT(a.account_exists(k) == b.account_exists(k));
+        MONAD_ASSERT(a.get_nonce(k) == b.get_nonce(k));
+        MONAD_ASSERT(a.account_is_dead(k) == b.account_is_dead(k));
+        MONAD_ASSERT(a.get_balance(k) == b.get_balance(k));
+        MONAD_ASSERT(a.get_original_balance(k) == b.get_original_balance(k));
+        MONAD_ASSERT(a.get_code_hash(k) == b.get_code_hash(k));
+        MONAD_ASSERT(a.is_destructed(k) == b.is_destructed(k));
+        MONAD_ASSERT(
+            a.is_current_incarnation(k) == b.is_current_incarnation(k));
+        MONAD_ASSERT(a.is_touched(k) == b.is_touched(k));
+
+        assert_equal_storage(k, a, as, b, bs);
+        assert_equal(as.transient_storage_, bs.transient_storage_);
+        MONAD_ASSERT(as.get_accessed_storage() == bs.get_accessed_storage());
+    }
+
+    void assert_equal(State &a, State &b)
+    {
+        MONAD_ASSERT(a.current().size() == b.current().size());
+
+        // Deep copy to prevent mutation of the given account maps:
+        std::unordered_map<Address, AccountState> a_accs;
+        for (auto const &[k, v] : a.current()) {
+            MONAD_ASSERT(v.size() == 1);
+            auto const [_, is_new] = a_accs.insert({k, v.recent()});
+            MONAD_ASSERT(is_new);
+        }
+        std::unordered_map<Address, AccountState> b_accs;
+        for (auto const &[k, v] : b.current()) {
+            MONAD_ASSERT(v.size() == 1);
+            auto const [_, is_new] = b_accs.insert({k, v.recent()});
+            MONAD_ASSERT(is_new);
+        }
+
+        for (auto const &[k, v] : a_accs) {
+            auto const found = b_accs.find(k);
+            MONAD_ASSERT(found != b_accs.end());
+            assert_equal(k, a, v, b, found->second);
+        }
+    }
+
+    void assert_equal(
+        vm::Result const &spec_result, vm::Result const &compiler_result,
         bool const strict_out_of_gas)
     {
         MONAD_ASSERT(std::ranges::equal(
-            evmone_result.create_address.bytes,
+            spec_result.create_address.bytes,
             compiler_result.create_address.bytes));
 
-        MONAD_ASSERT(evmone_result.gas_left == compiler_result.gas_left);
-        MONAD_ASSERT(evmone_result.gas_refund == compiler_result.gas_refund);
+        MONAD_ASSERT(spec_result.gas_left == compiler_result.gas_left);
+        MONAD_ASSERT(spec_result.gas_refund == compiler_result.gas_refund);
 
         MONAD_ASSERT(std::ranges::equal(
-            std::span(evmone_result.output_data, evmone_result.output_size),
+            std::span(spec_result.output_data, spec_result.output_size),
             std::span(
                 compiler_result.output_data, compiler_result.output_size)));
 
-        switch (evmone_result.status_code) {
-        case EVMC_SUCCESS:
-        case EVMC_REVERT:
+        switch (spec_result.status_code) {
+        case CallStatus::Success:
+        case CallStatus::Revert:
             MONAD_ASSERT(
-                evmone_result.status_code == compiler_result.status_code);
+                spec_result.status_code == compiler_result.status_code);
             break;
-        case EVMC_OUT_OF_GAS: {
+        case CallStatus::OutOfGas: {
             if (strict_out_of_gas) {
-                MONAD_ASSERT(compiler_result.status_code == EVMC_OUT_OF_GAS);
+                MONAD_ASSERT(
+                    compiler_result.status_code == CallStatus::OutOfGas);
             }
             else {
                 // For the compiler, we allow a relaxed check for out-of-gas,
@@ -106,14 +147,14 @@ namespace monad::vm::fuzzing
                 // statically produce a generic error for code that would
                 // dynamically run out of gas.
                 MONAD_ASSERT(
-                    compiler_result.status_code == EVMC_OUT_OF_GAS ||
-                    compiler_result.status_code == EVMC_FAILURE);
+                    compiler_result.status_code == CallStatus::OutOfGas ||
+                    compiler_result.status_code == CallStatus::Failure);
             }
             break;
         }
         default:
-            MONAD_ASSERT(compiler_result.status_code != EVMC_SUCCESS);
-            MONAD_ASSERT(compiler_result.status_code != EVMC_REVERT);
+            MONAD_ASSERT(compiler_result.status_code != CallStatus::Success);
+            MONAD_ASSERT(compiler_result.status_code != CallStatus::Revert);
             break;
         }
     }

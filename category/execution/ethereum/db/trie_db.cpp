@@ -19,55 +19,48 @@
 #include <category/core/bytes.hpp>
 #include <category/core/config.hpp>
 #include <category/core/hex.hpp>
-#include <category/core/keccak.h>
 #include <category/core/keccak.hpp>
 #include <category/core/log.hpp>
+#include <category/crypto/keccak.h>
 #include <category/execution/ethereum/core/account.hpp>
-#include <category/execution/ethereum/core/fmt/address_fmt.hpp> // NOLINT
-#include <category/execution/ethereum/core/fmt/bytes_fmt.hpp> // NOLINT
-#include <category/execution/ethereum/core/fmt/int_fmt.hpp> // NOLINT
-#include <category/execution/ethereum/core/receipt.hpp>
-#include <category/execution/ethereum/core/rlp/address_rlp.hpp>
+#include <category/execution/ethereum/core/fmt/address_fmt.hpp>
+#include <category/execution/ethereum/core/fmt/bytes_fmt.hpp>
+#include <category/execution/ethereum/core/fmt/int_fmt.hpp>
 #include <category/execution/ethereum/core/rlp/block_rlp.hpp>
-#include <category/execution/ethereum/core/rlp/bytes_rlp.hpp>
-#include <category/execution/ethereum/core/rlp/int_rlp.hpp>
-#include <category/execution/ethereum/core/rlp/receipt_rlp.hpp>
-#include <category/execution/ethereum/core/rlp/transaction_rlp.hpp>
-#include <category/execution/ethereum/core/rlp/withdrawal_rlp.hpp>
+#include <category/execution/ethereum/db/commit_builder.hpp>
+#include <category/execution/ethereum/db/db_cache.hpp>
 #include <category/execution/ethereum/db/trie_db.hpp>
 #include <category/execution/ethereum/db/util.hpp>
-#include <category/execution/ethereum/rlp/encode2.hpp>
 #include <category/execution/ethereum/state2/state_deltas.hpp>
-#include <category/execution/ethereum/trace/call_tracer.hpp>
-#include <category/execution/ethereum/trace/rlp/call_frame_rlp.hpp>
 #include <category/execution/ethereum/types/incarnation.hpp>
 #include <category/execution/ethereum/validate_block.hpp>
+#include <category/execution/monad/db/page_commit_builder.hpp>
+#include <category/execution/monad/db/storage_page.hpp>
 #include <category/mpt/db.hpp>
+#include <category/mpt/nibbles_buffer.hpp>
 #include <category/mpt/nibbles_view.hpp>
-#include <category/mpt/nibbles_view_fmt.hpp> // NOLINT
+#include <category/mpt/nibbles_view_fmt.hpp>
 #include <category/mpt/node.hpp>
+#include <category/mpt/state_machine_kind.hpp>
 #include <category/mpt/traverse.hpp>
-#include <category/mpt/update.hpp>
 #include <category/mpt/util.hpp>
-
-#include <evmc/evmc.hpp>
+#include <category/vm/code.hpp>
 
 #include <nlohmann/json.hpp>
 #include <nlohmann/json_fwd.hpp>
 
-#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <format>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <optional>
 #include <span>
 #include <string>
 #include <utility>
-#include <vector>
 
 MONAD_NAMESPACE_BEGIN
 
@@ -80,6 +73,7 @@ TrieDb::TrieDb(mpt::Db &db, bool const enable_multiblock_cache)
     , prefix_{finalized_nibbles}
     , curr_root_{db.load_root_for_version(block_number_)}
     , cache_{enable_multiblock_cache ? std::make_unique<DbCache>() : nullptr}
+    , page_encoded_{db_.state_machine_type() == mpt::state_machine_kind::monad}
 {
 }
 
@@ -99,49 +93,94 @@ Node::SharedPtr const &TrieDb::get_root() const
 std::optional<Account> TrieDb::read_account(Address const &addr)
 {
     std::optional<Account> result;
-    if (cache_ && cache_->try_read_account(addr, result)) {
+    auto const status = cache_ ? cache_->try_read_account(addr, result)
+                               : CacheReadStatus::MissTruncated;
+    if (status == CacheReadStatus::Hit) {
         return result;
     }
     auto const res = db_.find(
         curr_root_,
-        concat(
+        NibblesBuffer{
             prefix_,
             STATE_NIBBLE,
-            NibblesView{keccak256({addr.bytes, sizeof(addr.bytes)})}),
+            NibblesView{keccak256({addr.bytes, sizeof(addr.bytes)})}},
         block_number_);
+    // result stays nullopt if absent at the finalized baseline.
     if (res.has_error()) {
         stats_account_no_value();
-        return std::nullopt;
     }
-    stats_account_value();
-    auto encoded_account = res.value().node->value();
-    return decode_account_db_ignore_address(encoded_account).value();
+    else {
+        stats_account_value();
+        auto encoded_account = res.value().node->value();
+        result = decode_account_db_ignore_address(encoded_account).value();
+    }
+    if (cache_ && status == CacheReadStatus::MissResolved) {
+        cache_->insert_account(addr, result);
+    }
+    return result;
 }
 
 bytes32_t TrieDb::read_storage(
     Address const &addr, Incarnation const incarnation, bytes32_t const &key)
 {
+    bytes32_t const lookup_key = storage_lookup_key(key);
+    uint8_t const lookup_offset = page_encoded_ ? compute_slot_offset(key) : 0;
     bytes32_t result{};
-    if (cache_ && cache_->try_read_storage(addr, incarnation, key, result)) {
+    auto const status =
+        cache_ ? cache_->try_read_storage(
+                     addr, incarnation, lookup_key, lookup_offset, result)
+               : CacheReadStatus::MissTruncated;
+    if (status == CacheReadStatus::Hit) {
         return result;
     }
+    return load_storage_page(
+        addr, incarnation, lookup_key, status)[lookup_offset];
+}
+
+storage_page_t TrieDb::read_storage_page(
+    Address const &addr, Incarnation const incarnation,
+    bytes32_t const &page_key)
+{
+    if (!page_encoded_) {
+        MONAD_ABORT("read_storage_page is only valid on a page-encoded TrieDb");
+    }
+    storage_page_t result;
+    auto const status =
+        cache_
+            ? cache_->try_read_storage_page(addr, incarnation, page_key, result)
+            : CacheReadStatus::MissTruncated;
+    if (status == CacheReadStatus::Hit) {
+        return result;
+    }
+    return load_storage_page(addr, incarnation, page_key, status);
+}
+
+storage_page_t TrieDb::load_storage_page(
+    Address const &addr, Incarnation const incarnation,
+    bytes32_t const &lookup_key, CacheReadStatus const status)
+{
     auto const res = db_.find(
         curr_root_,
-        concat(
+        NibblesBuffer{
             prefix_,
             STATE_NIBBLE,
             NibblesView{keccak256({addr.bytes, sizeof(addr.bytes)})},
-            NibblesView{keccak256({key.bytes, sizeof(key.bytes)})}),
+            NibblesView{
+                keccak256({lookup_key.bytes, sizeof(lookup_key.bytes)})}},
         block_number_);
+    storage_page_t page;
     if (res.has_error()) {
         stats_storage_no_value();
-        return {};
     }
-    stats_storage_value();
-    auto encoded_storage = res.value().node->value();
-    auto const storage = decode_storage_db_ignore_slot(encoded_storage);
-    MONAD_ASSERT(!storage.has_error());
-    return to_bytes(storage.value());
+    else {
+        stats_storage_value();
+        page = decode_storage_leaf_to_page(
+            res.value().node->value(), page_encoded_);
+    }
+    if (cache_ && status == CacheReadStatus::MissResolved) {
+        cache_->insert_storage_page(addr, incarnation, lookup_key, page);
+    }
+    return page;
 }
 
 vm::SharedIntercode TrieDb::read_code(bytes32_t const &code_hash)
@@ -149,10 +188,10 @@ vm::SharedIntercode TrieDb::read_code(bytes32_t const &code_hash)
     // TODO read intercode object
     auto const res = db_.find(
         curr_root_,
-        concat(
+        NibblesBuffer{
             prefix_,
             CODE_NIBBLE,
-            NibblesView{to_byte_string_view(code_hash.bytes)}),
+            NibblesView{to_byte_string_view(code_hash.bytes)}},
         block_number_);
     if (res.has_error()) {
         return vm::make_shared_intercode({});
@@ -162,12 +201,21 @@ vm::SharedIntercode TrieDb::read_code(bytes32_t const &code_hash)
 
 void TrieDb::commit(
     bytes32_t const &block_id, CommitBuilder &builder,
-    BlockHeader const &header, std::unique_ptr<StateDeltas> state_deltas,
+    BlockHeader const &header, StateDeltas const & /*state_deltas*/,
     std::function<void(BlockHeader &)> const populate_header_fn)
 {
+    // The builder must be a PageCommitBuilder iff this db is page-encoded;
+    // PageCommitBuilder is the only builder that produces page-keyed updates.
+    MONAD_ASSERT_PRINTF(
+        (dynamic_cast<PageCommitBuilder const *>(&builder) != nullptr) ==
+            is_page_encoded(),
+        "encoding mismatch at block %lu: TrieDb::is_page_encoded=%d but commit "
+        "builder is of wrong type",
+        header.number,
+        is_page_encoded());
+
     auto const block_number = header.number;
     MONAD_ASSERT(block_number <= std::numeric_limits<int64_t>::max());
-    MONAD_ASSERT(state_deltas);
 
     MONAD_ASSERT(block_id != bytes32_t{});
     if (db_.is_on_disk() && block_id != proposal_block_id_) {
@@ -205,7 +253,7 @@ void TrieDb::commit(
 
     if (cache_) {
         cache_->update_proposal_state(
-            std::move(state_deltas), header.number, block_id);
+            builder.take_proposal_post_state(), header.number, block_id);
     }
 }
 
@@ -235,29 +283,35 @@ void TrieDb::set_block_and_prefix(
     proposal_block_id_ = block_id;
 }
 
-// also changes internal state to the finalized state
+// Copies the proposal trie for `block_id` into the finalized prefix on disk.
+// Preserves the member invariants in trie_db.hpp: curr_root_ is replaced only
+// when block_number == block_number_, so it stays the root trie at version
+// block_number_ and cached nodes survive for later reads.
 void TrieDb::finalize(uint64_t const block_number, bytes32_t const &block_id)
 {
-    // no re-finalization
     auto const latest_finalized = db_.get_latest_finalized_version();
     MONAD_ASSERT_PRINTF(
         latest_finalized == INVALID_BLOCK_NUM ||
+            block_number == latest_finalized ||
             block_number == latest_finalized + 1,
-        "block_number %lu is not the next finalized block after %lu",
+        "Finalized version must advance by at most one block. block to "
+        "finalize %lu must equal latest_finalized %lu or latest_finalized + 1",
         block_number,
         latest_finalized);
+
     MONAD_ASSERT(block_id != bytes32_t{});
     if (db_.is_on_disk()) {
         auto const src_prefix = proposal_prefix(block_id);
-        auto root = (block_number_ == block_number)
-                        ? curr_root_
-                        : db_.load_root_for_version(block_number);
+        bool const is_current_block = block_number_ == block_number;
+        auto root = is_current_block ? curr_root_
+                                     : db_.load_root_for_version(block_number);
         MONAD_ASSERT(db_.find(root, src_prefix, block_number).has_value());
-        curr_root_ = db_.copy_trie(
+        root = db_.copy_trie(
             root, src_prefix, root, finalized_nibbles, block_number, true);
-        prefix_ = finalized_nibbles;
+        if (is_current_block) {
+            curr_root_ = std::move(root);
+        }
     }
-    block_number_ = block_number;
     db_.update_finalized_version(block_number);
     if (cache_) {
         cache_->on_finalize(block_number, block_id);
@@ -266,11 +320,10 @@ void TrieDb::finalize(uint64_t const block_number, bytes32_t const &block_id)
 
 void TrieDb::update_verified_block(uint64_t const block_number)
 {
-    // no re-verification
     auto const latest_verified = db_.get_latest_verified_version();
     MONAD_ASSERT_PRINTF(
-        latest_verified == INVALID_BLOCK_NUM || block_number > latest_verified,
-        "block_number %lu must be greater than last_verified %lu",
+        latest_verified == INVALID_BLOCK_NUM || block_number >= latest_verified,
+        "block_number %lu must be gte last_verified %lu",
         block_number,
         latest_verified);
     db_.update_verified_version(block_number);
@@ -444,29 +497,55 @@ nlohmann::json TrieDb::to_json(size_t const concurrency_limit)
         {
             MONAD_ASSERT(node.has_value());
 
-            auto encoded_storage = node.value();
-
-            auto const storage = decode_storage_db(encoded_storage);
-
             auto const acct_key = fmt::format(
                 "{}", NibblesView{path}.substr(0, KECCAK256_SIZE * 2));
 
-            auto const key = fmt::format(
-                "{}",
-                NibblesView{path}.substr(
-                    KECCAK256_SIZE * 2, KECCAK256_SIZE * 2));
+            if (db.is_page_encoded()) {
+                // Page-encoded leaf: fan out one JSON entry per populated slot,
+                // keyed by keccak256(slot_key) so the output matches a slot
+                // dump.
+                auto const decoded = decode_storage_page_leaf(node.value());
+                MONAD_ASSERT(decoded.has_value());
+                for (auto const [slot_key, slot_value] :
+                     decoded.value().slots()) {
+                    auto const hashed_slot_key = to_bytes(
+                        keccak256({slot_key.bytes, sizeof(slot_key.bytes)}));
+                    auto const key = fmt::format("{}", hashed_slot_key);
+                    auto storage_data_json = nlohmann::json::object();
+                    storage_data_json["slot"] = fmt::format(
+                        "0x{:02x}",
+                        fmt::join(
+                            std::as_bytes(std::span(slot_key.bytes)), ""));
+                    storage_data_json["value"] = fmt::format(
+                        "0x{:02x}",
+                        fmt::join(
+                            std::as_bytes(std::span(slot_value.bytes)), ""));
+                    json[acct_key]["storage"][key] = storage_data_json;
+                }
+            }
+            else {
+                // Slot-encoded leaf: trie path under the account is
+                // keccak256(slot_key); the leaf carries (slot_key,
+                // slot_value).
+                auto encoded_storage = node.value();
+                auto const raw_res = decode_storage_db_raw(encoded_storage);
+                MONAD_ASSERT(raw_res.has_value());
+                bytes32_t const slot_key = to_bytes(raw_res.value().first);
+                bytes32_t const slot_value = to_bytes(raw_res.value().second);
+                auto const key = fmt::format(
+                    "{}",
+                    NibblesView{path}.substr(
+                        KECCAK256_SIZE * 2, KECCAK256_SIZE * 2));
 
-            auto storage_data_json = nlohmann::json::object();
-            storage_data_json["slot"] = fmt::format(
-                "0x{:02x}",
-                fmt::join(
-                    std::as_bytes(std::span(storage.value().first.bytes)), ""));
-            storage_data_json["value"] = fmt::format(
-                "0x{:02x}",
-                fmt::join(
-                    std::as_bytes(std::span(storage.value().second.bytes)),
-                    ""));
-            json[acct_key]["storage"][key] = storage_data_json;
+                auto storage_data_json = nlohmann::json::object();
+                storage_data_json["slot"] = fmt::format(
+                    "0x{:02x}",
+                    fmt::join(std::as_bytes(std::span(slot_key.bytes)), ""));
+                storage_data_json["value"] = fmt::format(
+                    "0x{:02x}",
+                    fmt::join(std::as_bytes(std::span(slot_value.bytes)), ""));
+                json[acct_key]["storage"][key] = storage_data_json;
+            }
         }
 
         virtual std::unique_ptr<TraverseMachine> clone() const override

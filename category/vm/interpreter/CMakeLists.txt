@@ -37,8 +37,12 @@ target_sources(monad-vm-interpreter PRIVATE
   "instructions_fwd.hpp"
   "intercode.cpp"
   "intercode.hpp"
+  "jumpdest_scan.cpp"
+  "jumpdest_scan.hpp"
   "push.hpp"
   "stack.hpp"
+  "stack_top.hpp"
+  "trampoline.hpp"
   "types.hpp"
 )
 
@@ -73,7 +77,6 @@ target_include_directories(monad-vm-interpreter
 )
 
 target_link_libraries(monad-vm-interpreter
-    PUBLIC evmc::evmc
     PUBLIC monad-vm::monad-vm-evm
     PUBLIC monad-vm::monad-vm-runtime
     PUBLIC monad-vm::monad-vm-utils

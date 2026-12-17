@@ -4,123 +4,126 @@ on:
   push:
     branches: ["main"]
   pull_request:
-    types: [ opened, synchronize, reopened, edited ]
+    types: [ opened, synchronize, reopened ]
     paths:
       - '.github/workflows/test-vm.yml'
+      - '.github/actions/docker-stage/**'
       - 'CMakeLists.txt'
       - 'cmake/**'
+      - 'category/core/**'
       - 'category/vm/**'
       - 'cmd/vm/**'
       - 'scripts/vm/**'
       - 'test/vm/**'
-      - 'third_party/evmone'
       - 'docker/Dockerfile'
+      - 'scripts/ubuntu-build/install-ocaml.sh'
+      - 'scripts/ubuntu-build/toolchain.env'
+      - 'third_party/asmjit'
+      - 'third_party/evmc'
+      - 'third_party/intx'
+      - 'third_party/monad-execution-specs'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: >
-    ${{
-      (github.event_name == 'push' && format('push-{0}-vm-tests', github.ref))
-      || (github.event_name == 'pull_request' && format('pr-{0}-vm-tests', github.event.pull_request.number))
-      || (github.event_name == 'workflow_dispatch' && format('workflow-dispatch-{0}-vm-tests', github.run_id))
-      || format('{0}-vm-tests', github.run_id)
-    }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-    build:
-        name: Test compiler
-        runs-on: ubuntu-24.04-32
-        strategy:
-          matrix:
-            build:
-              - CMAKE_BUILD_TYPE: RelWithDebInfo
-                TOOLCHAIN: gcc-avx2
-              - CMAKE_BUILD_TYPE: Debug
-                TOOLCHAIN: gcc-asan
-            compiler:
-              - CXX: g++-15
-                CC: gcc-15
-              - CXX: clang++-19
-                CC: clang-19
-            exclude:
-              # GCC's implementation of ASAN breaks the must-tail calling
-              # convention used by the interpreter, so we need to disable that
-              # configuration when running with sanitizers enabled.
-              - build:
-                  CMAKE_BUILD_TYPE: Debug
-                  TOOLCHAIN: gcc-asan
-                compiler:
-                  CXX: g++-15
-                  CC: gcc-15
+  toolchain:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    outputs:
+      gcc: ${{ steps.versions.outputs.gcc }}
+      llvm: ${{ steps.versions.outputs.llvm }}
 
-        steps:
-            - name: Tell git to do submodules in parallel
-              run: |
-                git config --global submodule.fetchJobs "$(nproc)"
+    steps:
+      - uses: actions/checkout@v7
 
-            - uses: actions/checkout@v4
-              with:
-                submodules: recursive
-
-            - name: Setup Docker Buildx
-              uses: docker/setup-buildx-action@v3
-
-            - name: Build `build_and_test_vm` stage
-              uses: docker/build-push-action@v5
-              with:
-                context: .
-                file: docker/Dockerfile
-                build-args: |-
-                  CC=${{ matrix.compiler.CC }}
-                  CXX=${{ matrix.compiler.CXX }}
-                  CMAKE_BUILD_TYPE=${{ matrix.build.CMAKE_BUILD_TYPE }}
-                  TOOLCHAIN=${{ matrix.build.TOOLCHAIN }}
-                target: build_and_test_vm
-                cache-from: type=gha,scope=base
-
-    fuzz:
-      name: VM Fuzz Tests
-      runs-on: ubuntu-24.04-32
-      steps:
-      - name: Tell git to do submodules in parallel
+      - id: versions
         run: |
-          git config --global submodule.fetchJobs "$(nproc)"
+          source scripts/ubuntu-build/toolchain.env
+          echo "gcc=$GCC_VERSION" >> "$GITHUB_OUTPUT"
+          echo "llvm=$LLVM_VERSION" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/checkout@v4
+  build:
+    name: Test compiler
+    needs: toolchain
+    runs-on: ubuntu-26.04-32
+    timeout-minutes: 90
+    strategy:
+      matrix:
+        build:
+          - CMAKE_BUILD_TYPE: RelWithDebInfo
+            TOOLCHAIN: gcc-avx2-ci
+          - CMAKE_BUILD_TYPE: Debug
+            TOOLCHAIN: gcc-asan
+        compiler:
+          - CXX: g++-${{ needs.toolchain.outputs.gcc }}
+            CC: gcc-${{ needs.toolchain.outputs.gcc }}
+          - CXX: clang++-${{ needs.toolchain.outputs.llvm }}
+            CC: clang-${{ needs.toolchain.outputs.llvm }}
+        exclude:
+          # GCC's implementation of ASAN breaks the must-tail calling
+          # convention used by the interpreter, so we need to disable that
+          # configuration when running with sanitizers enabled.
+          - build:
+              CMAKE_BUILD_TYPE: Debug
+              TOOLCHAIN: gcc-asan
+            compiler:
+              CXX: g++-${{ needs.toolchain.outputs.gcc }}
+              CC: gcc-${{ needs.toolchain.outputs.gcc }}
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build `build_and_test_vm` stage
+        uses: ./.github/actions/docker-stage
         with:
-          submodules: recursive
+          target: build_and_test_vm
+          setup: true
+          submodules: true
+          build-args: |
+            CC=${{ matrix.compiler.CC }}
+            CXX=${{ matrix.compiler.CXX }}
+            CMAKE_BUILD_TYPE=${{ matrix.build.CMAKE_BUILD_TYPE }}
+            TOOLCHAIN=${{ matrix.build.TOOLCHAIN }}
+          cache-from: type=gha,scope=base_vm_test
 
-      - name: Setup Docker Buildx
-        uses: docker/setup-buildx-action@v3
+  fuzz:
+    name: VM Fuzz Tests
+    runs-on: ubuntu-26.04-32
+    timeout-minutes: 90
+
+    steps:
+      - uses: actions/checkout@v7
 
       - name: Build `vm_fuzz` stage
-        uses: docker/build-push-action@v5
+        uses: ./.github/actions/docker-stage
         with:
-          context: .
-          file: docker/Dockerfile
           target: vm_fuzz
-          cache-from: type=gha,scope=base
+          setup: true
+          submodules: true
+          cache-from: type=gha,scope=base_vm_test
 
-    python-code-quality:
-        name: Python code quality checks
-        runs-on: ubuntu-24.04
-        steps:
-            - uses: actions/checkout@v4
-              with:
-                submodules: false
+  python-code-quality:
+    name: Python code quality checks
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
 
-            - name: Install uv
-              uses: astral-sh/setup-uv@v5
+    steps:
+      - uses: actions/checkout@v7
 
-            - name: Set up Python
-              uses: actions/setup-python@v5
-              with:
-                python-version-file: scripts/vm/benchmark-analysis/.python-version
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.2.0
 
-            - name: Check Python code
-              working-directory: scripts/vm/benchmark-analysis
-              run: make check
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version-file: scripts/vm/benchmark-analysis/.python-version
+
+      - name: Check Python code
+        working-directory: scripts/vm/benchmark-analysis
+        run: make check

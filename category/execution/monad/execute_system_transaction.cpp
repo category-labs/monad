@@ -18,14 +18,15 @@
 #include <category/core/address.hpp>
 #include <category/core/assert.h>
 #include <category/core/byte_string.hpp>
+#include <category/core/bytes.hpp>
 #include <category/core/config.hpp>
 #include <category/core/int.hpp>
 #include <category/core/likely.h>
 #include <category/core/result.hpp>
 #include <category/execution/ethereum/chain/chain.hpp>
-#include <category/execution/ethereum/core/contract/abi_signatures.hpp>
 #include <category/execution/ethereum/core/transaction.hpp>
 #include <category/execution/ethereum/event/record_txn_events.hpp>
+#include <category/execution/ethereum/execution_modalities.hpp>
 #include <category/execution/ethereum/metrics/block_metrics.hpp>
 #include <category/execution/ethereum/state2/block_state.hpp>
 #include <category/execution/ethereum/state3/state.hpp>
@@ -38,31 +39,16 @@
 #include <category/execution/monad/staking/util/constants.hpp>
 #include <category/execution/monad/staking/util/staking_error.hpp>
 #include <category/execution/monad/validate_system_transaction.hpp>
+#include <category/vm/evm/call_status.hpp>
 #include <category/vm/evm/explicit_traits.hpp>
+#include <category/vm/evm/message.hpp>
+#include <category/vm/evm/result.hpp>
 #include <category/vm/evm/traits.hpp>
-#include <evmc/evmc.h>
 
 #include <cstdint>
+#include <utility>
 
 #include <optional>
-
-MONAD_ANONYMOUS_NAMESPACE_BEGIN
-
-struct SyscallSelector
-{
-    static constexpr uint32_t REWARD =
-        abi_encode_selector("syscallReward(address)");
-    static constexpr uint32_t SNAPSHOT =
-        abi_encode_selector("syscallSnapshot()");
-    static constexpr uint32_t ON_EPOCH_CHANGE =
-        abi_encode_selector("syscallOnEpochChange(uint64)");
-};
-
-static_assert(SyscallSelector::REWARD == 0x791bdcf3);
-static_assert(SyscallSelector::SNAPSHOT == 0x157eeb21);
-static_assert(SyscallSelector::ON_EPOCH_CHANGE == 0x1d4e9f02);
-
-MONAD_ANONYMOUS_NAMESPACE_END
 
 MONAD_NAMESPACE_BEGIN
 
@@ -72,8 +58,9 @@ template <Traits traits>
 ExecuteSystemTransaction<traits>::ExecuteSystemTransaction(
     Chain const &chain, uint64_t const i, Transaction const &tx,
     Address const &sender, BlockHeader const &header, BlockState &block_state,
-    BlockMetrics &block_metrics, boost::fibers::promise<void> &prev,
-    CallTracerBase &call_tracer, trace::StateTracer &state_tracer)
+    BlockMetrics &block_metrics, boost::fibers::future<void> &prev,
+    CallTracerBase &call_tracer, trace::StateTracer &state_tracer,
+    ExecutionMode const &mode, ExecutionEventRecorder *const exec_recorder)
     : chain_{chain}
     , i_{i}
     , tx_{tx}
@@ -84,8 +71,11 @@ ExecuteSystemTransaction<traits>::ExecuteSystemTransaction(
     , prev_{prev}
     , call_tracer_{call_tracer}
     , state_tracer_{state_tracer}
+    , mode_{mode}
+    , exec_recorder_{exec_recorder}
 {
-    record_txn_header_events(static_cast<uint32_t>(i), tx, sender, {});
+    record_txn_header_events(
+        exec_recorder_, static_cast<uint32_t>(i), tx, sender, {});
 }
 
 template <Traits traits>
@@ -97,7 +87,7 @@ Result<Receipt> ExecuteSystemTransaction<traits>::operator()()
         auto system_validation_result =
             static_validate_system_transaction<traits>(tx_, sender_);
         if (system_validation_result.has_error()) {
-            prev_.get_future().wait();
+            prev_.wait();
             return std::move(system_validation_result).as_failure();
         }
         Transaction tx = tx_;
@@ -107,9 +97,11 @@ Result<Receipt> ExecuteSystemTransaction<traits>::operator()()
             tx,
             std::nullopt /* 0 base fee to pass validation */,
             std::nullopt /* 0 blob fee to pass validation */,
-            chain_.get_chain_id());
+            chain_.get_chain_id(),
+            chain_.get_blob_schedule(header_.timestamp),
+            mode_);
         if (tx_validation_result.has_error()) {
-            prev_.get_future().wait();
+            prev_.wait();
             return std::move(tx_validation_result).as_failure();
         }
     }
@@ -127,7 +119,7 @@ Result<Receipt> ExecuteSystemTransaction<traits>::operator()()
 
         {
             TRACE_TXN_EVENT(StartStall);
-            prev_.get_future().wait();
+            prev_.wait();
         }
 
         if (block_state_.can_merge(state)) {
@@ -161,12 +153,12 @@ Result<Receipt> ExecuteSystemTransaction<traits>::operator()()
 }
 
 template <Traits traits>
-evmc_message ExecuteSystemTransaction<traits>::to_message() const
+vm::Message ExecuteSystemTransaction<traits>::to_message() const
 {
     // System transactions currently do not need a pointer to vm memory,
     // so the `memory*` fields are zero initialized:
-    evmc_message msg{
-        .kind = EVMC_CALL,
+    vm::Message msg{
+        .kind = vm::CallKind::Call,
         .flags = 0,
         .depth = 0,
         .gas = 0,
@@ -174,7 +166,7 @@ evmc_message ExecuteSystemTransaction<traits>::to_message() const
         .sender = sender_,
         .input_data = tx_.data.data(),
         .input_size = tx_.data.size(),
-        .value = store_be_as<evmc::uint256be>(tx_.value),
+        .value = store_be_as<bytes32_t>(tx_.value),
         .create2_salt = {},
         .code_address = *tx_.to,
         .memory_handle = nullptr,
@@ -195,7 +187,7 @@ Result<void> ExecuteSystemTransaction<traits>::execute(State &state)
     state.push();
     call_tracer_.on_enter(to_message());
     BOOST_OUTCOME_TRY(execute_staking_syscall(state, tx_.data, tx_.value));
-    call_tracer_.on_exit(evmc::Result{EVMC_SUCCESS});
+    call_tracer_.on_exit(vm::Result{CallStatus::Success});
     state.pop_accept();
 
     return success();
@@ -207,11 +199,12 @@ Receipt ExecuteSystemTransaction<traits>::execute_final(State &state)
     // always return success because these transactions can't revert.
     Receipt receipt{.status = 1u, .gas_used = 0, .type = tx_.type};
     for (auto const &log : state.logs()) {
-        receipt.add_log(std::move(log));
+        receipt.add_log(log);
     }
     call_tracer_.on_finish(receipt.gas_used);
     trace::run_tracer<traits>(state_tracer_, state);
     record_txn_output_events(
+        exec_recorder_,
         static_cast<uint32_t>(this->i_),
         receipt,
         call_tracer_.get_call_frames(),
@@ -236,14 +229,15 @@ Result<void> ExecuteSystemTransaction<traits>::execute_staking_syscall(
     calldata.remove_prefix(4);
 
     switch (signature) {
-    case SyscallSelector::REWARD:
+    case staking::selector::REWARD:
         return contract.syscall_reward<traits>(calldata, value);
-    case SyscallSelector::SNAPSHOT:
+    case staking::selector::SNAPSHOT:
         return contract.syscall_snapshot(calldata, value);
-    case SyscallSelector::ON_EPOCH_CHANGE:
+    case staking::selector::ON_EPOCH_CHANGE:
         return contract.syscall_on_epoch_change(calldata, value);
+    default:
+        return staking::StakingError::MethodNotSupported;
     }
-    return staking::StakingError::MethodNotSupported;
 }
 
 EXPLICIT_MONAD_TRAITS_CLASS(ExecuteSystemTransaction);

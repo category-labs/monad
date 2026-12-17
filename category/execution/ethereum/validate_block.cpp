@@ -28,10 +28,9 @@
 #include <category/execution/ethereum/transaction_gas.hpp>
 #include <category/execution/ethereum/validate_block.hpp>
 #include <category/vm/evm/explicit_traits.hpp>
+#include <category/vm/evm/revision.hpp>
 #include <category/vm/evm/switch_traits.hpp>
 #include <category/vm/evm/traits.hpp>
-
-#include <evmc/evmc.h>
 
 #include <boost/outcome/config.hpp>
 // TODO unstable paths between versions
@@ -48,6 +47,7 @@
 #include <cstdint>
 #include <initializer_list>
 #include <limits>
+#include <utility>
 #include <vector>
 
 MONAD_NAMESPACE_BEGIN
@@ -76,7 +76,7 @@ bytes32_t compute_ommers_hash(std::vector<BlockHeader> const &ommers)
 template <Traits traits>
 Result<void> static_validate_header(BlockHeader const &header)
 {
-    static_assert(traits::evm_rev() > MONAD_ETH_HOMESTEAD);
+    static_assert(traits::evm_rev() >= EvmRevision::TangerineWhistle);
 
     // YP eq. 56
     if (MONAD_UNLIKELY(header.gas_limit < 5000)) {
@@ -94,8 +94,7 @@ Result<void> static_validate_header(BlockHeader const &header)
         return BlockError::ExtraDataTooLong;
     }
 
-    // EIP-1559
-    if constexpr (traits::evm_rev() < MONAD_ETH_LONDON) {
+    if constexpr (!traits::eip_1559_header_active()) {
         if (MONAD_UNLIKELY(header.base_fee_per_gas.has_value())) {
             return BlockError::FieldBeforeFork;
         }
@@ -104,8 +103,7 @@ Result<void> static_validate_header(BlockHeader const &header)
         return BlockError::MissingField;
     }
 
-    // EIP-7685
-    if constexpr (traits::evm_rev() < MONAD_ETH_PRAGUE) {
+    if constexpr (!traits::eip_7685_header_active()) {
         if (MONAD_UNLIKELY(header.requests_hash.has_value())) {
             return BlockError::FieldBeforeFork;
         }
@@ -114,24 +112,29 @@ Result<void> static_validate_header(BlockHeader const &header)
         return BlockError::MissingField;
     }
 
-    // EIP-4844 and EIP-4788
-    if constexpr (traits::evm_rev() < MONAD_ETH_CANCUN) {
+    if constexpr (!traits::eip_4844_header_active()) {
         if (MONAD_UNLIKELY(
                 header.blob_gas_used.has_value() ||
-                header.excess_blob_gas.has_value() ||
-                header.parent_beacon_block_root.has_value())) {
+                header.excess_blob_gas.has_value())) {
             return BlockError::FieldBeforeFork;
         }
     }
     else if (MONAD_UNLIKELY(
                  !header.blob_gas_used.has_value() ||
-                 !header.excess_blob_gas.has_value() ||
-                 !header.parent_beacon_block_root.has_value())) {
+                 !header.excess_blob_gas.has_value())) {
         return BlockError::MissingField;
     }
 
-    // EIP-4895
-    if constexpr (traits::evm_rev() < MONAD_ETH_SHANGHAI) {
+    if constexpr (!traits::eip_4788_active()) {
+        if (MONAD_UNLIKELY(header.parent_beacon_block_root.has_value())) {
+            return BlockError::FieldBeforeFork;
+        }
+    }
+    else if (MONAD_UNLIKELY(!header.parent_beacon_block_root.has_value())) {
+        return BlockError::MissingField;
+    }
+
+    if constexpr (!traits::eip_4895_active()) {
         if (MONAD_UNLIKELY(header.withdrawals_root.has_value())) {
             return BlockError::FieldBeforeFork;
         }
@@ -140,8 +143,7 @@ Result<void> static_validate_header(BlockHeader const &header)
         return BlockError::MissingField;
     }
 
-    // EIP-3675
-    if constexpr (traits::evm_rev() >= MONAD_ETH_PARIS) {
+    if constexpr (traits::eip_3675_active()) {
         if (MONAD_UNLIKELY(header.difficulty != 0)) {
             return BlockError::PowBlockAfterMerge;
         }
@@ -157,22 +159,36 @@ Result<void> static_validate_header(BlockHeader const &header)
         }
     }
 
+    // EIP-7843 (requires EIP-7928)
+    if constexpr (!traits::eip_7843_active()) {
+        if (MONAD_UNLIKELY(
+                header.block_access_list_hash.has_value() ||
+                header.slot_number.has_value())) {
+            return BlockError::FieldBeforeFork;
+        }
+    }
+    else {
+        if (MONAD_UNLIKELY(
+                !header.block_access_list_hash.has_value() ||
+                !header.slot_number.has_value())) {
+            return BlockError::MissingField;
+        }
+    }
+
     return success();
 }
 
 EXPLICIT_TRAITS(static_validate_header);
 
 template <Traits traits>
-constexpr Result<void>
-static_validate_ommers(Chain const &chain, Block const &block)
+Result<void> static_validate_ommers(Chain const &chain, Block const &block)
 {
     // YP eq. 33
     if (compute_ommers_hash(block.ommers) != block.header.ommers_hash) {
         return BlockError::WrongOmmersHash;
     }
 
-    // EIP-3675
-    if constexpr (traits::evm_rev() >= MONAD_ETH_PARIS) {
+    if constexpr (traits::eip_3675_active()) {
         if (MONAD_UNLIKELY(!block.ommers.empty())) {
             return BlockError::TooManyOmmers;
         }
@@ -191,11 +207,12 @@ static_validate_ommers(Chain const &chain, Block const &block)
 
     // YP eq. 167
     for (auto const &ommer : block.ommers) {
-        monad_eth_revision const rev =
+        EvmRevision const rev =
             chain.get_revision(ommer.number, ommer.timestamp);
         BOOST_OUTCOME_TRY([&] {
             SWITCH_EVM_TRAITS(static_validate_header, ommer);
-            MONAD_ABORT_PRINTF("unhandled ommer rev switch case: %d", rev);
+            MONAD_ABORT_PRINTF(
+                "unhandled ommer rev switch case: %d", std::to_underlying(rev));
         }());
     }
 
@@ -203,16 +220,19 @@ static_validate_ommers(Chain const &chain, Block const &block)
 }
 
 template <Traits traits>
-constexpr Result<void> static_validate_4844(Block const &block)
+Result<void> static_validate_4844(Chain const &chain, Block const &block)
 {
-    if constexpr (traits::evm_rev() >= MONAD_ETH_CANCUN) {
+    if constexpr (traits::eip_4844_header_active()) {
         uint64_t blob_gas_used = 0;
         for (auto const &tx : block.transactions) {
             if (tx.type == TransactionType::eip4844) {
                 blob_gas_used += get_total_blob_gas(tx);
             }
         }
-        if (MONAD_UNLIKELY(blob_gas_used > max_blob_gas_per_block<traits>())) {
+        auto const blob_schedule =
+            chain.get_blob_schedule(block.header.timestamp);
+        if (MONAD_UNLIKELY(
+                blob_gas_used > max_blob_gas_per_block(blob_schedule))) {
             return BlockError::GasAboveLimit;
         }
         if (MONAD_UNLIKELY(
@@ -224,11 +244,27 @@ constexpr Result<void> static_validate_4844(Block const &block)
 }
 
 template <Traits traits>
-constexpr Result<void>
-static_validate_body(Chain const &chain, Block const &block)
+Result<void> static_validate_4844_parent(
+    Chain const &chain, Block const &block, BlockHeader const &parent_header)
 {
-    // EIP-4895
-    if constexpr (traits::evm_rev() < MONAD_ETH_SHANGHAI) {
+    if constexpr (traits::eip_4844_active()) {
+        auto const blob_schedule =
+            chain.get_blob_schedule(block.header.timestamp);
+        uint64_t const expected_excess_blob_gas =
+            calc_excess_blob_gas<traits>(parent_header, blob_schedule);
+        if (MONAD_UNLIKELY(
+                block.header.excess_blob_gas.value() !=
+                expected_excess_blob_gas)) {
+            return BlockError::InvalidExcessBlobGas;
+        }
+    }
+    return success();
+}
+
+template <Traits traits>
+Result<void> static_validate_body(Chain const &chain, Block const &block)
+{
+    if constexpr (!traits::eip_4895_active()) {
         if (MONAD_UNLIKELY(block.withdrawals.has_value())) {
             return BlockError::FieldBeforeFork;
         }
@@ -240,7 +276,7 @@ static_validate_body(Chain const &chain, Block const &block)
     }
 
     BOOST_OUTCOME_TRY(static_validate_ommers<traits>(chain, block));
-    BOOST_OUTCOME_TRY(static_validate_4844<traits>(block));
+    BOOST_OUTCOME_TRY(static_validate_4844<traits>(chain, block));
 
     return success();
 }
@@ -256,6 +292,19 @@ Result<void> static_validate_block(Chain const &chain, Block const &block)
 }
 
 EXPLICIT_TRAITS(static_validate_block);
+
+template <Traits traits>
+Result<void> static_validate_block_with_parent(
+    Chain const &chain, Block const &block, BlockHeader const &parent_header)
+{
+    BOOST_OUTCOME_TRY(static_validate_block<traits>(chain, block));
+    BOOST_OUTCOME_TRY(
+        static_validate_4844_parent<traits>(chain, block, parent_header));
+
+    return success();
+}
+
+EXPLICIT_TRAITS(static_validate_block_with_parent);
 
 Result<void>
 validate_output_header(BlockHeader const &input, BlockHeader const &output)
@@ -329,6 +378,7 @@ quick_status_code_from_enum<monad::BlockError>::value_mappings()
         {BlockError::InvalidOmmerHeader, "invalid ommer header", {}},
         {BlockError::WrongLogsBloom, "wrong logs bloom", {}},
         {BlockError::InvalidGasUsed, "invalid gas used", {}},
+        {BlockError::InvalidExcessBlobGas, "invalid excess blob gas", {}},
         {BlockError::WrongMerkleRoot, "wrong merkle root", {}},
         {BlockError::SystemCallMissingCode,
          "system call target has no code",

@@ -21,11 +21,15 @@
 #include <category/vm/compiler/ir/x86.hpp>
 #include <category/vm/evm/explicit_traits.hpp>
 #include <category/vm/evm/traits.hpp>
+#include <category/vm/utils/debug.hpp>
+
+#include <asmjit/core/jit_runtime.h>
 
 #include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <memory>
+#include <mutex>
 #include <thread>
 #include <variant>
 
@@ -33,8 +37,8 @@ namespace monad::vm
 {
     Compiler::Compiler(
         bool const enable_async, size_t const compile_job_soft_limit)
-        : asmjit_rt_{&asmjit_create_params_}
-        , compile_job_lock_{compile_job_mutex_}
+        : asmjit_rt_{std::make_shared<asmjit::JitRuntime>(
+              &asmjit_create_params_)}
         , compile_job_soft_limit_{compile_job_soft_limit}
         , enable_async_compilation_{enable_async}
     {
@@ -61,10 +65,21 @@ namespace monad::vm
 
     template <Traits traits>
     SharedNativecode Compiler::compile(
-        SharedIntercode const &icode, CompilerConfig const &config)
+        SharedIntercode const &icode, CompilerConfig const &pre_config,
+        bytes32_t const &fallback_base_name [[maybe_unused]])
     {
+        CompilerConfig const *config = &pre_config;
+#ifdef MONAD_COMPILER_TESTING
+        auto const log_path_buffer =
+            utils::make_compiler_asm_log_path(fallback_base_name);
+        CompilerConfig test_config{pre_config};
+        if (!test_config.asm_log_path && log_path_buffer) {
+            test_config.asm_log_path = log_path_buffer->c_str();
+        }
+        config = &test_config;
+#endif
         return compiler::native::compile<traits>(
-            asmjit_rt_, icode->code(), icode->code_size(), config);
+            asmjit_rt_, icode->code(), icode->code_size(), *config);
     }
 
     EXPLICIT_TRAITS_MEMBER(Compiler::compile);
@@ -81,7 +96,7 @@ namespace monad::vm
             }
         }
         auto const start = std::chrono::steady_clock::now();
-        auto ncode = compile<traits>(icode, config);
+        auto ncode = compile<traits>(icode, config, code_hash);
         auto const end = std::chrono::steady_clock::now();
         varcode_cache_.set(code_hash, icode, ncode);
         stats_.event_new_compiled_code_cached(icode, ncode, start, end);
@@ -129,6 +144,7 @@ namespace monad::vm
 
     void Compiler::compile_loop()
     {
+        std::unique_lock lock{compile_job_mutex_};
         while (!stop_flag_.test(std::memory_order_acquire)) {
             // It is possible that a new compile job has arrived or the stop
             // flag has been set, so wait for at most 1 ms. The time 1 ms seems
@@ -137,8 +153,7 @@ namespace monad::vm
             // Another approach is to use a lock to fix these "data races".
             // However that seems to require a lock in `async_compile`, which
             // is undesirable because it is part of the fast path.
-            compile_job_cv_.wait_for(
-                compile_job_lock_, std::chrono::milliseconds{1});
+            compile_job_cv_.wait_for(lock, std::chrono::milliseconds{1});
             dispense_compile_jobs();
         }
     }

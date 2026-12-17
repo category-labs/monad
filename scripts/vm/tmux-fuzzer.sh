@@ -39,8 +39,8 @@ if [ "$sub_command" = start ]; then
     fi
 fi
 
-compiler_sessions=11
-interpreter_sessions=2
+compiler_sessions=${FUZZER_COMPILER_SESSIONS:-11}
+interpreter_sessions=${FUZZER_INTERPRETER_SESSIONS:-2}
 
 start_command() {
     if [ -z "$base_seed" ]; then
@@ -79,7 +79,7 @@ status_command() {
     list=`tmux ls | awk -F ':' '{ print $1 }'`
     for i in `seq 1 $compiler_sessions`; do
         s=fuzzer_compiler_$i
-        if grep $s <<< $list >/dev/null; then
+        if grep -qx "$s" <<< "$list"; then
             echo $s: RUNNING
         else
             echo $s: TERMINATED
@@ -87,7 +87,7 @@ status_command() {
     done
     for i in `seq 1 $interpreter_sessions`; do
         s=fuzzer_interpreter_$i
-        if grep $s <<< $list >/dev/null; then
+        if grep -qx "$s" <<< "$list"; then
             echo $s: RUNNING
         else
             echo $s: TERMINATED

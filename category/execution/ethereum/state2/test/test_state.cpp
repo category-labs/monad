@@ -35,11 +35,12 @@
 #include <category/mpt/ondisk_db_config.hpp>
 #include <category/mpt/util.hpp>
 #include <category/vm/code.hpp>
+#include <category/vm/evm/access_status.hpp>
+#include <category/vm/evm/storage_status.hpp>
 #include <category/vm/vm.hpp>
 #include <monad/test/traits_test.hpp>
 
-#include <evmc/evmc.h>
-#include <evmc/evmc.hpp>
+#include <quill/std/Optional.h>
 
 #include <gtest/gtest.h>
 
@@ -110,6 +111,29 @@ namespace
         }
     };
 
+    struct PageEncodedOnDiskStateTest : public ::testing::Test
+    {
+        mpt::Db db{/* use the page encoded state machine*/
+                   std::make_unique<MonadOnDiskMachine>(),
+                   mpt::OnDiskDbConfig{}};
+        TrieDb tdb{db};
+        vm::VM vm;
+
+        explicit PageEncodedOnDiskStateTest(bool const cache = false)
+            : tdb{db, cache}
+        {
+        }
+    };
+
+    template <typename T>
+    struct OnDiskTestSuite : public T
+    {
+    };
+
+    using OnDiskTestTypes =
+        ::testing::Types<OnDiskStateTest, PageEncodedOnDiskStateTest>;
+    TYPED_TEST_SUITE(OnDiskTestSuite, OnDiskTestTypes);
+
     struct OnDiskStateTestCached : public OnDiskStateTest
     {
         OnDiskStateTestCached()
@@ -118,6 +142,23 @@ namespace
         }
     };
 
+    struct PageEncodedOnDiskStateTestCached : public PageEncodedOnDiskStateTest
+    {
+        PageEncodedOnDiskStateTestCached()
+            : PageEncodedOnDiskStateTest(/*cache=*/true)
+        {
+        }
+    };
+
+    template <typename T>
+    struct OnDiskCachedTestSuite : public T
+    {
+    };
+
+    using OnDiskCachedTestTypes = ::testing::Types<
+        OnDiskStateTestCached, PageEncodedOnDiskStateTestCached>;
+    TYPED_TEST_SUITE(OnDiskCachedTestSuite, OnDiskCachedTestTypes);
+
     struct InMemoryStateTest
         : public InMemoryStateTestBase
         , public ::testing::Test
@@ -125,25 +166,47 @@ namespace
     };
 
     template <typename T>
-    struct InMemoryStateTraitsTest
-        : public InMemoryStateTestBase
-        , public TraitsTest<T>
+    struct InMemoryStateTraitsTest : public TraitsTest<T>
     {
+        static std::unique_ptr<mpt::StateMachine> make_machine()
+        {
+            if constexpr (TraitsTest<T>::Trait::mip_8_active()) {
+                return std::make_unique<MonadInMemoryMachine>();
+            }
+            else {
+                return std::make_unique<InMemoryMachine>();
+            }
+        }
+
+        mpt::Db db{make_machine()};
+        TrieDb tdb{db};
+        vm::VM vm;
     };
 
+    template <bool page_encoded>
     struct TwoOnDisk : public ::testing::Test
     {
         mpt::Db db1{
-            std::make_unique<OnDiskMachine>(),
+            page_encoded ? std::make_unique<MonadOnDiskMachine>()
+                         : std::make_unique<OnDiskMachine>(),
             mpt::OnDiskDbConfig{.file_size_db = 8}};
         mpt::Db db2{
-            std::make_unique<OnDiskMachine>(),
+            page_encoded ? std::make_unique<MonadOnDiskMachine>()
+                         : std::make_unique<OnDiskMachine>(),
             mpt::OnDiskDbConfig{.file_size_db = 8}};
         // baseline noncaching db for tdb1
         TrieDb tdb1{db1};
         TrieDb tdb2{db2, /*enable_multiblock_cache=*/true};
         vm::VM vm;
     };
+
+    template <typename T>
+    struct TwoOnDiskSuite : public T
+    {
+    };
+
+    using TwoOnDiskTypes = ::testing::Types<TwoOnDisk<false>, TwoOnDisk<true>>;
+    TYPED_TEST_SUITE(TwoOnDiskSuite, TwoOnDiskTypes);
 }
 
 DEFINE_TRAITS_FIXTURE(InMemoryStateTraitsTest);
@@ -153,7 +216,7 @@ TEST_F(InMemoryStateTest, access_account)
     BlockState bs{this->tdb, this->vm};
     commit_sequential(
         this->tdb,
-        sd(
+        StateDeltas(
             {{a,
               StateDelta{
                   .account = {std::nullopt, Account{.balance = 10'000}}}}}),
@@ -162,10 +225,10 @@ TEST_F(InMemoryStateTest, access_account)
 
     State s{bs, Incarnation{1, 1}};
 
-    EXPECT_EQ(s.access_account(a), EVMC_ACCESS_COLD);
-    EXPECT_EQ(s.access_account(a), EVMC_ACCESS_WARM);
-    EXPECT_EQ(s.access_account(b), EVMC_ACCESS_COLD);
-    EXPECT_EQ(s.access_account(b), EVMC_ACCESS_WARM);
+    EXPECT_EQ(s.access_account(a), AccessStatus::Cold);
+    EXPECT_EQ(s.access_account(a), AccessStatus::Warm);
+    EXPECT_EQ(s.access_account(b), AccessStatus::Cold);
+    EXPECT_EQ(s.access_account(b), AccessStatus::Warm);
 }
 
 TEST_F(InMemoryStateTest, account_exists)
@@ -173,7 +236,7 @@ TEST_F(InMemoryStateTest, account_exists)
     BlockState bs{this->tdb, this->vm};
     commit_sequential(
         this->tdb,
-        sd(
+        StateDeltas(
             {{a,
               StateDelta{
                   .account = {std::nullopt, Account{.balance = 10'000}}}}}),
@@ -207,7 +270,7 @@ TEST_F(InMemoryStateTest, get_balance)
     BlockState bs{this->tdb, this->vm};
     commit_sequential(
         this->tdb,
-        sd(
+        StateDeltas(
             {{a,
               StateDelta{
                   .account = {std::nullopt, Account{.balance = 10'000}}}}}),
@@ -226,7 +289,9 @@ TEST_F(InMemoryStateTest, add_to_balance)
     BlockState bs{this->tdb, this->vm};
     commit_sequential(
         this->tdb,
-        sd({{a, StateDelta{.account = {std::nullopt, Account{.balance = 1}}}}}),
+        StateDeltas(
+            {{a,
+              StateDelta{.account = {std::nullopt, Account{.balance = 1}}}}}),
         Code{},
         BlockHeader{});
 
@@ -243,7 +308,8 @@ TEST_F(InMemoryStateTest, get_nonce)
     BlockState bs{this->tdb, this->vm};
     commit_sequential(
         this->tdb,
-        sd({{a, StateDelta{.account = {std::nullopt, Account{.nonce = 2}}}}}),
+        StateDeltas(
+            {{a, StateDelta{.account = {std::nullopt, Account{.nonce = 2}}}}}),
         Code{},
         BlockHeader{});
 
@@ -269,7 +335,7 @@ TEST_F(InMemoryStateTest, get_code_hash)
     BlockState bs{this->tdb, this->vm};
     commit_sequential(
         this->tdb,
-        sd(
+        StateDeltas(
             {{a,
               StateDelta{
                   .account = {std::nullopt, Account{.code_hash = hash1}}}}}),
@@ -299,11 +365,13 @@ TYPED_TEST(InMemoryStateTraitsTest, selfdestruct)
     BlockState bs{this->tdb, this->vm};
     commit_sequential(
         this->tdb,
-        sd({{a,
-             StateDelta{.account = {std::nullopt, Account{.balance = 18'000}}}},
-            {c,
-             StateDelta{
-                 .account = {std::nullopt, Account{.balance = 38'000}}}}}),
+        StateDeltas(
+            {{a,
+              StateDelta{
+                  .account = {std::nullopt, Account{.balance = 18'000}}}},
+             {c,
+              StateDelta{
+                  .account = {std::nullopt, Account{.balance = 38'000}}}}}),
         Code{},
         BlockHeader{});
 
@@ -330,7 +398,7 @@ TYPED_TEST(InMemoryStateTraitsTest, selfdestruct)
         std::make_pair(false, 0));
 
     s.destruct_suicides<typename TestFixture::Trait>();
-    if constexpr (TestFixture::Trait::evm_rev() >= MONAD_ETH_CANCUN) {
+    if constexpr (TestFixture::Trait::eip_6780_active()) {
         EXPECT_TRUE(s.account_exists(a));
     }
     else {
@@ -344,20 +412,21 @@ TYPED_TEST(InMemoryStateTraitsTest, selfdestruct_separate_tx)
     BlockState bs{this->tdb, this->vm};
     commit_sequential(
         this->tdb,
-        sd({{a,
-             StateDelta{
-                 .account =
-                     {std::nullopt,
-                      Account{
-                          .balance = 18'000,
-                          .incarnation = Incarnation{1, 1}}}}},
-            {c,
-             StateDelta{
-                 .account =
-                     {std::nullopt,
-                      Account{
-                          .balance = 38'000,
-                          .incarnation = Incarnation{1, 1}}}}}}),
+        StateDeltas(
+            {{a,
+              StateDelta{
+                  .account =
+                      {std::nullopt,
+                       Account{
+                           .balance = 18'000,
+                           .incarnation = Incarnation{1, 1}}}}},
+             {c,
+              StateDelta{
+                  .account =
+                      {std::nullopt,
+                       Account{
+                           .balance = 38'000,
+                           .incarnation = Incarnation{1, 1}}}}}}),
         Code{},
         BlockHeader{});
 
@@ -373,7 +442,7 @@ TYPED_TEST(InMemoryStateTraitsTest, selfdestruct_separate_tx)
         std::make_pair(false, 0));
 
     s.destruct_suicides<typename TestFixture::Trait>();
-    if constexpr (TestFixture::Trait::evm_rev() >= MONAD_ETH_CANCUN) {
+    if constexpr (TestFixture::Trait::eip_6780_active()) {
         EXPECT_TRUE(s.account_exists(a));
     }
     else {
@@ -386,20 +455,21 @@ TYPED_TEST(InMemoryStateTraitsTest, selfdestruct_same_tx)
     BlockState bs{this->tdb, this->vm};
     commit_sequential(
         this->tdb,
-        sd({{a,
-             StateDelta{
-                 .account =
-                     {std::nullopt,
-                      Account{
-                          .balance = 18'000,
-                          .incarnation = Incarnation{1, 1}}}}},
-            {c,
-             StateDelta{
-                 .account =
-                     {std::nullopt,
-                      Account{
-                          .balance = 38'000,
-                          .incarnation = Incarnation{1, 1}}}}}}),
+        StateDeltas(
+            {{a,
+              StateDelta{
+                  .account =
+                      {std::nullopt,
+                       Account{
+                           .balance = 18'000,
+                           .incarnation = Incarnation{1, 1}}}}},
+             {c,
+              StateDelta{
+                  .account =
+                      {std::nullopt,
+                       Account{
+                           .balance = 38'000,
+                           .incarnation = Incarnation{1, 1}}}}}}),
         Code{},
         BlockHeader{});
 
@@ -423,7 +493,7 @@ TYPED_TEST(InMemoryStateTraitsTest, selfdestruct_self_separate_tx)
     BlockState bs{this->tdb, this->vm};
     commit_sequential(
         this->tdb,
-        sd(
+        StateDeltas(
             {{a,
               StateDelta{
                   .account = {std::nullopt, Account{.balance = 18'000}}}}}),
@@ -441,8 +511,7 @@ TYPED_TEST(InMemoryStateTraitsTest, selfdestruct_self_separate_tx)
     uint256_t const balance_after_selfdestruct = s.get_balance(a);
     s.destruct_suicides<typename TestFixture::Trait>();
 
-    if constexpr (TestFixture::Trait::evm_rev() < MONAD_ETH_CANCUN) {
-        // Pre-cancun behavior
+    if constexpr (!TestFixture::Trait::eip_6780_active()) {
         EXPECT_EQ(balance_after_selfdestruct, 0);
         EXPECT_FALSE(s.account_exists(a));
     }
@@ -458,7 +527,7 @@ TYPED_TEST(InMemoryStateTraitsTest, selfdestruct_self_same_tx)
     BlockState bs{this->tdb, this->vm};
     commit_sequential(
         this->tdb,
-        sd(
+        StateDeltas(
             {{a,
               StateDelta{
                   .account =
@@ -471,14 +540,575 @@ TYPED_TEST(InMemoryStateTraitsTest, selfdestruct_self_same_tx)
 
     State s{bs, Incarnation{1, 1}};
 
-    // Behavior doesn't change in cancun if in same txn
+    // The returned balance is read before the guard at every revision; it is
+    // what the call tracer records as the SELFDESTRUCT frame's value.
     EXPECT_EQ(
         s.selfdestruct<typename TestFixture::Trait>(a, a),
         std::make_pair(true, 18'000));
-    EXPECT_EQ(s.get_balance(a), 0);
+
+    if constexpr (TestFixture::Trait::eip_8246_active()) {
+        EXPECT_EQ(s.get_balance(a), 18'000);
+        s.destruct_suicides<typename TestFixture::Trait>();
+        ASSERT_TRUE(s.account_exists(a));
+        EXPECT_EQ(s.get_balance(a), 18'000);
+        EXPECT_EQ(s.get_nonce(a), 0);
+        EXPECT_EQ(s.get_code_hash(a), NULL_HASH);
+    }
+    else {
+        EXPECT_EQ(s.get_balance(a), 0);
+        s.destruct_suicides<typename TestFixture::Trait>();
+        EXPECT_FALSE(s.account_exists(a));
+    }
+}
+
+TYPED_TEST(InMemoryStateTraitsTest, selfdestruct_self_same_tx_zero_balance)
+{
+    BlockState bs{this->tdb, this->vm};
+    State s{bs, Incarnation{1, 1}};
+
+    // Empty after the destruct, so EIP-161 deletes it at every revision.
+    s.create_contract(a);
+    EXPECT_EQ(
+        s.selfdestruct<typename TestFixture::Trait>(a, a),
+        std::make_pair(true, 0));
 
     s.destruct_suicides<typename TestFixture::Trait>();
     EXPECT_FALSE(s.account_exists(a));
+}
+
+TYPED_TEST(InMemoryStateTraitsTest, selfdestruct_preserved_storage_zeroed)
+{
+    BlockState bs{this->tdb, this->vm};
+    commit_sequential(
+        this->tdb,
+        StateDeltas(
+            {{a,
+              StateDelta{
+                  .account = {std::nullopt, Account{.balance = 18'000}},
+                  .storage = {{key1, {bytes32_t{}, value1}}}}}}),
+        Code{},
+        BlockHeader{});
+    {
+        State s1{bs, Incarnation{1, 1}};
+
+        // create_contract makes the pre-existing account same-tx for EIP-6780.
+        s1.create_contract(a);
+        s1.set_storage(a, key2, value2);
+        EXPECT_EQ(
+            s1.selfdestruct<typename TestFixture::Trait>(a, a),
+            std::make_pair(true, 18'000));
+        s1.destruct_suicides<typename TestFixture::Trait>();
+
+        EXPECT_TRUE(bs.can_merge(s1));
+        bs.merge(s1);
+    }
+    {
+        State s2{bs, Incarnation{1, 2}};
+        if constexpr (TestFixture::Trait::eip_8246_active()) {
+            // Both slots read as zero in a later transaction of the same block:
+            // key2 because finalization zeroed rather than erased it, key1
+            // because create_contract bumped the incarnation.
+            ASSERT_TRUE(s2.account_exists(a));
+            EXPECT_EQ(s2.get_balance(a), 18'000);
+            EXPECT_EQ(s2.get_nonce(a), 0);
+            EXPECT_EQ(s2.get_code_hash(a), NULL_HASH);
+            EXPECT_EQ(s2.get_storage(a, key1), bytes32_t{});
+            EXPECT_EQ(s2.get_storage(a, key2), bytes32_t{});
+        }
+        else {
+            EXPECT_FALSE(s2.account_exists(a));
+        }
+    }
+}
+
+TYPED_TEST(
+    InMemoryStateTraitsTest, selfdestruct_credit_after_destruct_preserved)
+{
+    BlockState bs{this->tdb, this->vm};
+    commit_sequential(
+        this->tdb,
+        StateDeltas(
+            {{a,
+              StateDelta{
+                  .account =
+                      {std::nullopt,
+                       Account{
+                           .balance = 18'000,
+                           .incarnation = Incarnation{1, 1}}}}}}),
+        Code{},
+        BlockHeader{});
+
+    State s{bs, Incarnation{1, 1}};
+
+    // EIP-8246's second case: a credit to an account already marked for
+    // destruction is no longer destroyed with it.
+    EXPECT_EQ(
+        s.selfdestruct<typename TestFixture::Trait>(a, b),
+        std::make_pair(true, 18'000));
+    EXPECT_EQ(s.get_balance(a), 0);
+    EXPECT_EQ(s.get_balance(b), 18'000);
+
+    s.add_to_balance(a, 5'000);
+    s.destruct_suicides<typename TestFixture::Trait>();
+
+    if constexpr (TestFixture::Trait::eip_8246_active()) {
+        ASSERT_TRUE(s.account_exists(a));
+        EXPECT_EQ(s.get_balance(a), 5'000);
+        EXPECT_EQ(s.get_nonce(a), 0);
+        EXPECT_EQ(s.get_code_hash(a), NULL_HASH);
+    }
+    else {
+        EXPECT_FALSE(s.account_exists(a));
+    }
+    EXPECT_EQ(s.get_balance(b), 18'000);
+}
+
+TYPED_TEST(
+    InMemoryStateTraitsTest, selfdestruct_preserved_clears_nonce_and_code)
+{
+    BlockState bs{this->tdb, this->vm};
+    commit_sequential(
+        this->tdb,
+        StateDeltas(
+            {{a,
+              StateDelta{
+                  .account = {std::nullopt, Account{.balance = 18'000}}}}}),
+        Code{},
+        BlockHeader{});
+
+    State s{bs, Incarnation{1, 1}};
+
+    s.create_contract(a);
+    s.set_nonce(a, 1);
+    s.set_code(a, code1);
+    ASSERT_EQ(s.get_nonce(a), 1);
+    ASSERT_NE(s.get_code_hash(a), NULL_HASH);
+
+    s.selfdestruct<typename TestFixture::Trait>(a, a);
+    s.destruct_suicides<typename TestFixture::Trait>();
+
+    if constexpr (TestFixture::Trait::eip_8246_active()) {
+        ASSERT_TRUE(s.account_exists(a));
+        EXPECT_EQ(s.get_balance(a), 18'000);
+        EXPECT_EQ(s.get_nonce(a), 0);
+        EXPECT_EQ(s.get_code_hash(a), NULL_HASH);
+    }
+    else {
+        EXPECT_FALSE(s.account_exists(a));
+    }
+}
+
+TYPED_TEST(
+    InMemoryStateTraitsTest, selfdestruct_preserved_read_only_slot_cleared)
+{
+    BlockState bs{this->tdb, this->vm};
+    commit_sequential(
+        this->tdb,
+        StateDeltas(
+            {{a,
+              StateDelta{
+                  .account =
+                      {std::nullopt,
+                       Account{
+                           .balance = 18'000,
+                           .incarnation = Incarnation{1, 1}}},
+                  .storage = {{key1, {bytes32_t{}, value1}}}}}}),
+        Code{},
+        BlockHeader{});
+    {
+        State s1{bs, Incarnation{1, 1}};
+
+        // key1 is only read and key2 written; both must read zero afterwards.
+        s1.access_storage<typename TestFixture::Trait>(a, key1);
+        ASSERT_EQ(s1.get_storage(a, key1), value1);
+        s1.set_storage(a, key2, value2);
+
+        s1.selfdestruct<typename TestFixture::Trait>(a, a);
+        s1.destruct_suicides<typename TestFixture::Trait>();
+
+        EXPECT_TRUE(bs.can_merge(s1));
+        bs.merge(s1);
+    }
+    {
+        State s2{bs, Incarnation{1, 2}};
+        if constexpr (TestFixture::Trait::eip_8246_active()) {
+            ASSERT_TRUE(s2.account_exists(a));
+            EXPECT_EQ(s2.get_balance(a), 18'000);
+            EXPECT_EQ(s2.get_nonce(a), 0);
+            EXPECT_EQ(s2.get_code_hash(a), NULL_HASH);
+            EXPECT_EQ(s2.get_storage(a, key1), bytes32_t{});
+            EXPECT_EQ(s2.get_storage(a, key2), bytes32_t{});
+        }
+        else {
+            EXPECT_FALSE(s2.account_exists(a));
+        }
+    }
+}
+
+TYPED_TEST(
+    InMemoryStateTraitsTest, selfdestruct_preserved_survives_touched_dead)
+{
+    BlockState bs{this->tdb, this->vm};
+    commit_sequential(
+        this->tdb,
+        StateDeltas(
+            {{a,
+              StateDelta{
+                  .account =
+                      {std::nullopt,
+                       Account{
+                           .balance = 18'000,
+                           .incarnation = Incarnation{1, 1}}}}}}),
+        Code{},
+        BlockHeader{});
+
+    State s{bs, Incarnation{1, 1}};
+
+    // b has a nonce and code, so it is not dead: only the EIP-161 arm in
+    // destruct_suicides can delete it, not destruct_touched_dead.
+    s.create_contract(b);
+    s.set_nonce(b, 1);
+    s.set_code(b, code2);
+
+    // A destruct to self moves no value under EIP-8246, so touch the account
+    // explicitly, as transfer_balances does in production.
+    s.touch(a);
+    s.touch(b);
+
+    s.selfdestruct<typename TestFixture::Trait>(a, a);
+    s.selfdestruct<typename TestFixture::Trait>(b, b);
+    s.destruct_suicides<typename TestFixture::Trait>();
+
+    // Checked before destruct_touched_dead, to attribute the deletion.
+    EXPECT_FALSE(s.account_exists(b));
+
+    s.destruct_touched_dead();
+
+    if constexpr (TestFixture::Trait::eip_8246_active()) {
+        ASSERT_TRUE(s.account_exists(a));
+        EXPECT_EQ(s.get_balance(a), 18'000);
+        EXPECT_EQ(s.get_nonce(a), 0);
+        EXPECT_EQ(s.get_code_hash(a), NULL_HASH);
+    }
+    else {
+        EXPECT_FALSE(s.account_exists(a));
+    }
+    EXPECT_FALSE(s.account_exists(b));
+}
+
+TYPED_TEST(InMemoryStateTraitsTest, selfdestruct_preserved_merge_commit)
+{
+    BlockState bs{this->tdb, this->vm};
+    commit_sequential(
+        this->tdb,
+        StateDeltas(
+            {{a,
+              StateDelta{
+                  .account = {std::nullopt, Account{.balance = 18'000}},
+                  .storage = {{key1, {bytes32_t{}, value1}}}}}}),
+        Code{},
+        BlockHeader{});
+    {
+        State s1{bs, Incarnation{1, 1}};
+
+        s1.create_contract(a);
+        s1.set_storage(a, key2, value2);
+        s1.selfdestruct<typename TestFixture::Trait>(a, a);
+        s1.destruct_suicides<typename TestFixture::Trait>();
+
+        EXPECT_TRUE(bs.can_merge(s1));
+        bs.merge(s1);
+    }
+    {
+        auto [released_state, released_code, _] = std::move(bs).release();
+        commit_simple(
+            this->tdb,
+            *released_state,
+            released_code,
+            bytes32_t{1},
+            BlockHeader{.number = 1});
+        this->tdb.finalize(1, bytes32_t{1});
+        this->tdb.set_block_and_prefix(1);
+
+        // Through the trie, so the revision's real commit builder runs.
+        EXPECT_EQ(
+            this->tdb.read_storage(a, Incarnation{1, 1}, key1), bytes32_t{});
+        EXPECT_EQ(
+            this->tdb.read_storage(a, Incarnation{1, 1}, key2), bytes32_t{});
+        if constexpr (TestFixture::Trait::eip_8246_active()) {
+            ASSERT_TRUE(this->tdb.read_account(a).has_value());
+            EXPECT_EQ(this->tdb.read_account(a).value().balance, 18'000);
+            EXPECT_EQ(this->tdb.read_account(a).value().nonce, 0);
+            EXPECT_EQ(this->tdb.read_account(a).value().code_hash, NULL_HASH);
+        }
+        else {
+            EXPECT_FALSE(this->tdb.read_account(a).has_value());
+        }
+    }
+}
+
+// With no writes, only the account update's reincarnation flag can wipe the
+// old subtree, so destruct_suicides must keep the incarnation.
+TYPED_TEST(
+    InMemoryStateTraitsTest,
+    selfdestruct_preserved_prestate_storage_wiped_no_writes)
+{
+    BlockState bs{this->tdb, this->vm};
+    commit_sequential(
+        this->tdb,
+        StateDeltas(
+            {{a,
+              StateDelta{
+                  .account = {std::nullopt, Account{.balance = 18'000}},
+                  .storage = {{key1, {bytes32_t{}, value1}}}}}}),
+        Code{},
+        BlockHeader{});
+    {
+        State s1{bs, Incarnation{1, 1}};
+        s1.create_contract(a);
+        s1.selfdestruct<typename TestFixture::Trait>(a, a);
+        s1.destruct_suicides<typename TestFixture::Trait>();
+        EXPECT_TRUE(bs.can_merge(s1));
+        bs.merge(s1);
+    }
+    {
+        auto [released_state, released_code, _] = std::move(bs).release();
+        commit_simple(
+            this->tdb,
+            *released_state,
+            released_code,
+            bytes32_t{1},
+            BlockHeader{.number = 1});
+        this->tdb.finalize(1, bytes32_t{1});
+        this->tdb.set_block_and_prefix(1);
+
+        EXPECT_EQ(
+            this->tdb.read_storage(a, Incarnation{1, 1}, key1), bytes32_t{});
+        // The pre-destruct incarnation must not resolve either.
+        EXPECT_EQ(
+            this->tdb.read_storage(a, Incarnation{0, 0}, key1), bytes32_t{});
+        if constexpr (TestFixture::Trait::eip_8246_active()) {
+            ASSERT_TRUE(this->tdb.read_account(a).has_value());
+            EXPECT_EQ(this->tdb.read_account(a).value().balance, 18'000);
+            EXPECT_EQ(this->tdb.read_account(a).value().nonce, 0);
+            EXPECT_EQ(this->tdb.read_account(a).value().code_hash, NULL_HASH);
+        }
+        else {
+            EXPECT_FALSE(this->tdb.read_account(a).has_value());
+        }
+    }
+}
+
+// The two dbs use different incarnations on purpose: the incarnation must stay
+// out of the merkle account.
+TYPED_TEST(
+    InMemoryStateTraitsTest,
+    selfdestruct_preserved_state_root_matches_plain_account)
+{
+    if constexpr (!TestFixture::Trait::eip_8246_active()) {
+        GTEST_SKIP() << "account preservation requires EIP-8246";
+    }
+    else {
+        bytes32_t preserved_root{};
+        {
+            BlockState bs{this->tdb, this->vm};
+            State s1{bs, Incarnation{1, 1}};
+            s1.create_contract(a);
+            s1.set_nonce(a, 1);
+            s1.set_code(a, code1);
+            s1.set_storage(a, key1, value1);
+            s1.add_to_balance(a, 18'000);
+            s1.selfdestruct<typename TestFixture::Trait>(a, a);
+            s1.destruct_suicides<typename TestFixture::Trait>();
+            ASSERT_TRUE(bs.can_merge(s1));
+            bs.merge(s1);
+            auto [released_state, released_code, _] = std::move(bs).release();
+            commit_simple(
+                this->tdb,
+                *released_state,
+                released_code,
+                bytes32_t{1},
+                BlockHeader{.number = 1});
+            this->tdb.finalize(1, bytes32_t{1});
+            this->tdb.set_block_and_prefix(1);
+            preserved_root = this->tdb.state_root();
+        }
+        {
+            mpt::Db db2{TestFixture::make_machine()};
+            TrieDb tdb2{db2};
+            BlockState bs2{tdb2, this->vm};
+            State s2{bs2, Incarnation{1, 5}};
+            s2.add_to_balance(a, 18'000);
+            ASSERT_TRUE(bs2.can_merge(s2));
+            bs2.merge(s2);
+            auto [released_state, released_code, _] = std::move(bs2).release();
+            commit_simple(
+                tdb2,
+                *released_state,
+                released_code,
+                bytes32_t{1},
+                BlockHeader{.number = 1});
+            tdb2.finalize(1, bytes32_t{1});
+            tdb2.set_block_and_prefix(1);
+            EXPECT_EQ(preserved_root, tdb2.state_root());
+        }
+    }
+}
+
+// The block delta still carries key2 from the first transaction.
+TYPED_TEST(
+    InMemoryStateTraitsTest,
+    selfdestruct_preserved_recreated_next_tx_same_block)
+{
+    BlockState bs{this->tdb, this->vm};
+    commit_sequential(
+        this->tdb,
+        StateDeltas(
+            {{a,
+              StateDelta{
+                  .account = {std::nullopt, Account{.balance = 18'000}}}}}),
+        Code{},
+        BlockHeader{});
+    {
+        State s1{bs, Incarnation{1, 1}};
+        s1.create_contract(a);
+        s1.set_nonce(a, 1);
+        s1.set_code(a, code1);
+        s1.set_storage(a, key2, value2);
+        s1.selfdestruct<typename TestFixture::Trait>(a, a);
+        s1.destruct_suicides<typename TestFixture::Trait>();
+        EXPECT_TRUE(bs.can_merge(s1));
+        bs.merge(s1);
+    }
+    if constexpr (!TestFixture::Trait::eip_8246_active()) {
+        GTEST_SKIP() << "account preservation requires EIP-8246";
+    }
+    else {
+        {
+            State s2{bs, Incarnation{1, 2}};
+            // The preserved account is nonce 0 / NULL_HASH, so EIP-684 lets a
+            // CREATE land here.
+            ASSERT_TRUE(s2.account_exists(a));
+            ASSERT_EQ(s2.get_nonce(a), 0);
+            ASSERT_EQ(s2.get_code_hash(a), NULL_HASH);
+            EXPECT_EQ(s2.get_storage(a, key2), bytes32_t{});
+
+            s2.create_contract(a);
+            EXPECT_EQ(s2.get_storage(a, key2), bytes32_t{});
+            s2.set_nonce(a, 1);
+            s2.set_code(a, code2);
+            s2.set_storage(a, key3, value3);
+            s2.selfdestruct<typename TestFixture::Trait>(a, a);
+            s2.destruct_suicides<typename TestFixture::Trait>();
+            EXPECT_TRUE(bs.can_merge(s2));
+            bs.merge(s2);
+        }
+        {
+            auto [released_state, released_code, _] = std::move(bs).release();
+            commit_simple(
+                this->tdb,
+                *released_state,
+                released_code,
+                bytes32_t{1},
+                BlockHeader{.number = 1});
+            this->tdb.finalize(1, bytes32_t{1});
+            this->tdb.set_block_and_prefix(1);
+
+            ASSERT_TRUE(this->tdb.read_account(a).has_value());
+
+            EXPECT_EQ(this->tdb.read_account(a).value().balance, 18'000);
+
+            EXPECT_EQ(this->tdb.read_account(a).value().nonce, 0);
+
+            EXPECT_EQ(this->tdb.read_account(a).value().code_hash, NULL_HASH);
+            auto const inc = this->tdb.read_account(a).value().incarnation;
+            EXPECT_EQ(this->tdb.read_storage(a, inc, key2), bytes32_t{});
+            EXPECT_EQ(this->tdb.read_storage(a, inc, key3), bytes32_t{});
+        }
+    }
+}
+
+TYPED_TEST(InMemoryStateTraitsTest, selfdestruct_mutual_conserves_supply)
+{
+    BlockState bs{this->tdb, this->vm};
+    State s{bs, Incarnation{1, 1}};
+
+    s.create_contract(a);
+    s.set_nonce(a, 1);
+    s.set_code(a, code1);
+    s.add_to_balance(a, 100);
+
+    s.create_contract(b);
+    s.set_nonce(b, 1);
+    s.set_code(b, code2);
+    s.add_to_balance(b, 200);
+
+    s.selfdestruct<typename TestFixture::Trait>(a, b);
+    EXPECT_EQ(s.get_balance(a), 0);
+    EXPECT_EQ(s.get_balance(b), 300);
+
+    s.selfdestruct<typename TestFixture::Trait>(b, a);
+    EXPECT_EQ(s.get_balance(a), 300);
+    EXPECT_EQ(s.get_balance(b), 0);
+
+    s.destruct_suicides<typename TestFixture::Trait>();
+    s.destruct_touched_dead();
+
+    if constexpr (TestFixture::Trait::eip_8246_active()) {
+        ASSERT_TRUE(s.account_exists(a));
+        EXPECT_EQ(s.get_balance(a), 300);
+        EXPECT_EQ(s.get_nonce(a), 0);
+        EXPECT_EQ(s.get_code_hash(a), NULL_HASH);
+    }
+    else {
+        EXPECT_FALSE(s.account_exists(a));
+    }
+    EXPECT_FALSE(s.account_exists(b));
+}
+
+TYPED_TEST(
+    InMemoryStateTraitsTest, selfdestruct_preserved_visible_in_next_block)
+{
+    {
+        BlockState bs{this->tdb, this->vm};
+        State s1{bs, Incarnation{1, 1}};
+        s1.create_contract(a);
+        s1.set_nonce(a, 1);
+        s1.set_code(a, code1);
+        s1.set_storage(a, key1, value1);
+        s1.add_to_balance(a, 18'000);
+        s1.selfdestruct<typename TestFixture::Trait>(a, a);
+        s1.destruct_suicides<typename TestFixture::Trait>();
+        ASSERT_TRUE(bs.can_merge(s1));
+        bs.merge(s1);
+        auto [released_state, released_code, _] = std::move(bs).release();
+        commit_simple(
+            this->tdb,
+            *released_state,
+            released_code,
+            bytes32_t{1},
+            BlockHeader{.number = 1});
+        this->tdb.finalize(1, bytes32_t{1});
+        this->tdb.set_block_and_prefix(1);
+    }
+
+    BlockState bs2{this->tdb, this->vm};
+    State s2{bs2, Incarnation{2, 1}};
+    if constexpr (!TestFixture::Trait::eip_8246_active()) {
+        EXPECT_FALSE(s2.account_exists(a));
+    }
+    else {
+        ASSERT_TRUE(s2.account_exists(a));
+        EXPECT_EQ(s2.get_balance(a), 18'000);
+        EXPECT_EQ(s2.get_nonce(a), 0);
+        EXPECT_EQ(s2.get_code_hash(a), NULL_HASH);
+        EXPECT_FALSE(s2.account_is_dead(a));
+        EXPECT_EQ(s2.get_storage(a, key1), bytes32_t{});
+        s2.subtract_from_balance(a, 18'000);
+        s2.add_to_balance(b, 18'000);
+        EXPECT_EQ(s2.get_balance(a), 0);
+        EXPECT_EQ(s2.get_balance(b), 18'000);
+    }
 }
 
 TYPED_TEST(InMemoryStateTraitsTest, selfdestruct_merge_incarnation)
@@ -486,7 +1116,7 @@ TYPED_TEST(InMemoryStateTraitsTest, selfdestruct_merge_incarnation)
     BlockState bs{this->tdb, this->vm};
     commit_sequential(
         this->tdb,
-        sd(
+        StateDeltas(
             {{a,
               StateDelta{
                   .account = {std::nullopt, Account{.balance = 18'000}},
@@ -504,7 +1134,7 @@ TYPED_TEST(InMemoryStateTraitsTest, selfdestruct_merge_incarnation)
     }
     {
         State s2{bs, Incarnation{1, 2}};
-        if constexpr (TestFixture::Trait::evm_rev() >= MONAD_ETH_CANCUN) {
+        if constexpr (TestFixture::Trait::eip_6780_active()) {
             EXPECT_TRUE(s2.account_exists(a));
         }
         else {
@@ -520,7 +1150,7 @@ TYPED_TEST(InMemoryStateTraitsTest, selfdestruct_merge_create_incarnation)
     BlockState bs{this->tdb, this->vm};
     commit_sequential(
         this->tdb,
-        sd(
+        StateDeltas(
             {{a,
               StateDelta{
                   .account = {std::nullopt, Account{.balance = 18'000}},
@@ -538,7 +1168,7 @@ TYPED_TEST(InMemoryStateTraitsTest, selfdestruct_merge_create_incarnation)
     }
     {
         State s2{bs, Incarnation{1, 2}};
-        if constexpr (TestFixture::Trait::evm_rev() >= MONAD_ETH_CANCUN) {
+        if constexpr (TestFixture::Trait::eip_6780_active()) {
             EXPECT_TRUE(s2.account_exists(a));
         }
         else {
@@ -569,7 +1199,7 @@ TYPED_TEST(InMemoryStateTraitsTest, selfdestruct_merge_commit_incarnation)
     BlockState bs{this->tdb, this->vm};
     commit_sequential(
         this->tdb,
-        sd(
+        StateDeltas(
             {{a,
               StateDelta{
                   .account = {std::nullopt, Account{.balance = 18'000}},
@@ -594,7 +1224,7 @@ TYPED_TEST(InMemoryStateTraitsTest, selfdestruct_merge_commit_incarnation)
         auto [released_state, released_code, _] = std::move(bs).release();
         commit_simple(
             this->tdb,
-            std::move(released_state),
+            *released_state,
             released_code,
             bytes32_t{1},
             BlockHeader{.number = 1},
@@ -617,7 +1247,7 @@ TYPED_TEST(
     BlockState bs{this->tdb, this->vm};
     commit_sequential(
         this->tdb,
-        sd(
+        StateDeltas(
             {{a,
               StateDelta{
                   .account = {std::nullopt, Account{}},
@@ -649,7 +1279,7 @@ TYPED_TEST(
         auto [released_state, released_code, _] = std::move(bs).release();
         commit_simple(
             this->tdb,
-            std::move(released_state),
+            *released_state,
             released_code,
             bytes32_t{1},
             BlockHeader{.number = 1},
@@ -663,13 +1293,21 @@ TYPED_TEST(
         this->tdb.set_block_and_prefix(1);
         EXPECT_EQ(this->tdb.read_storage(a, Incarnation{1, 2}, key1), value1);
         EXPECT_EQ(this->tdb.read_storage(a, Incarnation{1, 2}, key2), value2);
-        if constexpr (TestFixture::Trait::evm_rev() >= MONAD_ETH_CANCUN) {
+        if constexpr (TestFixture::Trait::eip_6780_active()) {
             EXPECT_EQ(
                 this->tdb.read_storage(a, Incarnation{1, 2}, key3), value3);
 
-            EXPECT_EQ(
-                this->tdb.state_root(),
-                0x425AE06EDEDEC27A17412E8A2BC2F148A4AF94EE510FFB7AEA81E1ABF5450768_bytes32);
+            if constexpr (TestFixture::Trait::mip_8_active()) {
+                // Page-encoded storage produces a different state root.
+                EXPECT_EQ(
+                    this->tdb.state_root(),
+                    0x8249283C79A69C21B7EFAD8F4AB8904CA55FE2F5016110096F7C7624378CDBA7_bytes32);
+            }
+            else {
+                EXPECT_EQ(
+                    this->tdb.state_root(),
+                    0x425AE06EDEDEC27A17412E8A2BC2F148A4AF94EE510FFB7AEA81E1ABF5450768_bytes32);
+            }
         }
         else {
             EXPECT_EQ(this->tdb.read_storage(a, Incarnation{1, 2}, key3), null);
@@ -709,7 +1347,7 @@ TYPED_TEST(
         auto [released_state, released_code, _] = std::move(bs).release();
         commit_simple(
             this->tdb,
-            std::move(released_state),
+            *released_state,
             released_code,
             NULL_HASH_BLAKE3,
             BlockHeader{.number = 0},
@@ -736,7 +1374,7 @@ TYPED_TEST(
     BlockState bs{this->tdb, this->vm};
     commit_sequential(
         this->tdb,
-        sd(
+        StateDeltas(
             {{a,
               StateDelta{
                   .account = {std::nullopt, Account{.balance = 18'000}},
@@ -776,7 +1414,7 @@ TYPED_TEST(
     BlockState bs{this->tdb, this->vm};
     commit_sequential(
         this->tdb,
-        sd(
+        StateDeltas(
             {{a,
               StateDelta{
                   .account = {std::nullopt, Account{.balance = 18'000}},
@@ -833,7 +1471,7 @@ TYPED_TEST(
     BlockState bs{this->tdb, this->vm};
     commit_sequential(
         this->tdb,
-        sd(
+        StateDeltas(
             {{a,
               StateDelta{
                   .account = {std::nullopt, Account{.balance = 18'000}},
@@ -899,7 +1537,7 @@ TEST_F(InMemoryStateTest, create_conflict_address_incarnation)
     BlockState bs{this->tdb, this->vm};
     commit_sequential(
         this->tdb,
-        sd(
+        StateDeltas(
             {{a,
               StateDelta{
                   .account = {std::nullopt, Account{.balance = 18'000}},
@@ -921,9 +1559,11 @@ TYPED_TEST(InMemoryStateTraitsTest, destruct_touched_dead)
     BlockState bs{this->tdb, this->vm};
     commit_sequential(
         this->tdb,
-        sd({{a,
-             StateDelta{.account = {std::nullopt, Account{.balance = 10'000}}}},
-            {b, StateDelta{.account = {std::nullopt, Account{}}}}}),
+        StateDeltas(
+            {{a,
+              StateDelta{
+                  .account = {std::nullopt, Account{.balance = 10'000}}}},
+             {b, StateDelta{.account = {std::nullopt, Account{}}}}}),
         Code{},
         BlockHeader{});
 
@@ -960,19 +1600,21 @@ TYPED_TEST(InMemoryStateTraitsTest, destruct_touched_dead)
 }
 
 // Storage
-TEST_F(InMemoryStateTest, access_storage)
+TYPED_TEST(InMemoryStateTraitsTest, access_storage)
 {
+    using Trait = typename TestFixture::Trait;
+
     BlockState bs{this->tdb, this->vm};
 
     State s{bs, Incarnation{1, 1}};
-    EXPECT_EQ(s.access_storage(a, key1), EVMC_ACCESS_COLD);
-    EXPECT_EQ(s.access_storage(a, key1), EVMC_ACCESS_WARM);
-    EXPECT_EQ(s.access_storage(b, key1), EVMC_ACCESS_COLD);
-    EXPECT_EQ(s.access_storage(b, key1), EVMC_ACCESS_WARM);
-    EXPECT_EQ(s.access_storage(a, key2), EVMC_ACCESS_COLD);
-    EXPECT_EQ(s.access_storage(a, key2), EVMC_ACCESS_WARM);
-    EXPECT_EQ(s.access_storage(b, key2), EVMC_ACCESS_COLD);
-    EXPECT_EQ(s.access_storage(b, key2), EVMC_ACCESS_WARM);
+    EXPECT_EQ(s.access_storage<Trait>(a, key1), AccessStatus::Cold);
+    EXPECT_EQ(s.access_storage<Trait>(a, key1), AccessStatus::Warm);
+    EXPECT_EQ(s.access_storage<Trait>(b, key1), AccessStatus::Cold);
+    EXPECT_EQ(s.access_storage<Trait>(b, key1), AccessStatus::Warm);
+    EXPECT_EQ(s.access_storage<Trait>(a, key2), AccessStatus::Cold);
+    EXPECT_EQ(s.access_storage<Trait>(a, key2), AccessStatus::Warm);
+    EXPECT_EQ(s.access_storage<Trait>(b, key2), AccessStatus::Cold);
+    EXPECT_EQ(s.access_storage<Trait>(b, key2), AccessStatus::Warm);
 }
 
 TEST_F(InMemoryStateTest, get_storage)
@@ -980,16 +1622,17 @@ TEST_F(InMemoryStateTest, get_storage)
     BlockState bs{this->tdb, this->vm};
     commit_sequential(
         this->tdb,
-        sd({{a,
-             StateDelta{
-                 .account = {std::nullopt, Account{}},
-                 .storage =
-                     {{key1, {bytes32_t{}, value1}},
-                      {key2, {bytes32_t{}, value2}}}}},
-            {b,
-             StateDelta{
-                 .account = {std::nullopt, Account{}},
-                 .storage = {{key1, {bytes32_t{}, value1}}}}}}),
+        StateDeltas(
+            {{a,
+              StateDelta{
+                  .account = {std::nullopt, Account{}},
+                  .storage =
+                      {{key1, {bytes32_t{}, value1}},
+                       {key2, {bytes32_t{}, value2}}}}},
+             {b,
+              StateDelta{
+                  .account = {std::nullopt, Account{}},
+                  .storage = {{key1, {bytes32_t{}, value1}}}}}}),
         Code{},
         BlockHeader{});
 
@@ -1009,17 +1652,18 @@ TEST_F(InMemoryStateTest, set_storage_modified)
     BlockState bs{this->tdb, this->vm};
     commit_sequential(
         this->tdb,
-        sd({{a,
-             StateDelta{
-                 .account = {std::nullopt, Account{}},
-                 .storage = {{key2, {bytes32_t{}, value2}}}}},
-            {b, StateDelta{.account = {std::nullopt, Account{}}}}}),
+        StateDeltas(
+            {{a,
+              StateDelta{
+                  .account = {std::nullopt, Account{}},
+                  .storage = {{key2, {bytes32_t{}, value2}}}}},
+             {b, StateDelta{.account = {std::nullopt, Account{}}}}}),
         Code{},
         BlockHeader{});
 
     State s{bs, Incarnation{1, 1}};
     EXPECT_TRUE(s.account_exists(a));
-    EXPECT_EQ(s.set_storage(a, key2, value3), EVMC_STORAGE_MODIFIED);
+    EXPECT_EQ(s.set_storage(a, key2, value3), StorageStatus::Modified);
     EXPECT_EQ(s.get_storage(a, key2), value3);
 }
 
@@ -1029,7 +1673,7 @@ TEST_F(InMemoryStateTest, set_storage_deleted)
 
     commit_sequential(
         this->tdb,
-        sd(
+        StateDeltas(
             {{b,
               StateDelta{
                   .account = {std::nullopt, Account{}},
@@ -1039,11 +1683,11 @@ TEST_F(InMemoryStateTest, set_storage_deleted)
 
     State s{bs, Incarnation{1, 1}};
     EXPECT_TRUE(s.account_exists(b));
-    EXPECT_EQ(s.set_storage(b, key1, null), EVMC_STORAGE_DELETED);
+    EXPECT_EQ(s.set_storage(b, key1, null), StorageStatus::Deleted);
     EXPECT_EQ(s.get_storage(b, key1), null);
-    EXPECT_EQ(s.set_storage(b, key1, null), EVMC_STORAGE_ASSIGNED);
+    EXPECT_EQ(s.set_storage(b, key1, null), StorageStatus::Assigned);
     EXPECT_EQ(s.get_storage(b, key1), null);
-    EXPECT_EQ(s.set_storage(b, key1, value2), EVMC_STORAGE_DELETED_ADDED);
+    EXPECT_EQ(s.set_storage(b, key1, value2), StorageStatus::DeletedAdded);
     EXPECT_EQ(s.get_storage(b, key1), value2);
 }
 
@@ -1052,17 +1696,17 @@ TEST_F(InMemoryStateTest, set_storage_added)
     BlockState bs{this->tdb, this->vm};
     commit_sequential(
         this->tdb,
-        sd({{b, StateDelta{.account = {std::nullopt, Account{}}}}}),
+        StateDeltas({{b, StateDelta{.account = {std::nullopt, Account{}}}}}),
         Code{},
         BlockHeader{});
 
     State s{bs, Incarnation{1, 1}};
     EXPECT_TRUE(s.account_exists(b));
-    EXPECT_EQ(s.set_storage(b, key1, value1), EVMC_STORAGE_ADDED);
+    EXPECT_EQ(s.set_storage(b, key1, value1), StorageStatus::Added);
     EXPECT_EQ(s.get_storage(b, key1), value1);
-    EXPECT_EQ(s.set_storage(b, key1, value1), EVMC_STORAGE_ASSIGNED);
+    EXPECT_EQ(s.set_storage(b, key1, value1), StorageStatus::Assigned);
     EXPECT_EQ(s.get_storage(b, key1), value1);
-    EXPECT_EQ(s.set_storage(b, key1, value2), EVMC_STORAGE_ASSIGNED);
+    EXPECT_EQ(s.set_storage(b, key1, value2), StorageStatus::Assigned);
     EXPECT_EQ(s.get_storage(b, key1), value2);
 }
 
@@ -1071,19 +1715,20 @@ TEST_F(InMemoryStateTest, set_storage_different_assigned)
     BlockState bs{this->tdb, this->vm};
     commit_sequential(
         this->tdb,
-        sd({{a,
-             StateDelta{
-                 .account = {std::nullopt, Account{}},
-                 .storage = {{key2, {bytes32_t{}, value2}}}}},
-            {b, StateDelta{.account = {std::nullopt, Account{}}}}}),
+        StateDeltas(
+            {{a,
+              StateDelta{
+                  .account = {std::nullopt, Account{}},
+                  .storage = {{key2, {bytes32_t{}, value2}}}}},
+             {b, StateDelta{.account = {std::nullopt, Account{}}}}}),
         Code{},
         BlockHeader{});
 
     State s{bs, Incarnation{1, 1}};
     EXPECT_TRUE(s.account_exists(a));
-    EXPECT_EQ(s.set_storage(a, key2, value3), EVMC_STORAGE_MODIFIED);
+    EXPECT_EQ(s.set_storage(a, key2, value3), StorageStatus::Modified);
     EXPECT_EQ(s.get_storage(a, key2), value3);
-    EXPECT_EQ(s.set_storage(a, key2, value1), EVMC_STORAGE_ASSIGNED);
+    EXPECT_EQ(s.set_storage(a, key2, value1), StorageStatus::Assigned);
     EXPECT_EQ(s.get_storage(a, key2), value1);
 }
 
@@ -1092,17 +1737,18 @@ TEST_F(InMemoryStateTest, set_storage_unchanged_assigned)
     BlockState bs{this->tdb, this->vm};
     commit_sequential(
         this->tdb,
-        sd({{a,
-             StateDelta{
-                 .account = {std::nullopt, Account{}},
-                 .storage = {{key2, {bytes32_t{}, value2}}}}},
-            {b, StateDelta{.account = {std::nullopt, Account{}}}}}),
+        StateDeltas(
+            {{a,
+              StateDelta{
+                  .account = {std::nullopt, Account{}},
+                  .storage = {{key2, {bytes32_t{}, value2}}}}},
+             {b, StateDelta{.account = {std::nullopt, Account{}}}}}),
         Code{},
         BlockHeader{});
 
     State s{bs, Incarnation{1, 1}};
     EXPECT_TRUE(s.account_exists(a));
-    EXPECT_EQ(s.set_storage(a, key2, value2), EVMC_STORAGE_ASSIGNED);
+    EXPECT_EQ(s.set_storage(a, key2, value2), StorageStatus::Assigned);
     EXPECT_EQ(s.get_storage(a, key2), value2);
 }
 
@@ -1111,15 +1757,15 @@ TEST_F(InMemoryStateTest, set_storage_added_deleted)
     BlockState bs{this->tdb, this->vm};
     commit_sequential(
         this->tdb,
-        sd({{b, StateDelta{.account = {std::nullopt, Account{}}}}}),
+        StateDeltas({{b, StateDelta{.account = {std::nullopt, Account{}}}}}),
         Code{},
         BlockHeader{});
 
     State s{bs, Incarnation{1, 1}};
     EXPECT_TRUE(s.account_exists(b));
-    EXPECT_EQ(s.set_storage(b, key1, value1), EVMC_STORAGE_ADDED);
+    EXPECT_EQ(s.set_storage(b, key1, value1), StorageStatus::Added);
     EXPECT_EQ(s.get_storage(b, key1), value1);
-    EXPECT_EQ(s.set_storage(b, key1, null), EVMC_STORAGE_ADDED_DELETED);
+    EXPECT_EQ(s.set_storage(b, key1, null), StorageStatus::AddedDeleted);
     EXPECT_EQ(s.get_storage(b, key1), null);
 }
 
@@ -1128,15 +1774,15 @@ TEST_F(InMemoryStateTest, set_storage_added_deleted_null)
     BlockState bs{this->tdb, this->vm};
     commit_sequential(
         this->tdb,
-        sd({{b, StateDelta{.account = {std::nullopt, Account{}}}}}),
+        StateDeltas({{b, StateDelta{.account = {std::nullopt, Account{}}}}}),
         Code{},
         BlockHeader{});
 
     State s{bs, Incarnation{1, 1}};
     EXPECT_TRUE(s.account_exists(b));
-    EXPECT_EQ(s.set_storage(b, key1, null), EVMC_STORAGE_ASSIGNED);
+    EXPECT_EQ(s.set_storage(b, key1, null), StorageStatus::Assigned);
     EXPECT_EQ(s.get_storage(b, key1), null);
-    EXPECT_EQ(s.set_storage(b, key1, null), EVMC_STORAGE_ASSIGNED);
+    EXPECT_EQ(s.set_storage(b, key1, null), StorageStatus::Assigned);
     EXPECT_EQ(s.get_storage(b, key1), null);
 }
 
@@ -1145,7 +1791,7 @@ TEST_F(InMemoryStateTest, set_storage_modify_delete)
     BlockState bs{this->tdb, this->vm};
     commit_sequential(
         this->tdb,
-        sd(
+        StateDeltas(
             {{b,
               StateDelta{
                   .account = {std::nullopt, Account{}},
@@ -1155,9 +1801,9 @@ TEST_F(InMemoryStateTest, set_storage_modify_delete)
 
     State s{bs, Incarnation{1, 1}};
     EXPECT_TRUE(s.account_exists(b));
-    EXPECT_EQ(s.set_storage(b, key2, value1), EVMC_STORAGE_MODIFIED);
+    EXPECT_EQ(s.set_storage(b, key2, value1), StorageStatus::Modified);
     EXPECT_EQ(s.get_storage(b, key2), value1);
-    EXPECT_EQ(s.set_storage(b, key2, null), EVMC_STORAGE_MODIFIED_DELETED);
+    EXPECT_EQ(s.set_storage(b, key2, null), StorageStatus::ModifiedDeleted);
     EXPECT_EQ(s.get_storage(b, key2), null);
 }
 
@@ -1166,7 +1812,7 @@ TEST_F(InMemoryStateTest, set_storage_delete_restored)
     BlockState bs{this->tdb, this->vm};
     commit_sequential(
         this->tdb,
-        sd(
+        StateDeltas(
             {{b,
               StateDelta{
                   .account = {std::nullopt, Account{}},
@@ -1176,9 +1822,9 @@ TEST_F(InMemoryStateTest, set_storage_delete_restored)
 
     State s{bs, Incarnation{1, 1}};
     EXPECT_TRUE(s.account_exists(b));
-    EXPECT_EQ(s.set_storage(b, key2, null), EVMC_STORAGE_DELETED);
+    EXPECT_EQ(s.set_storage(b, key2, null), StorageStatus::Deleted);
     EXPECT_EQ(s.get_storage(b, key2), null);
-    EXPECT_EQ(s.set_storage(b, key2, value2), EVMC_STORAGE_DELETED_RESTORED);
+    EXPECT_EQ(s.set_storage(b, key2, value2), StorageStatus::DeletedRestored);
     EXPECT_EQ(s.get_storage(b, key2), value2);
 }
 
@@ -1187,7 +1833,7 @@ TEST_F(InMemoryStateTest, set_storage_modified_restored)
     BlockState bs{this->tdb, this->vm};
     commit_sequential(
         this->tdb,
-        sd(
+        StateDeltas(
             {{b,
               StateDelta{
                   .account = {std::nullopt, Account{}},
@@ -1197,9 +1843,9 @@ TEST_F(InMemoryStateTest, set_storage_modified_restored)
 
     State s{bs, Incarnation{1, 1}};
     EXPECT_TRUE(s.account_exists(b));
-    EXPECT_EQ(s.set_storage(b, key2, value1), EVMC_STORAGE_MODIFIED);
+    EXPECT_EQ(s.set_storage(b, key2, value1), StorageStatus::Modified);
     EXPECT_EQ(s.get_storage(b, key2), value1);
-    EXPECT_EQ(s.set_storage(b, key2, value2), EVMC_STORAGE_MODIFIED_RESTORED);
+    EXPECT_EQ(s.set_storage(b, key2, value2), StorageStatus::ModifiedRestored);
     EXPECT_EQ(s.get_storage(b, key2), value2);
 }
 
@@ -1210,7 +1856,7 @@ TEST_F(InMemoryStateTest, get_code_size)
     Account acct{.code_hash = code_hash1};
     commit_sequential(
         this->tdb,
-        sd({{a, StateDelta{.account = {std::nullopt, acct}}}}),
+        StateDeltas({{a, StateDelta{.account = {std::nullopt, acct}}}}),
         Code{{code_hash1, icode1}},
         BlockHeader{});
 
@@ -1226,8 +1872,9 @@ TEST_F(InMemoryStateTest, copy_code)
 
     commit_sequential(
         this->tdb,
-        sd({{a, StateDelta{.account = {std::nullopt, acct_a}}},
-            {b, StateDelta{.account = {std::nullopt, acct_b}}}}),
+        StateDeltas(
+            {{a, StateDelta{.account = {std::nullopt, acct_a}}},
+             {b, StateDelta{.account = {std::nullopt, acct_b}}}}),
         Code{{code_hash1, icode1}, {code_hash2, icode2}},
         BlockHeader{});
 
@@ -1277,7 +1924,7 @@ TEST_F(InMemoryStateTest, get_code)
 
     commit_sequential(
         this->tdb,
-        sd(
+        StateDeltas(
             {{a,
               StateDelta{
                   .account =
@@ -1321,30 +1968,31 @@ TEST_F(InMemoryStateTest, can_merge_same_account_different_storage)
 
     commit_sequential(
         this->tdb,
-        sd({{b,
-             StateDelta{
-                 .account = {std::nullopt, Account{.balance = 40'000}},
-                 .storage =
-                     {{key1, {bytes32_t{}, value1}},
-                      {key2, {bytes32_t{}, value2}}}}},
-            {c,
-             StateDelta{
-                 .account = {std::nullopt, Account{.balance = 50'000}},
-                 .storage =
-                     {{key1, {bytes32_t{}, value1}},
-                      {key2, {bytes32_t{}, value2}}}}}}),
+        StateDeltas(
+            {{b,
+              StateDelta{
+                  .account = {std::nullopt, Account{.balance = 40'000}},
+                  .storage =
+                      {{key1, {bytes32_t{}, value1}},
+                       {key2, {bytes32_t{}, value2}}}}},
+             {c,
+              StateDelta{
+                  .account = {std::nullopt, Account{.balance = 50'000}},
+                  .storage =
+                      {{key1, {bytes32_t{}, value1}},
+                       {key2, {bytes32_t{}, value2}}}}}}),
         Code{},
         BlockHeader{});
 
     State as{bs, Incarnation{1, 1}};
     EXPECT_TRUE(as.account_exists(b));
-    EXPECT_EQ(as.set_storage(b, key1, value2), EVMC_STORAGE_MODIFIED);
+    EXPECT_EQ(as.set_storage(b, key1, value2), StorageStatus::Modified);
     EXPECT_TRUE(bs.can_merge(as));
     bs.merge(as);
 
     State cs{bs, Incarnation{1, 2}};
     EXPECT_TRUE(cs.account_exists(b));
-    EXPECT_EQ(cs.set_storage(b, key2, null), EVMC_STORAGE_DELETED);
+    EXPECT_EQ(cs.set_storage(b, key2, null), StorageStatus::Deleted);
     EXPECT_TRUE(bs.can_merge(cs));
     bs.merge(cs);
 }
@@ -1355,7 +2003,7 @@ TEST_F(InMemoryStateTest, cant_merge_colliding_storage)
 
     commit_sequential(
         this->tdb,
-        sd(
+        StateDeltas(
             {{b,
               StateDelta{
                   .account = {std::nullopt, Account{.balance = 40'000}},
@@ -1365,11 +2013,11 @@ TEST_F(InMemoryStateTest, cant_merge_colliding_storage)
 
     State as{bs, Incarnation{1, 1}};
     EXPECT_TRUE(as.account_exists(b));
-    EXPECT_EQ(as.set_storage(b, key1, value2), EVMC_STORAGE_MODIFIED);
+    EXPECT_EQ(as.set_storage(b, key1, value2), StorageStatus::Modified);
 
     State cs{bs, Incarnation{1, 2}};
     EXPECT_TRUE(cs.account_exists(b));
-    EXPECT_EQ(cs.set_storage(b, key1, null), EVMC_STORAGE_DELETED);
+    EXPECT_EQ(cs.set_storage(b, key1, null), StorageStatus::Deleted);
 
     EXPECT_TRUE(bs.can_merge(as));
     bs.merge(as);
@@ -1379,7 +2027,7 @@ TEST_F(InMemoryStateTest, cant_merge_colliding_storage)
     {
         State cs{bs, Incarnation{1, 2}};
         EXPECT_TRUE(cs.account_exists(b));
-        EXPECT_EQ(cs.set_storage(b, key1, null), EVMC_STORAGE_DELETED);
+        EXPECT_EQ(cs.set_storage(b, key1, null), StorageStatus::Deleted);
         EXPECT_TRUE(bs.can_merge(cs));
         bs.merge(cs);
     }
@@ -1391,35 +2039,37 @@ TYPED_TEST(InMemoryStateTraitsTest, merge_txn0_and_txn1)
 
     commit_sequential(
         this->tdb,
-        sd({{a,
-             StateDelta{.account = {std::nullopt, Account{.balance = 30'000}}}},
-            {b,
-             StateDelta{
-                 .account = {std::nullopt, Account{.balance = 40'000}},
-                 .storage =
-                     {{key1, {bytes32_t{}, value1}},
-                      {key2, {bytes32_t{}, value2}}}}},
-            {c,
-             StateDelta{
-                 .account = {std::nullopt, Account{.balance = 50'000}},
-                 .storage =
-                     {{key1, {bytes32_t{}, value1}},
-                      {key2, {bytes32_t{}, value2}}}}}}),
+        StateDeltas(
+            {{a,
+              StateDelta{
+                  .account = {std::nullopt, Account{.balance = 30'000}}}},
+             {b,
+              StateDelta{
+                  .account = {std::nullopt, Account{.balance = 40'000}},
+                  .storage =
+                      {{key1, {bytes32_t{}, value1}},
+                       {key2, {bytes32_t{}, value2}}}}},
+             {c,
+              StateDelta{
+                  .account = {std::nullopt, Account{.balance = 50'000}},
+                  .storage =
+                      {{key1, {bytes32_t{}, value1}},
+                       {key2, {bytes32_t{}, value2}}}}}}),
         Code{},
         BlockHeader{});
 
     State as{bs, Incarnation{1, 1}};
     EXPECT_TRUE(as.account_exists(b));
-    EXPECT_EQ(as.set_storage(b, key1, value2), EVMC_STORAGE_MODIFIED);
-    EXPECT_EQ(as.set_storage(b, key2, null), EVMC_STORAGE_DELETED);
-    EXPECT_EQ(as.set_storage(b, key2, value2), EVMC_STORAGE_DELETED_RESTORED);
+    EXPECT_EQ(as.set_storage(b, key1, value2), StorageStatus::Modified);
+    EXPECT_EQ(as.set_storage(b, key2, null), StorageStatus::Deleted);
+    EXPECT_EQ(as.set_storage(b, key2, value2), StorageStatus::DeletedRestored);
     EXPECT_TRUE(bs.can_merge(as));
     bs.merge(as);
 
     State cs{bs, Incarnation{1, 2}};
     EXPECT_TRUE(cs.account_exists(c));
-    EXPECT_EQ(cs.set_storage(c, key1, null), EVMC_STORAGE_DELETED);
-    EXPECT_EQ(cs.set_storage(c, key2, null), EVMC_STORAGE_DELETED);
+    EXPECT_EQ(cs.set_storage(c, key1, null), StorageStatus::Deleted);
+    EXPECT_EQ(cs.set_storage(c, key2, null), StorageStatus::Deleted);
     EXPECT_EQ(
         cs.selfdestruct<typename TestFixture::Trait>(c, a),
         std::make_pair(true, 50'000));
@@ -1441,7 +2091,7 @@ TEST_F(InMemoryStateTest, commit_storage_and_account_together_regression)
     auto [released_state, released_code, _] = std::move(bs).release();
     commit_simple(
         this->tdb,
-        std::move(released_state),
+        *released_state,
         released_code,
         NULL_HASH_BLAKE3,
         BlockHeader{.number = 0},
@@ -1465,13 +2115,13 @@ TEST_F(InMemoryStateTest, set_and_then_clear_storage_in_same_commit)
     State as{bs, Incarnation{1, 1}};
 
     as.create_contract(a);
-    EXPECT_EQ(as.set_storage(a, key1, value1), EVMC_STORAGE_ADDED);
-    EXPECT_EQ(as.set_storage(a, key1, null), EVMC_STORAGE_ADDED_DELETED);
+    EXPECT_EQ(as.set_storage(a, key1, value1), StorageStatus::Added);
+    EXPECT_EQ(as.set_storage(a, key1, null), StorageStatus::AddedDeleted);
     bs.merge(as);
     auto [released_state, released_code, _] = std::move(bs).release();
     commit_simple(
         this->tdb,
-        std::move(released_state),
+        *released_state,
         released_code,
         NULL_HASH_BLAKE3,
         {},
@@ -1495,20 +2145,22 @@ TYPED_TEST(InMemoryStateTraitsTest, commit_twice)
     this->tdb.set_block_and_prefix(8);
     commit_simple(
         this->tdb,
-        sd({{a,
-             StateDelta{.account = {std::nullopt, Account{.balance = 30'000}}}},
-            {b,
-             StateDelta{
-                 .account = {std::nullopt, Account{.balance = 40'000}},
-                 .storage =
-                     {{key1, {bytes32_t{}, value1}},
-                      {key2, {bytes32_t{}, value2}}}}},
-            {c,
-             StateDelta{
-                 .account = {std::nullopt, Account{.balance = 50'000}},
-                 .storage =
-                     {{key1, {bytes32_t{}, value1}},
-                      {key2, {bytes32_t{}, value2}}}}}}),
+        StateDeltas(
+            {{a,
+              StateDelta{
+                  .account = {std::nullopt, Account{.balance = 30'000}}}},
+             {b,
+              StateDelta{
+                  .account = {std::nullopt, Account{.balance = 40'000}},
+                  .storage =
+                      {{key1, {bytes32_t{}, value1}},
+                       {key2, {bytes32_t{}, value2}}}}},
+             {c,
+              StateDelta{
+                  .account = {std::nullopt, Account{.balance = 50'000}},
+                  .storage =
+                      {{key1, {bytes32_t{}, value1}},
+                       {key2, {bytes32_t{}, value2}}}}}}),
         Code{},
         bytes32_t{9},
         BlockHeader{.number = 9});
@@ -1521,33 +2173,32 @@ TYPED_TEST(InMemoryStateTraitsTest, commit_twice)
         EXPECT_TRUE(as.account_exists(b));
         as.add_to_balance(b, 42'000);
         as.set_nonce(b, 3);
-        EXPECT_EQ(as.set_storage(b, key1, value2), EVMC_STORAGE_MODIFIED);
-        EXPECT_EQ(as.set_storage(b, key2, null), EVMC_STORAGE_DELETED);
+        EXPECT_EQ(as.set_storage(b, key1, value2), StorageStatus::Modified);
+        EXPECT_EQ(as.set_storage(b, key2, null), StorageStatus::Deleted);
         EXPECT_EQ(
-            as.set_storage(b, key2, value2), EVMC_STORAGE_DELETED_RESTORED);
+            as.set_storage(b, key2, value2), StorageStatus::DeletedRestored);
         EXPECT_TRUE(bs.can_merge(as));
         bs.merge(as);
         auto [released_state, released_code, _] = std::move(bs).release();
         commit_simple(
             this->tdb,
-            std::move(released_state),
+            *released_state,
             released_code,
             bytes32_t{10},
             BlockHeader{.number = 10});
         this->tdb.finalize(10, bytes32_t{10});
-
+        this->tdb.set_block_and_prefix(10);
         EXPECT_EQ(this->tdb.read_storage(b, Incarnation{1, 1}, key1), value2);
         EXPECT_EQ(this->tdb.read_storage(b, Incarnation{1, 1}, key2), value2);
-
-        this->tdb.set_block_and_prefix(10, bytes32_t{10});
     }
     { // Commit to Block 11 Round 6, on top of block 10 round 5
+        this->tdb.set_block_and_prefix(10, bytes32_t{10});
         BlockState bs{this->tdb, this->vm};
         State cs{bs, Incarnation{2, 1}};
         EXPECT_TRUE(cs.account_exists(a));
         EXPECT_TRUE(cs.account_exists(c));
-        EXPECT_EQ(cs.set_storage(c, key1, null), EVMC_STORAGE_DELETED);
-        EXPECT_EQ(cs.set_storage(c, key2, value1), EVMC_STORAGE_MODIFIED);
+        EXPECT_EQ(cs.set_storage(c, key1, null), StorageStatus::Deleted);
+        EXPECT_EQ(cs.set_storage(c, key2, value1), StorageStatus::Modified);
         EXPECT_EQ(
             cs.selfdestruct<typename TestFixture::Trait>(c, a),
             std::make_pair(true, 50'000));
@@ -1557,14 +2208,14 @@ TYPED_TEST(InMemoryStateTraitsTest, commit_twice)
         auto [released_state, released_code, _] = std::move(bs).release();
         commit_simple(
             this->tdb,
-            std::move(released_state),
+            *released_state,
             released_code,
             bytes32_t{11},
             BlockHeader{.number = 11});
         EXPECT_EQ(
             this->tdb.read_storage(c, Incarnation{2, 1}, key1),
             monad::bytes32_t{});
-        if constexpr (TestFixture::Trait::evm_rev() >= MONAD_ETH_CANCUN) {
+        if constexpr (TestFixture::Trait::eip_6780_active()) {
             EXPECT_EQ(
                 this->tdb.read_storage(c, Incarnation{2, 1}, key2), value1);
         }
@@ -1580,7 +2231,7 @@ TYPED_TEST(InMemoryStateTraitsTest, commit_twice)
         EXPECT_EQ(
             this->tdb.read_storage(c, Incarnation{2, 1}, key1),
             monad::bytes32_t{});
-        if constexpr (TestFixture::Trait::evm_rev() >= MONAD_ETH_CANCUN) {
+        if constexpr (TestFixture::Trait::eip_6780_active()) {
             EXPECT_EQ(
                 this->tdb.read_storage(c, Incarnation{2, 1}, key2), value1);
         }
@@ -1592,7 +2243,7 @@ TYPED_TEST(InMemoryStateTraitsTest, commit_twice)
     }
 }
 
-TEST_F(OnDiskStateTest, commit_multiple_proposals)
+TYPED_TEST(OnDiskTestSuite, commit_multiple_proposals)
 {
     load_header({}, this->db, BlockHeader{.number = 9});
 
@@ -1600,20 +2251,22 @@ TEST_F(OnDiskStateTest, commit_multiple_proposals)
     this->tdb.set_block_and_prefix(9);
     commit_simple(
         this->tdb,
-        sd({{a,
-             StateDelta{.account = {std::nullopt, Account{.balance = 30'000}}}},
-            {b,
-             StateDelta{
-                 .account = {std::nullopt, Account{.balance = 40'000}},
-                 .storage =
-                     {{key1, {bytes32_t{}, value1}},
-                      {key2, {bytes32_t{}, value2}}}}},
-            {c,
-             StateDelta{
-                 .account = {std::nullopt, Account{.balance = 50'000}},
-                 .storage =
-                     {{key1, {bytes32_t{}, value1}},
-                      {key2, {bytes32_t{}, value2}}}}}}),
+        StateDeltas(
+            {{a,
+              StateDelta{
+                  .account = {std::nullopt, Account{.balance = 30'000}}}},
+             {b,
+              StateDelta{
+                  .account = {std::nullopt, Account{.balance = 40'000}},
+                  .storage =
+                      {{key1, {bytes32_t{}, value1}},
+                       {key2, {bytes32_t{}, value2}}}}},
+             {c,
+              StateDelta{
+                  .account = {std::nullopt, Account{.balance = 50'000}},
+                  .storage =
+                      {{key1, {bytes32_t{}, value1}},
+                       {key2, {bytes32_t{}, value2}}}}}}),
         Code{},
         bytes32_t{10},
         BlockHeader{.number = 10},
@@ -1629,8 +2282,8 @@ TEST_F(OnDiskStateTest, commit_multiple_proposals)
         EXPECT_TRUE(as.account_exists(b));
         as.add_to_balance(b, 42'000);
         as.set_nonce(b, 3);
-        EXPECT_EQ(as.set_storage(b, key1, value2), EVMC_STORAGE_MODIFIED);
-        EXPECT_EQ(as.set_storage(b, key2, null), EVMC_STORAGE_DELETED);
+        EXPECT_EQ(as.set_storage(b, key1, value2), StorageStatus::Modified);
+        EXPECT_EQ(as.set_storage(b, key2, null), StorageStatus::Deleted);
 
         EXPECT_TRUE(bs.can_merge(as));
         bs.merge(as);
@@ -1638,7 +2291,7 @@ TEST_F(OnDiskStateTest, commit_multiple_proposals)
         auto [released_state, released_code, _] = std::move(bs).release();
         commit_simple(
             this->tdb,
-            std::move(released_state),
+            *released_state,
             released_code,
             bytes32_t{118},
             BlockHeader{.number = 11});
@@ -1658,15 +2311,15 @@ TEST_F(OnDiskStateTest, commit_multiple_proposals)
         EXPECT_TRUE(as.account_exists(b));
         as.add_to_balance(b, 44'000);
         as.set_nonce(b, 3);
-        EXPECT_EQ(as.set_storage(b, key1, null), EVMC_STORAGE_DELETED);
-        EXPECT_EQ(as.set_storage(b, key2, null), EVMC_STORAGE_DELETED);
+        EXPECT_EQ(as.set_storage(b, key1, null), StorageStatus::Deleted);
+        EXPECT_EQ(as.set_storage(b, key2, null), StorageStatus::Deleted);
         EXPECT_TRUE(bs.can_merge(as));
         bs.merge(as);
         // Commit block 11 round 6 on top of block 10 round 5
         auto [released_state, released_code, _] = std::move(bs).release();
         commit_simple(
             this->tdb,
-            std::move(released_state),
+            *released_state,
             released_code,
             bytes32_t{116},
             BlockHeader{.number = 11});
@@ -1687,16 +2340,16 @@ TEST_F(OnDiskStateTest, commit_multiple_proposals)
         EXPECT_TRUE(as.account_exists(b));
         as.add_to_balance(b, 32'000);
         as.set_nonce(b, 3);
-        EXPECT_EQ(as.set_storage(b, key1, null), EVMC_STORAGE_DELETED);
-        EXPECT_EQ(as.set_storage(b, key2, value3), EVMC_STORAGE_MODIFIED);
-        EXPECT_EQ(as.set_storage(b, key1, value2), EVMC_STORAGE_DELETED_ADDED);
+        EXPECT_EQ(as.set_storage(b, key1, null), StorageStatus::Deleted);
+        EXPECT_EQ(as.set_storage(b, key2, value3), StorageStatus::Modified);
+        EXPECT_EQ(as.set_storage(b, key1, value2), StorageStatus::DeletedAdded);
         EXPECT_TRUE(bs.can_merge(as));
         bs.merge(as);
         // Commit block 11 round 7 on top of block 10 round 5
         auto [released_state, released_code, _] = std::move(bs).release();
         commit_simple(
             this->tdb,
-            std::move(released_state),
+            *released_state,
             released_code,
             bytes32_t{117},
             BlockHeader{.number = 11});
@@ -1718,14 +2371,15 @@ TEST_F(OnDiskStateTest, commit_multiple_proposals)
     EXPECT_EQ(state_root_round8, this->tdb.state_root());
 }
 
-TEST_F(OnDiskStateTestCached, proposal_basics)
+TYPED_TEST(OnDiskCachedTestSuite, proposal_basics)
 {
     this->tdb.reset_root(
         load_header({}, this->db, BlockHeader{.number = 9}), 9);
     Db &db = this->tdb;
+    EXPECT_FALSE(db.read_account(a).has_value());
     commit_simple(
         db,
-        sd(
+        StateDeltas(
             {{a,
               StateDelta{
                   .account = {std::nullopt, Account{.balance = 30'000}}}}}),
@@ -1734,17 +2388,17 @@ TEST_F(OnDiskStateTestCached, proposal_basics)
         BlockHeader{.number = 10});
     db.set_block_and_prefix(10, bytes32_t{10});
     EXPECT_EQ(db.read_account(a).value().balance, 30'000);
+    db.finalize(10, bytes32_t{10});
 
     db.set_block_and_prefix(10, bytes32_t{10});
     BlockState bs1(db, this->vm);
-    EXPECT_EQ(bs1.read_account(a).value().balance, 30'000);
     auto
         [released_state1,
          released_code1,
          _released_self_destruct_storage_reads1] = std::move(bs1).release();
     commit_simple(
         db,
-        std::move(released_state1),
+        *released_state1,
         released_code1,
         bytes32_t{11},
         BlockHeader{.number = 11});
@@ -1764,7 +2418,7 @@ TEST_F(OnDiskStateTestCached, proposal_basics)
          _released_self_destruct_storage_reads2] = std::move(bs2).release();
     commit_simple(
         db,
-        std::move(released_state2),
+        *released_state2,
         released_code2,
         bytes32_t{12},
         BlockHeader{.number = 12});
@@ -1776,7 +2430,7 @@ TEST_F(OnDiskStateTestCached, proposal_basics)
     EXPECT_EQ(db.read_account(a).value().balance, 30'000);
 }
 
-TEST_F(OnDiskStateTestCached, undecided_proposals)
+TYPED_TEST(OnDiskCachedTestSuite, undecided_proposals)
 {
     load_header({}, this->db, BlockHeader{.number = 9});
     Db &db = this->tdb;
@@ -1793,7 +2447,7 @@ TEST_F(OnDiskStateTestCached, undecided_proposals)
 
     LOG_INFO("block 10 round 100");
     // b10 r100        a 10   b 20 v1 v2   c 30 v1 v2
-    std::unique_ptr<StateDeltas> state_deltas{new StateDeltas{
+    std::unique_ptr<StateDeltas> const state_deltas{new StateDeltas{
         {a, StateDelta{.account = {std::nullopt, Account{.balance = 10'000}}}},
         {b,
          StateDelta{
@@ -1809,11 +2463,7 @@ TEST_F(OnDiskStateTestCached, undecided_proposals)
                  {key2, {bytes32_t{}, value2}}}}}}};
     db.set_block_and_prefix(9);
     commit_simple(
-        db,
-        std::move(state_deltas),
-        Code{},
-        bytes32_t{10},
-        BlockHeader{.number = 10});
+        db, *state_deltas, Code{}, bytes32_t{10}, BlockHeader{.number = 10});
     db.finalize(10, bytes32_t{10});
     EXPECT_TRUE(db.read_account(a).has_value());
     EXPECT_TRUE(db.read_account(b).has_value());
@@ -1833,8 +2483,8 @@ TEST_F(OnDiskStateTestCached, undecided_proposals)
     {
         State as{bs_111, Incarnation{11, 1}};
         as.add_to_balance(b, 40'000);
-        EXPECT_EQ(as.set_storage(b, key1, value2), EVMC_STORAGE_MODIFIED);
-        EXPECT_EQ(as.set_storage(b, key2, null), EVMC_STORAGE_DELETED);
+        EXPECT_EQ(as.set_storage(b, key1, value2), StorageStatus::Modified);
+        EXPECT_EQ(as.set_storage(b, key2, null), StorageStatus::Deleted);
         EXPECT_TRUE(bs_111.can_merge(as));
         bs_111.merge(as);
     }
@@ -1845,7 +2495,7 @@ TEST_F(OnDiskStateTestCached, undecided_proposals)
             std::move(bs_111).release();
     commit_simple(
         db,
-        std::move(released_state_111),
+        *released_state_111,
         released_code_111,
         bytes32_t{111},
         BlockHeader{.number = 11});
@@ -1869,7 +2519,7 @@ TEST_F(OnDiskStateTestCached, undecided_proposals)
     {
         State as{bs_121, Incarnation{12, 1}};
         as.add_to_balance(c, 10'000);
-        EXPECT_EQ(as.set_storage(c, key2, value1), EVMC_STORAGE_MODIFIED);
+        EXPECT_EQ(as.set_storage(c, key2, value1), StorageStatus::Modified);
         EXPECT_TRUE(bs_121.can_merge(as));
         bs_121.merge(as);
     }
@@ -1880,7 +2530,7 @@ TEST_F(OnDiskStateTestCached, undecided_proposals)
             std::move(bs_121).release();
     commit_simple(
         db,
-        std::move(released_state_121),
+        *released_state_121,
         released_code_121,
         bytes32_t{121},
         BlockHeader{.number = 12});
@@ -1903,8 +2553,8 @@ TEST_F(OnDiskStateTestCached, undecided_proposals)
     {
         State as{bs_112, Incarnation{11, 1}};
         as.add_to_balance(a, 20'000);
-        EXPECT_EQ(as.set_storage(b, key1, null), EVMC_STORAGE_DELETED);
-        EXPECT_EQ(as.set_storage(c, key1, null), EVMC_STORAGE_DELETED);
+        EXPECT_EQ(as.set_storage(b, key1, null), StorageStatus::Deleted);
+        EXPECT_EQ(as.set_storage(c, key1, null), StorageStatus::Deleted);
         EXPECT_TRUE(bs_112.can_merge(as));
         bs_112.merge(as);
     }
@@ -1915,7 +2565,7 @@ TEST_F(OnDiskStateTestCached, undecided_proposals)
             std::move(bs_112).release();
     commit_simple(
         db,
-        std::move(released_state_112),
+        *released_state_112,
         released_code_112,
         bytes32_t{112},
         BlockHeader{.number = 11});
@@ -1927,7 +2577,7 @@ TEST_F(OnDiskStateTestCached, undecided_proposals)
     {
         State as{bs_122, Incarnation{12, 1}};
         as.add_to_balance(b, 20'000);
-        EXPECT_EQ(as.set_storage(b, key1, value3), EVMC_STORAGE_ADDED);
+        EXPECT_EQ(as.set_storage(b, key1, value3), StorageStatus::Added);
         EXPECT_TRUE(bs_122.can_merge(as));
         bs_122.merge(as);
     }
@@ -1938,7 +2588,7 @@ TEST_F(OnDiskStateTestCached, undecided_proposals)
             std::move(bs_122).release();
     commit_simple(
         db,
-        std::move(released_state_122),
+        *released_state_122,
         released_code_122,
         bytes32_t{122},
         BlockHeader{.number = 12});
@@ -1951,9 +2601,9 @@ TEST_F(OnDiskStateTestCached, undecided_proposals)
         State as{bs_131, Incarnation{13, 1}};
         as.add_to_balance(a, 30'000);
         as.add_to_balance(b, 20'000);
-        EXPECT_EQ(as.set_storage(b, key2, value1), EVMC_STORAGE_ADDED);
-        EXPECT_EQ(as.set_storage(c, key1, value2), EVMC_STORAGE_MODIFIED);
-        EXPECT_EQ(as.set_storage(c, key2, null), EVMC_STORAGE_DELETED);
+        EXPECT_EQ(as.set_storage(b, key2, value1), StorageStatus::Added);
+        EXPECT_EQ(as.set_storage(c, key1, value2), StorageStatus::Modified);
+        EXPECT_EQ(as.set_storage(c, key2, null), StorageStatus::Deleted);
         EXPECT_TRUE(bs_131.can_merge(as));
         bs_131.merge(as);
     }
@@ -1964,7 +2614,7 @@ TEST_F(OnDiskStateTestCached, undecided_proposals)
             std::move(bs_131).release();
     commit_simple(
         db,
-        std::move(released_state_131),
+        *released_state_131,
         released_code_131,
         bytes32_t{131},
         BlockHeader{.number = 13});
@@ -1976,8 +2626,8 @@ TEST_F(OnDiskStateTestCached, undecided_proposals)
     // b13 r132 r122                  --        v3
     {
         State as{bs_132, Incarnation{13, 1}};
-        EXPECT_EQ(as.set_storage(b, key1, null), EVMC_STORAGE_DELETED);
-        EXPECT_EQ(as.set_storage(c, key1, value3), EVMC_STORAGE_ADDED);
+        EXPECT_EQ(as.set_storage(b, key1, null), StorageStatus::Deleted);
+        EXPECT_EQ(as.set_storage(c, key1, value3), StorageStatus::Added);
         EXPECT_TRUE(bs_132.can_merge(as));
         bs_132.merge(as);
     }
@@ -1988,7 +2638,7 @@ TEST_F(OnDiskStateTestCached, undecided_proposals)
             std::move(bs_132).release();
     commit_simple(
         db,
-        std::move(released_state_132),
+        *released_state_132,
         released_code_132,
         bytes32_t{132},
         BlockHeader{.number = 13});
@@ -2088,7 +2738,7 @@ namespace
                 else if (wide_) {
                     LOG_INFO("_wide_ {}", wide_, wide_parent_);
                     parent = wide_parent_;
-                    MONAD_ASSERT(proposals_.find(*parent) != proposals_.end());
+                    MONAD_ASSERT(proposals_.contains(*parent));
                     proposal_seed = highest_proposal_seed_ + 1;
                     block = proposals_[*parent].first + 1;
                     --wide_;
@@ -2277,7 +2927,7 @@ namespace
                 auto [state1, code1, _] = std::move(bs1).release();
                 commit_simple(
                     db1_,
-                    std::move(state1),
+                    *state1,
                     code1,
                     get_dummy_block_id(proposal_seed),
                     BlockHeader{.number = block});
@@ -2286,7 +2936,7 @@ namespace
                 auto [state2, code2, _] = std::move(bs2).release();
                 commit_simple(
                     db2_,
-                    std::move(state2),
+                    *state2,
                     code2,
                     get_dummy_block_id(proposal_seed),
                     BlockHeader{.number = block});
@@ -2327,7 +2977,7 @@ namespace
             }
             MONAD_ASSERT(it2 != s1.end());
             uint64_t const proposal_seed = *it2;
-            MONAD_ASSERT(proposals_.find(proposal_seed) != proposals_.end());
+            MONAD_ASSERT(proposals_.contains(proposal_seed));
             MONAD_ASSERT(proposals_[proposal_seed].first == block);
             LOG_INFO("Finalize_ {} {}", block, proposal_seed);
             // db finalize
@@ -2337,7 +2987,7 @@ namespace
             finalized_proposal_seed_ = proposal_seed;
             // remove block and proposals
             for (auto const r : s1) {
-                auto it3 = proposals_.find(r);
+                auto const it3 = proposals_.find(r);
                 MONAD_ASSERT(it3 != proposals_.end());
                 proposals_.erase(it3);
             }
@@ -2349,10 +2999,9 @@ namespace
                     break;
                 }
                 if (it3->second.first > block) {
-                    MONAD_ASSERT(
-                        blocks_.find(it3->second.first) != blocks_.end());
+                    MONAD_ASSERT(blocks_.contains(it3->second.first));
                     auto &s2 = blocks_[it3->second.first];
-                    auto it4 = s2.find(it3->first);
+                    auto const it4 = s2.find(it3->first);
                     MONAD_ASSERT(it4 != s2.end());
                     s2.erase(it4);
                 }
@@ -2365,7 +3014,7 @@ namespace
             for (uint8_t const i : ADDR) {
                 Address const addr(i);
                 auto account1 = db1_.read_account(addr);
-                auto account2 = db2_.read_account(addr);
+                auto const account2 = db2_.read_account(addr);
                 if (account1) {
                     LOG_INFO(
                         "Check_account_ a_{} {:08} {}",
@@ -2404,7 +3053,7 @@ namespace
     };
 }
 
-TEST_F(TwoOnDisk, random_proposals)
+TYPED_TEST(TwoOnDiskSuite, random_proposals)
 {
     this->tdb1.reset_root(
         load_header({}, this->db1, BlockHeader{.number = 0}), 0);

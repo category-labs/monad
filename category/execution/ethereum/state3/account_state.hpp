@@ -22,8 +22,8 @@
 #include <category/core/likely.h>
 #include <category/execution/ethereum/core/account.hpp>
 #include <category/execution/ethereum/state3/account_substate.hpp>
-
-#include <evmc/evmc.h>
+#include <category/execution/ethereum/state3/page_tracker.hpp>
+#include <category/vm/evm/storage_status.hpp>
 
 // TODO immer known to trigger incorrect warning
 #pragma GCC diagnostic push
@@ -68,12 +68,13 @@ private:
 public:
     StorageMap storage_{};
     StorageMap transient_storage_{};
+    PageTracker page_tracker_{};
 
-    evmc_storage_status zero_out_key(
+    StorageStatus zero_out_key(
         bytes32_t const &key, bytes32_t const &original_value,
         bytes32_t const &current_value);
 
-    evmc_storage_status set_current_value(
+    StorageStatus set_current_value(
         bytes32_t const &key, bytes32_t const &value,
         bytes32_t const &original_value, bytes32_t const &current_value);
 
@@ -131,7 +132,7 @@ public:
         return {};
     }
 
-    evmc_storage_status set_storage(
+    StorageStatus set_storage(
         bytes32_t const &key, bytes32_t const &value,
         bytes32_t const &original_value)
     {
@@ -153,7 +154,7 @@ public:
     }
 };
 
-static_assert(sizeof(AccountState) == 144);
+static_assert(sizeof(AccountState) == 160);
 
 // RELAXED MERGE
 // track the min original balance needed at start of transaction and if the

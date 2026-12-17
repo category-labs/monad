@@ -21,9 +21,8 @@
 #include <category/execution/ethereum/core/block.hpp>
 #include <category/execution/ethereum/state3/state.hpp>
 #include <category/vm/evm/explicit_traits.hpp>
+#include <category/vm/evm/revision.hpp>
 #include <category/vm/evm/traits.hpp>
-
-#include <evmc/evmc.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -34,12 +33,9 @@ MONAD_NAMESPACE_BEGIN
 template <Traits traits>
 constexpr uint256_t block_reward()
 {
-    static_assert(traits::evm_rev() > MONAD_ETH_SPURIOUS_DRAGON);
+    static_assert(traits::evm_rev() >= EvmRevision::Petersburg);
 
-    if constexpr (traits::evm_rev() < MONAD_ETH_PETERSBURG) {
-        return 3'000'000'000'000'000'000; // YP Eqn. 176, EIP-649
-    }
-    else if constexpr (traits::evm_rev() < MONAD_ETH_PARIS) {
+    if constexpr (!traits::eip_3675_active()) {
         return 2'000'000'000'000'000'000; // YP Eqn. 176, EIP-1234
     }
     return 0; // EIP-3675

@@ -25,6 +25,8 @@
 #include <category/core/log.hpp>
 #include <category/mpt/config.hpp>
 #include <category/mpt/deserialize_node_from_receiver_result.hpp>
+#include <category/mpt/detail/timeline.hpp>
+#include <category/mpt/nibbles_buffer.hpp>
 #include <category/mpt/nibbles_view.hpp>
 #include <category/mpt/node.hpp>
 #include <category/mpt/node_cursor.hpp>
@@ -58,52 +60,56 @@ using namespace MONAD_ASYNC_NAMESPACE;
 void dispatch_updates_impl_(
     UpdateAux &, StateMachine &, UpdateTNode &parent, ChildData &,
     Node::SharedPtr old, Requests &, unsigned prefix_index, NibblesView path,
-    std::optional<byte_string_view> opt_leaf_data, int64_t version);
+    std::optional<byte_string_view> opt_leaf_data, int64_t version,
+    timeline_id tid);
 
 void mismatch_handler_(
     UpdateAux &, StateMachine &, UpdateTNode &parent, ChildData &,
     Node::SharedPtr old, Requests &, NibblesView path,
-    unsigned old_prefix_index, unsigned prefix_index);
+    unsigned old_prefix_index, unsigned prefix_index, timeline_id tid);
 
 void create_new_trie_(
     UpdateAux &aux, StateMachine &sm, int64_t &parent_version, ChildData &entry,
-    UpdateList &&updates, unsigned prefix_index = 0);
+    UpdateList &&updates, timeline_id tid, unsigned prefix_index = 0);
 
 void create_new_trie_from_requests_(
     UpdateAux &, StateMachine &, int64_t &parent_version, ChildData &,
     Requests &, NibblesView path, unsigned prefix_index,
-    std::optional<byte_string_view> opt_leaf_data, int64_t version);
+    std::optional<byte_string_view> opt_leaf_data, int64_t version,
+    timeline_id tid);
 
 void upsert_(
     UpdateAux &, StateMachine &, UpdateTNode &parent, ChildData &,
-    Node::SharedPtr old, chunk_offset_t offset, UpdateList &&,
+    Node::SharedPtr old, chunk_offset_t offset, UpdateList &&, timeline_id tid,
     unsigned prefix_index = 0, unsigned old_prefix_index = 0);
 
 void create_node_compute_data_possibly_async(
     UpdateAux &, StateMachine &, UpdateTNode &parent, ChildData &,
-    tnode_unique_ptr, bool might_on_disk = true);
+    tnode_unique_ptr, timeline_id tid, bool might_on_disk = true);
 
 template <any_tnode Parent>
 void compact_(
     UpdateAux &, StateMachine &, Parent &, unsigned index, Node::SharedPtr,
-    chunk_offset_t node_offset, bool copy_node_for_fast_or_slow);
+    chunk_offset_t node_offset, bool copy_node_for_fast_or_slow,
+    bool was_cached, timeline_id tid);
 
 void expire_(
     UpdateAux &, StateMachine &, UpdateExpireBase &parent, unsigned branch,
     unsigned index, Node::SharedPtr node, chunk_offset_t node_offset,
-    bool cache_node);
+    bool cache_node, timeline_id tid);
 
 void try_fillin_parent_with_rewritten_node(
-    UpdateAux &, CompactTNode::unique_ptr_type);
+    UpdateAux &, CompactTNode::unique_ptr_type, timeline_id tid);
 
 void try_fillin_parent_after_expiration(
-    UpdateAux &, StateMachine &, ExpireTNode::unique_ptr_type);
+    UpdateAux &, StateMachine &, ExpireTNode::unique_ptr_type, timeline_id tid);
 
-void propagate_upward(UpdateAux &, StateMachine &, TNodeBase *);
+void propagate_upward(
+    UpdateAux &, StateMachine &, TNodeBase *, timeline_id tid);
 
 void fillin_parent_after_expiration(
     UpdateAux &, Node::SharedPtr, UpdateExpireBase *const, uint8_t index,
-    uint8_t branch, bool cache_node);
+    uint8_t branch, bool cache_node, timeline_id tid);
 
 struct async_write_node_result
 {
@@ -114,7 +120,6 @@ struct async_write_node_result
 
 // invoke at the end of each block upsert
 void flush_buffered_writes(UpdateAux &);
-chunk_offset_t write_new_root_node(UpdateAux &, Node &, uint64_t);
 
 void erase_child_from_parent(UpdateTNode &parent, ChildData &entry)
 {
@@ -137,7 +142,8 @@ template <std::derived_from<UpdateExpireBase> Parent>
 void maybe_expire_or_compact_child(
     UpdateAux &aux, StateMachine &sm, Parent &tnode, unsigned index,
     unsigned branch, Node::SharedPtr &child_ptr, chunk_offset_t child_offset,
-    int64_t subtrie_min_version, compact_offset_pair min_offsets)
+    int64_t subtrie_min_version, compact_offset_pair min_offsets,
+    timeline_id const tid)
 {
     if constexpr (std::same_as<Parent, UpdateTNode>) {
         if (!aux.is_on_disk()) {
@@ -146,7 +152,7 @@ void maybe_expire_or_compact_child(
         }
     }
     if (sm.auto_expire() &&
-        subtrie_min_version < aux.curr_upsert_auto_expire_version) {
+        subtrie_min_version < aux.tl(tid).curr_upsert_auto_expire_version) {
         bool const cache = child_ptr != nullptr;
         expire_(
             aux,
@@ -156,10 +162,12 @@ void maybe_expire_or_compact_child(
             index,
             std::move(child_ptr),
             child_offset,
-            cache);
+            cache,
+            tid);
         return;
     }
-    if (sm.compact() && min_offsets.any_below(aux.compact_offsets)) {
+    if (sm.compact() && min_offsets.any_below(aux.tl(tid).compact_offsets)) {
+        bool const was_cached = child_ptr != nullptr;
         compact_(
             aux,
             sm,
@@ -167,7 +175,9 @@ void maybe_expire_or_compact_child(
             index,
             std::move(child_ptr),
             child_offset,
-            min_offsets.fast_below(aux.compact_offsets));
+            min_offsets.fast_below(aux.tl(tid).compact_offsets),
+            was_cached,
+            tid);
     }
     else {
         tnode.child_done();
@@ -176,9 +186,9 @@ void maybe_expire_or_compact_child(
 
 Node::SharedPtr upsert(
     UpdateAux &aux, uint64_t const version, StateMachine &sm,
-    Node::SharedPtr old, UpdateList &&updates, bool const write_root)
+    Node::SharedPtr old, UpdateList &&updates, bool const write_root,
+    timeline_id const tid)
 {
-    aux.reset_stats();
     auto sentinel = make_tnode(1 /*mask*/);
     ChildData &entry = sentinel->children[0];
     sentinel->children[0] = ChildData{.branch = 0};
@@ -186,9 +196,7 @@ Node::SharedPtr upsert(
         if (updates.empty()) {
             auto const old_path = old->path_nibble_view();
             auto const old_path_nibbles_len = old_path.nibble_size();
-            for (unsigned n = 0; n < old_path_nibbles_len; ++n) {
-                sm.down(old_path.get(n));
-            }
+            sm.down(old_path);
             // simply dispatch empty update and potentially do compaction
             Requests requests;
             Node const &old_node = *old;
@@ -202,7 +210,8 @@ Node::SharedPtr upsert(
                 old_path_nibbles_len,
                 old_path,
                 old_node.opt_value(),
-                old_node.version);
+                old_node.version,
+                tid);
             sm.up(old_path_nibbles_len);
         }
         else {
@@ -213,7 +222,8 @@ Node::SharedPtr upsert(
                 entry,
                 std::move(old),
                 INVALID_OFFSET,
-                std::move(updates));
+                std::move(updates),
+                tid);
         }
         if (sentinel->npending) {
             aux.io->flush();
@@ -221,13 +231,14 @@ Node::SharedPtr upsert(
         }
     }
     else {
-        create_new_trie_(aux, sm, sentinel->version, entry, std::move(updates));
+        create_new_trie_(
+            aux, sm, sentinel->version, entry, std::move(updates), tid);
         sentinel->child_done();
     }
     auto root = entry.ptr;
     if (aux.is_on_disk() && root) {
         if (write_root) {
-            write_new_root_node(aux, *root, version);
+            write_new_root_node(aux, *root, version, tid);
         }
         else {
             flush_buffered_writes(aux);
@@ -303,9 +314,7 @@ struct load_all_impl_
         for (auto const [idx, i] : NodeChildrenRange(node->mask)) {
             NibblesView const nv =
                 node->path_nibble_view().substr(node_cursor.prefix_index);
-            for (uint8_t n = 0; n < nv.nibble_size(); n++) {
-                sm.down(nv.get(n));
-            }
+            sm.down(nv);
             sm.down(i);
             if (sm.cache()) {
                 auto next = node->next(idx);
@@ -327,7 +336,7 @@ size_t load_all(UpdateAux &aux, StateMachine &sm, NodeCursor const &root)
 {
     load_all_impl_ impl(aux);
     impl.process(root, sm);
-    aux.io->wait_until_done();
+    aux.io->flush();
     return impl.nodes_loaded;
 }
 
@@ -337,7 +346,8 @@ size_t load_all(UpdateAux &aux, StateMachine &sm, NodeCursor const &root)
 
 // Upward update until a unfinished parent node. For each tnode, create the
 // trie Node when all its children are created
-void upward_update(UpdateAux &aux, StateMachine &sm, UpdateTNode *tnode)
+void upward_update(
+    UpdateAux &aux, StateMachine &sm, UpdateTNode *tnode, timeline_id const tid)
 {
     while (!tnode->npending && tnode->parent()) {
         MONAD_ASSERT(tnode->children.size()); // not a leaf
@@ -347,7 +357,7 @@ void upward_update(UpdateAux &aux, StateMachine &sm, UpdateTNode *tnode)
         size_t const level_up =
             tnode->path.nibble_size() + !parent->is_sentinel();
         create_node_compute_data_possibly_async(
-            aux, sm, *parent, entry, tnode_unique_ptr{tnode});
+            aux, sm, *parent, entry, tnode_unique_ptr{tnode}, tid);
         sm.up(level_up);
         tnode = parent;
     }
@@ -392,7 +402,8 @@ public:
 /////////////////////////////////////////////////////
 
 std::pair<bool, Node::SharedPtr> create_node_with_expired_branches(
-    UpdateAux &aux, StateMachine &sm, ExpireTNode::unique_ptr_type tnode)
+    UpdateAux &aux, StateMachine &sm, ExpireTNode::unique_ptr_type tnode,
+    timeline_id const tid)
 {
     MONAD_ASSERT(tnode->node);
     // no recomputation of data
@@ -414,13 +425,14 @@ std::pair<bool, Node::SharedPtr> create_node_with_expired_branches(
                 [aux = &aux,
                  sm = sm.clone(),
                  tnode = std::move(tnode),
-                 child_branch](Node::SharedPtr read_node) {
+                 child_branch,
+                 tid](Node::SharedPtr read_node) {
                     auto new_node = make_node(
                         *read_node,
-                        concat(
+                        NibblesBuffer{
                             tnode->node->path_nibble_view(),
                             child_branch,
-                            read_node->path_nibble_view()),
+                            read_node->path_nibble_view()},
                         read_node->opt_value(),
                         read_node->version);
                     fillin_parent_after_expiration(
@@ -429,8 +441,9 @@ std::pair<bool, Node::SharedPtr> create_node_with_expired_branches(
                         tnode->parent(),
                         tnode->index,
                         tnode->branch,
-                        tnode->cache_node);
-                    propagate_upward(*aux, *sm, tnode->parent());
+                        tnode->cache_node,
+                        tid);
+                    propagate_upward(*aux, *sm, tnode->parent(), tid);
                 },
                 orig->fnext(child_index)};
             async_read(aux, std::move(recv));
@@ -440,10 +453,10 @@ std::pair<bool, Node::SharedPtr> create_node_with_expired_branches(
             true,
             make_node(
                 *single_child,
-                concat(
+                NibblesBuffer{
                     orig->path_nibble_view(),
                     child_branch,
-                    single_child->path_nibble_view()),
+                    single_child->path_nibble_view()},
                 single_child->opt_value(),
                 single_child->version)};
     }
@@ -505,7 +518,7 @@ std::pair<bool, Node::SharedPtr> create_node_with_expired_branches(
         node_fast[j] = orig_fast[orig_j];
         node_slow[j] = orig_slow[orig_j];
         auto const ver = orig_ver[orig_j];
-        MONAD_ASSERT(ver >= aux.curr_upsert_auto_expire_version);
+        MONAD_ASSERT(ver >= aux.tl(tid).curr_upsert_auto_expire_version);
         node_ver[j] = ver;
         if (tnode->cache_mask & (1u << orig_j)) {
             node_ptrs[j] = std::exchange(orig_ptrs[orig_j], Node::SharedPtr{});
@@ -519,7 +532,7 @@ Node::SharedPtr create_node_from_children_if_any(
     UpdateAux &aux, StateMachine &sm, uint16_t const orig_mask,
     uint16_t const mask, std::span<ChildData> const children,
     NibblesView const path, std::optional<byte_string_view> const leaf_data,
-    int64_t const version)
+    int64_t const version, timeline_id const tid)
 {
     aux.collect_number_nodes_created_stats();
     // handle non child and single child cases
@@ -541,7 +554,7 @@ Node::SharedPtr create_node_from_children_if_any(
         creating nodes and return in the recursion */
         return make_node(
             *node,
-            concat(path, children[j].branch, node->path_nibble_view()),
+            NibblesBuffer{path, children[j].branch, node->path_nibble_view()},
             node->has_value() ? std::make_optional(node->value())
                               : std::nullopt,
             version); // node is deallocated
@@ -564,9 +577,9 @@ Node::SharedPtr create_node_from_children_if_any(
                 MONAD_ASSERT(child_virtual_offset != INVALID_VIRTUAL_OFFSET);
                 child.min_offsets =
                     calc_min_offsets(*child.ptr, child_virtual_offset);
-                MONAD_ASSERT(
-                    !(sm.compact() &&
-                      child.min_offsets.any_below(aux.compact_offsets)));
+                MONAD_ASSERT(!(
+                    sm.compact() &&
+                    child.min_offsets.any_below(aux.tl(tid).compact_offsets)));
             }
             // apply cache based on state machine state, always cache node that
             // is a single child
@@ -581,7 +594,7 @@ Node::SharedPtr create_node_from_children_if_any(
 
 void create_node_compute_data_possibly_async(
     UpdateAux &aux, StateMachine &sm, UpdateTNode &parent, ChildData &entry,
-    tnode_unique_ptr tnode, bool const might_on_disk)
+    tnode_unique_ptr tnode, timeline_id const tid, bool const might_on_disk)
 {
     if (might_on_disk && tnode->number_of_children() == 1) {
         auto const &child = tnode->children[bitmask_index(
@@ -604,7 +617,7 @@ void create_node_compute_data_possibly_async(
                                                 .offset()));
             }
             node_receiver_t recv{
-                [aux = &aux, sm = sm.clone(), tnode = std::move(tnode)](
+                [aux = &aux, sm = sm.clone(), tnode = std::move(tnode), tid](
                     Node::SharedPtr read_node) mutable {
                     auto *parent = tnode->parent();
                     MONAD_ASSERT(parent);
@@ -616,9 +629,15 @@ void create_node_compute_data_possibly_async(
                     child.ptr = std::move(read_node);
                     auto const path_size = tnode->path.nibble_size();
                     create_node_compute_data_possibly_async(
-                        *aux, *sm, *parent, entry, std::move(tnode), false);
+                        *aux,
+                        *sm,
+                        *parent,
+                        entry,
+                        std::move(tnode),
+                        tid,
+                        false);
                     sm->up(path_size + !parent->is_sentinel());
-                    upward_update(*aux, *sm, parent);
+                    upward_update(*aux, *sm, parent, tid);
                 },
                 child.offset};
             async_read(aux, std::move(recv));
@@ -634,7 +653,8 @@ void create_node_compute_data_possibly_async(
         tnode->children,
         tnode->path,
         tnode->opt_leaf_data,
-        tnode->version);
+        tnode->version,
+        tid);
     MONAD_ASSERT(entry.branch < 16);
     if (node) {
         parent.version = std::max(parent.version, node->version);
@@ -642,7 +662,7 @@ void create_node_compute_data_possibly_async(
         if (sm.auto_expire()) {
             MONAD_ASSERT(
                 entry.subtrie_min_version >=
-                aux.curr_upsert_auto_expire_version);
+                aux.tl(tid).curr_upsert_auto_expire_version);
         }
         parent.child_done();
     }
@@ -653,7 +673,8 @@ void create_node_compute_data_possibly_async(
 
 void update_value_and_subtrie_(
     UpdateAux &aux, StateMachine &sm, UpdateTNode &parent, ChildData &entry,
-    Node::SharedPtr old, NibblesView const path, Update &update)
+    Node::SharedPtr old, NibblesView const path, Update &update,
+    timeline_id const tid)
 {
     if (update.is_deletion()) {
         erase_child_from_parent(parent, entry);
@@ -674,7 +695,8 @@ void update_value_and_subtrie_(
             path,
             0,
             update.value,
-            update.version);
+            update.version,
+            tid);
         parent.child_done();
     }
     else {
@@ -691,7 +713,8 @@ void update_value_and_subtrie_(
             0,
             path,
             opt_leaf,
-            update.version);
+            update.version,
+            tid);
     }
     return;
 }
@@ -701,7 +724,7 @@ void update_value_and_subtrie_(
 /////////////////////////////////////////////////////
 void create_new_trie_(
     UpdateAux &aux, StateMachine &sm, int64_t &parent_version, ChildData &entry,
-    UpdateList &&updates, unsigned prefix_index)
+    UpdateList &&updates, timeline_id const tid, unsigned prefix_index)
 {
     if (updates.empty()) {
         return;
@@ -710,9 +733,7 @@ void create_new_trie_(
         Update &update = updates.front();
         MONAD_ASSERT(update.value.has_value());
         auto const path = update.key.substr(prefix_index);
-        for (auto i = 0u; i < path.nibble_size(); ++i) {
-            sm.down(path.get(i));
-        }
+        sm.down(path);
         MONAD_ASSERT(
             !sm.is_variable_length() || update.next.empty(),
             "Invalid update detected: variable-length tables do not "
@@ -730,7 +751,8 @@ void create_new_trie_(
             path,
             0,
             update.value,
-            update.version);
+            update.version,
+            tid);
 
         if (path.nibble_size()) {
             sm.up(path.nibble_size());
@@ -769,7 +791,8 @@ void create_new_trie_(
             prefix_index_start, prefix_index - prefix_index_start),
         prefix_index,
         requests.opt_leaf.and_then(&Update::value),
-        requests.opt_leaf.has_value() ? requests.opt_leaf.value().version : 0);
+        requests.opt_leaf.has_value() ? requests.opt_leaf.value().version : 0,
+        tid);
     if (prefix_index_start != prefix_index) {
         sm.up(prefix_index - prefix_index_start);
     }
@@ -778,7 +801,8 @@ void create_new_trie_(
 void create_new_trie_from_requests_(
     UpdateAux &aux, StateMachine &sm, int64_t &parent_version, ChildData &entry,
     Requests &requests, NibblesView const path, unsigned const prefix_index,
-    std::optional<byte_string_view> const opt_leaf_data, int64_t version)
+    std::optional<byte_string_view> const opt_leaf_data, int64_t version,
+    timeline_id const tid)
 {
     // version will be updated bottom up
     uint16_t const mask = requests.mask;
@@ -792,18 +816,20 @@ void create_new_trie_from_requests_(
             version,
             children[index],
             std::move(requests[branch]),
+            tid,
             prefix_index + 1);
         sm.up(1);
     }
     // can have empty children
     auto node = create_node_from_children_if_any(
-        aux, sm, mask, mask, children, path, opt_leaf_data, version);
+        aux, sm, mask, mask, children, path, opt_leaf_data, version, tid);
     MONAD_ASSERT(node);
     parent_version = std::max(parent_version, node->version);
     entry.finalize(std::move(node), sm.get_compute(), sm.cache());
     if (sm.auto_expire()) {
         MONAD_ASSERT(
-            entry.subtrie_min_version >= aux.curr_upsert_auto_expire_version);
+            entry.subtrie_min_version >=
+            aux.tl(tid).curr_upsert_auto_expire_version);
     }
 }
 
@@ -814,7 +840,7 @@ void create_new_trie_from_requests_(
 void upsert_(
     UpdateAux &aux, StateMachine &sm, UpdateTNode &parent, ChildData &entry,
     Node::SharedPtr old, chunk_offset_t const old_offset, UpdateList &&updates,
-    unsigned prefix_index, unsigned old_prefix_index)
+    timeline_id const tid, unsigned prefix_index, unsigned old_prefix_index)
 {
     MONAD_ASSERT(!updates.empty());
     // Variable-length tables support only a one-time insert; no deletions or
@@ -830,6 +856,7 @@ void upsert_(
              prefix_index = prefix_index,
              sm = sm.clone(),
              parent = &parent,
+             tid,
              updates = std::move(updates)](Node::SharedPtr read_node) mutable {
                 // continue recurse down the trie starting from `old`
                 upsert_(
@@ -840,9 +867,10 @@ void upsert_(
                     std::move(read_node),
                     INVALID_OFFSET,
                     std::move(updates),
+                    tid,
                     prefix_index);
                 sm->up(1);
-                upward_update(*aux, *sm, parent);
+                upward_update(*aux, *sm, parent, tid);
             },
             old_offset};
         async_read(aux, std::move(recv));
@@ -861,7 +889,7 @@ void upsert_(
             MONAD_ASSERT(old->path_nibbles_len() == old_prefix_index);
             MONAD_ASSERT(old->has_value());
             update_value_and_subtrie_(
-                aux, sm, parent, entry, std::move(old), path, update);
+                aux, sm, parent, entry, std::move(old), path, update, tid);
             break;
         }
         unsigned const number_of_sublists =
@@ -884,7 +912,8 @@ void upsert_(
                 prefix_index,
                 path,
                 opt_leaf_data,
-                version);
+                version,
+                tid);
             break;
         }
         if (auto const old_nibble =
@@ -908,7 +937,8 @@ void upsert_(
             requests,
             path,
             old_prefix_index,
-            prefix_index);
+            prefix_index,
+            tid);
         break;
     }
     if (prefix_index_start != prefix_index) {
@@ -918,14 +948,14 @@ void upsert_(
 
 void fillin_entry(
     UpdateAux &aux, StateMachine &sm, tnode_unique_ptr tnode,
-    UpdateTNode &parent, ChildData &entry)
+    UpdateTNode &parent, ChildData &entry, timeline_id const tid)
 {
     if (tnode->npending) {
         (void)tnode.release();
     }
     else {
         create_node_compute_data_possibly_async(
-            aux, sm, parent, entry, std::move(tnode));
+            aux, sm, parent, entry, std::move(tnode), tid);
     }
 } // NOLINT(clang-analyzer-unix.Malloc)
   // this is related to the `tnode.release()` call above
@@ -936,7 +966,8 @@ void dispatch_updates_impl_(
     UpdateAux &aux, StateMachine &sm, UpdateTNode &parent, ChildData &entry,
     Node::SharedPtr const old_ptr, Requests &requests,
     unsigned const prefix_index, NibblesView const path,
-    std::optional<byte_string_view> const opt_leaf_data, int64_t const version)
+    std::optional<byte_string_view> const opt_leaf_data, int64_t const version,
+    timeline_id const tid)
 {
     Node *old = old_ptr.get();
     uint16_t const orig_mask = old->mask | requests.mask;
@@ -965,6 +996,7 @@ void dispatch_updates_impl_(
                     old->move_next(old->to_child_index(branch)),
                     old->fnext(old->to_child_index(branch)),
                     std::move(requests[branch]),
+                    tid,
                     prefix_index + 1);
                 sm.up(1);
             }
@@ -975,6 +1007,7 @@ void dispatch_updates_impl_(
                     tnode->version,
                     children[index],
                     std::move(requests[branch]),
+                    tid,
                     prefix_index + 1);
                 tnode->child_done();
                 sm.up(1);
@@ -992,10 +1025,11 @@ void dispatch_updates_impl_(
                 child.ptr,
                 child.offset,
                 child.subtrie_min_version,
-                child.min_offsets);
+                child.min_offsets,
+                tid);
         }
     }
-    fillin_entry(aux, sm, std::move(tnode), parent, entry);
+    fillin_entry(aux, sm, std::move(tnode), parent, entry, tid);
 }
 
 // Split `old` at old_prefix_index, `updates` are already splitted at
@@ -1003,7 +1037,8 @@ void dispatch_updates_impl_(
 void mismatch_handler_(
     UpdateAux &aux, StateMachine &sm, UpdateTNode &parent, ChildData &entry,
     Node::SharedPtr const old_ptr, Requests &requests, NibblesView const path,
-    unsigned const old_prefix_index, unsigned const prefix_index)
+    unsigned const old_prefix_index, unsigned const prefix_index,
+    timeline_id const tid)
 {
     MONAD_ASSERT(old_ptr);
     Node &old = *old_ptr;
@@ -1034,6 +1069,7 @@ void mismatch_handler_(
                     old_ptr,
                     INVALID_OFFSET,
                     std::move(requests[branch]),
+                    tid,
                     prefix_index + 1,
                     old_prefix_index + 1);
             }
@@ -1044,6 +1080,7 @@ void mismatch_handler_(
                     tnode->version,
                     children[index],
                     std::move(requests[branch]),
+                    tid,
                     prefix_index + 1);
                 tnode->child_done();
             }
@@ -1054,9 +1091,7 @@ void mismatch_handler_(
             // nexts[j] is a path-shortened old node, trim prefix
             NibblesView const path_suffix =
                 old.path_nibble_view().substr(old_prefix_index + 1);
-            for (auto i = 0u; i < path_suffix.nibble_size(); ++i) {
-                sm.down(path_suffix.get(i));
-            }
+            sm.down(path_suffix);
             auto &child = children[index];
             child.branch = branch;
             // Updated node inherits the version number directly from old node
@@ -1080,21 +1115,23 @@ void mismatch_handler_(
                 child.ptr,
                 INVALID_OFFSET,
                 child.subtrie_min_version,
-                child_min_offsets);
+                child_min_offsets,
+                tid);
         }
     }
-    fillin_entry(aux, sm, std::move(tnode), parent, entry);
+    fillin_entry(aux, sm, std::move(tnode), parent, entry, tid);
 }
 
 void expire_(
     UpdateAux &aux, StateMachine &sm, UpdateExpireBase &parent,
     unsigned const branch, unsigned const index, Node::SharedPtr node,
-    chunk_offset_t const node_offset, bool const cache_node)
+    chunk_offset_t const node_offset, bool const cache_node,
+    timeline_id const tid)
 {
     if (!node) {
         MONAD_ASSERT(node_offset != INVALID_OFFSET);
         node_receiver_t recv{
-            [aux = &aux, sm = sm.clone(), parent = &parent, branch, index](
+            [aux = &aux, sm = sm.clone(), parent = &parent, branch, index, tid](
                 Node::SharedPtr read_node) {
                 expire_(
                     *aux,
@@ -1104,8 +1141,9 @@ void expire_(
                     index,
                     std::move(read_node),
                     INVALID_OFFSET,
-                    false);
-                propagate_upward(*aux, *sm, parent);
+                    false,
+                    tid);
+                propagate_upward(*aux, *sm, parent, tid);
             },
             node_offset};
         aux.collect_expire_stats(true);
@@ -1113,7 +1151,7 @@ void expire_(
         return;
     }
     MONAD_ASSERT(sm.auto_expire() == true && sm.compact() == true);
-    if (node->version < aux.curr_upsert_auto_expire_version) {
+    if (node->version < aux.tl(tid).curr_upsert_auto_expire_version) {
         // entire subtrie is expired, erase from parent
         erase_child_from_parent(
             parent, static_cast<uint8_t>(branch), static_cast<uint8_t>(index));
@@ -1138,14 +1176,16 @@ void expire_(
             child_ptr,
             tnode->node->fnext(ci),
             tnode->node->subtrie_min_version(ci),
-            tnode->node->min_offsets(ci));
+            tnode->node->min_offsets(ci),
+            tid);
     }
-    try_fillin_parent_after_expiration(aux, sm, std::move(tnode));
+    try_fillin_parent_after_expiration(aux, sm, std::move(tnode), tid);
 }
 
 void fillin_parent_after_expiration(
     UpdateAux &aux, Node::SharedPtr new_node, UpdateExpireBase *const parent,
-    uint8_t const index, uint8_t const branch, bool const cache_node)
+    uint8_t const index, uint8_t const branch, bool const cache_node,
+    timeline_id const tid)
 {
     if (new_node == nullptr) {
         // expire this branch from parent
@@ -1163,7 +1203,8 @@ void fillin_parent_after_expiration(
             min_offsets.fast != INVALID_COMPACT_VIRTUAL_OFFSET ||
             min_offsets.slow != INVALID_COMPACT_VIRTUAL_OFFSET);
         auto const min_version = calc_min_version(*new_node);
-        MONAD_ASSERT(min_version >= aux.curr_upsert_auto_expire_version);
+        MONAD_ASSERT(
+            min_version >= aux.tl(tid).curr_upsert_auto_expire_version);
         if (parent->type == tnode_type::update) {
             auto &child = static_cast<UpdateTNode *>(parent)->children[index];
             MONAD_ASSERT(!child.ptr); // been transferred to tnode
@@ -1189,7 +1230,8 @@ void fillin_parent_after_expiration(
 }
 
 void try_fillin_parent_after_expiration(
-    UpdateAux &aux, StateMachine &sm, ExpireTNode::unique_ptr_type tnode)
+    UpdateAux &aux, StateMachine &sm, ExpireTNode::unique_ptr_type tnode,
+    timeline_id const tid)
 {
     if (tnode->npending) {
         (void)tnode.release();
@@ -1202,19 +1244,20 @@ void try_fillin_parent_after_expiration(
     auto const cache_node = tnode->cache_node;
     aux.collect_expire_stats(false);
     auto [done, new_node] =
-        create_node_with_expired_branches(aux, sm, std::move(tnode));
+        create_node_with_expired_branches(aux, sm, std::move(tnode), tid);
     if (!done) {
         return;
     }
     fillin_parent_after_expiration(
-        aux, std::move(new_node), parent, index, branch, cache_node);
+        aux, std::move(new_node), parent, index, branch, cache_node, tid);
 }
 
 template <any_tnode Parent>
 void compact_(
     UpdateAux &aux, StateMachine &sm, Parent &parent, unsigned const index,
     Node::SharedPtr node, chunk_offset_t const node_offset,
-    bool const copy_node_for_fast_or_slow)
+    bool const copy_node_for_fast_or_slow, bool const was_cached,
+    timeline_id const tid)
 {
     if (!node) {
         MONAD_ASSERT(node_offset != INVALID_OFFSET);
@@ -1224,7 +1267,8 @@ void compact_(
              aux = &aux,
              sm = sm.clone(),
              parent = &parent,
-             index](Node::SharedPtr read_node) {
+             index,
+             tid](Node::SharedPtr read_node) {
                 compact_(
                     *aux,
                     *sm,
@@ -1232,11 +1276,13 @@ void compact_(
                     index,
                     std::move(read_node),
                     node_offset,
-                    copy_node_for_fast_or_slow);
-                propagate_upward(*aux, *sm, parent);
+                    copy_node_for_fast_or_slow,
+                    /*was_cached=*/false,
+                    tid);
+                propagate_upward(*aux, *sm, parent, tid);
             },
             node_offset};
-        aux.collect_compaction_read_stats(node_offset, recv.bytes_to_read);
+        aux.collect_compaction_read_stats(node_offset, recv.bytes_to_read, tid);
         async_read(aux, std::move(recv));
         return;
     }
@@ -1250,20 +1296,22 @@ void compact_(
         compact_virtual_chunk_offset_t const compacted_virtual_offset{
             virtual_node_offset};
         auto const threshold = virtual_node_offset.in_fast_list()
-                                   ? aux.compact_offsets.fast
-                                   : aux.compact_offsets.slow;
+                                   ? aux.tl(tid).compact_offsets.fast
+                                   : aux.tl(tid).compact_offsets.slow;
         rewrite_to_fast = compacted_virtual_offset >= threshold;
     }
 
     // Only create CompactTNode when dispatching to children.
-    auto tnode = CompactTNode::make(&parent, index, std::move(node));
+    auto tnode =
+        CompactTNode::make(&parent, index, was_cached, std::move(node));
     Node &compact_node = *tnode->node;
     tnode->rewrite_to_fast = rewrite_to_fast;
     aux.collect_compacted_nodes_stats(
         copy_node_for_fast_or_slow,
         rewrite_to_fast,
         virtual_node_offset,
-        compact_node.get_disk_size());
+        compact_node.get_disk_size(),
+        tid);
 
     unsigned const n = compact_node.number_of_children();
     auto const fnext = compact_node.child_fnext_data();
@@ -1271,17 +1319,20 @@ void compact_(
     auto const slow = compact_node.child_min_offset_slow_data();
     auto const ptrs = compact_node.child_next_data();
     for (unsigned j = 0; j < n; ++j) {
-        auto child_ptr = std::exchange(ptrs[j], Node::SharedPtr{});
         compact_offset_pair const child_min_offsets{fast[j], slow[j]};
-        if (sm.compact() && child_min_offsets.any_below(aux.compact_offsets)) {
+        if (sm.compact() &&
+            child_min_offsets.any_below(aux.tl(tid).compact_offsets)) {
+            bool const child_was_cached = ptrs[j] != nullptr;
             compact_(
                 aux,
                 sm,
                 *tnode,
                 j,
-                std::move(child_ptr),
+                std::exchange(ptrs[j], Node::SharedPtr{}),
                 fnext[j],
-                child_min_offsets.fast_below(aux.compact_offsets));
+                child_min_offsets.fast_below(aux.tl(tid).compact_offsets),
+                child_was_cached,
+                tid);
         }
         else {
             tnode->child_done();
@@ -1289,11 +1340,11 @@ void compact_(
     }
     // Compaction below `node` is completed, rewrite `node` to disk and put
     // offset and min_offset somewhere in parent depends on its type
-    try_fillin_parent_with_rewritten_node(aux, std::move(tnode));
+    try_fillin_parent_with_rewritten_node(aux, std::move(tnode), tid);
 }
 
 void try_fillin_parent_with_rewritten_node(
-    UpdateAux &aux, CompactTNode::unique_ptr_type tnode)
+    UpdateAux &aux, CompactTNode::unique_ptr_type tnode, timeline_id const tid)
 {
     if (tnode->npending) { // there are unfinished async below node
         (void)tnode.release();
@@ -1319,7 +1370,7 @@ void try_fillin_parent_with_rewritten_node(
         min_offsets.slow =
             std::min(min_offsets.slow, truncated_new_virtual_offset);
     }
-    MONAD_ASSERT(!min_offsets.any_below(aux.compact_offsets));
+    MONAD_ASSERT(!min_offsets.any_below(aux.tl(tid).compact_offsets));
     TNodeBase *parent = tnode->parent();
     auto const index = tnode->index;
     if (parent->type == tnode_type::update) {
@@ -1354,11 +1405,12 @@ void try_fillin_parent_with_rewritten_node(
     parent->child_done();
 }
 
-void propagate_upward(UpdateAux &aux, StateMachine &sm, TNodeBase *parent)
+void propagate_upward(
+    UpdateAux &aux, StateMachine &sm, TNodeBase *parent, timeline_id const tid)
 {
     while (!parent->npending) {
         if (parent->type == tnode_type::update) {
-            upward_update(aux, sm, static_cast<UpdateTNode *>(parent));
+            upward_update(aux, sm, static_cast<UpdateTNode *>(parent), tid);
             return;
         }
         auto *next_parent = parent->parent();
@@ -1367,7 +1419,8 @@ void propagate_upward(UpdateAux &aux, StateMachine &sm, TNodeBase *parent)
             try_fillin_parent_with_rewritten_node(
                 aux,
                 CompactTNode::unique_ptr_type{
-                    static_cast<CompactTNode *>(parent)});
+                    static_cast<CompactTNode *>(parent)},
+                tid);
         }
         else {
             MONAD_ASSERT(parent->type == tnode_type::expire);
@@ -1375,7 +1428,8 @@ void propagate_upward(UpdateAux &aux, StateMachine &sm, TNodeBase *parent)
                 aux,
                 sm,
                 ExpireTNode::unique_ptr_type{
-                    static_cast<ExpireTNode *>(parent)});
+                    static_cast<ExpireTNode *>(parent)},
+                tid);
         }
         parent = next_parent;
     }
@@ -1427,10 +1481,10 @@ node_writer_unique_ptr_type replace_node_writer_to_start_at_new_chunk(
     }
     else if (my_reentrancy_count > reentrancy_detection.max_count) {
         // We are reentering
-        LOG_INFO_CFORMAT(
+        LOG_INFO(
             "replace_node_writer_to_start_at_new_chunk reenter "
             "my_reentrancy_count = "
-            "%d max_count = %d",
+            "{} max_count = {}",
             my_reentrancy_count,
             reentrancy_detection.max_count);
         reentrancy_detection.max_count = my_reentrancy_count;
@@ -1445,10 +1499,10 @@ node_writer_unique_ptr_type replace_node_writer_to_start_at_new_chunk(
     // must retry
     if (my_reentrancy_count != reentrancy_detection.max_count) {
         // We reentered, please retry
-        LOG_INFO_CFORMAT(
+        LOG_INFO(
             "replace_node_writer_to_start_at_new_chunk retry "
             "my_reentrancy_count = "
-            "%d max_count = %d",
+            "{} max_count = {}",
             my_reentrancy_count,
             reentrancy_detection.max_count);
         return {};
@@ -1575,8 +1629,8 @@ retry:
         // initiate current node writer
         if (node_writer->sender().written_buffer_bytes() !=
             node_writer->sender().buffer().size()) {
-            LOG_INFO_CFORMAT(
-                "async_write_node %zu != %zu",
+            LOG_INFO(
+                "async_write_node {} != {}",
                 node_writer->sender().written_buffer_bytes(),
                 node_writer->sender().buffer().size());
         }
@@ -1688,8 +1742,8 @@ void flush_buffered_writes(UpdateAux &aux)
 }
 
 // return root physical offset
-chunk_offset_t
-write_new_root_node(UpdateAux &aux, Node &root, uint64_t const version)
+chunk_offset_t write_new_root_node(
+    UpdateAux &aux, Node &root, uint64_t const version, timeline_id const tid)
 {
     auto const offset_written_to = async_write_node_set_spare(aux, root, true);
     flush_buffered_writes(aux);
@@ -1697,13 +1751,14 @@ write_new_root_node(UpdateAux &aux, Node &root, uint64_t const version)
     aux.metadata_ctx().advance_db_offsets_to(
         aux.node_writer_fast->sender().offset(),
         aux.node_writer_slow->sender().offset());
-    // update root offset
-    auto const max_version_in_db = aux.metadata_ctx().db_history_max_version();
+
+    auto const max_version_in_db =
+        aux.metadata_ctx().db_history_max_version(tid);
     if (MONAD_UNLIKELY(max_version_in_db == INVALID_BLOCK_NUM)) {
-        aux.metadata_ctx().fast_forward_next_version(version);
-        aux.metadata_ctx().append_root_offset(offset_written_to);
+        aux.metadata_ctx().fast_forward_next_version(version, tid);
+        aux.metadata_ctx().append_root_offset(offset_written_to, tid);
         MONAD_ASSERT(
-            aux.metadata_ctx().db_history_range_lower_bound() == version);
+            aux.metadata_ctx().db_history_range_lower_bound(tid) == version);
     }
     else if (version <= max_version_in_db) {
         MONAD_ASSERT(
@@ -1713,26 +1768,26 @@ write_new_root_node(UpdateAux &aux, Node &root, uint64_t const version)
                        aux.metadata_ctx().version_history_length() + 1
                  : 0));
         auto const prev_lower_bound =
-            aux.metadata_ctx().db_history_range_lower_bound();
-        aux.metadata_ctx().update_root_offset(version, offset_written_to);
+            aux.metadata_ctx().db_history_range_lower_bound(tid);
+        aux.metadata_ctx().update_root_offset(version, offset_written_to, tid);
         MONAD_ASSERT(
-            aux.metadata_ctx().db_history_range_lower_bound() ==
+            aux.metadata_ctx().db_history_range_lower_bound(tid) ==
             std::min(version, prev_lower_bound));
     }
     else {
         MONAD_ASSERT(version == max_version_in_db + 1);
         // Erase the earliest valid version if it is going to be outdated after
         // writing a new version, must happen before appending new root offset
-        if (version - aux.metadata_ctx().db_history_min_valid_version() >=
+        if (version - aux.metadata_ctx().db_history_min_valid_version(tid) >=
             aux.metadata_ctx()
                 .version_history_length()) { // if exceed history length
             aux.erase_versions_up_to_and_including(
-                version - aux.metadata_ctx().version_history_length());
+                version - aux.metadata_ctx().version_history_length(), tid);
             MONAD_ASSERT(
-                version - aux.metadata_ctx().db_history_min_valid_version() <
+                version - aux.metadata_ctx().db_history_min_valid_version(tid) <
                 aux.metadata_ctx().version_history_length());
         }
-        aux.metadata_ctx().append_root_offset(offset_written_to);
+        aux.metadata_ctx().append_root_offset(offset_written_to, tid);
     }
     return offset_written_to;
 }

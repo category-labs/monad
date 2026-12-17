@@ -18,6 +18,7 @@
 #include <category/core/byte_string.hpp>
 #include <category/core/bytes.hpp>
 #include <category/core/fiber/priority_pool.hpp>
+#include <category/core/hex.hpp>
 #include <category/core/int.hpp>
 #include <category/core/keccak.hpp>
 #include <category/core/monad_exception.hpp>
@@ -27,10 +28,13 @@
 #include <category/execution/ethereum/chain/chain.hpp>
 #include <category/execution/ethereum/chain/ethereum_mainnet.hpp>
 #include <category/execution/ethereum/core/account.hpp>
+#include <category/execution/ethereum/core/block.hpp>
 #include <category/execution/ethereum/core/rlp/block_rlp.hpp>
+#include <category/execution/ethereum/core/transaction.hpp>
 #include <category/execution/ethereum/db/trie_db.hpp>
 #include <category/execution/ethereum/db/util.hpp>
 #include <category/execution/ethereum/execute_block.hpp>
+#include <category/execution/ethereum/execution_modalities.hpp>
 #include <category/execution/ethereum/metrics/block_metrics.hpp>
 #include <category/execution/ethereum/state2/block_state.hpp>
 #include <category/execution/ethereum/state2/state_deltas.hpp>
@@ -38,6 +42,7 @@
 #include <category/execution/ethereum/trace/call_tracer.hpp>
 #include <category/execution/ethereum/trace/rlp/call_frame_rlp.hpp>
 #include <category/execution/ethereum/trace/state_tracer.hpp>
+#include <category/execution/ethereum/validate_transaction_error.hpp>
 #include <category/execution/monad/chain/monad_chain.hpp>
 #include <category/execution/monad/chain/monad_mainnet.hpp>
 #include <category/mpt/nibbles_view.hpp>
@@ -45,23 +50,31 @@
 #include <category/mpt/traverse_util.hpp>
 #include <category/mpt/util.hpp>
 #include <category/vm/code.hpp>
-#include <category/vm/evm/monad/revision.h>
+#include <category/vm/evm/call_status.hpp>
+#include <category/vm/evm/message.hpp>
+#include <category/vm/evm/result.hpp>
+#include <category/vm/evm/revision.hpp>
 #include <category/vm/vm.hpp>
+#include <monad/test/config.hpp>
 #include <monad/test/traits_test.hpp>
-
-#include <evmc/evmc.h>
-#include <evmc/evmc.hpp>
 
 #include <test_resource_data.h>
 
+#include <boost/fiber/future/promise.hpp>
+
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <future>
 #include <iterator>
 #include <limits>
 #include <memory>
 #include <numeric>
 #include <optional>
+#include <span>
+#include <stdexcept>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -71,9 +84,55 @@ using namespace monad::test;
 
 using db_t = TrieDb;
 
+MONAD_TEST_NAMESPACE_BEGIN
+
+struct SimulationTestAccess
+{
+    static constexpr Simulation make(bool const strict_validation)
+    {
+        return Simulation{strict_validation};
+    }
+};
+
+MONAD_TEST_NAMESPACE_END
+
 namespace
 {
     using monad::literals::operator""_bytes;
+
+    class ResetCallTracer final : public CallTracerBase
+    {
+        std::move_only_function<void()> reset_;
+
+    public:
+        explicit ResetCallTracer(std::move_only_function<void()> reset)
+            : reset_{std::move(reset)}
+        {
+        }
+
+        void on_enter(vm::Message const &) override {}
+
+        void on_exit(vm::Result const &) override {}
+
+        void on_log(Receipt::Log) override {}
+
+        void on_self_destruct(
+            Address const &, Address const &, uint256_t const &) override
+        {
+        }
+
+        void on_finish(uint64_t const) override {}
+
+        void reset() override
+        {
+            reset_();
+        }
+
+        std::span<CallFrame const> get_call_frames() const override
+        {
+            return {};
+        }
+    };
 
     auto const STRESS_TEST_CODE =
         0x5b614e206080511015603f5760006000614e206000600173aaaf5374fce5edbc8e2a8697c15331677e6ebf0b610640f16000556001608051016080526000565b60805160015500_bytes;
@@ -143,7 +202,7 @@ namespace
             std::make_move_iterator(chunks.begin()),
             std::make_move_iterator(chunks.end()),
             byte_string{},
-            [](byte_string const acc, KeyedChunk const chunk) {
+            [](byte_string acc, KeyedChunk chunk) {
                 return std::move(acc) + std::move(chunk.second);
             });
 
@@ -177,39 +236,40 @@ TYPED_TEST(TraitsTest, call_frames_stress_test)
 
     commit_sequential(
         tdb,
-        sd({{from,
-             StateDelta{
-                 .account =
-                     {std::nullopt,
-                      Account{
-                          .balance = 0xffffffffffffffffffffffffffffffff_u256,
-                          .code_hash = NULL_HASH,
-                          .nonce = 0x0}}}},
-            {to,
-             StateDelta{
-                 .account =
-                     {std::nullopt,
-                      Account{
-                          .balance = 0x0fffffffffffff,
-                          .code_hash = STRESS_TEST_CODE_HASH}}}},
-            {ca,
-             StateDelta{
-                 .account =
-                     {std::nullopt,
-                      Account{.balance = 0x1b58, .code_hash = NULL_HASH}}}},
-            {WITHDRAWAL_REQUEST_ADDRESS,
-             StateDelta{
-                 .account =
-                     {std::nullopt,
-                      Account{
-                          .balance = 0, .code_hash = SYSTEM_STUB_CODE_HASH}}}},
-            {CONSOLIDATION_REQUEST_ADDRESS,
-             StateDelta{
-                 .account =
-                     {std::nullopt,
-                      Account{
-                          .balance = 0,
-                          .code_hash = SYSTEM_STUB_CODE_HASH}}}}}),
+        StateDeltas(
+            {{from,
+              StateDelta{
+                  .account =
+                      {std::nullopt,
+                       Account{
+                           .balance = 0xffffffffffffffffffffffffffffffff_u256,
+                           .code_hash = NULL_HASH,
+                           .nonce = 0x0}}}},
+             {to,
+              StateDelta{
+                  .account =
+                      {std::nullopt,
+                       Account{
+                           .balance = 0x0fffffffffffff,
+                           .code_hash = STRESS_TEST_CODE_HASH}}}},
+             {ca,
+              StateDelta{
+                  .account =
+                      {std::nullopt,
+                       Account{.balance = 0x1b58, .code_hash = NULL_HASH}}}},
+             {WITHDRAWAL_REQUEST_ADDRESS,
+              StateDelta{
+                  .account =
+                      {std::nullopt,
+                       Account{
+                           .balance = 0, .code_hash = SYSTEM_STUB_CODE_HASH}}}},
+             {CONSOLIDATION_REQUEST_ADDRESS,
+              StateDelta{
+                  .account =
+                      {std::nullopt,
+                       Account{
+                           .balance = 0,
+                           .code_hash = SYSTEM_STUB_CODE_HASH}}}}}),
         Code{
             {STRESS_TEST_CODE_HASH, STRESS_TEST_ICODE},
             {SYSTEM_STUB_CODE_HASH, SYSTEM_STUB_ICODE}},
@@ -226,6 +286,15 @@ TYPED_TEST(TraitsTest, call_frames_stress_test)
 
     if constexpr (TestFixture::Trait::eip_7685_active()) {
         block.value().header.requests_hash = EMPTY_REQUESTS_HASH;
+    }
+
+    if constexpr (TestFixture::Trait::eip_7928_active()) {
+        block.value().header.block_access_list_hash = bytes32_t{};
+    }
+
+    if constexpr (TestFixture::Trait::eip_7843_active()) {
+        block.value().header.block_access_list_hash = bytes32_t{};
+        block.value().header.slot_number = 0;
     }
 
     BlockHashBufferFinalized block_hash_buffer;
@@ -293,7 +362,8 @@ TYPED_TEST(TraitsTest, call_frames_stress_test)
             call_tracers,
             state_tracers,
             system_call_state_tracer,
-            chain_ctx);
+            chain_ctx,
+            /*exec_recorder=*/nullptr);
     };
 
     auto const receipts = [&] {
@@ -314,7 +384,7 @@ TYPED_TEST(TraitsTest, call_frames_stress_test)
     auto [state, code, _] = std::move(bs).release();
     commit_simple(
         tdb,
-        std::move(state),
+        *state,
         code,
         block_id,
         header,
@@ -348,34 +418,35 @@ TYPED_TEST(TraitsTest, assertion_exception)
 
     commit_sequential(
         tdb,
-        sd({{from,
-             StateDelta{
-                 .account =
-                     {std::nullopt,
-                      Account{
-                          .balance = std::numeric_limits<uint256_t>::max(),
-                          .code_hash = NULL_HASH,
-                          .nonce = 0x0}}}},
-            {to,
-             StateDelta{
-                 .account =
-                     {std::nullopt,
-                      Account{
-                          .balance = std::numeric_limits<uint256_t>::max(),
-                          .code_hash = STRESS_TEST_CODE_HASH}}}},
-            {WITHDRAWAL_REQUEST_ADDRESS,
-             StateDelta{
-                 .account =
-                     {std::nullopt,
-                      Account{
-                          .balance = 0, .code_hash = SYSTEM_STUB_CODE_HASH}}}},
-            {CONSOLIDATION_REQUEST_ADDRESS,
-             StateDelta{
-                 .account =
-                     {std::nullopt,
-                      Account{
-                          .balance = 0,
-                          .code_hash = SYSTEM_STUB_CODE_HASH}}}}}),
+        StateDeltas(
+            {{from,
+              StateDelta{
+                  .account =
+                      {std::nullopt,
+                       Account{
+                           .balance = std::numeric_limits<uint256_t>::max(),
+                           .code_hash = NULL_HASH,
+                           .nonce = 0x0}}}},
+             {to,
+              StateDelta{
+                  .account =
+                      {std::nullopt,
+                       Account{
+                           .balance = std::numeric_limits<uint256_t>::max(),
+                           .code_hash = STRESS_TEST_CODE_HASH}}}},
+             {WITHDRAWAL_REQUEST_ADDRESS,
+              StateDelta{
+                  .account =
+                      {std::nullopt,
+                       Account{
+                           .balance = 0, .code_hash = SYSTEM_STUB_CODE_HASH}}}},
+             {CONSOLIDATION_REQUEST_ADDRESS,
+              StateDelta{
+                  .account =
+                      {std::nullopt,
+                       Account{
+                           .balance = 0,
+                           .code_hash = SYSTEM_STUB_CODE_HASH}}}}}),
         Code{
             {STRESS_TEST_CODE_HASH, STRESS_TEST_ICODE},
             {SYSTEM_STUB_CODE_HASH, SYSTEM_STUB_ICODE}},
@@ -392,6 +463,15 @@ TYPED_TEST(TraitsTest, assertion_exception)
 
     if constexpr (TestFixture::Trait::eip_7685_active()) {
         block.value().header.requests_hash = EMPTY_REQUESTS_HASH;
+    }
+
+    if constexpr (TestFixture::Trait::eip_7928_active()) {
+        block.value().header.block_access_list_hash = bytes32_t{};
+    }
+
+    if constexpr (TestFixture::Trait::eip_7843_active()) {
+        block.value().header.block_access_list_hash = bytes32_t{};
+        block.value().header.slot_number = 0;
     }
 
     BlockHashBufferFinalized block_hash_buffer;
@@ -459,7 +539,8 @@ TYPED_TEST(TraitsTest, assertion_exception)
             call_tracers,
             state_tracers,
             system_call_state_tracer,
-            chain_ctx);
+            chain_ctx,
+            /*exec_recorder=*/nullptr);
     };
 
     if constexpr (is_monad_trait_v<typename TestFixture::Trait>) {
@@ -468,6 +549,147 @@ TYPED_TEST(TraitsTest, assertion_exception)
     else {
         EXPECT_THROW({ execute(EthereumMainnet{}); }, MonadException);
     }
+}
+
+TYPED_TEST(TraitsTest, fibers_join_exception)
+{
+    // This test checks that fibers join before returning from
+    // `execute_block_transactions`, even when the last transaction throws an
+    // exception.
+    mpt::Db db{std::make_unique<InMemoryMachine>()};
+    db_t tdb{db};
+    vm::VM vm;
+    BlockState block_state{tdb, vm};
+    BlockMetrics block_metrics;
+    BlockHeader const header{.number = 1, .gas_limit = 42'000};
+    BlockHashBufferFinalized const block_hash_buffer;
+    auto const chain = [] {
+        if constexpr (is_monad_trait_v<typename TestFixture::Trait>) {
+            return MonadMainnet{};
+        }
+        else {
+            return EthereumMainnet{};
+        }
+    }();
+    auto const chain_ctx =
+        ChainContext<typename TestFixture::Trait>::debug_empty();
+
+    Transaction const transaction{
+        .sc = {.signature = {.r = 1, .s = 2}},
+        .gas_limit = 21'000,
+        .to = 0xbbbf5374fce5edbc8e2a8697c15331677e6ebf0b_address};
+    std::vector<Transaction> transactions(2, transaction);
+    transactions[1].nonce = 1;
+    std::vector<Address> const senders(
+        2, 0xa94f5374fce5edbc8e2a8697c15331677e6ebf0b_address);
+    std::vector<std::vector<std::optional<Address>>> const authorities(2);
+
+    // We abuse the call tracer to control the execution order of fibers. We do
+    // so by making the first transaction wait until the second transaction has
+    // failed.
+    boost::fibers::promise<void> unblock_first;
+    boost::fibers::promise<void> last_transaction_failed;
+    auto const last_transaction_failed_future =
+        last_transaction_failed.get_future();
+    std::vector<std::unique_ptr<CallTracerBase>> call_tracers;
+    call_tracers.emplace_back(std::make_unique<ResetCallTracer>(
+        [future = unblock_first.get_future()] mutable { future.wait(); }));
+    call_tracers.emplace_back(std::make_unique<ResetCallTracer>([&] {
+        last_transaction_failed.set_value();
+        throw std::runtime_error{"tracer reset failed"};
+    }));
+    std::vector<std::unique_ptr<trace::StateTracer>> state_tracers(2);
+    for (auto &tracer : state_tracers) {
+        tracer = std::make_unique<trace::StateTracer>(std::monostate{});
+    }
+
+    fiber::PriorityPool pool{1, 2};
+    // Run execute_block_transactions in a non-blocking context such that we can
+    // control the order of execution and test the behavior of fibers joining.
+    auto result = std::async(std::launch::async, [&] {
+        return execute_block_transactions<typename TestFixture::Trait>(
+            chain,
+            header,
+            transactions,
+            senders,
+            authorities,
+            block_state,
+            block_hash_buffer,
+            pool.fiber_group(),
+            block_metrics,
+            call_tracers,
+            state_tracers,
+            chain_ctx,
+            nullptr);
+    });
+
+    // Wait on the second transaction to fail.
+    last_transaction_failed_future.wait();
+    // Check that execute_block_transactions is still running.
+    EXPECT_EQ(
+        result.wait_for(std::chrono::milliseconds{100}),
+        std::future_status::timeout);
+    // Now unblock the first transaction so that it can complete.
+    unblock_first.set_value();
+    EXPECT_THROW((void)result.get(), std::runtime_error);
+}
+
+TYPED_TEST(TraitsTest, non_last_transaction_exception)
+{
+    mpt::Db db{std::make_unique<InMemoryMachine>()};
+    db_t tdb{db};
+    vm::VM vm;
+    BlockState block_state{tdb, vm};
+    BlockMetrics block_metrics;
+    BlockHeader const header{.number = 1, .gas_limit = 42'000};
+    BlockHashBufferFinalized const block_hash_buffer;
+    auto const chain = [] {
+        if constexpr (is_monad_trait_v<typename TestFixture::Trait>) {
+            return MonadMainnet{};
+        }
+        else {
+            return EthereumMainnet{};
+        }
+    }();
+    auto const chain_ctx =
+        ChainContext<typename TestFixture::Trait>::debug_empty();
+
+    Transaction const transaction{
+        .sc = {.signature = {.r = 1, .s = 2}},
+        .gas_limit = 21'000,
+        .to = 0xbbbf5374fce5edbc8e2a8697c15331677e6ebf0b_address};
+    std::vector<Transaction> transactions(2, transaction);
+    transactions[1].gas_limit = 0;
+    std::vector<Address> const senders(
+        2, 0xa94f5374fce5edbc8e2a8697c15331677e6ebf0b_address);
+    std::vector<std::vector<std::optional<Address>>> const authorities(2);
+
+    std::vector<std::unique_ptr<CallTracerBase>> call_tracers;
+    call_tracers.emplace_back(std::make_unique<ResetCallTracer>(
+        [] { throw std::runtime_error{"tracer reset failed"}; }));
+    call_tracers.emplace_back(std::make_unique<ResetCallTracer>([] {}));
+    std::vector<std::unique_ptr<trace::StateTracer>> state_tracers(2);
+    for (auto &tracer : state_tracers) {
+        tracer = std::make_unique<trace::StateTracer>(std::monostate{});
+    }
+
+    fiber::PriorityPool pool{1, 2};
+    EXPECT_THROW(
+        (void)execute_block_transactions<typename TestFixture::Trait>(
+            chain,
+            header,
+            transactions,
+            senders,
+            authorities,
+            block_state,
+            block_hash_buffer,
+            pool.fiber_group(),
+            block_metrics,
+            call_tracers,
+            state_tracers,
+            chain_ctx,
+            nullptr),
+        std::runtime_error);
 }
 
 // test referenced from :
@@ -490,48 +712,49 @@ TYPED_TEST(TraitsTest, call_frames_refund)
 
     commit_sequential(
         tdb,
-        sd({{from,
-             StateDelta{
-                 .account =
-                     {std::nullopt,
-                      Account{
-                          .balance = 0x989680,
-                          .code_hash = NULL_HASH,
-                          .nonce = 0x0}}}},
-            {to,
-             StateDelta{
-                 .account =
-                     {std::nullopt,
-                      Account{
-                          .balance = 0x0,
-                          .code_hash = NULL_HASH,
-                          .nonce = 0x01}}}},
-            {ca,
-             StateDelta{
-                 .account =
-                     {std::nullopt,
-                      Account{
-                          .balance = 0x1b58,
-                          .code_hash = REFUND_TEST_CODE_HASH}},
-                 .storage =
-                     {{bytes32_t{0x01}, {bytes32_t{}, bytes32_t{0x01}}},
-                      {bytes32_t{0x02}, {bytes32_t{}, bytes32_t{0x01}}},
-                      {bytes32_t{0x03}, {bytes32_t{}, bytes32_t{0x01}}},
-                      {bytes32_t{0x04}, {bytes32_t{}, bytes32_t{0x01}}},
-                      {bytes32_t{0x05}, {bytes32_t{}, bytes32_t{0x01}}}}}},
-            {WITHDRAWAL_REQUEST_ADDRESS,
-             StateDelta{
-                 .account =
-                     {std::nullopt,
-                      Account{
-                          .balance = 0, .code_hash = SYSTEM_STUB_CODE_HASH}}}},
-            {CONSOLIDATION_REQUEST_ADDRESS,
-             StateDelta{
-                 .account =
-                     {std::nullopt,
-                      Account{
-                          .balance = 0,
-                          .code_hash = SYSTEM_STUB_CODE_HASH}}}}}),
+        StateDeltas(
+            {{from,
+              StateDelta{
+                  .account =
+                      {std::nullopt,
+                       Account{
+                           .balance = 0x989680,
+                           .code_hash = NULL_HASH,
+                           .nonce = 0x0}}}},
+             {to,
+              StateDelta{
+                  .account =
+                      {std::nullopt,
+                       Account{
+                           .balance = 0x0,
+                           .code_hash = NULL_HASH,
+                           .nonce = 0x01}}}},
+             {ca,
+              StateDelta{
+                  .account =
+                      {std::nullopt,
+                       Account{
+                           .balance = 0x1b58,
+                           .code_hash = REFUND_TEST_CODE_HASH}},
+                  .storage =
+                      {{bytes32_t{0x01}, {bytes32_t{}, bytes32_t{0x01}}},
+                       {bytes32_t{0x02}, {bytes32_t{}, bytes32_t{0x01}}},
+                       {bytes32_t{0x03}, {bytes32_t{}, bytes32_t{0x01}}},
+                       {bytes32_t{0x04}, {bytes32_t{}, bytes32_t{0x01}}},
+                       {bytes32_t{0x05}, {bytes32_t{}, bytes32_t{0x01}}}}}},
+             {WITHDRAWAL_REQUEST_ADDRESS,
+              StateDelta{
+                  .account =
+                      {std::nullopt,
+                       Account{
+                           .balance = 0, .code_hash = SYSTEM_STUB_CODE_HASH}}}},
+             {CONSOLIDATION_REQUEST_ADDRESS,
+              StateDelta{
+                  .account =
+                      {std::nullopt,
+                       Account{
+                           .balance = 0,
+                           .code_hash = SYSTEM_STUB_CODE_HASH}}}}}),
         Code{
             {REFUND_TEST_CODE_HASH, REFUND_TEST_ICODE},
             {SYSTEM_STUB_CODE_HASH, SYSTEM_STUB_ICODE}},
@@ -548,6 +771,15 @@ TYPED_TEST(TraitsTest, call_frames_refund)
 
     if constexpr (TestFixture::Trait::eip_7685_active()) {
         block.value().header.requests_hash = EMPTY_REQUESTS_HASH;
+    }
+
+    if constexpr (TestFixture::Trait::eip_7928_active()) {
+        block.value().header.block_access_list_hash = bytes32_t{};
+    }
+
+    if constexpr (TestFixture::Trait::eip_7843_active()) {
+        block.value().header.block_access_list_hash = bytes32_t{};
+        block.value().header.slot_number = 0;
     }
 
     BlockHashBufferFinalized block_hash_buffer;
@@ -615,7 +847,8 @@ TYPED_TEST(TraitsTest, call_frames_refund)
             call_tracers,
             state_tracers,
             system_call_state_tracer,
-            chain_ctx);
+            chain_ctx,
+            /*exec_recorder=*/nullptr);
     };
 
     auto const receipts = [&] {
@@ -636,7 +869,7 @@ TYPED_TEST(TraitsTest, call_frames_refund)
     auto [state, code, _] = std::move(bs).release();
     commit_simple(
         tdb,
-        std::move(state),
+        *state,
         code,
         block_id,
         header,
@@ -654,7 +887,7 @@ TYPED_TEST(TraitsTest, call_frames_refund)
 
     static constexpr auto gas_used = [] {
         if constexpr (is_evm_trait_v<typename TestFixture::Trait>) {
-            if constexpr (TestFixture::Trait::evm_rev() <= MONAD_ETH_BERLIN) {
+            if constexpr (!TestFixture::Trait::eip_3529_active()) {
                 // value from
                 // https://github.com/ethereum/legacytests/blob/1f581b8ccdc4c63acf5f2c5c1b155c690c32a8eb/src/LegacyTests/Constantinople/BlockchainTestsFiller/GeneralStateTests/stRefundTest/refund50_1_d0g0v0Filler.json
                 // pre.0xa94f5374fce5edbc8e2a8697c15331677e6ebf0b.balance -
@@ -672,18 +905,18 @@ TYPED_TEST(TraitsTest, call_frames_refund)
             }
         }
         else {
-            if constexpr (TestFixture::Trait::monad_rev() > MONAD_ZERO) {
-                // full gas_limit is charged since >=MONAD_ONE
+            if constexpr (TestFixture::Trait::charges_gas_limit()) {
                 return 0x186a0;
             }
             else {
-                static_assert(TestFixture::Trait::evm_rev() > MONAD_ETH_BERLIN);
-                // same cost as >MONAD_ETH_BERLIN
+                static_assert(
+                    TestFixture::Trait::evm_rev() > EvmRevision::Berlin);
+                // same cost as >EvmRevision::Berlin
                 return static_cast<uint64_t>((10'000'000 - 9'631'760) / 10);
             }
         }
     }();
-    CallFrame expected{
+    CallFrame const expected{
         .type = CallType::CALL,
         .flags = 0,
         .from = from,
@@ -691,10 +924,128 @@ TYPED_TEST(TraitsTest, call_frames_refund)
         .value = 0,
         .gas = 0x186a0,
         .gas_used = gas_used,
-        .status = EVMC_SUCCESS,
+        .status = CallStatus::Success,
         .depth = 0,
         .logs = std::vector<CallFrame::Log>{},
     };
 
     EXPECT_EQ(actual_call_frames[0], expected);
+}
+
+// The access-list prefetch reads state before any transaction is validated, so
+// it must only run in live execution. In simulation, a transaction whose gas
+// limit can't cover its access list must be rejected without any of its
+// entries being read.
+TYPED_TEST(MonadTraitsTest, access_list_prefetch_only_in_live_execution)
+{
+    using Trait = typename TestFixture::Trait;
+
+    static constexpr auto sender{
+        0xa94f5374fce5edbc8e2a8697c15331677e6ebf0b_address};
+    static constexpr auto listed{
+        0xbbbf5374fce5edbc8e2a8697c15331677e6ebf0b_address};
+    std::vector<bytes32_t> const keys{bytes32_t{1}, bytes32_t{2}, bytes32_t{3}};
+
+    mpt::Db db{std::make_unique<InMemoryMachine>()};
+    db_t tdb{db};
+    vm::VM vm;
+
+    // The listed account must exist, otherwise the prefetch skips its storage.
+    commit_sequential(
+        tdb,
+        StateDeltas(
+            {{listed,
+              StateDelta{
+                  .account = {std::nullopt, Account{.balance = 1, .nonce = 1}},
+                  .storage = {{keys[0], {bytes32_t{}, bytes32_t{42}}}}}}}),
+        Code{},
+        BlockHeader{.number = 0});
+
+    // The access list alone costs 2'400 + 3 * 1'900 gas on top of the 21'000
+    // base cost, so static validation rejects the transaction.
+    Block const block{
+        .header = {.number = 1, .gas_limit = 1'000'000},
+        .transactions = {Transaction{
+            .sc = {.signature = {.r = 1, .s = 2}},
+            .gas_limit = 21'000,
+            .to = listed,
+            .type = TransactionType::eip2930,
+            .access_list = {AccessEntry{.a = listed, .keys = keys}}}}};
+    std::vector<Address> const senders{sender};
+    std::vector<std::vector<std::optional<Address>>> const authorities(1);
+    auto const senders_and_authorities =
+        combine_senders_and_authorities(senders, authorities);
+    auto const &empty = ChainContext<Trait>::debug_empty();
+
+    struct Outcome
+    {
+        Result<std::vector<Receipt>> result;
+        BlockMetrics metrics;
+        std::unique_ptr<StateDeltas> state;
+    };
+
+    auto const execute = [&](ExecutionMode const mode) {
+        ChainContext<Trait> const chain_ctx{
+            .grandparent_senders_and_authorities =
+                empty.grandparent_senders_and_authorities,
+            .parent_senders_and_authorities =
+                empty.parent_senders_and_authorities,
+            .senders_and_authorities = senders_and_authorities,
+            .senders = senders,
+            .authorities = authorities,
+            .mode = mode};
+        BlockState block_state{tdb, vm};
+        BlockMetrics metrics;
+        BlockHashBufferFinalized const block_hash_buffer;
+        std::vector<std::unique_ptr<CallTracerBase>> call_tracers;
+        call_tracers.emplace_back(std::make_unique<NoopCallTracer>());
+        std::vector<std::unique_ptr<trace::StateTracer>> state_tracers;
+        state_tracers.emplace_back(
+            std::make_unique<trace::StateTracer>(std::monostate{}));
+        trace::StateTracer system_call_state_tracer{std::monostate{}};
+        fiber::PriorityPool pool{1, 2};
+        auto result = execute_block<Trait>(
+            MonadMainnet{},
+            block,
+            senders,
+            authorities,
+            block_state,
+            block_hash_buffer,
+            pool.fiber_group(),
+            metrics,
+            call_tracers,
+            state_tracers,
+            system_call_state_tracer,
+            chain_ctx,
+            /*exec_recorder=*/nullptr);
+        return Outcome{
+            std::move(result), metrics, std::move(block_state).release().state};
+    };
+
+    // Live execution prefetches the account and all of its listed keys.
+    auto const live = execute(ExecutionMode{});
+    ASSERT_TRUE(live.result.has_error());
+    EXPECT_EQ(
+        live.result.error(), TransactionError::IntrinsicGasGreaterThanLimit);
+    EXPECT_EQ(live.metrics.num_access_list_addrs, 1u);
+    EXPECT_EQ(live.metrics.num_access_list_keys, keys.size());
+    {
+        StateDeltas::const_accessor it{};
+        ASSERT_TRUE(live.state->find(it, listed));
+        EXPECT_EQ(it->second.storage.size(), keys.size());
+    }
+
+    // Simulation reads nothing from the access list, whatever its validation
+    // mode.
+    for (bool const strict : {true, false}) {
+        SCOPED_TRACE(strict ? "strict validation" : "relaxed validation");
+        auto const simulated = execute(SimulationTestAccess::make(strict));
+        ASSERT_TRUE(simulated.result.has_error());
+        EXPECT_EQ(
+            simulated.result.error(),
+            TransactionError::IntrinsicGasGreaterThanLimit);
+        EXPECT_EQ(simulated.metrics.num_access_list_addrs, 0u);
+        EXPECT_EQ(simulated.metrics.num_access_list_keys, 0u);
+        EXPECT_EQ(simulated.state->count(listed), 0u);
+    }
 }

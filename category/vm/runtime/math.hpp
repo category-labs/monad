@@ -18,28 +18,11 @@
 #include <category/core/assert.h>
 #include <category/core/runtime/uint256.hpp>
 #include <category/vm/evm/traits.hpp>
+#include <category/vm/runtime/math/intrinsics.hpp>
 #include <category/vm/runtime/types.hpp>
-
-#include <evmc/evmc.hpp>
-
-// It is assumed that if the `result` pointer overlaps with `left` and/or
-// `right`, then `result` pointer is equal to `left` and/or `right`.
-extern "C" void monad_vm_runtime_mul(
-    monad::uint256_t *result, monad::uint256_t const *left,
-    monad::uint256_t const *right) noexcept;
-
-// It is assumed that if the `result` pointer overlaps with `left` and/or
-// `right`, then `result` pointer is equal to `left` and/or `right`.
-extern "C" void monad_vm_runtime_mul_192(
-    monad::uint256_t *result, monad::uint256_t const *left,
-    monad::uint256_t const *right) noexcept;
 
 namespace monad::vm::runtime
 {
-    constexpr void (*mul)(
-        uint256_t *, uint256_t const *,
-        uint256_t const *) noexcept = monad_vm_runtime_mul;
-
     constexpr void udiv(
         uint256_t *const result_ptr, uint256_t const *const a_ptr,
         uint256_t const *const b_ptr) noexcept
@@ -97,7 +80,7 @@ namespace monad::vm::runtime
             return;
         }
 
-        *result_ptr = addmod(*a_ptr, *b_ptr, *n_ptr);
+        addmod_nonzero(result_ptr, a_ptr, b_ptr, n_ptr);
     }
 
     constexpr void mulmod(
@@ -109,14 +92,14 @@ namespace monad::vm::runtime
             return;
         }
 
-        *result_ptr = mulmod(*a_ptr, *b_ptr, *n_ptr);
+        mulmod_nonzero(result_ptr, a_ptr, b_ptr, n_ptr);
     }
 
     template <Traits traits>
     [[gnu::always_inline]]
-    inline constexpr uint32_t exp_dynamic_gas_cost_multiplier() noexcept
+    constexpr uint32_t exp_dynamic_gas_cost_multiplier() noexcept
     {
-        static_assert(traits::evm_rev() > MONAD_ETH_TANGERINE_WHISTLE);
+        static_assert(traits::evm_rev() >= EvmRevision::SpuriousDragon);
         return 50;
     }
 

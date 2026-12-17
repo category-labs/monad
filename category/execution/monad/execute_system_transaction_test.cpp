@@ -14,37 +14,42 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #include <category/core/address.hpp>
-#include <category/core/byte_string.hpp>
-#include <category/core/bytes.hpp>
 #include <category/core/hex.hpp>
 #include <category/core/result.hpp>
+#include <category/execution/ethereum/core/receipt.hpp>
+#include <category/execution/ethereum/core/signature.hpp>
+#include <category/execution/ethereum/core/transaction.hpp>
 #include <category/execution/ethereum/db/trie_db.hpp>
 #include <category/execution/ethereum/db/util.hpp>
 #include <category/execution/ethereum/metrics/block_metrics.hpp>
 #include <category/execution/ethereum/state2/block_state.hpp>
+#include <category/execution/ethereum/trace/call_tracer.hpp>
 #include <category/execution/ethereum/trace/state_tracer.hpp>
-#include <category/execution/ethereum/validate_transaction.hpp>
+#include <category/execution/ethereum/validate_transaction_error.hpp>
 #include <category/execution/monad/chain/monad_devnet.hpp>
 #include <category/execution/monad/execute_system_transaction.hpp>
 #include <category/execution/monad/staking/util/constants.hpp>
 #include <category/execution/monad/system_sender.hpp>
 #include <category/execution/monad/validate_system_transaction.hpp>
 #include <category/mpt/db.hpp>
+#include <category/vm/evm/monad/revision.h>
 #include <category/vm/evm/traits.hpp>
 #include <category/vm/vm.hpp>
-#include <monad/test/traits_test.hpp>
 
-#include <test_resource_data.h>
-
+#include <boost/fiber/future/promise.hpp>
 #include <boost/outcome/success_failure.hpp>
 #include <boost/outcome/try.hpp>
 
+#include <nlohmann/json.hpp>
+
 #include <cstdint>
+#include <format>
+#include <memory>
+#include <variant>
 
 #include <gtest/gtest.h>
 
 using namespace monad;
-using namespace monad::test;
 
 TEST(SystemTransaction, prestate_trace_staking_epoch_change)
 {
@@ -52,7 +57,7 @@ TEST(SystemTransaction, prestate_trace_staking_epoch_change)
     TrieDb tdb{db};
     vm::VM vm;
 
-    MonadDevnet chain;
+    MonadDevnet const chain;
 
     BlockState block_state{tdb, vm};
     BlockMetrics block_metrics;
@@ -60,6 +65,7 @@ TEST(SystemTransaction, prestate_trace_staking_epoch_change)
     BlockHeader const header{.number = 0};
 
     NoopCallTracer noop_call_tracer;
+    Address const beneficiary = 0xdeadbeef_address;
 
     // Create a system transaction that calls syscallOnEpochChange
     auto const epoch_change_tx = [](uint64_t tx_nonce,
@@ -69,9 +75,7 @@ TEST(SystemTransaction, prestate_trace_staking_epoch_change)
             // validation.
             .sc =
                 SignatureAndChain{
-                    .r = 1,
-                    .s = 2,
-                    .y_parity = 0,
+                    .signature = {.r = 1, .s = 2, .y_parity = 0},
                 },
             .nonce = tx_nonce,
             .to = staking::STAKING_CA,
@@ -85,11 +89,12 @@ TEST(SystemTransaction, prestate_trace_staking_epoch_change)
     {
         nlohmann::json trace;
         trace::StateTracer prestate_tracer =
-            trace::PrestateTracer{trace, 0xdeadbeef_address};
+            trace::PrestateTracer{trace, beneficiary};
 
         // Fulfil this promise such that ExecuteSystemTransaction doesn't wait
         // indefinitely.
         boost::fibers::promise<void> promise;
+        auto prev = promise.get_future();
         promise.set_value();
 
         Result<Receipt> const result =
@@ -101,13 +106,15 @@ TEST(SystemTransaction, prestate_trace_staking_epoch_change)
                 header,
                 block_state,
                 block_metrics,
-                promise,
+                prev,
                 noop_call_tracer,
-                prestate_tracer}();
+                prestate_tracer,
+                ExecutionMode{},
+                /*exec_recorder=*/nullptr}();
 
         EXPECT_TRUE(result.has_value());
 
-        auto const expected = R"({
+        auto const *const expected = R"({
             "0x0000000000000000000000000000000000001000": {
                 "balance": "0x0"
             },
@@ -122,9 +129,10 @@ TEST(SystemTransaction, prestate_trace_staking_epoch_change)
     {
         nlohmann::json trace;
         trace::StateTracer prestate_tracer =
-            trace::PrestateTracer{trace, 0xdeadbeef_address};
+            trace::PrestateTracer{trace, beneficiary};
 
         boost::fibers::promise<void> promise;
+        auto prev = promise.get_future();
         promise.set_value();
 
         Result<Receipt> const result =
@@ -136,17 +144,21 @@ TEST(SystemTransaction, prestate_trace_staking_epoch_change)
                 header,
                 block_state,
                 block_metrics,
-                promise,
+                prev,
                 noop_call_tracer,
-                prestate_tracer}();
+                prestate_tracer,
+                ExecutionMode{},
+                /*exec_recorder=*/nullptr}();
 
         EXPECT_TRUE(result.has_value());
 
-        auto const expected = R"({
+        auto const *const expected = R"({
             "0x0000000000000000000000000000000000001000": {
                 "balance": "0x0",
                 "storage": {
-                    "0x0000000000000000000000000000000000000000000000000000000000000001": "0x0000000000000001000000000000000000000000000000000000000000000000"
+                    "0x0000000000000000000000000000000000000000000000000000000000000001": "0x0000000000000001000000000000000000000000000000000000000000000000",
+                    "0x0000000000000000000000000000000000000000000000000000000000000002": "0x0000000000000000000000000000000000000000000000000000000000000000",
+                    "0x0300000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000000"
                 }
             },
             "0x6f49a8f621353f12378d0046e7d7e4b9b249dc9e": {
@@ -165,7 +177,7 @@ TEST(SystemTransaction, statediff_trace_staking_epoch_change)
     TrieDb tdb{db};
     vm::VM vm;
 
-    MonadDevnet chain;
+    MonadDevnet const chain;
 
     BlockState block_state{tdb, vm};
     BlockMetrics block_metrics;
@@ -179,9 +191,7 @@ TEST(SystemTransaction, statediff_trace_staking_epoch_change)
         return Transaction{
             .sc =
                 SignatureAndChain{
-                    .r = 1,
-                    .s = 2,
-                    .y_parity = 0,
+                    .signature = {.r = 1, .s = 2, .y_parity = 0},
                 },
             .nonce = tx_nonce,
             .to = staking::STAKING_CA,
@@ -197,6 +207,7 @@ TEST(SystemTransaction, statediff_trace_staking_epoch_change)
         trace::StateTracer statediff_tracer = trace::StateDiffTracer{trace};
 
         boost::fibers::promise<void> promise;
+        auto prev = promise.get_future();
         promise.set_value();
 
         Result<Receipt> const result =
@@ -208,13 +219,15 @@ TEST(SystemTransaction, statediff_trace_staking_epoch_change)
                 header,
                 block_state,
                 block_metrics,
-                promise,
+                prev,
                 noop_call_tracer,
-                statediff_tracer}();
+                statediff_tracer,
+                ExecutionMode{},
+                /*exec_recorder=*/nullptr}();
 
         EXPECT_TRUE(result.has_value());
 
-        auto const expected = R"({
+        auto const *const expected = R"({
             "post": {
                 "0x0000000000000000000000000000000000001000": {
                     "balance": "0x0",
@@ -238,6 +251,7 @@ TEST(SystemTransaction, statediff_trace_staking_epoch_change)
         trace::StateTracer statediff_tracer = trace::StateDiffTracer{trace};
 
         boost::fibers::promise<void> promise;
+        auto prev = promise.get_future();
         promise.set_value();
 
         Result<Receipt> const result =
@@ -249,13 +263,15 @@ TEST(SystemTransaction, statediff_trace_staking_epoch_change)
                 header,
                 block_state,
                 block_metrics,
-                promise,
+                prev,
                 noop_call_tracer,
-                statediff_tracer}();
+                statediff_tracer,
+                ExecutionMode{},
+                /*exec_recorder=*/nullptr}();
 
         EXPECT_TRUE(result.has_value());
 
-        auto const expected = R"({
+        auto const *const expected = R"({
             "post": {
                 "0x0000000000000000000000000000000000001000": {
                     "storage": {
@@ -290,7 +306,7 @@ TEST(SystemTransaction, static_validate_system_transaction_failure)
     TrieDb tdb{db};
     vm::VM vm;
 
-    MonadDevnet chain;
+    MonadDevnet const chain;
 
     BlockState block_state{tdb, vm};
     BlockMetrics block_metrics;
@@ -303,6 +319,7 @@ TEST(SystemTransaction, static_validate_system_transaction_failure)
     auto const tx = Transaction{.type = TransactionType::eip7702};
 
     boost::fibers::promise<void> promise;
+    auto prev = promise.get_future();
     promise.set_value();
 
     Result<Receipt> const result =
@@ -314,9 +331,11 @@ TEST(SystemTransaction, static_validate_system_transaction_failure)
             header,
             block_state,
             block_metrics,
-            promise,
+            prev,
             noop_call_tracer,
-            noop_state_tracer}();
+            noop_state_tracer,
+            ExecutionMode{},
+            /*exec_recorder=*/nullptr}();
 
     EXPECT_TRUE(result.has_error());
     EXPECT_EQ(result.error(), SystemTransactionError::TypeNotLegacy);
@@ -328,7 +347,7 @@ TEST(SystemTransaction, static_validate_transaction_failure)
     TrieDb tdb{db};
     vm::VM vm;
 
-    MonadDevnet chain;
+    MonadDevnet const chain;
 
     BlockState block_state{tdb, vm};
     BlockMetrics block_metrics;
@@ -342,6 +361,7 @@ TEST(SystemTransaction, static_validate_transaction_failure)
         .sc = SignatureAndChain{.chain_id = 1}, .to = staking::STAKING_CA};
 
     boost::fibers::promise<void> promise;
+    auto prev = promise.get_future();
     promise.set_value();
 
     Result<Receipt> const result =
@@ -353,9 +373,11 @@ TEST(SystemTransaction, static_validate_transaction_failure)
             header,
             block_state,
             block_metrics,
-            promise,
+            prev,
             noop_call_tracer,
-            noop_state_tracer}();
+            noop_state_tracer,
+            ExecutionMode{},
+            /*exec_recorder=*/nullptr}();
 
     EXPECT_TRUE(result.has_error());
     EXPECT_EQ(result.error(), TransactionError::WrongChainId);

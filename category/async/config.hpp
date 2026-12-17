@@ -15,15 +15,15 @@
 
 #pragma once
 
-#include <atomic>
-#include <bit>
 #include <cassert>
 #include <compare>
 #include <cstdint>
 #include <span>
 
-#include <linux/types.h> // for __u64
-#include <sys/uio.h> // for struct iovec
+#if defined(__linux__)
+    #include <linux/types.h> // for __u64
+    #include <sys/uio.h> // for struct iovec
+#endif
 
 #define MONAD_ASYNC_NAMESPACE_BEGIN                                            \
     namespace monad                                                            \
@@ -63,7 +63,11 @@
 MONAD_ASYNC_NAMESPACE_BEGIN
 
 //! The same type io_uring uses for offsets into files during i/o
+#if defined(__linux__)
 using file_offset_t = __u64;
+#else
+using file_offset_t = std::uint64_t;
+#endif
 
 //! An identifier of data within a `storage_pool`
 struct chunk_offset_t
@@ -185,6 +189,7 @@ static constexpr uint16_t DISK_PAGE_SIZE = (1U << DISK_PAGE_BITS);
 static constexpr uint16_t DMA_PAGE_BITS = 6;
 static constexpr uint16_t DMA_PAGE_SIZE = (1U << DMA_PAGE_BITS);
 
+#if defined(__linux__)
 //! Calculate total byte length from an array of iovec buffers
 inline size_t iov_length(std::span<const struct iovec> const iovecs)
 {
@@ -194,58 +199,6 @@ inline size_t iov_length(std::span<const struct iovec> const iovecs)
     }
     return total;
 }
+#endif
 
 MONAD_ASYNC_NAMESPACE_END
-
-namespace std
-{
-    template <>
-    class atomic<MONAD_ASYNC_NAMESPACE::chunk_offset_t>
-    {
-        atomic<uint64_t> v_;
-
-    public:
-        using value_type = MONAD_ASYNC_NAMESPACE::chunk_offset_t;
-
-        constexpr bool is_lock_free() const noexcept
-        {
-            return v_.is_lock_free();
-        }
-
-        constexpr explicit atomic(value_type const v) noexcept
-            : v_(std::bit_cast<uint64_t>(v))
-        {
-        }
-
-        atomic(atomic const &) = delete;
-        atomic(atomic &&) = delete;
-        atomic &operator=(atomic const &) = delete;
-        atomic &operator=(atomic &&) = delete;
-
-        void store(
-            value_type const v,
-            std::memory_order const ord = std::memory_order_seq_cst) noexcept
-        {
-            v_.store(std::bit_cast<uint64_t>(v), ord);
-        }
-
-        value_type load(std::memory_order const ord = std::memory_order_seq_cst)
-            const noexcept
-        {
-            return std::bit_cast<value_type>(v_.load(ord));
-        }
-
-        value_type exchange(
-            value_type const desired,
-            std::memory_order const ord = std::memory_order_seq_cst) noexcept
-        {
-            return std::bit_cast<value_type>(
-                v_.exchange(std::bit_cast<uint64_t>(desired), ord));
-        }
-    };
-}
-
-static_assert(sizeof(std::atomic<MONAD_ASYNC_NAMESPACE::chunk_offset_t>) == 8);
-static_assert(alignof(std::atomic<MONAD_ASYNC_NAMESPACE::chunk_offset_t>) == 8);
-static_assert(std::is_trivially_copyable_v<
-              std::atomic<MONAD_ASYNC_NAMESPACE::chunk_offset_t>>);

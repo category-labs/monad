@@ -16,7 +16,10 @@
 #pragma once
 
 #include <category/mpt/config.hpp>
+#include <category/mpt/nibbles_view.hpp>
+#include <category/mpt/state_machine_kind.hpp>
 
+#include <cstdint>
 #include <memory>
 #include <stddef.h>
 
@@ -27,8 +30,26 @@ struct Compute;
 struct StateMachine
 {
     virtual ~StateMachine() = default;
+
+    // Identifies which StateMachine implementation this instance is. Used by
+    // Db to cross-check the caller's StateMachine against the on-disk
+    // metadata at open time and to stamp metadata on create / activate.
+    virtual state_machine_kind kind() const
+    {
+        // default to ethereum
+        return state_machine_kind::ethereum;
+    }
+
     virtual std::unique_ptr<StateMachine> clone() const = 0;
     virtual void down(unsigned char nibble) = 0;
+
+    virtual void down(NibblesView const path)
+    {
+        for (unsigned i = 0; i < path.nibble_size(); ++i) {
+            down(path.get(i));
+        }
+    }
+
     virtual void up(size_t) = 0;
     virtual Compute &get_compute() const = 0;
     virtual bool cache() const = 0;

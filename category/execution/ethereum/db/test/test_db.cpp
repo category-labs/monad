@@ -13,27 +13,40 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+#include <category/async/config.hpp>
+#include <category/async/util.hpp>
 #include <category/core/address.hpp>
+#include <category/core/assert.h>
+#include <category/core/byte_string.hpp>
+#include <category/core/bytes.hpp>
+#include <category/core/hex.hpp>
+#include <category/core/int.hpp>
 #include <category/core/keccak.hpp>
+#include <category/crypto/hash256.h>
 #include <category/execution/ethereum/core/account.hpp>
 #include <category/execution/ethereum/core/receipt.hpp>
-#include <category/execution/ethereum/core/rlp/block_rlp.hpp>
 #include <category/execution/ethereum/core/rlp/int_rlp.hpp>
 #include <category/execution/ethereum/core/rlp/transaction_rlp.hpp>
 #include <category/execution/ethereum/core/transaction.hpp>
+#include <category/execution/ethereum/db/test/commit_simple.hpp>
 #include <category/execution/ethereum/db/trie_db.hpp>
 #include <category/execution/ethereum/db/util.hpp>
 #include <category/execution/ethereum/rlp/encode2.hpp>
+#include <category/execution/ethereum/state2/state_deltas.hpp>
+#include <category/execution/ethereum/trace/call_frame.hpp>
 #include <category/execution/ethereum/trace/rlp/call_frame_rlp.hpp>
+#include <category/mpt/db.hpp>
 #include <category/mpt/nibbles_view.hpp>
 #include <category/mpt/node.hpp>
 #include <category/mpt/ondisk_db_config.hpp>
 #include <category/mpt/test/test_fixtures_gtest.hpp>
-#include <category/mpt/traverse.hpp>
 #include <category/mpt/traverse_util.hpp>
+#include <category/mpt/update.hpp>
+#include <category/mpt/util.hpp>
+#include <category/vm/evm/call_status.hpp>
+#include <category/vm/vm.hpp>
 
-#include <ethash/keccak.hpp>
-#include <nlohmann/json_fwd.hpp>
+#include <nlohmann/json.hpp>
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
@@ -41,11 +54,14 @@
 #include <test_resource_data.h>
 
 #include <algorithm>
-#include <bit>
+#include <cstddef>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 #include <filesystem>
-#include <fstream>
+#include <iterator>
 #include <memory>
+#include <numeric>
 #include <optional>
 #include <set>
 #include <string>
@@ -128,7 +144,7 @@ namespace
             std::make_move_iterator(chunks.begin()),
             std::make_move_iterator(chunks.end()),
             byte_string{},
-            [](byte_string const acc, KeyedChunk const chunk) {
+            [](byte_string acc, KeyedChunk chunk) {
                 return std::move(acc) + std::move(chunk.second);
             });
 
@@ -191,13 +207,13 @@ TEST(DBTest, read_only)
     {
         mpt::Db db{
             std::make_unique<OnDiskMachine>(),
-            mpt::OnDiskDbConfig{.dbname_paths = {name}}};
+            mpt::OnDiskDbConfig{.dbname_path = name, .chunk_capacity = 24}};
         TrieDb rw(db);
 
         Account const acct1{.nonce = 1};
         commit_sequential(
             rw,
-            sd(
+            StateDeltas(
                 {{ADDR_A,
                   StateDelta{
                       .account = {std::nullopt, acct1}, .storage = {}}}}),
@@ -206,14 +222,14 @@ TEST(DBTest, read_only)
         Account const acct2{.nonce = 2};
         commit_sequential(
             rw,
-            sd(
+            StateDeltas(
                 {{ADDR_A,
                   StateDelta{.account = {acct1, acct2}, .storage = {}}}}),
             Code{},
             BlockHeader{.number = 1});
 
         mpt::AsyncIOContext io_ctx{
-            mpt::ReadOnlyOnDiskDbConfig{.dbname_paths = {name}}};
+            mpt::ReadOnlyOnDiskDbConfig{.dbname_path = name}};
         mpt::Db ro_db{io_ctx};
         TrieDb ro{ro_db};
         ASSERT_EQ(ro.get_block_number(), 1);
@@ -224,7 +240,7 @@ TEST(DBTest, read_only)
         Account const acct3{.nonce = 3};
         commit_sequential(
             rw,
-            sd(
+            StateDeltas(
                 {{ADDR_A,
                   StateDelta{.account = {acct2, acct3}, .storage = {}}}}),
             Code{},
@@ -250,7 +266,7 @@ TYPED_TEST(DBTest, read_storage)
     TrieDb tdb{this->db};
     commit_sequential(
         tdb,
-        sd(
+        StateDeltas(
             {{ADDR_A,
               StateDelta{
                   .account = {std::nullopt, acct},
@@ -290,7 +306,7 @@ TYPED_TEST(DBTest, read_code)
     TrieDb tdb{this->db};
     commit_sequential(
         tdb,
-        sd({{ADDR_A, StateDelta{.account = {std::nullopt, acct_a}}}}),
+        StateDeltas({{ADDR_A, StateDelta{.account = {std::nullopt, acct_a}}}}),
         Code{{A_CODE_HASH, A_ICODE}},
         BlockHeader{.number = 0});
 
@@ -300,7 +316,7 @@ TYPED_TEST(DBTest, read_code)
     Account acct_b{.balance = 0, .code_hash = B_CODE_HASH, .nonce = 1};
     commit_sequential(
         tdb,
-        sd({{ADDR_B, StateDelta{.account = {std::nullopt, acct_b}}}}),
+        StateDeltas({{ADDR_B, StateDelta{.account = {std::nullopt, acct_b}}}}),
         Code{{B_CODE_HASH, B_ICODE}},
         BlockHeader{.number = 1});
 
@@ -316,8 +332,8 @@ TEST_F(OnDiskTrieDbFixture, get_proposal_block_ids)
     EXPECT_TRUE(get_proposal_block_ids(db, 8).empty());
 
     tdb.set_block_and_prefix(8);
-    auto const round9_block_id =
-        commit_sequential(tdb, sd({}), Code{}, BlockHeader{.number = 9});
+    auto const round9_block_id = commit_sequential(
+        tdb, StateDeltas({}), Code{}, BlockHeader{.number = 9});
     EXPECT_EQ(db.get_latest_finalized_version(), 9);
     {
         auto const proposals = get_proposal_block_ids(db, 9);
@@ -330,7 +346,7 @@ TEST_F(OnDiskTrieDbFixture, get_proposal_block_ids)
     BlockHeader const header0{.number = 10};
     bytes32_t const block_id0{header0.number};
     block_ids.emplace(block_id0);
-    commit_simple(tdb, sd({}), Code{}, block_id0, header0);
+    commit_simple(tdb, StateDeltas({}), Code{}, block_id0, header0);
     {
         auto const proposals = get_proposal_block_ids(db, 10);
         EXPECT_EQ(std::set(proposals.begin(), proposals.end()), block_ids);
@@ -339,7 +355,7 @@ TEST_F(OnDiskTrieDbFixture, get_proposal_block_ids)
     BlockHeader const header1{.number = 10};
     bytes32_t const block_id1{header1.number};
     block_ids.emplace(block_id1);
-    commit_simple(tdb, sd({}), Code{}, block_id1, header1);
+    commit_simple(tdb, StateDeltas({}), Code{}, block_id1, header1);
     {
         auto const proposals = get_proposal_block_ids(db, 10);
         EXPECT_EQ(std::set(proposals.begin(), proposals.end()), block_ids);
@@ -349,7 +365,7 @@ TEST_F(OnDiskTrieDbFixture, get_proposal_block_ids)
     BlockHeader const header2{.number = 10};
     bytes32_t const block_id2{header2.number};
     block_ids.emplace(block_id2);
-    commit_simple(tdb, sd({}), Code{}, block_id2, header2);
+    commit_simple(tdb, StateDeltas({}), Code{}, block_id2, header2);
 
     tdb.finalize(10, block_id0);
     EXPECT_EQ(db.get_latest_finalized_version(), 10);
@@ -359,13 +375,105 @@ TEST_F(OnDiskTrieDbFixture, get_proposal_block_ids)
     }
 }
 
+TEST_F(OnDiskTrieDbFixture, get_proposal_block_ids_skips_old_format_prefix)
+{
+    TrieDb tdb{db};
+    tdb.reset_root(
+        load_header(tdb.get_root(), db, BlockHeader{.number = 8}), 8);
+    tdb.set_block_and_prefix(8);
+    commit_sequential(tdb, StateDeltas({}), Code{}, BlockHeader{.number = 9});
+
+    tdb.set_block_and_prefix(9);
+    bytes32_t block_id;
+    std::memset(block_id.bytes, 0x55, sizeof(block_id.bytes));
+    commit_simple(tdb, StateDeltas({}), Code{}, block_id, {.number = 10});
+
+    // An old-format proposal: a value under a 17-nibble prefix, ordered
+    // before the real proposal (first block-id nibble 1 < 5).
+    auto const old_key = mpt::concat(
+        PROPOSAL_NIBBLE, mpt::NibblesView{0x1111111111111111_bytes});
+    auto const old_value = 0x01_bytes;
+    auto old_update = mpt::make_update(old_key, old_value);
+    mpt::UpdateList updates;
+    updates.push_front(old_update);
+    db.upsert(db.load_root_for_version(10), std::move(updates), 10);
+
+    auto const proposals = get_proposal_block_ids(db, 10);
+    ASSERT_EQ(proposals.size(), 1);
+    EXPECT_EQ(proposals.front(), block_id);
+}
+
+// Tests the !is_current_block path in finalize: commit two blocks as proposals,
+// then finalize the earlier one while the in-memory trie is at the later block.
+// Verifies that the in-memory trie is preserved and that set_block_and_prefix
+// correctly reloads the finalized state from disk.
+TEST_F(OnDiskTrieDbFixture, finalize_earlier_block_preserves_in_memory_trie)
+{
+    Account const acct_10{.balance = 100};
+    Account const acct_11{.balance = 200};
+
+    TrieDb tdb{db};
+    load_header({}, db, BlockHeader{.number = 9});
+
+    // Commit block 10 as a proposal
+    tdb.set_block_and_prefix(9);
+    bytes32_t const p10{10};
+    commit_simple(
+        tdb,
+        StateDeltas{{ADDR_A, StateDelta{.account = {std::nullopt, acct_10}}}},
+        Code{},
+        p10,
+        BlockHeader{.number = 10});
+
+    // Finalize block 10 and advance to finalized state
+    tdb.finalize(10, p10);
+    tdb.set_block_and_prefix(10); // finalized
+    EXPECT_EQ(tdb.read_account(ADDR_A).value().balance, 100);
+
+    // Commit block 11 as a proposal — block_number_ becomes 11
+    bytes32_t const p11{11};
+    commit_simple(
+        tdb,
+        StateDeltas{{ADDR_A, StateDelta{.account = {acct_10, acct_11}}}},
+        Code{},
+        p11,
+        BlockHeader{.number = 11});
+    EXPECT_EQ(tdb.get_block_number(), 11);
+
+    // Commit block 12 as a proposal on top of block 11
+    Account const acct_12{.balance = 300};
+    bytes32_t const p12{12};
+    tdb.set_block_and_prefix(11, p11);
+    commit_simple(
+        tdb,
+        StateDeltas{{ADDR_A, StateDelta{.account = {acct_11, acct_12}}}},
+        Code{},
+        p12,
+        BlockHeader{.number = 12});
+    EXPECT_EQ(tdb.get_block_number(), 12);
+
+    // Finalizing a different block (11) than current block (12) should only
+    // persist finalized state to disk without disturbing the in-memory trie for
+    // block 12.
+    tdb.finalize(11, p11);
+    EXPECT_EQ(tdb.get_block_number(), 12);
+
+    // The in-memory trie for block 12 is still valid
+    tdb.set_block_and_prefix(12, p12);
+    EXPECT_EQ(tdb.read_account(ADDR_A).value().balance, 300);
+
+    // set to finalized block 11 should reload from disk
+    tdb.set_block_and_prefix(11);
+    EXPECT_EQ(tdb.read_account(ADDR_A).value().balance, 200);
+}
+
 TYPED_TEST(DBTest, ModifyStorageOfAccount)
 {
     Account acct{.balance = 1'000'000, .code_hash = {}, .nonce = 1337};
     TrieDb tdb{this->db};
     commit_sequential(
         tdb,
-        sd(
+        StateDeltas(
             {{ADDR_A,
               StateDelta{
                   .account = {std::nullopt, acct},
@@ -378,7 +486,7 @@ TYPED_TEST(DBTest, ModifyStorageOfAccount)
     acct = tdb.read_account(ADDR_A).value();
     commit_sequential(
         tdb,
-        sd(
+        StateDeltas(
             {{ADDR_A,
               StateDelta{
                   .account = {acct, acct},
@@ -396,7 +504,8 @@ TYPED_TEST(DBTest, touch_without_modify_regression)
     TrieDb tdb{this->db};
     commit_sequential(
         tdb,
-        sd({{ADDR_A, StateDelta{.account = {std::nullopt, std::nullopt}}}}),
+        StateDeltas(
+            {{ADDR_A, StateDelta{.account = {std::nullopt, std::nullopt}}}}),
         Code{},
         BlockHeader{});
 
@@ -410,7 +519,7 @@ TYPED_TEST(DBTest, delete_account_modify_storage_regression)
     TrieDb tdb{this->db};
     commit_sequential(
         tdb,
-        sd(
+        StateDeltas(
             {{ADDR_A,
               StateDelta{
                   .account = {std::nullopt, acct},
@@ -422,7 +531,7 @@ TYPED_TEST(DBTest, delete_account_modify_storage_regression)
 
     commit_sequential(
         tdb,
-        sd(
+        StateDeltas(
             {{ADDR_A,
               StateDelta{
                   .account = {acct, std::nullopt},
@@ -443,7 +552,7 @@ TYPED_TEST(DBTest, storage_deletion)
     TrieDb tdb{this->db};
     commit_sequential(
         tdb,
-        sd(
+        StateDeltas(
             {{ADDR_A,
               StateDelta{
                   .account = {std::nullopt, acct},
@@ -456,7 +565,7 @@ TYPED_TEST(DBTest, storage_deletion)
     acct = tdb.read_account(ADDR_A).value();
     commit_sequential(
         tdb,
-        sd(
+        StateDeltas(
             {{ADDR_A,
               StateDelta{
                   .account = {acct, acct},
@@ -474,7 +583,7 @@ TYPED_TEST(DBTest, commit_receipts_transactions)
 
     TrieDb tdb{this->db};
     // empty receipts
-    commit_sequential(tdb, sd({}), Code{}, BlockHeader{});
+    commit_sequential(tdb, StateDeltas({}), Code{}, BlockHeader{});
     EXPECT_EQ(tdb.receipts_root(), NULL_ROOT);
 
     std::vector<Receipt> receipts;
@@ -495,7 +604,7 @@ TYPED_TEST(DBTest, commit_receipts_transactions)
     receipts.push_back(std::move(rct));
 
     std::vector<Transaction> transactions;
-    std::vector<hash256> tx_hash;
+    std::vector<monad_hash256> tx_hash;
     static constexpr auto price{20'000'000'000};
     static constexpr auto value{0xde0b6b3a7640000_u256};
     static constexpr auto r{
@@ -506,13 +615,13 @@ TYPED_TEST(DBTest, commit_receipts_transactions)
         0x3535353535353535353535353535353535353535_address};
 
     Transaction t1{
-        .sc = {.r = r, .s = s}, // no chain_id in legacy transactions
+        .sc = {.signature = {.r = r, .s = s}}, // no chain_id in legacy txs
         .nonce = 9,
         .max_fee_per_gas = price,
         .gas_limit = 21'000,
         .value = value};
     Transaction t2{
-        .sc = {.r = r, .s = s, .chain_id = 5}, // Goerli
+        .sc = {.signature = {.r = r, .s = s}, .chain_id = 5}, // Goerli
         .nonce = 10,
         .max_fee_per_gas = price,
         .gas_limit = 21'000,
@@ -534,7 +643,7 @@ TYPED_TEST(DBTest, commit_receipts_transactions)
     std::vector<Address> senders = recover_senders(transactions);
     commit_sequential(
         tdb,
-        sd({}),
+        StateDeltas({}),
         Code{},
         BlockHeader{.number = first_block},
         receipts,
@@ -587,7 +696,7 @@ TYPED_TEST(DBTest, commit_receipts_transactions)
             EXPECT_EQ(sender, senders[i]) << i;
         }
     };
-    auto verify_tx_hash = [&](hash256 const &tx_hash,
+    auto verify_tx_hash = [&](monad_hash256 const &tx_hash,
                               uint64_t const block_id,
                               unsigned const tx_idx) {
         auto const find_res = this->db.find(
@@ -625,7 +734,7 @@ TYPED_TEST(DBTest, commit_receipts_transactions)
     senders = recover_senders(transactions);
     commit_sequential(
         tdb,
-        sd({}),
+        StateDeltas({}),
         Code{},
         BlockHeader{.number = second_block},
         receipts,
@@ -666,7 +775,7 @@ TEST_F(OnDiskTrieDbWithFileFixture, get_transactions)
     std::vector<Transaction> transactions;
     transactions.reserve(total_txs);
     Transaction tx{
-        .sc = {.r = r, .s = s}, // no chain_id in legacy transactions
+        .sc = {.signature = {.r = r, .s = s}}, // no chain_id in legacy txs
         .nonce = 9,
         .max_fee_per_gas = price,
         .gas_limit = 21'000,
@@ -680,10 +789,10 @@ TEST_F(OnDiskTrieDbWithFileFixture, get_transactions)
     std::vector<Receipt> receipts;
     receipts.resize(transactions.size());
     call_frames.resize(receipts.size());
-    std::vector<Address> senders = recover_senders(transactions);
+    std::vector<Address> const senders = recover_senders(transactions);
     commit_sequential(
         tdb,
-        sd({}),
+        StateDeltas({}),
         Code{},
         BlockHeader{.number = block_number},
         receipts,
@@ -694,7 +803,7 @@ TEST_F(OnDiskTrieDbWithFileFixture, get_transactions)
     auto verify_transactions = [&](auto &db) {
         auto const txs_res = get_transactions(db, block_number);
         ASSERT_TRUE(txs_res.has_value());
-        auto const txs = txs_res.value();
+        auto const &txs = txs_res.value();
         EXPECT_EQ(txs.size(), transactions.size());
         for (size_t i = 0; i < txs.size(); ++i) {
             EXPECT_EQ(txs[i], transactions[i]);
@@ -704,17 +813,65 @@ TEST_F(OnDiskTrieDbWithFileFixture, get_transactions)
     // RWDb
     verify_transactions(this->db);
 
-    { // nonblocking RODb
-        mpt::RODb rodb{
-            mpt::ReadOnlyOnDiskDbConfig{.dbname_paths = {this->dbname}}};
+    { // service-thread read-only Db
+        mpt::Db rodb{mpt::ReadOnlyOnDiskDbConfig{.dbname_path = this->dbname}};
         verify_transactions(rodb);
     }
 
     { // blocking read-only Db
         mpt::AsyncIOContext io_ctx{
-            mpt::ReadOnlyOnDiskDbConfig{.dbname_paths = {this->dbname}}};
+            mpt::ReadOnlyOnDiskDbConfig{.dbname_path = this->dbname}};
         mpt::Db rodb{io_ctx};
         verify_transactions(rodb);
+    }
+}
+
+TEST_F(OnDiskTrieDbWithFileFixture, get_receipts)
+{
+    TrieDb tdb{this->db};
+
+    constexpr uint64_t block_number = 0;
+    constexpr unsigned total_receipts = 300;
+    std::vector<Receipt> receipts;
+    receipts.reserve(total_receipts);
+    std::vector<Transaction> transactions;
+    transactions.reserve(total_receipts);
+    for (unsigned i = 0; i < total_receipts; ++i) {
+        receipts.emplace_back(
+            Receipt{.status = i % 2, .gas_used = 21'000 * (i + 1)});
+        transactions.emplace_back(Transaction{.nonce = i});
+    }
+    std::vector<std::vector<CallFrame>> const call_frames(receipts.size());
+    std::vector<Address> const senders(receipts.size());
+    commit_sequential(
+        tdb,
+        StateDeltas({}),
+        Code{},
+        BlockHeader{.number = block_number},
+        receipts,
+        call_frames,
+        senders,
+        transactions);
+
+    auto verify_receipts = [&](auto &db) {
+        auto const read = get_receipts(db, block_number);
+        ASSERT_TRUE(read.has_value());
+        EXPECT_EQ(read.value(), receipts);
+    };
+
+    // RWDb
+    verify_receipts(this->db);
+
+    { // service-thread read-only Db
+        mpt::Db rodb{mpt::ReadOnlyOnDiskDbConfig{.dbname_path = this->dbname}};
+        verify_receipts(rodb);
+    }
+
+    { // blocking read-only Db
+        mpt::AsyncIOContext io_ctx{
+            mpt::ReadOnlyOnDiskDbConfig{.dbname_path = this->dbname}};
+        mpt::Db rodb{io_ctx};
+        verify_receipts(rodb);
     }
 }
 
@@ -732,7 +889,8 @@ TYPED_TEST(DBTest, to_json)
         if (this->on_disk) {
             return mpt::Db{
                 std::make_unique<OnDiskMachine>(),
-                mpt::OnDiskDbConfig{.dbname_paths = {dbname}}};
+                mpt::OnDiskDbConfig{
+                    .dbname_path = dbname, .chunk_capacity = 24}};
         }
         return mpt::Db{std::make_unique<InMemoryMachine>()};
     }();
@@ -814,49 +972,13 @@ TYPED_TEST(DBTest, to_json)
     if (this->on_disk) {
         // also test to_json from a read only db
         mpt::AsyncIOContext io_ctx{
-            mpt::ReadOnlyOnDiskDbConfig{.dbname_paths = {dbname}}};
+            mpt::ReadOnlyOnDiskDbConfig{.dbname_path = dbname}};
         mpt::Db ro_db{io_ctx};
         TrieDb ro{ro_db};
         EXPECT_EQ(expected_payload, ro.to_json());
 
         std::filesystem::remove(dbname);
     }
-}
-
-TYPED_TEST(DBTest, load_from_binary)
-{
-    std::ifstream accounts(test_resource::checkpoint_dir / "accounts");
-    std::ifstream code(test_resource::checkpoint_dir / "code");
-    auto root = load_from_binary(this->db, accounts, code);
-    TrieDb tdb{this->db};
-    tdb.reset_root(root, 0);
-    EXPECT_EQ(
-        tdb.state_root(),
-        0xb9eda41f4a719d9f2ae332e3954de18bceeeba2248a44110878949384b184888_bytes32);
-    auto const a_icode = tdb.read_code(A_CODE_HASH);
-    EXPECT_EQ(
-        byte_string_view(a_icode->code(), a_icode->size()),
-        byte_string_view(A_ICODE->code(), A_ICODE->size()));
-    auto const b_icode = tdb.read_code(B_CODE_HASH);
-    EXPECT_EQ(
-        byte_string_view(b_icode->code(), b_icode->size()),
-        byte_string_view(B_ICODE->code(), B_ICODE->size()));
-    auto const c_icode = tdb.read_code(C_CODE_HASH);
-    EXPECT_EQ(
-        byte_string_view(c_icode->code(), c_icode->size()),
-        byte_string_view(C_ICODE->code(), C_ICODE->size()));
-    auto const d_icode = tdb.read_code(D_CODE_HASH);
-    EXPECT_EQ(
-        byte_string_view(d_icode->code(), d_icode->size()),
-        byte_string_view(D_ICODE->code(), D_ICODE->size()));
-    auto const e_icode = tdb.read_code(E_CODE_HASH);
-    EXPECT_EQ(
-        byte_string_view(e_icode->code(), e_icode->size()),
-        byte_string_view(E_ICODE->code(), E_ICODE->size()));
-    auto const h_icode = tdb.read_code(H_CODE_HASH);
-    EXPECT_EQ(
-        byte_string_view(h_icode->code(), h_icode->size()),
-        byte_string_view(H_ICODE->code(), H_ICODE->size()));
 }
 
 TYPED_TEST(DBTest, commit_call_frames)
@@ -873,7 +995,7 @@ TYPED_TEST(DBTest, commit_call_frames)
         .gas_used = 21'000u,
         .input = byte_string{0xaa, 0xbb, 0xcc},
         .output = byte_string{},
-        .status = EVMC_SUCCESS,
+        .status = CallStatus::Success,
         .depth = 0,
     };
 
@@ -887,7 +1009,7 @@ TYPED_TEST(DBTest, commit_call_frames)
         .gas_used = 10'000u,
         .input = byte_string{0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0x01},
         .output = byte_string{0x01, 0x02},
-        .status = EVMC_REVERT,
+        .status = CallStatus::Revert,
         .depth = 1,
     };
 
@@ -896,19 +1018,21 @@ TYPED_TEST(DBTest, commit_call_frames)
     static byte_string const encoded_txn = byte_string{0x1a, 0x1b, 0x1c};
     std::vector<CallFrame> const call_frame{call_frame1, call_frame2};
     std::vector<std::vector<CallFrame>> call_frames;
+    call_frames.reserve(NUM_TXNS);
     for (uint64_t txn = 0; txn < NUM_TXNS; ++txn) {
         call_frames.emplace_back(call_frame);
     }
     std::vector<Receipt> const receipts(call_frames.size());
     // need to increment the nonce of transactions
     std::vector<Transaction> transactions;
+    transactions.reserve(call_frames.size());
     for (uint64_t nonce = 0; nonce < call_frames.size(); ++nonce) {
         transactions.push_back(Transaction{.nonce = nonce});
     }
     std::vector<Address> const senders{call_frames.size()};
     commit_sequential(
         tdb,
-        sd({}),
+        StateDeltas({}),
         Code{},
         BlockHeader{},
         receipts,

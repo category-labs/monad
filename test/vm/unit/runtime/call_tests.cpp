@@ -15,25 +15,26 @@
 
 #include "fixture.hpp"
 
+#include <category/vm/evm/access_status.hpp>
+#include <category/vm/evm/message.hpp>
 #include <category/vm/runtime/call.hpp>
 #include <category/vm/runtime/keccak.hpp>
 #include <category/vm/runtime/transmute.hpp>
-
-#include <evmc/evmc.h>
 
 #include <gtest/gtest.h>
 
 #include <cstdint>
 #include <limits>
+#include <utility>
 
 using namespace monad;
 using namespace monad::vm;
 using namespace monad::vm::runtime;
-using namespace monad::vm::compiler::test;
+using namespace monad::vm::test;
 
 TYPED_TEST(RuntimeTraitsTest, CallBasic)
 {
-    static_assert(TestFixture::Trait::evm_rev() > MONAD_ETH_TANGERINE_WHISTLE);
+    static_assert(TestFixture::Trait::evm_rev() >= EvmRevision::SpuriousDragon);
 
     auto do_call = TestFixture::wrap(
         monad::vm::runtime::call<typename TestFixture::Trait>);
@@ -52,10 +53,8 @@ TYPED_TEST(RuntimeTraitsTest, CallBasic)
     }
 
     constexpr auto gas_remaining = [] {
-        if constexpr (is_monad_trait_v<typename TestFixture::Trait>) {
-            if constexpr (TestFixture::Trait::monad_rev() >= MONAD_NINE) {
-                return 92000;
-            }
+        if constexpr (TestFixture::Trait::mip_3_active()) {
+            return 92000;
         }
         return 91997;
     }();
@@ -65,6 +64,8 @@ TYPED_TEST(RuntimeTraitsTest, CallBasic)
 
 TYPED_TEST(RuntimeTraitsTest, CallWithValueCold)
 {
+    static_assert(TestFixture::Trait::evm_rev() >= EvmRevision::Berlin);
+
     auto do_call = TestFixture::wrap(
         monad::vm::runtime::call<typename TestFixture::Trait>);
 
@@ -78,23 +79,18 @@ TYPED_TEST(RuntimeTraitsTest, CallWithValueCold)
     ASSERT_EQ(this->ctx_.memory.size, 0);
     constexpr auto gas_remaining = [] {
         if constexpr (is_monad_trait_v<typename TestFixture::Trait>) {
-            if constexpr (TestFixture::Trait::monad_rev() >= MONAD_SEVEN) {
+            if constexpr (TestFixture::Trait::monad_pricing_version() >= 1) {
                 return 48'000;
             }
         }
-        if constexpr (TestFixture::Trait::evm_rev() <= MONAD_ETH_ISTANBUL) {
-            return 58'000;
-        }
-        else {
-            return 55'500;
-        }
+        return 55'500;
     }();
     ASSERT_EQ(this->ctx_.gas_remaining, gas_remaining);
 }
 
 TYPED_TEST(RuntimeTraitsTest, CallGasLimit)
 {
-    static_assert(TestFixture::Trait::evm_rev() > MONAD_ETH_TANGERINE_WHISTLE);
+    static_assert(TestFixture::Trait::evm_rev() >= EvmRevision::Berlin);
 
     auto do_call = TestFixture::wrap(
         monad::vm::runtime::call<typename TestFixture::Trait>);
@@ -111,16 +107,11 @@ TYPED_TEST(RuntimeTraitsTest, CallGasLimit)
 
     constexpr auto gas_remaining = [] {
         if constexpr (is_monad_trait_v<typename TestFixture::Trait>) {
-            if constexpr (TestFixture::Trait::monad_rev() >= MONAD_SEVEN) {
+            if constexpr (TestFixture::Trait::monad_pricing_version() >= 1) {
                 return 2882;
             }
         }
-        if constexpr (TestFixture::Trait::evm_rev() <= MONAD_ETH_ISTANBUL) {
-            return 3039;
-        }
-        else {
-            return 3000;
-        }
+        return 3000;
     }();
 
     ASSERT_EQ(this->ctx_.gas_remaining, gas_remaining);
@@ -128,7 +119,7 @@ TYPED_TEST(RuntimeTraitsTest, CallGasLimit)
 
 TYPED_TEST(RuntimeTraitsTest, CallFailure)
 {
-    static_assert(TestFixture::Trait::evm_rev() > MONAD_ETH_TANGERINE_WHISTLE);
+    static_assert(TestFixture::Trait::evm_rev() >= EvmRevision::Berlin);
 
     auto do_call = TestFixture::wrap(
         monad::vm::runtime::call<typename TestFixture::Trait>);
@@ -143,23 +134,18 @@ TYPED_TEST(RuntimeTraitsTest, CallFailure)
 
     constexpr auto gas_remaining = [] {
         if constexpr (is_monad_trait_v<typename TestFixture::Trait>) {
-            if constexpr (TestFixture::Trait::monad_rev() >= MONAD_SEVEN) {
+            if constexpr (TestFixture::Trait::monad_pricing_version() >= 1) {
                 return 80'000;
             }
         }
-        if constexpr (TestFixture::Trait::evm_rev() <= MONAD_ETH_ISTANBUL) {
-            return 90'000;
-        }
-        else {
-            return 87'500;
-        }
+        return 87'500;
     }();
     ASSERT_EQ(this->ctx_.gas_remaining, gas_remaining);
 }
 
 TYPED_TEST(RuntimeTraitsTest, DelegateCall)
 {
-    static_assert(TestFixture::Trait::evm_rev() > MONAD_ETH_SPURIOUS_DRAGON);
+    static_assert(TestFixture::Trait::evm_rev() >= EvmRevision::Berlin);
 
     auto do_call = TestFixture::wrap(
         monad::vm::runtime::delegatecall<typename TestFixture::Trait>);
@@ -173,22 +159,19 @@ TYPED_TEST(RuntimeTraitsTest, DelegateCall)
     ASSERT_EQ(this->ctx_.memory.size, 0);
     constexpr auto gas_remaining = [] {
         if constexpr (is_monad_trait_v<typename TestFixture::Trait>) {
-            if constexpr (TestFixture::Trait::monad_rev() >= MONAD_SEVEN) {
+            if constexpr (TestFixture::Trait::monad_pricing_version() >= 1) {
                 return 82'000;
             }
         }
-        if constexpr (TestFixture::Trait::evm_rev() <= MONAD_ETH_ISTANBUL) {
-            return 92'000;
-        }
-        else {
-            return 89'500;
-        }
+        return 89'500;
     }();
     ASSERT_EQ(this->ctx_.gas_remaining, gas_remaining);
 }
 
 TYPED_TEST(RuntimeTraitsTest, CallCode)
 {
+    static_assert(TestFixture::Trait::evm_rev() >= EvmRevision::Berlin);
+
     auto do_call = TestFixture::wrap(
         monad::vm::runtime::callcode<typename TestFixture::Trait>);
 
@@ -201,26 +184,21 @@ TYPED_TEST(RuntimeTraitsTest, CallCode)
     ASSERT_EQ(this->ctx_.memory.size, 128);
     constexpr auto gas_remaining = [] {
         if constexpr (is_monad_trait_v<typename TestFixture::Trait>) {
-            if constexpr (TestFixture::Trait::monad_rev() >= MONAD_NINE) {
+            if constexpr (TestFixture::Trait::mip_3_active()) {
                 return 72'998;
             }
-            if constexpr (TestFixture::Trait::monad_rev() >= MONAD_SEVEN) {
+            if constexpr (TestFixture::Trait::monad_pricing_version() >= 1) {
                 return 72'988;
             }
         }
-        if constexpr (TestFixture::Trait::evm_rev() <= MONAD_ETH_ISTANBUL) {
-            return 82'988;
-        }
-        else {
-            return 80'488;
-        }
+        return 80'488;
     }();
     ASSERT_EQ(this->ctx_.gas_remaining, gas_remaining);
 }
 
 TYPED_TEST(RuntimeTraitsTest, StaticCall)
 {
-    static_assert(TestFixture::Trait::evm_rev() > MONAD_ETH_SPURIOUS_DRAGON);
+    static_assert(TestFixture::Trait::evm_rev() >= EvmRevision::Berlin);
 
     auto do_call = TestFixture::wrap(
         monad::vm::runtime::staticcall<typename TestFixture::Trait>);
@@ -234,25 +212,22 @@ TYPED_TEST(RuntimeTraitsTest, StaticCall)
     ASSERT_EQ(this->ctx_.memory.size, 960);
     constexpr auto gas_remaining = [] {
         if constexpr (is_monad_trait_v<typename TestFixture::Trait>) {
-            if constexpr (TestFixture::Trait::monad_rev() >= MONAD_NINE) {
+            if constexpr (TestFixture::Trait::mip_3_active()) {
                 return 81'985;
             }
-            if constexpr (TestFixture::Trait::monad_rev() >= MONAD_SEVEN) {
+            if constexpr (TestFixture::Trait::monad_pricing_version() >= 1) {
                 return 81'909;
             }
         }
-        if constexpr (TestFixture::Trait::evm_rev() <= MONAD_ETH_ISTANBUL) {
-            return 91'909;
-        }
-        else {
-            return 89'409;
-        }
+        return 89'409;
     }();
     ASSERT_EQ(this->ctx_.gas_remaining, gas_remaining);
 }
 
 TYPED_TEST(RuntimeTraitsTest, CallTooDeep)
 {
+    static_assert(TestFixture::Trait::evm_rev() >= EvmRevision::Berlin);
+
     auto do_call = TestFixture::wrap(
         monad::vm::runtime::call<typename TestFixture::Trait>);
 
@@ -266,16 +241,11 @@ TYPED_TEST(RuntimeTraitsTest, CallTooDeep)
     ASSERT_EQ(this->ctx_.memory.size, 0);
     constexpr auto gas_remaining = [] {
         if constexpr (is_monad_trait_v<typename TestFixture::Trait>) {
-            if constexpr (TestFixture::Trait::monad_rev() >= MONAD_SEVEN) {
+            if constexpr (TestFixture::Trait::monad_pricing_version() >= 1) {
                 return 58'300;
             }
         }
-        if constexpr (TestFixture::Trait::evm_rev() <= MONAD_ETH_ISTANBUL) {
-            return 68'300;
-        }
-        else {
-            return 65'800;
-        }
+        return 65'800;
     }();
     ASSERT_EQ(this->ctx_.gas_remaining, gas_remaining);
 }
@@ -302,13 +272,13 @@ TYPED_TEST(RuntimeTraitsTest, DelegatedCall)
     ASSERT_EQ(res, 1);
     ASSERT_EQ(
         this->host_.access_account(address_from_uint256(0xC0FFEE)),
-        EVMC_ACCESS_WARM);
+        AccessStatus::Warm);
     TestFixture::assert_delegated(delegate_addr);
 }
 
 TYPED_TEST(RuntimeTraitsTest, DelegatedStaticCall)
 {
-    static_assert(TestFixture::Trait::evm_rev() > MONAD_ETH_SPURIOUS_DRAGON);
+    static_assert(TestFixture::Trait::evm_rev() >= EvmRevision::Byzantium);
 
     auto const delegate_addr = address_from_uint256(0xBEEF);
     std::vector<uint8_t> coffee_code = {0xef, 0x01, 0x00};
@@ -330,13 +300,13 @@ TYPED_TEST(RuntimeTraitsTest, DelegatedStaticCall)
     ASSERT_EQ(res, 1);
     ASSERT_EQ(
         this->host_.access_account(address_from_uint256(0xC0FFEE)),
-        EVMC_ACCESS_WARM);
+        AccessStatus::Warm);
     TestFixture::assert_delegated(delegate_addr);
 }
 
 TYPED_TEST(RuntimeTraitsTest, DelegatedDelegateCall)
 {
-    static_assert(TestFixture::Trait::evm_rev() > MONAD_ETH_SPURIOUS_DRAGON);
+    static_assert(TestFixture::Trait::evm_rev() >= EvmRevision::Berlin);
 
     auto const delegate_addr = address_from_uint256(0xBEEF);
     std::vector<uint8_t> coffee_code = {0xef, 0x01, 0x00};
@@ -356,21 +326,16 @@ TYPED_TEST(RuntimeTraitsTest, DelegatedDelegateCall)
     auto res = do_call(10000, 0xC0FFEE, 1, 0, 0, 0);
 
     ASSERT_EQ(res, 1);
-    if constexpr (TestFixture::Trait::evm_rev() <= MONAD_ETH_ISTANBUL) {
-        ASSERT_EQ(
-            this->host_.access_account(address_from_uint256(0xC0FFEE)),
-            EVMC_ACCESS_COLD);
-    }
-    else {
-        ASSERT_EQ(
-            this->host_.access_account(address_from_uint256(0xC0FFEE)),
-            EVMC_ACCESS_WARM);
-    }
+    ASSERT_EQ(
+        this->host_.access_account(address_from_uint256(0xC0FFEE)),
+        AccessStatus::Warm);
     TestFixture::assert_delegated(delegate_addr);
 }
 
 TYPED_TEST(RuntimeTraitsTest, DelegatedCallcode)
 {
+    static_assert(TestFixture::Trait::evm_rev() >= EvmRevision::Berlin);
+
     auto const delegate_addr = address_from_uint256(0xBEEF);
     std::vector<uint8_t> coffee_code = {0xef, 0x01, 0x00};
     coffee_code.append_range(delegate_addr.bytes);
@@ -389,16 +354,9 @@ TYPED_TEST(RuntimeTraitsTest, DelegatedCallcode)
     auto res = do_call(10000, 0xC0FFEE, 1, 0, 0, 0, 0);
 
     ASSERT_EQ(res, 1);
-    if constexpr (TestFixture::Trait::evm_rev() <= MONAD_ETH_ISTANBUL) {
-        ASSERT_EQ(
-            this->host_.access_account(address_from_uint256(0xC0FFEE)),
-            EVMC_ACCESS_COLD);
-    }
-    else {
-        ASSERT_EQ(
-            this->host_.access_account(address_from_uint256(0xC0FFEE)),
-            EVMC_ACCESS_WARM);
-    }
+    ASSERT_EQ(
+        this->host_.access_account(address_from_uint256(0xC0FFEE)),
+        AccessStatus::Warm);
     TestFixture::assert_delegated(delegate_addr);
 }
 
@@ -422,20 +380,20 @@ TYPED_TEST(RuntimeTraitsTest, DelegatedCallPrecompile)
     ASSERT_EQ(this->ctx_.result.status, StatusCode::Success);
     ASSERT_EQ(
         this->host_.access_account(address_from_uint256(0xC0FFEE)),
-        EVMC_ACCESS_WARM);
+        AccessStatus::Warm);
     ASSERT_EQ(this->host_.recorded_calls.size(), 1);
 
-    if constexpr (TestFixture::Trait::evm_rev() >= MONAD_ETH_PRAGUE) {
+    if constexpr (TestFixture::Trait::eip_7702_active()) {
         ASSERT_EQ(
             this->host_.recorded_calls[0].flags &
-                static_cast<uint32_t>(EVMC_DELEGATED),
-            static_cast<uint32_t>(EVMC_DELEGATED));
+                std::to_underlying(CallFlags::Delegated),
+            std::to_underlying(CallFlags::Delegated));
     }
     else {
         ASSERT_NE(
             this->host_.recorded_calls[0].flags &
-                static_cast<uint32_t>(EVMC_DELEGATED),
-            static_cast<uint32_t>(EVMC_DELEGATED));
+                std::to_underlying(CallFlags::Delegated),
+            std::to_underlying(CallFlags::Delegated));
     }
 }
 
@@ -458,7 +416,7 @@ TYPED_TEST(RuntimeTraitsTest, DelegatedCallBadCode1)
     ASSERT_EQ(this->host_.recorded_calls.size(), 1);
     ASSERT_EQ(
         this->host_.recorded_calls[0].flags &
-            static_cast<uint32_t>(EVMC_DELEGATED),
+            std::to_underlying(CallFlags::Delegated),
         0);
 }
 
@@ -479,6 +437,6 @@ TYPED_TEST(RuntimeTraitsTest, DelegatedCallBadCode2)
     ASSERT_EQ(this->host_.recorded_calls.size(), 1);
     ASSERT_EQ(
         this->host_.recorded_calls[0].flags &
-            static_cast<uint32_t>(EVMC_DELEGATED),
+            std::to_underlying(CallFlags::Delegated),
         0);
 }

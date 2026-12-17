@@ -30,12 +30,16 @@
 #include <category/mpt/config.hpp>
 #include <category/mpt/detail/db_metadata.hpp>
 #include <category/mpt/detail/kbhit.hpp>
+#include <category/mpt/detail/timeline.hpp>
 #include <category/mpt/detail/unsigned_20.hpp>
+#include <category/mpt/state_machine_kind.hpp>
 #include <category/mpt/trie.hpp>
+#include <category/mpt/util.hpp>
 
 #include <CLI/CLI.hpp>
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cctype>
 #include <cerrno>
@@ -51,7 +55,7 @@
 #include <iomanip>
 #include <iostream>
 #include <iterator>
-#include <memory>
+#include <map>
 #include <optional>
 #include <span>
 #include <sstream>
@@ -75,6 +79,52 @@
 #include <time.h>
 #include <unistd.h>
 #include <zstd.h>
+
+// What the database on a device says about itself.
+struct device_database
+{
+    // The size the device reported at the last writable open, which is no
+    // longer its current size if it has since been extended. Nothing if none
+    // was recorded, i.e. a database written before the field existed.
+    std::optional<MONAD_ASYNC_NAMESPACE::file_offset_t> recorded_size;
+};
+
+// Nothing if the device carries no database at all.
+//
+// db_metadata's first copy is read straight off the device without opening
+// the pool, which is the only way round the circularity: the device whose
+// previous size is being recovered has no footer at its end until this has
+// answered.
+//
+// Only that copy is read, so a corrupt one reads as no database even when the
+// second still holds one. The second sits at half the conventional chunk
+// capacity, which only the footer states, and that footer is the very thing
+// the extend stranded. Nor is there a pool open to heal one copy from the
+// other, since a pool with an extended device cannot be opened at all.
+std::optional<device_database>
+read_device_database(std::filesystem::path const &device)
+{
+    using MONAD_MPT_NAMESPACE::detail::db_metadata;
+    int const fd = ::open(device.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd == -1) {
+        return std::nullopt;
+    }
+    auto const unfd = monad::make_scope_exit([fd]() noexcept { ::close(fd); });
+    alignas(db_metadata) std::array<std::byte, sizeof(db_metadata)> buffer{};
+    if (::pread(fd, buffer.data(), buffer.size(), 0) !=
+        ssize_t(buffer.size())) {
+        return std::nullopt;
+    }
+    auto const *const m = monad::start_lifetime_as<db_metadata>(buffer.data());
+    if (0 !=
+        memcmp(m->magic, db_metadata::MAGIC, db_metadata::MAGIC_STRING_LEN)) {
+        return std::nullopt;
+    }
+    if (m->recorded_device_size == 0) {
+        return device_database{};
+    }
+    return device_database{.recorded_size = m->recorded_device_size};
+}
 
 std::string print_bytes(MONAD_ASYNC_NAMESPACE::file_offset_t const bytes_)
 {
@@ -110,6 +160,18 @@ std::string print_bytes(MONAD_ASYNC_NAMESPACE::file_offset_t const bytes_)
     return std::move(s).str();
 }
 
+static char const *
+state_machine_kind_name(MONAD_MPT_NAMESPACE::state_machine_kind const kind)
+{
+    switch (kind) {
+    case MONAD_MPT_NAMESPACE::state_machine_kind::ethereum:
+        return "ethereum";
+    case MONAD_MPT_NAMESPACE::state_machine_kind::monad:
+        return "monad";
+    }
+    return "unknown";
+}
+
 static size_t const true_hardware_concurrency = [] {
     auto v = std::thread::hardware_concurrency();
     int const fd = ::open("/sys/devices/system/cpu/smt/active", O_RDONLY);
@@ -132,6 +194,26 @@ static size_t const total_physical_memory_bytes = [] {
     return size_t(v) * size_t(getpagesize());
 }();
 
+static void
+pwrite_fully(int const fd, std::span<std::byte const> buffer, uint64_t offset)
+{
+    while (!buffer.empty()) {
+        auto const written =
+            ::pwrite(fd, buffer.data(), buffer.size(), off_t(offset));
+        if (written < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            throw std::system_error(errno, std::system_category());
+        }
+        if (written == 0) {
+            throw std::runtime_error("pwrite made no progress");
+        }
+        buffer = buffer.subspan(size_t(written));
+        offset += uint64_t(written);
+    }
+}
+
 struct chunk_info_restore_t
 {
     monad::async::storage_pool::chunk_type const type;
@@ -139,7 +221,7 @@ struct chunk_info_restore_t
     monad::mpt::detail::db_metadata::chunk_info_t const metadata;
     std::span<std::byte const> const compressed;
 
-    monad::async::storage_pool::chunk_t *chunk_ptr;
+    std::optional<monad::async::storage_pool::chunk_t> chunk;
     std::vector<std::byte> nonchunkstorage;
     std::future<size_t> decompression_thread;
     bool const is_uncompressed;
@@ -248,27 +330,15 @@ struct chunk_info_restore_t
                 throw std::runtime_error("ZSTD compression failed");
             }
             if (nonchunkstorage.empty()) {
-                auto [wfd, offset] = chunk_ptr->write_fd(written);
-                if (::pwrite(
-                        wfd,
-                        decompressed.data(),
-                        decompressed.size(),
-                        off_t(offset)) < 0) {
-                    throw std::system_error(errno, std::system_category());
-                }
+                auto [wfd, offset] = chunk->write_fd(written);
+                pwrite_fully(wfd, decompressed, offset);
             }
             return written;
         }
         else {
             if (nonchunkstorage.empty()) {
-                auto [wfd, offset] = chunk_ptr->write_fd(compressed.size());
-                if (::pwrite(
-                        wfd,
-                        compressed.data(),
-                        compressed.size(),
-                        off_t(offset)) < 0) {
-                    throw std::system_error(errno, std::system_category());
-                }
+                auto [wfd, offset] = chunk->write_fd(compressed.size());
+                pwrite_fully(wfd, compressed, offset);
             }
             else {
                 memcpy(
@@ -283,7 +353,7 @@ struct chunk_info_restore_t
 
 struct chunk_info_archive_t
 {
-    monad::async::storage_pool::chunk_t const *chunk_ptr;
+    monad::async::storage_pool::chunk_t const chunk;
     la_int64_t const metadata;
 
     void *compressed_storage{nullptr};
@@ -294,15 +364,14 @@ struct chunk_info_archive_t
     std::future<void> compression_thread;
 
     chunk_info_archive_t(
-        monad::async::storage_pool::chunk_t *chunk_ptr_,
-        la_int64_t const metadata_)
-        : chunk_ptr(std::move(chunk_ptr_))
+        monad::async::storage_pool::chunk_t chunk_, la_int64_t const metadata_)
+        : chunk(std::move(chunk_))
         , metadata(metadata_)
     {
     }
 
     chunk_info_archive_t(chunk_info_archive_t &&o) noexcept
-        : chunk_ptr(std::move(o.chunk_ptr))
+        : chunk(o.chunk)
         , metadata(o.metadata)
         , compressed_storage(o.compressed_storage)
         , compressed_storage_size(o.compressed_storage_size)
@@ -402,13 +471,24 @@ struct impl_t
     bool create_database = false;
     bool truncate_database = false;
     bool create_empty_database = false;
+    bool activate_secondary = false;
+    bool deactivate_secondary = false;
+    bool promote_secondary = false;
+    MONAD_MPT_NAMESPACE::state_machine_kind state_machine =
+        MONAD_MPT_NAMESPACE::state_machine_kind::ethereum;
+    // Distinguishes an operator-supplied --state-machine from the ethereum
+    // default; the value alone cannot.
+    bool state_machine_explicit = false;
     std::optional<uint64_t> rewind_database_to;
     std::optional<uint64_t> reset_history_length;
-    bool create_chunk_increasing = false;
     bool debug_printing = false;
     std::filesystem::path archive_database;
     std::filesystem::path restore_database;
-    std::vector<std::filesystem::path> storage_paths;
+    std::filesystem::path storage_path;
+    bool grow_database = false;
+    // What --grow classified the storage as, kept so the summary
+    // after the pool is open can report how much the device grew by.
+    MONAD_ASYNC_NAMESPACE::storage_pool::grow_preview preview{};
     int compression_level = 3;
 
     std::optional<MONAD_ASYNC_NAMESPACE::storage_pool> pool;
@@ -453,13 +533,12 @@ public:
         do {
             auto const chunkid = item->index(aux.metadata_ctx().main());
             count++;
-            auto &chunk = pool->chunk(pool->seq, chunkid);
-            MONAD_ASSERT(chunk.zone_id().second == chunkid);
+            auto const chunk = pool->chunk(pool->seq, chunkid);
             if constexpr (!std::is_void_v<T>) {
                 if (list != nullptr) {
                     la_int64_t const metadata =
                         std::bit_cast<la_int64_t>(*item);
-                    list->emplace_back(std::addressof(chunk), metadata);
+                    list->emplace_back(chunk, metadata);
                 }
             }
             total_capacity += chunk.capacity();
@@ -485,17 +564,35 @@ public:
         return total_used;
     }
 
+    void print_timeline_info(
+        MONAD_MPT_NAMESPACE::UpdateAux &aux, monad::mpt::timeline_id const tid,
+        char const *const name)
+    {
+        MONAD_ASSERT(aux.metadata_ctx().timeline_active(tid));
+        cout << "     " << name << ":\n        State machine kind: "
+             << state_machine_kind_name(
+                    aux.metadata_ctx().get_state_machine_kind(tid))
+             << "\n        History: ";
+        auto const max_v = aux.metadata_ctx().db_history_max_version(tid);
+        if (max_v == monad::mpt::INVALID_BLOCK_NUM) {
+            cout << "empty (no roots written yet)";
+        }
+        else {
+            auto const min_v =
+                aux.metadata_ctx().db_history_min_valid_version(tid);
+            cout << (1 + max_v - min_v) << " versions, earliest is " << min_v
+                 << ", latest is " << max_v;
+        }
+        cout << "\n        Auto expire version: "
+             << aux.metadata_ctx().get_auto_expire_version_metadata(tid)
+             << "\n";
+    }
+
     void print_db_history_summary(MONAD_MPT_NAMESPACE::UpdateAux &aux)
     {
-        cout << "MPT database has "
-             << (1 + aux.metadata_ctx().db_history_max_version() -
-                 aux.metadata_ctx().db_history_min_valid_version())
-             << " history, earliest is "
-             << aux.metadata_ctx().db_history_min_valid_version()
-             << " latest is " << aux.metadata_ctx().db_history_max_version()
-             << ".\n     It has been configured to retain no more than "
+        cout << "MPT database has been configured to retain no more than "
              << aux.metadata_ctx().version_history_length()
-             << ".\n     Latest proposed is ("
+             << " versions.\n     Latest proposed is ("
              << aux.metadata_ctx().get_latest_proposed_version() << ", "
              << monad::to_hex(monad::byte_string_view(
                     aux.metadata_ctx().get_latest_proposed_block_id().bytes,
@@ -508,9 +605,14 @@ public:
              << ").\n     Latest finalized is "
              << aux.metadata_ctx().get_latest_finalized_version()
              << ", latest verified is "
-             << aux.metadata_ctx().get_latest_verified_version()
-             << ", auto expire version is "
-             << aux.metadata_ctx().get_auto_expire_version_metadata() << "\n";
+             << aux.metadata_ctx().get_latest_verified_version() << "\n";
+        cout << "Active timelines:\n";
+        print_timeline_info(aux, monad::mpt::timeline_id::primary, "Primary");
+        if (aux.metadata_ctx().timeline_active(
+                monad::mpt::timeline_id::secondary)) {
+            print_timeline_info(
+                aux, monad::mpt::timeline_id::secondary, "Secondary");
+        }
     }
 
     void do_restore_database()
@@ -679,8 +781,8 @@ public:
                 i.nonchunkstorage.resize(size_t(decompressed_len));
             }
             else {
-                i.chunk_ptr = std::addressof(pool->chunk(i.type, i.chunk_id));
-                if (decompressed_len > i.chunk_ptr->capacity()) {
+                i.chunk.emplace(pool->chunk(i.type, i.chunk_id));
+                if (decompressed_len > i.chunk->capacity()) {
                     std::stringstream ss;
                     ss << "DB archive " << restore_database << " chunk id "
                        << i.chunk_id << " uses "
@@ -688,7 +790,7 @@ public:
                        << " after decompression however the destination "
                           "pool's "
                           "chunk capacity is "
-                       << print_bytes(i.chunk_ptr->capacity())
+                       << print_bytes(i.chunk->capacity())
                        << ". You will need to configure a destination pool "
                           "with larger chunks.";
                     throw std::runtime_error(ss.str());
@@ -744,7 +846,8 @@ public:
                     break;
                 }
                 auto const chunkid = item->index(aux.metadata_ctx().main());
-                MONAD_ASSERT(chunkid != UINT32_MAX);
+                MONAD_ASSERT(
+                    chunkid != monad::mpt::detail::db_metadata::NULL_CHUNK);
                 aux.metadata_ctx().remove(chunkid);
                 chunks.push_back(chunkid);
             }
@@ -754,7 +857,8 @@ public:
                     break;
                 }
                 auto const chunkid = item->index(aux.metadata_ctx().main());
-                MONAD_ASSERT(chunkid != UINT32_MAX);
+                MONAD_ASSERT(
+                    chunkid != monad::mpt::detail::db_metadata::NULL_CHUNK);
                 aux.metadata_ctx().remove(chunkid);
                 chunks.push_back(chunkid);
             }
@@ -764,7 +868,8 @@ public:
                     break;
                 }
                 auto const chunkid = item->index(aux.metadata_ctx().main());
-                MONAD_ASSERT(chunkid != UINT32_MAX);
+                MONAD_ASSERT(
+                    chunkid != monad::mpt::detail::db_metadata::NULL_CHUNK);
                 aux.metadata_ctx().remove(chunkid);
                 chunks.push_back(chunkid);
             }
@@ -817,10 +922,14 @@ public:
             UINT32_MAX);
         monad::mpt::detail::unsigned_20 slow_list_base_insertion_count(
             UINT32_MAX);
-        uint32_t fast_list_begin_index{UINT32_MAX};
-        uint32_t fast_list_end_index{UINT32_MAX};
-        uint32_t slow_list_begin_index{UINT32_MAX};
-        uint32_t slow_list_end_index{UINT32_MAX};
+        uint32_t fast_list_begin_index{
+            monad::mpt::detail::db_metadata::NULL_CHUNK};
+        uint32_t fast_list_end_index{
+            monad::mpt::detail::db_metadata::NULL_CHUNK};
+        uint32_t slow_list_begin_index{
+            monad::mpt::detail::db_metadata::NULL_CHUNK};
+        uint32_t slow_list_end_index{
+            monad::mpt::detail::db_metadata::NULL_CHUNK};
         for (auto &i : todecompress) {
             if (i.type == monad::async::storage_pool::cnv) {
                 if (i.chunk_id == 0) {
@@ -841,7 +950,7 @@ public:
                               "version.";
                         throw std::runtime_error(ss.str());
                     }
-                    auto &cnv_chunk =
+                    auto cnv_chunk =
                         pool->chunk(monad::async::storage_pool::cnv, 0);
                     auto [wfd, offset] = cnv_chunk.write_fd(0);
                     auto *new_metadata_map = ::mmap(
@@ -877,14 +986,8 @@ public:
                     });
                     do_([&](monad::mpt::detail::db_metadata *metadata) {
                         metadata->db_offsets.store(old_metadata->db_offsets);
-                        metadata->root_offsets.next_version_ =
-                            old_metadata->root_offsets.next_version_;
-                        metadata->root_offsets.version_lower_bound_ =
-                            old_metadata->root_offsets.version_lower_bound_;
-                        memcpy(
-                            &metadata->root_offsets.storage_,
-                            &old_metadata->root_offsets.storage_,
-                            sizeof(metadata->root_offsets.storage_));
+                        metadata->root_offsets.restore_from(
+                            old_metadata->root_offsets);
                         metadata->history_length = old_metadata->history_length;
                         metadata->latest_finalized_version =
                             old_metadata->latest_finalized_version;
@@ -892,17 +995,48 @@ public:
                             old_metadata->latest_verified_version;
                         metadata->latest_voted_version =
                             old_metadata->latest_voted_version;
+                        metadata->latest_proposed_version =
+                            old_metadata->latest_proposed_version;
                         metadata->latest_voted_block_id =
                             old_metadata->latest_voted_block_id;
-                        metadata->auto_expire_version =
-                            old_metadata->auto_expire_version;
+                        metadata->latest_proposed_block_id =
+                            old_metadata->latest_proposed_block_id;
+                        // Carries auto_expire_version_ and state_machine_kind_;
+                        // copying it preserves the source DB's kind (a zeroed
+                        // byte would default to ethereum, silently
+                        // mis-restoring a non-ethereum DB).
+                        metadata->root_offsets_state =
+                            old_metadata->root_offsets_state;
+                        // Dual-timeline role + secondary ring header.
+                        // Without primary_ring_idx the restored DB would
+                        // route the primary role at ring_a even when the
+                        // source DB had promoted ring_b — silent data
+                        // loss. Copy the secondary ring header so its
+                        // chunks (restored under the same cnv ids) are
+                        // mapped by map_ring_b_storage at reopen.
+                        metadata->primary_ring_idx =
+                            old_metadata->primary_ring_idx;
+                        metadata->secondary_timeline_active_ =
+                            old_metadata->secondary_timeline_active_;
+                        metadata->secondary_timeline.restore_from(
+                            old_metadata->secondary_timeline);
+                        metadata->secondary_timeline_state =
+                            old_metadata->secondary_timeline_state;
+                        // Deliberately NOT copied: pending_shrink_grow stays
+                        // at its zero-initialised value (op_kind NONE) so the
+                        // restored DB starts quiescent and does not replay an
+                        // in-flight op against freshly-restored ring data.
                     });
                     fast_list_base_insertion_count =
                         old_metadata->fast_list_begin()->insertion_count();
                     slow_list_base_insertion_count =
                         old_metadata->slow_list_begin()->insertion_count();
-                    MONAD_ASSERT(old_metadata->fast_list.begin != UINT32_MAX);
-                    MONAD_ASSERT(old_metadata->slow_list.begin != UINT32_MAX);
+                    MONAD_ASSERT(
+                        old_metadata->fast_list.begin !=
+                        monad::mpt::detail::db_metadata::NULL_CHUNK);
+                    MONAD_ASSERT(
+                        old_metadata->slow_list.begin !=
+                        monad::mpt::detail::db_metadata::NULL_CHUNK);
                     fast_list_begin_index = old_metadata->fast_list.begin;
                     slow_list_begin_index = old_metadata->slow_list.begin;
                     if (auto const max_seq_chunk = std::max(
@@ -1027,7 +1161,7 @@ public:
                     auto const it =
                         std::find(chunks.begin(), chunks.end(), i.chunk_id);
                     MONAD_ASSERT(it != chunks.end());
-                    *it = UINT32_MAX;
+                    *it = monad::mpt::detail::db_metadata::NULL_CHUNK;
                 }
             }
         }
@@ -1041,7 +1175,7 @@ public:
             auto const it =
                 std::find(chunks.begin(), chunks.end(), fast_list_begin_index);
             MONAD_ASSERT(it != chunks.end());
-            *it = UINT32_MAX;
+            *it = monad::mpt::detail::db_metadata::NULL_CHUNK;
             // override the first insertion count
             aux.metadata_ctx().modify_metadata(
                 override_insertion_count,
@@ -1060,7 +1194,7 @@ public:
             auto const it =
                 std::find(chunks.begin(), chunks.end(), slow_list_begin_index);
             MONAD_ASSERT(it != chunks.end());
-            *it = UINT32_MAX;
+            *it = monad::mpt::detail::db_metadata::NULL_CHUNK;
             // override the first insertion count
             aux.metadata_ctx().modify_metadata(
                 override_insertion_count,
@@ -1074,7 +1208,7 @@ public:
             aux.metadata_ctx().main()->slow_list.end == slow_list_end_index);
 
         for (unsigned int const &chunk : chunks) {
-            if (chunk != UINT32_MAX) {
+            if (chunk != monad::mpt::detail::db_metadata::NULL_CHUNK) {
                 aux.metadata_ctx().append(
                     monad::mpt::UpdateAux::chunk_list::free, chunk);
             }
@@ -1187,14 +1321,11 @@ public:
                 throw std::runtime_error("libarchive failed");
             }
 
-            uint32_t additional_cnv_chunks_to_archive = 0;
-            auto map_chunk_into_memory = [this,
-                                          &additional_cnv_chunks_to_archive](
-                                             chunk_info_archive_t &i) {
-                auto [fd2, offset] = i.chunk_ptr->read_fd();
+            auto map_chunk_into_memory = [this](chunk_info_archive_t &i) {
+                auto [fd2, offset] = i.chunk.read_fd();
                 i.uncompressed_storage = ::mmap(
                     nullptr,
-                    i.chunk_ptr->size(),
+                    i.chunk.size(),
                     PROT_READ,
                     MAP_SHARED,
                     fd2,
@@ -1203,9 +1334,8 @@ public:
                     throw std::system_error(errno, std::system_category());
                 }
                 i.uncompressed = {
-                    (std::byte const *)i.uncompressed_storage,
-                    i.chunk_ptr->size()};
-                if (i.chunk_ptr->zone_id() == std::pair{pool->cnv, 0u}) {
+                    (std::byte const *)i.uncompressed_storage, i.chunk.size()};
+                if (i.chunk.zone_id() == std::pair{pool->cnv, 0u}) {
                     // The first conventional chunk is where
                     // triedb metadata is stored. It has two
                     // copies with the backup copy stored half
@@ -1218,10 +1348,6 @@ public:
                                 monad::mpt::detail::db_metadata::chunk_info_t);
                     i.uncompressed =
                         i.uncompressed.subspan(0, db_metadata_size);
-                    auto const *m = monad::start_lifetime_as<
-                        monad::mpt::detail::db_metadata>(i.uncompressed.data());
-                    additional_cnv_chunks_to_archive =
-                        m->root_offsets.storage_.cnv_chunks_len;
                 }
                 i.compression_thread =
                     std::async(std::launch::async, [i = &i, this] {
@@ -1229,31 +1355,72 @@ public:
                     });
             };
 
-            std::vector<chunk_info_archive_t *> tocompress;
-            tocompress.reserve(
-                pool->chunks(pool->cnv) + fast.size() + slow.size());
+            // The non-primary ring's cnv_chunks[] is garbage unless
+            // secondary_timeline_active_ is set.
             std::vector<chunk_info_archive_t> cnv_infos;
             cnv_infos.reserve(pool->chunks(pool->cnv));
-            for (uint32_t n = 0; n <= additional_cnv_chunks_to_archive; n++) {
-                cnv_infos.emplace_back(
-                    std::addressof(pool->chunk(pool->cnv, n)), -1);
-                tocompress.push_back(&cnv_infos.back());
-                if (n == 0) {
-                    // Need to determine additional_cnv_chunks_to_archive
-                    map_chunk_into_memory(cnv_infos.back());
+            cnv_infos.emplace_back(pool->chunk(pool->cnv, 0), -1);
+            map_chunk_into_memory(cnv_infos.back());
+
+            std::vector<uint32_t> cnv_chunk_ids;
+            cnv_chunk_ids.reserve(pool->chunks(pool->cnv));
+            cnv_chunk_ids.push_back(0);
+            {
+                auto const *m =
+                    monad::start_lifetime_as<monad::mpt::detail::db_metadata>(
+                        cnv_infos.back().uncompressed.data());
+                auto const &primary_ring = (m->primary_ring_idx == 0)
+                                               ? m->root_offsets
+                                               : m->secondary_timeline;
+                auto const &secondary_ring = (m->primary_ring_idx == 0)
+                                                 ? m->secondary_timeline
+                                                 : m->root_offsets;
+                auto add_ring = [&cnv_chunk_ids, this](auto const &ring) {
+                    MONAD_ASSERT(ring.cnv_chunks_len() <= ring.SIZE_ - 1);
+                    for (uint32_t k = 0; k < ring.cnv_chunks_len(); k++) {
+                        uint32_t const id = ring.cnv_chunk_id(k);
+                        // Sentinel slots remain in cnv_chunks[] after a
+                        // crash mid-activate_secondary_header until
+                        // replay_pending_shrink_grow_ repairs them on the
+                        // next writable open. --archive does not run
+                        // replay; skip them to match the runtime readers.
+                        if (id == monad::mpt::detail::db_metadata::NULL_CHUNK) {
+                            continue;
+                        }
+                        MONAD_ASSERT(id < pool->chunks(pool->cnv));
+                        if (std::find(
+                                cnv_chunk_ids.begin(),
+                                cnv_chunk_ids.end(),
+                                id) == cnv_chunk_ids.end()) {
+                            cnv_chunk_ids.push_back(id);
+                        }
+                    }
+                };
+                add_ring(primary_ring);
+                if (m->secondary_timeline_active_ != 0) {
+                    add_ring(secondary_ring);
                 }
+            }
+
+            std::vector<chunk_info_archive_t *> tocompress;
+            tocompress.reserve(
+                cnv_chunk_ids.size() + fast.size() + slow.size());
+            tocompress.push_back(&cnv_infos.back());
+            for (size_t k = 1; k < cnv_chunk_ids.size(); k++) {
+                cnv_infos.emplace_back(
+                    pool->chunk(pool->cnv, cnv_chunk_ids[k]), -1);
+                tocompress.push_back(&cnv_infos.back());
             }
             if (debug_printing) {
                 std::cerr << "Fast list:";
             }
             for (auto &i : fast) {
-                if (i.chunk_ptr->size() > 0) {
+                if (i.chunk.size() > 0) {
                     tocompress.push_back(&i);
                     MONAD_ASSERT(
-                        i.chunk_ptr->zone_id().second <
-                        pool->chunks(pool->seq));
+                        i.chunk.zone_id().second < pool->chunks(pool->seq));
                     if (debug_printing) {
-                        std::cerr << " " << i.chunk_ptr->zone_id().second;
+                        std::cerr << " " << i.chunk.zone_id().second;
                     }
                 }
             }
@@ -1261,13 +1428,12 @@ public:
                 std::cerr << "\nSlow list:";
             }
             for (auto &i : slow) {
-                if (i.chunk_ptr->size() > 0) {
+                if (i.chunk.size() > 0) {
                     tocompress.push_back(&i);
                     MONAD_ASSERT(
-                        i.chunk_ptr->zone_id().second <
-                        pool->chunks(pool->seq));
+                        i.chunk.zone_id().second < pool->chunks(pool->seq));
                     if (debug_printing) {
-                        std::cerr << " " << i.chunk_ptr->zone_id().second;
+                        std::cerr << " " << i.chunk.zone_id().second;
                     }
                 }
             }
@@ -1309,8 +1475,7 @@ public:
                         auto const unentry = monad::make_scope_exit(
                             [&]() noexcept { archive_entry_free(entry); });
                         std::string leafname;
-                        auto const [chunktype, chunkid] =
-                            i.chunk_ptr->zone_id();
+                        auto const [chunktype, chunkid] = i.chunk.zone_id();
                         if (chunktype == pool->cnv) {
                             leafname.append("cnv/");
                         }
@@ -1390,9 +1555,10 @@ int main_impl(
 3. A file on a filing system (use 'truncate -s 1T sparsefile' to create and
 set it to the desired size beforehand).
 
-The storage source order must be identical to database creation, as must be
-the source type, size and device id, otherwise the database cannot be
-opened.
+The storage source must be the same device the database was created on, of
+the same type and device id, otherwise the database cannot be opened. An
+existing database can take up more storage with --grow, after that
+device has been extended in place.
 )");
     try {
         impl_t impl(cout, cerr);
@@ -1403,8 +1569,8 @@ opened.
             cli_ops_group->require_option(0, 1);
             cli.add_option(
                    "--storage",
-                   impl.storage_paths,
-                   "one or more sources of block storage (must be at least "
+                   impl.storage_path,
+                   "the source of block storage (must be at least "
                    "<chunk_capacity> + 4Kb long).")
                 ->required();
             cli.add_flag(
@@ -1433,6 +1599,34 @@ opened.
                 impl.create_empty_database,
                 "create a new database if needed, otherwise truncate "
                 "existing.");
+            cli_ops_group->add_flag(
+                "--activate-secondary",
+                impl.activate_secondary,
+                "activate the secondary timeline on an existing database. "
+                "Stamps the secondary ring with the kind given via "
+                "--state-machine and shrinks the primary ring to make room "
+                "(see Db::activate_secondary_timeline). Operator must run "
+                "this with the daemon stopped.");
+            cli_ops_group->add_flag(
+                "--deactivate-secondary",
+                impl.deactivate_secondary,
+                "deactivate the secondary timeline; returns its chunks to "
+                "the primary ring.");
+            cli_ops_group->add_flag(
+                "--promote-secondary",
+                impl.promote_secondary,
+                "atomically flip primary_ring_idx so the secondary becomes "
+                "the new primary. Per-ring metadata (kind, auto_expire) "
+                "travels with the physical data; the daemon picks up the new "
+                "primary kind on next open.");
+            cli_ops_group->add_flag(
+                "--grow",
+                impl.grow_database,
+                "take up the space the database's device gained from being "
+                "extended in place. Only extend a device whose database this "
+                "release has already opened writable. Run with the daemon "
+                "stopped. An interrupted run is finished by re-running the "
+                "identical command.");
             cli_ops_group->add_option(
                 "--reset-history-length",
                 impl.reset_history_length,
@@ -1448,7 +1642,7 @@ opened.
                 "which "
                 "can be later restored with this tool (implies "
                 "--allow-dirty).");
-            cli.add_option(
+            auto *const restore_opt = cli.add_option(
                 "--restore",
                 impl.restore_database,
                 "destroy any existing database, replacing it with the archived "
@@ -1465,7 +1659,7 @@ opened.
                    "Number of chunks to allocate for storing root offsets. "
                    "Must be a positive number that is a power of 2. Default is "
                    "16. Each chunk holds approx 16.5M history entries.")
-                ->check([](std::string const &s) {
+                ->check([](std::string const &s) -> std::string {
                     auto const v = std::stoll(s);
                     if (v <= 0) {
                         return "Value must be positive";
@@ -1473,13 +1667,40 @@ opened.
                     if ((v & (v - 1)) != 0) {
                         return "Value must be a power of 2";
                     }
+                    // The per-ring cnv_chunks[] list holds SIZE_ - 1 entries;
+                    // a larger count overflows the array during new-pool init.
+                    constexpr auto max_ring_chunks =
+                        monad::mpt::detail::db_metadata::root_offsets_ring_t::
+                            SIZE_ -
+                        1;
+                    if (static_cast<unsigned long long>(v) > max_ring_chunks) {
+                        return "Value must be <= " +
+                               std::to_string(max_ring_chunks) +
+                               " (root offsets ring capacity)";
+                    }
                     return "";
                 });
-            cli.add_flag(
-                "--chunk-increasing",
-                impl.create_chunk_increasing,
-                "if creating a new database, order the chunks sequentially "
-                "increasing instead of randomly mixed.");
+            cli.add_option(
+                   "--state-machine",
+                   impl.state_machine,
+                   "StateMachine kind to stamp on the affected timeline. "
+                   "Persisted per-timeline in db_metadata; consumed by "
+                   "mpt::Db on open to pick the right StateMachine "
+                   "implementation via the registry. Defaults to 'ethereum'; "
+                   "honored on --create, --create-empty, --truncate (stamps "
+                   "the primary) and --activate-secondary (stamps the "
+                   "secondary); ignored on other subcommands. Rejected with "
+                   "--restore, which carries the kind in the archive.")
+                ->transform(CLI::CheckedTransformer(
+                    std::map<
+                        std::string,
+                        MONAD_MPT_NAMESPACE::state_machine_kind>{
+                        {"ethereum",
+                         MONAD_MPT_NAMESPACE::state_machine_kind::ethereum},
+                        {"monad",
+                         MONAD_MPT_NAMESPACE::state_machine_kind::monad}},
+                    CLI::ignore_case))
+                ->excludes(restore_opt);
             cli.add_option(
                 "--compression-level",
                 impl.compression_level,
@@ -1496,21 +1717,39 @@ opened.
                 std::vector<std::string> rargs(args.rbegin(), --args.rend());
                 cli.parse(std::move(rargs));
             }
+            impl.state_machine_explicit = cli.count("--state-machine") > 0;
 
             monad::start_logger_minimal();
 
             auto mode =
                 MONAD_ASYNC_NAMESPACE::storage_pool::mode::open_existing;
-            impl.flags.chunk_capacity = impl.chunk_capacity & 31;
-            if (impl.create_chunk_increasing) {
-                impl.flags.interleave_chunks_evenly = true;
-            }
+            impl.flags.set_chunk_capacity(impl.chunk_capacity);
             impl.flags.open_read_only = true;
             impl.flags.open_read_only_allow_dirty =
                 impl.allow_dirty || !impl.archive_database.empty();
             impl.flags.num_cnv_chunks =
                 impl.root_offsets_chunk_count +
                 monad::mpt::UpdateAux::cnv_chunks_for_db_metadata;
+            // What db_metadata costs, so the pool can refuse a device set the
+            // database could not describe before it writes any footer.
+            impl.flags.metadata_budget =
+                MONAD_ASYNC_NAMESPACE::storage_pool::db_metadata_budget{
+                    .header_bytes = sizeof(monad::mpt::detail::db_metadata),
+                    .bytes_per_chunk =
+                        sizeof(monad::mpt::detail::db_metadata::chunk_info_t)};
+            // --restore sets truncate_database below, so this must run first:
+            // otherwise --grow --restore would fall into the truncate
+            // branch further down and destroy the pool before this guard is
+            // ever reached.
+            bool const restore_or_archive_requested =
+                !impl.restore_database.empty() ||
+                !impl.archive_database.empty();
+            if (impl.grow_database && restore_or_archive_requested) {
+                cerr << "FATAL: --grow cannot be combined with "
+                        "--restore or --archive. Take up the storage first, "
+                        "then run the archive or restore separately.\n";
+                return 1;
+            }
             if (!impl.restore_database.empty()) {
                 if (!impl.archive_database.empty()) {
                     impl.cli_ask_question(
@@ -1525,11 +1764,8 @@ opened.
                 impl.flags.open_read_only_allow_dirty = false;
                 std::stringstream ss;
                 ss << "WARNING: --create-empty will destroy all "
-                      "existing data on";
-                for (auto const &i : impl.storage_paths) {
-                    ss << " " << i;
-                }
-                ss << ". Are you sure?\n";
+                      "existing data on "
+                   << impl.storage_path << ". Are you sure?\n";
                 impl.cli_ask_question(ss.str().c_str());
             }
             else if (impl.create_database) {
@@ -1544,24 +1780,102 @@ opened.
                 impl.flags.open_read_only_allow_dirty = false;
                 std::stringstream ss;
                 ss << "WARNING: --truncate will destroy all "
-                      "existing data on";
-                for (auto const &i : impl.storage_paths) {
-                    ss << " " << i;
-                }
-                ss << ". Are you sure?\n";
+                      "existing data on "
+                   << impl.storage_path << ". Are you sure?\n";
                 impl.cli_ask_question(ss.str().c_str());
             }
             else if (impl.rewind_database_to || impl.reset_history_length) {
                 impl.flags.open_read_only = false;
                 impl.flags.open_read_only_allow_dirty = false;
             }
+            else if (impl.grow_database) {
+                // The pool constructor aborts on a path it cannot open, so a
+                // mistyped argument has to be caught here to be reported
+                // rather than dumped as a crash.
+                auto const &p = impl.storage_path;
+                std::error_code ec;
+                auto const status = std::filesystem::status(p, ec);
+                if (ec) {
+                    cerr << "FATAL: cannot examine " << p << ": "
+                         << ec.message() << "\n";
+                    return 1;
+                }
+                if (status.type() != std::filesystem::file_type::regular &&
+                    status.type() != std::filesystem::file_type::block) {
+                    cerr << "FATAL: " << p
+                         << " is neither a file nor a block device, so it "
+                            "cannot be a source of block storage.\n";
+                    return 1;
+                }
+                if (-1 == ::access(p.c_str(), R_OK | W_OK)) {
+                    cerr << "FATAL: " << p << " is not readable and "
+                         << "writable: " << strerror(errno) << "\n";
+                    return 1;
+                }
+                // Classify before prompting, so every refusal is raised before
+                // the operator is asked to confirm anything.
+                //
+                // A grow takes up storage for a database that is already
+                // there. Refuse an absent one here, before the pool is opened:
+                // UpdateAux's constructor initialises a database onto any pool
+                // that has none, which would both destroy the evidence that
+                // the wrong device was named and let an identical re-run
+                // report success on the empty database it just created.
+                auto const database = read_device_database(p);
+                if (!database.has_value()) {
+                    cerr << "FATAL: " << p
+                         << " holds no database, and --grow takes up "
+                            "storage for one that is already there. Name the "
+                            "device the database was last opened with.\n";
+                    return 1;
+                }
+                // The size db_metadata recorded for the device is the only
+                // thing which can locate the metadata an extend stranded. The
+                // pool checks it against its own hash, and refuses rather than
+                // guessing where it does not hold up.
+                auto const recorded_size = database->recorded_size;
+                auto const preview =
+                    MONAD_ASYNC_NAMESPACE::storage_pool::preview_grow(
+                        p, recorded_size, impl.flags.metadata_budget);
+                std::stringstream ss;
+                ss << "WARNING: --grow";
+                if (preview.grown_previous_size != 0) {
+                    ss << " will relocate the pool metadata of " << p
+                       << ", which was extended in place; its contents are "
+                          "kept. This cannot be undone without a full "
+                          "--archive and --restore. Are you sure?\n";
+                }
+                else {
+                    cout << "The pool already spans " << p
+                         << " at its current size; a metadata growth an "
+                            "earlier run left incomplete will be finished.\n";
+                    ss << " will destroy nothing; it will only finish work an "
+                          "earlier run left incomplete. Are you sure?\n";
+                }
+                impl.cli_ask_question(ss.str().c_str());
+                mode = MONAD_ASYNC_NAMESPACE::storage_pool::mode::grow;
+                impl.flags.open_read_only = false;
+                impl.flags.open_read_only_allow_dirty = false;
+                // The recorded size, not the preview's validated one: the
+                // open re-validates from scratch, and flattening "nothing
+                // grew" to zero here would re-engage the optional the pool
+                // uses to tell a missing record from a bad one.
+                impl.flags.recorded_size_of_grown_device = recorded_size;
+                impl.preview = preview;
+            }
+            else if (
+                impl.activate_secondary || impl.deactivate_secondary ||
+                impl.promote_secondary) {
+                impl.flags.open_read_only = false;
+                impl.flags.open_read_only_allow_dirty = false;
+            }
             if (mode == MONAD_ASYNC_NAMESPACE::storage_pool::mode::truncate) {
                 MONAD_ASYNC_NAMESPACE::storage_pool const pool{
-                    {impl.storage_paths}, mode, impl.flags};
+                    impl.storage_path, mode, impl.flags};
                 (void)pool;
                 mode = MONAD_ASYNC_NAMESPACE::storage_pool::mode::open_existing;
             }
-            impl.pool.emplace(std::span{impl.storage_paths}, mode, impl.flags);
+            impl.pool.emplace(impl.storage_path, mode, impl.flags);
         }
 
         if (!impl.restore_database.empty()) {
@@ -1570,12 +1884,16 @@ opened.
 
         monad::io::Ring ring(monad::io::RingConfig{1});
 
+        bool const needs_write_ring =
+            impl.rewind_database_to || impl.reset_history_length ||
+            impl.activate_secondary || impl.deactivate_secondary ||
+            impl.promote_secondary || impl.grow_database;
         auto wr_ring(
-            (impl.rewind_database_to || impl.reset_history_length)
+            needs_write_ring
                 ? std::optional<monad::io::Ring>(monad::io::RingConfig{4})
                 : std::nullopt);
         monad::io::Buffers rwbuf =
-            (impl.rewind_database_to || impl.reset_history_length)
+            needs_write_ring
                 ? monad::io::make_buffers_for_segregated_read_write(
                       ring,
                       *wr_ring,
@@ -1593,13 +1911,115 @@ opened.
         auto io = MONAD_ASYNC_NAMESPACE::AsyncIO{*impl.pool, rwbuf};
         MONAD_MPT_NAMESPACE::UpdateAux aux(io);
 
+        // Stamp the persisted StateMachine kind on freshly-created or
+        // truncated pools. Existing pools keep whatever was previously
+        // stamped, so an operator asking for a kind the pool does not already
+        // carry is refused rather than silently ignored.
+        if (aux.metadata_ctx().is_new_pool()) {
+            aux.metadata_ctx().set_state_machine_kind(
+                MONAD_MPT_NAMESPACE::timeline_id::primary, impl.state_machine);
+            cout << "Stamped state-machine kind on primary timeline to "
+                 << state_machine_kind_name(impl.state_machine) << ".\n";
+        }
+        // --activate-secondary stamps the secondary below, and --restore
+        // (which sets truncate_database) cannot carry an explicit kind at
+        // all; neither is a request to restamp the primary.
+        else if (
+            impl.state_machine_explicit &&
+            (impl.create_database || impl.create_empty_database ||
+             (impl.truncate_database && impl.restore_database.empty()))) {
+            auto const stamped = aux.metadata_ctx().get_state_machine_kind(
+                MONAD_MPT_NAMESPACE::timeline_id::primary);
+            if (stamped != impl.state_machine) {
+                cerr << "FATAL: cannot stamp state-machine kind '"
+                     << state_machine_kind_name(impl.state_machine)
+                     << "' on an existing database already stamped '"
+                     << state_machine_kind_name(stamped)
+                     << "'. Use --truncate --state-machine "
+                     << state_machine_kind_name(impl.state_machine)
+                     << " to discard its contents and restamp it.\n";
+                return 1;
+            }
+        }
+
+        if (impl.grow_database) {
+            // Counted from the pool's own chunk count rather than from what
+            // this run relocated, so the totals stay right when the run was a
+            // resume, which relocates nothing.
+            cout << "Grow complete.\n";
+            if (impl.preview.grown_previous_size != 0) {
+                cout << "  " << impl.storage_path
+                     << " was extended in place, from "
+                     << impl.preview.grown_previous_size << " bytes: "
+                     << impl.pool->device().chunks() -
+                            impl.preview.grown_previous_chunks
+                     << " more sequential chunks.\n";
+            }
+            cout << "  "
+                 << impl.pool->chunks(MONAD_ASYNC_NAMESPACE::storage_pool::seq)
+                 << " sequential chunks in total. Free space is now "
+                 << aux.metadata_ctx().get_lower_bound_free_space()
+                 << " bytes.\n";
+            cout << "  New chunks join the tail of the free list, so they are "
+                    "allocated after all currently free chunks. Existing data "
+                    "is not redistributed.\n";
+        }
+
+        // Secondary timeline lifecycle. These execute against the open
+        // UpdateAux; the daemon must be stopped beforehand (UpdateAux's
+        // open holds the storage pool exclusively). On the next daemon
+        // start, the metadata-driven Db ctor / open_secondary_timeline()
+        // picks up the new state.
+        if (impl.activate_secondary) {
+            if (aux.metadata_ctx().timeline_active(
+                    MONAD_MPT_NAMESPACE::timeline_id::secondary)) {
+                cerr << "Secondary timeline already active; nothing to do.\n";
+                return 1;
+            }
+            // Order matters: stamp the kind first, then flip the active bit.
+            // open_secondary_timeline gates on the active bit, so flipping it
+            // first and crashing before the stamp would expose a secondary
+            // whose kind byte is still the zero (ethereum) default, silently
+            // building an ethereum StateMachine even when the secondary is
+            // another kind. Stamping first makes that window impossible.
+            aux.metadata_ctx().set_state_machine_kind(
+                MONAD_MPT_NAMESPACE::timeline_id::secondary,
+                impl.state_machine);
+            aux.activate_secondary_timeline();
+            cout << "Activated secondary timeline; stamped state-machine kind "
+                    "to "
+                 << state_machine_kind_name(impl.state_machine) << ".\n";
+        }
+        else if (impl.deactivate_secondary) {
+            if (!aux.metadata_ctx().timeline_active(
+                    MONAD_MPT_NAMESPACE::timeline_id::secondary)) {
+                cerr << "Secondary timeline is not active; nothing to do.\n";
+                return 1;
+            }
+            // The kind byte is left as-is; readers gate on the active bit,
+            // and the next activate restamps it before flipping active.
+            aux.deactivate_secondary_timeline();
+            cout << "Deactivated secondary timeline.\n";
+        }
+        else if (impl.promote_secondary) {
+            if (!aux.metadata_ctx().timeline_active(
+                    MONAD_MPT_NAMESPACE::timeline_id::secondary)) {
+                cerr << "Secondary timeline is not active; cannot promote.\n";
+                return 1;
+            }
+            aux.promote_secondary_to_primary();
+            cout << "Promoted secondary timeline to primary "
+                    "(primary_ring_idx flipped).\n";
+        }
+
         {
             cout << R"(MPT database on storages:
           Capacity           Used      %  Path)";
             auto const default_width = int(cout.width());
             auto const default_prec = int(cout.precision());
             std::fixed(cout);
-            for (auto const &device : impl.pool->devices()) {
+            {
+                auto const &device = impl.pool->device();
                 auto const cap = device.capacity();
                 cout << "\n   " << std::setw(15) << print_bytes(cap.first)
                      << std::setw(15) << print_bytes(cap.second) << std::setw(6)

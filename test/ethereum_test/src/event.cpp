@@ -16,48 +16,28 @@
 #include <event.hpp>
 
 #include <category/core/assert.h>
-#include <category/core/cleanup.h>
+#include <category/core/cleanup.h> // NOLINT(misc-include-cleaner)
 #include <category/core/config.hpp>
 #include <category/core/event/event_iterator.h>
 #include <category/core/event/event_ring.h>
 #include <category/core/event/event_ring_util.h>
+#include <category/core/event/owned_event_ring.hpp>
 #include <category/execution/ethereum/event/exec_event_ctypes.h>
 #include <category/execution/ethereum/event/exec_event_recorder.hpp>
 
 #include <gtest/gtest.h>
 #include <monad/test/config.hpp>
 
+#include <cerrno>
 #include <cstdint>
-#include <cstdlib>
 #include <memory>
+#include <string>
+#include <utility>
 
 #include <fcntl.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <unistd.h>
-
-MONAD_NAMESPACE_BEGIN
-
-// Links against the global object in libmonad_execution_ethereum; remains
-// uninitialized if recording is disabled
-extern std::unique_ptr<ExecutionEventRecorder> g_exec_event_recorder;
-
-MONAD_NAMESPACE_END
-
-namespace
-{
-
-    char *g_unlink_name_buf;
-
-    void unlink_at_exit()
-    {
-        if (g_unlink_name_buf != nullptr) {
-            (void)unlink(g_unlink_name_buf);
-            std::free(g_unlink_name_buf);
-        }
-    }
-
-} // End of anonymous namespace
 
 MONAD_TEST_NAMESPACE_BEGIN
 
@@ -120,6 +100,9 @@ ConsumeMore:
             reinterpret_cast<monad_exec_txn_evm_output const *>(payload),
             event_ring);
         break;
+
+    default:
+        break;
     }
 
     // Look for more events until we find the end of the block (either
@@ -127,7 +110,8 @@ ConsumeMore:
     goto ConsumeMore;
 }
 
-void init_exec_event_recorder(std::string const event_ring_path)
+std::unique_ptr<OwnedEventRing>
+init_exec_event_ring(std::string const event_ring_path)
 {
     constexpr uint8_t DESCRIPTORS_SHIFT = 20;
     constexpr uint8_t PAYLOAD_BUF_SHIFT = 28; // 256 MiB
@@ -142,19 +126,14 @@ void init_exec_event_recorder(std::string const event_ring_path)
                                           CREATE_MODE);
 
     MONAD_ASSERT(ring_fd != -1);
-    if (!std::empty(event_ring_path)) {
-        g_unlink_name_buf = strdup(event_ring_path.c_str());
-        MONAD_ASSERT(g_unlink_name_buf != nullptr);
-        std::atexit(unlink_at_exit);
-    }
-
     monad_event_ring_simple_config const simple_cfg = {
         .descriptors_shift = DESCRIPTORS_SHIFT,
         .payload_buf_shift = PAYLOAD_BUF_SHIFT,
         .context_large_pages = 0,
         .content_type = MONAD_EVENT_CONTENT_TYPE_EXEC,
         .schema_hash = g_monad_exec_event_schema_hash};
-    int rc = monad_event_ring_init_simple(&simple_cfg, ring_fd, 0, MEMFD_NAME);
+    int rc = monad_event_ring_init_simple(
+        &simple_cfg, MONAD_EVENT_INIT_NO_ZERO_FILL, ring_fd, 0, MEMFD_NAME);
     MONAD_ASSERT_PRINTF(
         rc == 0,
         "event library error -- %s",
@@ -174,9 +153,11 @@ void init_exec_event_recorder(std::string const event_ring_path)
         "event library error -- %s",
         monad_event_ring_get_last_error());
 
-    // Create the execution recorder object
-    g_exec_event_recorder = std::make_unique<ExecutionEventRecorder>(
-        ring_fd, MEMFD_NAME, exec_ring);
+    int const owned_fd = dup(ring_fd);
+    MONAD_ASSERT_PRINTF(
+        owned_fd != -1, "dup(2) failed: %s (%d)", strerror(errno), errno);
+    return std::make_unique<OwnedEventRing>(
+        owned_fd, event_ring_path, exec_ring);
 }
 
 MONAD_TEST_NAMESPACE_END

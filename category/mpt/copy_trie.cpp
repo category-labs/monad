@@ -16,6 +16,7 @@
 #include <category/core/assert.h>
 #include <category/core/byte_string.hpp>
 #include <category/mpt/config.hpp>
+#include <category/mpt/detail/timeline.hpp>
 #include <category/mpt/nibbles_view.hpp>
 #include <category/mpt/node.hpp>
 #include <category/mpt/trie.hpp>
@@ -112,15 +113,20 @@ Node::SharedPtr create_node_with_two_children(
 Node::SharedPtr copy_trie_impl(
     UpdateAux &aux, Node::SharedPtr const src_root,
     NibblesView const src_prefix, Node::SharedPtr dest_root,
-    NibblesView const dest_prefix, uint64_t const dest_version)
+    NibblesView const dest_prefix, uint64_t const dest_version,
+    timeline_id const tid)
 {
     MONAD_ASSERT(aux.is_on_disk());
     auto [src_cursor, res] = find_blocking(
-        aux, src_root, src_prefix, aux.metadata_ctx().db_history_max_version());
+        aux,
+        src_root,
+        src_prefix,
+        aux.metadata_ctx().db_history_max_version(tid),
+        tid);
     MONAD_ASSERT(res == find_result::success);
-    Node &src_node = *src_cursor.node;
+    Node const &src_node = *src_cursor.node;
     if (!dest_root) {
-        auto new_node = make_node(
+        auto new_node = make_node_copy_children(
             src_node,
             dest_prefix.substr(1),
             src_node.opt_value(),
@@ -154,8 +160,8 @@ Node::SharedPtr copy_trie_impl(
         parents_and_indexes{std::move(vec_pairs)};
 
     // Insert `dest` to trie, create the `dest` node to have the same
-    // children as node at `src`. Disconnect src_node's in memory children to
-    // avoid double references
+    // children as node at `src`. Child pointers are copied (not moved) so
+    // the in-memory subtrie under `src` remains cached after the call.
     while (prefix_index < dest_prefix.nibble_size()) {
         auto const nibble = dest_prefix.get(prefix_index);
         if (node_prefix_index < node->path_nibbles_len()) {
@@ -170,9 +176,8 @@ Node::SharedPtr copy_trie_impl(
             MONAD_ASSERT(
                 prefix_index < std::numeric_limits<unsigned char>::max());
             auto const node_path = node->path_nibble_view();
-            // copy children of src_node to under `dest` prefix, move the in
-            // memory children to `dest` node
-            auto dest_latter_half = make_node(
+            // copy children of src_node to under `dest` prefix
+            auto dest_latter_half = make_node_copy_children(
                 src_node,
                 dest_prefix.substr(
                     static_cast<unsigned char>(prefix_index) + 1u),
@@ -201,8 +206,8 @@ Node::SharedPtr copy_trie_impl(
         if (node->mask & (1u << nibble)) {
             auto const index = node->to_child_index(nibble);
             if (node->next(index) == nullptr) {
-                auto next_node_ondisk =
-                    read_node_blocking(aux, node->fnext(index), dest_version);
+                auto next_node_ondisk = read_node_blocking(
+                    aux, node->fnext(index), dest_version, tid);
                 MONAD_ASSERT(next_node_ondisk != nullptr);
                 node->set_next(index, std::move(next_node_ondisk));
             }
@@ -216,7 +221,7 @@ Node::SharedPtr copy_trie_impl(
             continue;
         }
         MONAD_ASSERT(prefix_index < std::numeric_limits<unsigned char>::max());
-        auto dest_node = make_node(
+        auto dest_node = make_node_copy_children(
             src_node,
             dest_prefix.substr(static_cast<unsigned char>(prefix_index) + 1u),
             src_node.opt_value(),
@@ -236,7 +241,7 @@ Node::SharedPtr copy_trie_impl(
     if (prefix_index ==
         dest_prefix.nibble_size()) { // replace existing `dest` trie
         MONAD_ASSERT(node_prefix_index == node->path_nibbles_len());
-        new_node = make_node(
+        new_node = make_node_copy_children(
             src_node,
             node->path_nibble_view(),
             src_node.opt_value(),
@@ -269,7 +274,7 @@ Node::SharedPtr copy_trie_impl(
 Node::SharedPtr copy_trie_to_dest(
     UpdateAux &aux, Node::SharedPtr src_root, NibblesView const src_prefix,
     Node::SharedPtr dest_root, NibblesView const dest_prefix,
-    uint64_t const dest_version, bool const write_root)
+    uint64_t const dest_version, timeline_id const tid, bool const write_root)
 {
     MONAD_ASSERT(aux.is_on_disk());
     auto const expected_compact_offset =
@@ -281,11 +286,12 @@ Node::SharedPtr copy_trie_to_dest(
         src_prefix,
         std::move(dest_root),
         dest_prefix,
-        dest_version);
+        dest_version,
+        tid);
     if (write_root) {
-        write_new_root_node(aux, *dest_root, dest_version);
+        write_new_root_node(aux, *dest_root, dest_version, tid);
         MONAD_ASSERT(
-            aux.metadata_ctx().db_history_max_version() >= dest_version);
+            aux.metadata_ctx().db_history_max_version(tid) >= dest_version);
     }
     // invariant: copy_trie must preserve compaction offsets
     MONAD_ASSERT(

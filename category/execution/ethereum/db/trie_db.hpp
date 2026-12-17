@@ -32,7 +32,7 @@
 #include <category/mpt/state_machine.hpp>
 #include <category/vm/vm.hpp>
 
-#include <nlohmann/json.hpp>
+#include <nlohmann/json_fwd.hpp>
 
 #include <deque>
 #include <istream>
@@ -46,6 +46,11 @@ MONAD_NAMESPACE_BEGIN
 class TrieDb final : public ::monad::Db
 {
     ::monad::mpt::Db &db_;
+    // Invariants (on-disk mode):
+    //   curr_root_         whole root trie at version block_number_
+    //   prefix_            path to the proposal trie under
+    //                      proposal_block_id_, or finalized_nibbles when
+    //                      proposal_block_id_ is bytes32_t{}
     uint64_t block_number_;
     // bytes32_t{} represent finalized
     bytes32_t proposal_block_id_;
@@ -55,10 +60,18 @@ class TrieDb final : public ::monad::Db
     // We only want to pay that price when the cache is enabled, hence
     // the need for unique_ptr.
     std::unique_ptr<DbCache> cache_;
+    // True iff this trie reads / writes page-encoded storage (MIP-8).
+    // Set at construction; immutable. Exposed via is_page_encoded().
+    bool const page_encoded_;
 
 public:
     explicit TrieDb(mpt::Db &, bool enable_multiblock_cache = false);
     ~TrieDb();
+
+    bool is_page_encoded() const override
+    {
+        return page_encoded_;
+    }
 
     void reset_root(::monad::mpt::Node::SharedPtr root, uint64_t block_number);
     ::monad::mpt::Node::SharedPtr const &get_root() const;
@@ -66,6 +79,8 @@ public:
     virtual std::optional<Account> read_account(Address const &) override;
     virtual bytes32_t
     read_storage(Address const &, Incarnation, bytes32_t const &key) override;
+    virtual storage_page_t read_storage_page(
+        Address const &, Incarnation, bytes32_t const &page_key) override;
     virtual vm::SharedIntercode read_code(bytes32_t const &) override;
     virtual void set_block_and_prefix(
         uint64_t block_number,
@@ -73,7 +88,7 @@ public:
 
     virtual void commit(
         bytes32_t const &block_id, CommitBuilder &builder,
-        BlockHeader const &header, std::unique_ptr<StateDeltas> state_deltas,
+        BlockHeader const &header, StateDeltas const &state_deltas,
         std::function<void(BlockHeader &)> populate_header_fn) override;
 
     virtual void
@@ -91,6 +106,14 @@ public:
     virtual std::optional<bytes32_t> withdrawals_root() override;
     virtual std::string print_stats() override;
     virtual uint64_t get_block_number() const override;
+
+    // Storage-trie leaf lookups resolved from disk, hits and misses both,
+    // accumulated since the last print_stats() reset it.
+    uint64_t storage_read_count() const
+    {
+        return n_storage_no_value_.load(std::memory_order_acquire) +
+               n_storage_value_.load(std::memory_order_acquire);
+    }
 
     nlohmann::json to_json(size_t concurrency_limit = 4096);
     uint64_t get_history_length() const;
@@ -123,6 +146,12 @@ private:
     }
 
     bytes32_t merkle_root(mpt::Nibbles const &);
+
+    // read the storage page from disk, inserting into the cache on a resolved
+    // miss
+    storage_page_t load_storage_page(
+        Address const &, Incarnation, bytes32_t const &lookup_key,
+        CacheReadStatus);
 };
 
 MONAD_NAMESPACE_END

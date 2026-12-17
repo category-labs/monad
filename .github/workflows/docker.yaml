@@ -4,62 +4,88 @@ on:
   push:
     branches: ["main"]
   pull_request:
-    types: [ opened, synchronize, reopened, edited ]
+    types: [ opened, synchronize, reopened ]
+  merge_group:
+    types: [ checks_requested ]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: >
-    ${{
-      (github.event_name == 'push' && format('push-{0}-docker', github.ref))
-      || (github.event_name == 'pull_request' && format('pr-{0}-docker', github.event.pull_request.number))
-      || (github.event_name == 'workflow_dispatch' && format('workflow-dispatch-{0}-docker', github.run_id))
-      || format('{0}-docker', github.run_id)
-    }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  toolchain:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    outputs:
+      gcc: ${{ steps.versions.outputs.gcc }}
+      llvm: ${{ steps.versions.outputs.llvm }}
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - id: versions
+        run: |
+          source scripts/ubuntu-build/toolchain.env
+          echo "gcc=$GCC_VERSION" >> "$GITHUB_OUTPUT"
+          echo "llvm=$LLVM_VERSION" >> "$GITHUB_OUTPUT"
+
   build:
+    name: build (${{ matrix.CMAKE_BUILD_TYPE }}, ${{ matrix.compiler.name }})
+    needs: toolchain
     strategy:
       matrix:
         CMAKE_BUILD_TYPE: [RelWithDebInfo, Debug]
-        compiler: [{CXX: g++-15, CC: gcc-15}, {CXX: clang++-19, CC: clang-19}]
+        TOOLCHAIN: [gcc-avx2-ci]
+        compiler:
+          - name: gcc
+            CXX: g++-${{ needs.toolchain.outputs.gcc }}
+            CC: gcc-${{ needs.toolchain.outputs.gcc }}
+          - name: clang
+            CXX: clang++-${{ needs.toolchain.outputs.llvm }}
+            CC: clang-${{ needs.toolchain.outputs.llvm }}
+        include:
+          # The same build under ASan and UBSan, and the same tests bar the
+          # spec tests: under the sanitizers those are nine tenths of the
+          # suite's time, and with them the job takes 35 minutes. Clang only:
+          # GCC's ASan cannot compile the VM interpreter's must-tail calls.
+          - CMAKE_BUILD_TYPE: Debug
+            TOOLCHAIN: gcc-asan
+            CTEST_EXCLUDE_REGEX: monad_ethereum_test_
+            compiler:
+              name: clang, ASan+UBSan
+              CXX: clang++-${{ needs.toolchain.outputs.llvm }}
+              CC: clang-${{ needs.toolchain.outputs.llvm }}
 
-    runs-on: ubuntu-24.04-32
+    runs-on: ubuntu-26.04-32
+    timeout-minutes: 90
 
     steps:
-      - name: Tell git to do submodules in parallel
+      - uses: actions/checkout@v7
+
+      - name: Reserve hugepages
         run: |
-           git config --global submodule.fetchJobs 8
-
-      - name: Checkout repo and submodules
-        uses: actions/checkout@v4
-        with:
-          submodules: recursive
-
-      - name: Setup Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - run: cat /sys/devices/system/node/node0/hugepages/hugepages-2048kB/nr_hugepages
-      - run: cat /sys/devices/system/node/node0/hugepages/hugepages-1048576kB/nr_hugepages
-      - run: sudo bash -c "echo 2048 > /sys/devices/system/node/node0/hugepages/hugepages-2048kB/nr_hugepages"
-      - run: sudo bash -c "echo 8 > /sys/devices/system/node/node0/hugepages/hugepages-1048576kB/nr_hugepages"
-      - run: cat /sys/devices/system/node/node0/hugepages/hugepages-2048kB/nr_hugepages
-      - run: cat /sys/devices/system/node/node0/hugepages/hugepages-1048576kB/nr_hugepages
+          hugepages=/sys/devices/system/node/node0/hugepages
+          echo 2048 | sudo tee $hugepages/hugepages-2048kB/nr_hugepages
+          echo 8 | sudo tee $hugepages/hugepages-1048576kB/nr_hugepages
+          cat $hugepages/hugepages-*/nr_hugepages
 
       - name: Build `build_and_test` stage
-        uses: docker/build-push-action@v5
+        uses: ./.github/actions/docker-stage
         with:
-          context: .
-          file: docker/Dockerfile
-          build-args: |-
+          target: build_and_test
+          setup: true
+          submodules: true
+          build-args: |
             CC=${{ matrix.compiler.CC }}
             CXX=${{ matrix.compiler.CXX }}
             CMAKE_BUILD_TYPE=${{ matrix.CMAKE_BUILD_TYPE }}
-            TOOLCHAIN=gcc-avx2
+            TOOLCHAIN=${{ matrix.TOOLCHAIN }}
+            CTEST_EXCLUDE_REGEX=${{ matrix.CTEST_EXCLUDE_REGEX }}
           allow: security.insecure # for tests which use io_uring
-          ulimit: "memlock=-1:-1"
-          target: build_and_test
-          cache-from: type=gha,scope=base
+          cache-from: |
+            type=gha,scope=base
+            type=gha,scope=test_fixtures

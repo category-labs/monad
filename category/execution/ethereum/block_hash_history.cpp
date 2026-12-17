@@ -13,10 +13,10 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-#include <category/core/address.hpp>
 #include <category/core/assert.h>
 #include <category/core/byte_string.hpp>
 #include <category/core/bytes.hpp>
+#include <category/core/config.hpp>
 #include <category/core/hex.hpp>
 #include <category/core/int.hpp>
 #include <category/core/likely.h>
@@ -24,13 +24,12 @@
 #include <category/execution/ethereum/core/block.hpp>
 #include <category/execution/ethereum/state3/state.hpp>
 #include <category/vm/evm/explicit_traits.hpp>
-
-#include <evmc/evmc.h>
+#include <category/vm/evm/monad/revision.h>
+#include <category/vm/evm/traits.hpp>
 
 #include <cstdint>
 
 MONAD_ANONYMOUS_NAMESPACE_BEGIN
-using literals::operator""_bytes32;
 
 byte_string const BLOCK_HISTORY_CODE =
     from_hex(
@@ -39,9 +38,6 @@ byte_string const BLOCK_HISTORY_CODE =
         "fd5b5f35611fff60014303065500")
         .value();
 
-constexpr auto BLOCK_HISTORY_CODE_HASH{
-    0x6e49e66782037c0555897870e29fa5e552daf4719552131a0abce779daec0a5d_bytes32};
-
 MONAD_ANONYMOUS_NAMESPACE_END
 
 MONAD_NAMESPACE_BEGIN
@@ -49,12 +45,13 @@ MONAD_NAMESPACE_BEGIN
 template <Traits traits>
 void deploy_block_hash_history_contract(State &state)
 {
-    if constexpr (traits::evm_rev() < MONAD_ETH_PRAGUE) {
+    if constexpr (!traits::eip_2935_active()) {
         return;
     }
 
     // happy path: deploy contract if it doesn't exist
-    if (MONAD_UNLIKELY(!state.account_exists(BLOCK_HISTORY_ADDRESS))) {
+    if (MONAD_UNLIKELY(
+            !state.account_has_code_or_nonce(BLOCK_HISTORY_ADDRESS))) {
         state.create_contract(BLOCK_HISTORY_ADDRESS);
         state.set_code(BLOCK_HISTORY_ADDRESS, BLOCK_HISTORY_CODE);
         MONAD_ASSERT(
@@ -63,7 +60,8 @@ void deploy_block_hash_history_contract(State &state)
         state.set_nonce(BLOCK_HISTORY_ADDRESS, 1);
     }
 
-    // cleanup: overwrite bad code from MONAD_FOUR
+    // Monad-only workaround, not a feature: MONAD_FOUR deployed bad code and
+    // MONAD_SIX overwrites it, so this compares the revision directly.
     if constexpr (is_monad_trait_v<traits>) {
         if constexpr (traits::monad_rev() >= MONAD_SIX) {
             if (MONAD_UNLIKELY(
@@ -80,11 +78,10 @@ EXPLICIT_TRAITS(deploy_block_hash_history_contract);
 template <Traits traits>
 void set_block_hash_history(State &state, BlockHeader const &header)
 {
-    if constexpr (traits::evm_rev() < MONAD_ETH_PRAGUE) {
+    if constexpr (!traits::eip_2935_active()) {
         return;
     }
 
-    // before MONAD_SIX, nothing was being written.
     if constexpr (is_monad_trait_v<traits>) {
         if constexpr (traits::monad_rev() < MONAD_SIX) {
             return;
@@ -95,28 +92,16 @@ void set_block_hash_history(State &state, BlockHeader const &header)
         return;
     }
 
-    if (MONAD_LIKELY(state.account_exists(BLOCK_HISTORY_ADDRESS))) {
+    if (MONAD_LIKELY(
+            state.get_code_hash(BLOCK_HISTORY_ADDRESS) ==
+            BLOCK_HISTORY_CODE_HASH)) {
         uint64_t const parent_number = header.number - 1;
         uint256_t const index{parent_number % BLOCK_HISTORY_LENGTH};
-        bytes32_t const key{to_bytes(to_big_endian(index))};
+        bytes32_t const key{store_be_as<bytes32_t>(index)};
         state.set_storage(BLOCK_HISTORY_ADDRESS, key, header.parent_hash);
     }
 }
 
 EXPLICIT_TRAITS(set_block_hash_history);
-
-// Note: EIP-2935 says the get on the block hash history contract should revert
-// if the block number is outside of the block history. However, current usage
-// of this function guarantees that it is always valid.
-bytes32_t get_block_hash_history(State &state, uint64_t const block_number)
-{
-    if (MONAD_UNLIKELY(!state.account_exists(BLOCK_HISTORY_ADDRESS))) {
-        return bytes32_t{};
-    }
-
-    uint256_t const index{block_number % BLOCK_HISTORY_LENGTH};
-    return state.get_storage(
-        BLOCK_HISTORY_ADDRESS, to_bytes(to_big_endian(index)));
-}
 
 MONAD_NAMESPACE_END

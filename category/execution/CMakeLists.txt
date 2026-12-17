@@ -13,10 +13,6 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-cmake_minimum_required(VERSION 3.27)
-
-cmake_policy(SET CMP0144 NEW) # find_package uses upper-case _ROOT variables
-
 project(monad_execution)
 
 # ##############################################################################
@@ -51,11 +47,12 @@ add_library(
   "ethereum/core/contract/abi_encode.hpp"
   "ethereum/core/contract/abi_signatures.hpp"
   "ethereum/core/contract/big_endian.hpp"
-  "ethereum/core/contract/checked_math.cpp"
-  "ethereum/core/contract/checked_math.hpp"
   "ethereum/core/contract/events.hpp"
   "ethereum/core/contract/storage_array.hpp"
   "ethereum/core/contract/storage_variable.hpp"
+  "ethereum/core/ecrecover.hpp"
+  "ethereum/core/ecrecover/impl.cpp"
+  "ethereum/core/ecrecover/impl.hpp"
   "ethereum/core/fmt/account_fmt.hpp"
   "ethereum/core/fmt/address_fmt.hpp"
   "ethereum/core/fmt/block_fmt.hpp"
@@ -87,8 +84,11 @@ add_library(
   "ethereum/core/signature.hpp"
   "ethereum/core/transaction.cpp"
   "ethereum/core/transaction.hpp"
+  "ethereum/core/units.hpp"
   "ethereum/core/withdrawal.hpp"
   # ethereum/db
+  "ethereum/db/ordered_trie.cpp"
+  "ethereum/db/ordered_trie.hpp"
   "ethereum/db/block_db.cpp"
   "ethereum/db/block_db.hpp"
   "ethereum/db/commit_builder.cpp"
@@ -101,8 +101,13 @@ add_library(
   "ethereum/db/db_snapshot_filesystem.h"
   "ethereum/db/file_db.cpp"
   "ethereum/db/file_db.hpp"
+  "ethereum/db/offset_trie.hpp"
+  "ethereum/db/offset_trie.cpp"
   "ethereum/db/partial_trie_db.hpp"
   "ethereum/db/partial_trie_db.cpp"
+  "ethereum/db/state_machine_init.cpp"
+  "ethereum/db/state_machine_init.hpp"
+  "ethereum/db/storage_key.hpp"
   "ethereum/db/trie_db.cpp"
   "ethereum/db/trie_db.hpp"
   "ethereum/db/trie_rodb.hpp"
@@ -111,7 +116,6 @@ add_library(
   # ethereum/event
   "ethereum/event/exec_event_ctypes.h"
   "ethereum/event/exec_event_ctypes_metadata.c"
-  "ethereum/event/exec_event_recorder.cpp"
   "ethereum/event/exec_event_recorder.hpp"
   "ethereum/event/exec_iter_help.h"
   "ethereum/event/record_block_events.cpp"
@@ -123,31 +127,36 @@ add_library(
   # ethereum/execution
   "ethereum/block_hash_buffer.cpp"
   "ethereum/block_hash_buffer.hpp"
+  "ethereum/block_hash_buffer/util.cpp"
+  "ethereum/block_hash_buffer/util.hpp"
   "ethereum/block_hash_history.cpp"
   "ethereum/block_hash_history.hpp"
+  "ethereum/beacon_root.cpp"
+  "ethereum/beacon_root.hpp"
+  "ethereum/block_hash_history_impl.cpp"
   "ethereum/block_reward.cpp"
   "ethereum/block_reward.hpp"
   "ethereum/create_contract_address.cpp"
   "ethereum/create_contract_address.hpp"
   "ethereum/dispatch_transaction.cpp"
   "ethereum/dispatch_transaction.hpp"
-  "ethereum/evm.cpp"
-  "ethereum/evm.hpp"
-  "ethereum/evmc_host.cpp"
-  "ethereum/evmc_host.hpp"
+  "ethereum/state_host.cpp"
+  "ethereum/state_host.hpp"
   "ethereum/execute_block.cpp"
   "ethereum/execute_block.hpp"
+  "ethereum/execute_block_header.cpp"
+  "ethereum/execute_block_header.hpp"
+  "ethereum/execute_message.cpp"
+  "ethereum/execute_message.hpp"
   "ethereum/execute_transaction.cpp"
+  "ethereum/execute_transaction_no_validation.cpp"
   "ethereum/execute_transaction.hpp"
+  "ethereum/execution_modalities.hpp"
   "ethereum/fmt/event_trace_fmt.hpp"
+  "ethereum/native_transfer_log.cpp"
+  "ethereum/native_transfer_log.hpp"
   "ethereum/process_requests.cpp"
   "ethereum/process_requests.hpp"
-  "ethereum/precompiles.cpp"
-  "ethereum/precompiles.hpp"
-  "ethereum/precompiles_bls12.cpp"
-  "ethereum/precompiles_bls12.hpp"
-  "ethereum/precompiles_impl.cpp"
-  "ethereum/precompiles_gas_cost_impl.cpp"
   "ethereum/reserve_balance.cpp"
   "ethereum/reserve_balance.hpp"
   "ethereum/trace/call_frame.cpp"
@@ -183,13 +192,16 @@ add_library(
   "ethereum/state2/block_state.cpp"
   "ethereum/state2/block_state.hpp"
   "ethereum/state2/fmt/state_deltas_fmt.hpp"
+  "ethereum/state2/proposal_post_state.hpp"
   "ethereum/state2/state_deltas.hpp"
   # ethereum/state3
   "ethereum/state3/account_state.cpp"
   "ethereum/state3/account_state.hpp"
   "ethereum/state3/account_substate.hpp"
+  "ethereum/state3/page_tracker.hpp"
   "ethereum/state3/state.cpp"
   "ethereum/state3/state.hpp"
+  "ethereum/state3/state_interface.hpp"
   "ethereum/state3/version_stack.hpp"
   # ethereum/test
   "ethereum/test/test_traits_state.hpp"
@@ -199,7 +211,18 @@ add_library(
 
 add_library(
   monad_execution_native OBJECT
+  # monad/db
+  "monad/db/commit_block.cpp"
+  "monad/db/commit_block.hpp"
+  "monad/db/page_commit_builder.hpp"
+  "monad/db/page_commit_builder.cpp"
+  "monad/db/state_machine_init.cpp"
+  "monad/db/state_machine_init.hpp"
+  "monad/db/storage_page.cpp"
+  "monad/db/storage_page.hpp"
   # monad/chain
+  "monad/chain/chain_factory.cpp"
+  "monad/chain/chain_factory.hpp"
   "monad/chain/monad_chain.cpp"
   "monad/chain/monad_chain.hpp"
   "monad/chain/monad_devnet.cpp"
@@ -250,6 +273,8 @@ add_library(
   "monad/staking/config.hpp"
   "monad/staking/execute_block_prelude.cpp"
   "monad/staking/execute_block_prelude.hpp"
+  "monad/staking/priority_fee.cpp"
+  "monad/staking/priority_fee.hpp"
   "monad/staking/fuzzer/staking_contract_machine.cpp"
   "monad/staking/fuzzer/staking_contract_machine.hpp"
   "monad/staking/fuzzer/staking_contract_model.cpp"
@@ -264,6 +289,7 @@ add_library(
   "monad/staking/util/bls.hpp"
   "monad/staking/util/consensus_view.cpp"
   "monad/staking/util/consensus_view.hpp"
+  "monad/staking/util/constants.cpp"
   "monad/staking/util/constants.hpp"
   "monad/staking/util/delegator.cpp"
   "monad/staking/util/delegator.hpp"
@@ -276,13 +302,40 @@ add_library(
   # monad/state2
   "monad/state2/proposal_state.hpp")
 
+add_library(
+  monad_execution_runloop OBJECT
+  runloop/file_io.hpp
+  runloop/file_io.cpp
+  runloop/runloop_ethereum.cpp
+  runloop/runloop_ethereum.hpp
+  runloop/runloop_interface_monad.cpp
+  runloop/runloop_interface_monad.h
+  runloop/runloop_monad.cpp
+  runloop/runloop_monad.hpp
+  runloop/runloop_monad_ethblocks.cpp
+  runloop/runloop_monad_ethblocks.hpp)
+
+# ##############################################################################
+# Precompiles — extracted into a standalone OBJECT library so that the zkvm
+# build can reuse it without pulling in the full execution dependency tree.
+# ##############################################################################
+
+add_library(
+  monad_precompiles OBJECT
+  "ethereum/precompiles.cpp"
+  "ethereum/precompiles.hpp"
+  "ethereum/precompiles_gas_cost_impl.cpp"
+  "ethereum/precompiles_bls12.cpp"
+  "ethereum/precompiles_bls12.hpp"
+)
+
 target_include_directories(
   monad_execution_ethereum
   PUBLIC ${CATEGORY_MAIN_DIR}
   PUBLIC ${CMAKE_CURRENT_BINARY_DIR}/test
   PRIVATE ${Boost_INCLUDE_DIRS}
   PUBLIC ${cthash_SOURCE_DIR}/include
-  PUBLIC ${silkpre_SOURCE_DIR}/lib)
+  PRIVATE ${silkpre_SOURCE_DIR}/lib)
 
 target_include_directories(
   monad_execution_native
@@ -291,12 +344,32 @@ target_include_directories(
   PRIVATE ${Boost_INCLUDE_DIRS})
 
 target_compile_definitions(
-  monad_execution_ethereum PUBLIC MONAD_CXX_CTYPES_USE_EVMC_HPP
-                                  MONAD_CXX_CTYPES_USE_MONAD_INTS)
+  monad_execution_ethereum PUBLIC MONAD_CXX_CTYPES_USE_MONAD_INTS)
 
 target_compile_definitions(
-  monad_execution_native PUBLIC MONAD_CXX_CTYPES_USE_EVMC_HPP
-                                MONAD_CXX_CTYPES_USE_MONAD_INTS)
+  monad_execution_native PUBLIC MONAD_CXX_CTYPES_USE_MONAD_INTS)
+
+target_include_directories(
+  monad_precompiles
+  PUBLIC ${CATEGORY_MAIN_DIR}
+  PUBLIC ${silkpre_SOURCE_DIR}/lib
+  PUBLIC ${monad_crypto_SOURCE_DIR}/src)
+
+target_link_libraries(
+  monad_precompiles
+  PUBLIC monad-vm
+  PUBLIC monad_core
+  PUBLIC monad_crypto
+  PUBLIC blst::blst
+  PUBLIC c-kzg-4844
+  PRIVATE aws_lc::crypto
+  PUBLIC ethash::keccak
+  PUBLIC immer
+  PUBLIC intx::intx
+  PUBLIC nlohmann_json::nlohmann_json
+  PUBLIC silkpre
+  PUBLIC unordered_dense)
+monad_compile_options(monad_precompiles)
 
 target_link_libraries(
   monad_execution_ethereum
@@ -307,15 +380,14 @@ target_link_libraries(
   PRIVATE Boost::fiber
   PRIVATE Boost::json
   PUBLIC c-kzg-4844
+  PRIVATE monad_crypto
   PRIVATE PkgConfig::brotli
-  PRIVATE PkgConfig::crypto++
-  PUBLIC ethash::keccak
-  PUBLIC evmc
+  PRIVATE secp256k1
   PUBLIC immer
   PUBLIC intx::intx
   PUBLIC nlohmann_json::nlohmann_json
   PUBLIC quill::quill
-  PUBLIC silkpre
+  PRIVATE silkpre
   PUBLIC unordered_dense
   PUBLIC TBB::tbb)
 monad_compile_options(monad_execution_ethereum)
@@ -327,25 +399,31 @@ target_link_libraries(
   PUBLIC monad_execution_ethereum
   PUBLIC monad_core
   PUBLIC monad_trie
-  PUBLIC evmc
   PUBLIC magic_enum::magic_enum
+  PUBLIC secp256k1
   PUBLIC quill::quill)
 monad_compile_options(monad_execution_native)
+
+target_link_libraries(
+    monad_execution_runloop
+    PUBLIC monad_execution_native)
+monad_compile_options(monad_execution_runloop)
 
 # ##############################################################################
 # unit tests
 # ##############################################################################
+if(NOT CMAKE_CROSSCOMPILING)
+  monad_add_test_folder("ethereum")
+  monad_add_test_folder("monad")
 
-monad_add_test_folder("ethereum")
-monad_add_test_folder("monad")
-
-add_executable(
-    monad_staking_contract_fuzzer
-    "monad/staking/fuzzer/staking_contract_fuzzer.cpp")
-target_include_directories(
-    monad_staking_contract_fuzzer
-    PRIVATE "${CMAKE_BINARY_DIR}/test")
-target_link_libraries(
-    monad_staking_contract_fuzzer
-    PRIVATE monad_execution)
-monad_compile_options(monad_staking_contract_fuzzer)
+  add_executable(
+      monad_staking_contract_fuzzer
+      "monad/staking/fuzzer/staking_contract_fuzzer.cpp")
+  target_include_directories(
+      monad_staking_contract_fuzzer
+      PRIVATE "${CMAKE_BINARY_DIR}/test")
+  target_link_libraries(
+      monad_staking_contract_fuzzer
+      PRIVATE monad_execution)
+  monad_compile_options(monad_staking_contract_fuzzer)
+endif()

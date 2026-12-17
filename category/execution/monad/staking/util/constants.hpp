@@ -18,6 +18,7 @@
 #include <category/core/address.hpp>
 #include <category/execution/ethereum/core/contract/big_endian.hpp>
 #include <category/execution/ethereum/core/contract/storage_variable.hpp>
+#include <category/execution/ethereum/core/units.hpp>
 #include <category/execution/monad/staking/config.hpp>
 #include <category/vm/evm/traits.hpp>
 
@@ -34,8 +35,11 @@ using namespace monad::literals;
 // staking contract address
 inline constexpr Address STAKING_CA{0x1000};
 
-// 1e18 constant
-inline constexpr uint256_t MON{1000000000000000000_u256};
+inline constexpr Address PRIORITY_FEE_DIST_ADDRESS{
+    0xfee5fee5fee5fee5fee5fee5fee5fee5fee5fee5_address};
+
+// MON has the same 18-decimal denomination as ether
+inline constexpr uint256_t MON{ETHER};
 
 // accumulator precision
 inline constexpr uint256_t UNIT_BIAS{
@@ -46,7 +50,7 @@ namespace limits
 {
     constexpr uint256_t dust_threshold()
     {
-        return 1000000000; // 1e9
+        return 1_gwei;
     }
 
     constexpr uint256_t max_commission()
@@ -100,11 +104,24 @@ namespace limits
         return 50;
     };
 
+    constexpr uint256_t maximum_block_reward()
+    {
+        return 25 * MON;
+    }
+
     constexpr uint64_t withdrawal_delay()
     {
         return 1;
     }
-};
+}
+
+// staking contract function selectors
+namespace selector
+{
+    inline constexpr uint32_t REWARD = 0x791bdcf3;
+    inline constexpr uint32_t SNAPSHOT = 0x157eeb21;
+    inline constexpr uint32_t ON_EPOCH_CHANGE = 0x1d4e9f02;
+}
 
 // sanity check: commission rate doesn't exceed 100% (1e18)
 // note that: delegator_reward = (raw_reward * COMMISSION) / 1e18

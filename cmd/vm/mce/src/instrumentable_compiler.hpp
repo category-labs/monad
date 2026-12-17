@@ -19,19 +19,20 @@
 #include <stopwatch.hpp>
 
 #include <category/core/assert.h>
-#include <category/core/log.hpp>
 #include <category/vm/compiler/ir/basic_blocks.hpp>
 #include <category/vm/compiler/ir/x86.hpp>
 #include <category/vm/evm/traits.hpp>
 
 #include <asmjit/x86.h>
-#include <evmc/evmc.h>
 #include <valgrind/cachegrind.h>
 
 #include <cstdint>
+#include <cstdio>
 #include <iostream>
 #include <memory>
 #include <optional>
+#include <print>
+#include <utility>
 
 struct CompilerBinary
 {
@@ -45,9 +46,9 @@ class InstrumentableCompiler
 {
 public:
     InstrumentableCompiler(
-        asmjit::JitRuntime &rt,
+        std::shared_ptr<asmjit::JitRuntime> rt,
         monad::vm::compiler::native::CompilerConfig const &config)
-        : rt_(rt)
+        : rt_(std::move(rt))
         , config_(config)
     {
     }
@@ -96,8 +97,7 @@ public:
             monad::vm::compiler::native::compile_basic_blocks<traits>(
                 rt_, ir, config_);
         if (!nc->entrypoint()) {
-            LOG_ERROR("Compilation failed.");
-            monad::flush_logger();
+            std::println(stderr, "Compilation failed.");
             abort();
         }
 
@@ -105,6 +105,6 @@ public:
     }
 
 private:
-    asmjit::JitRuntime &rt_;
+    std::shared_ptr<asmjit::JitRuntime> rt_;
     monad::vm::compiler::native::CompilerConfig const &config_;
 };

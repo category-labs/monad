@@ -18,15 +18,22 @@ add_library(monad-vm-evm OBJECT)
 set_target_properties(monad-vm-evm PROPERTIES LINKER_LANGUAGE CXX)
 
 target_sources(monad-vm-evm PRIVATE
+    "access_status.hpp"
+    "call_status.hpp"
     "delegation.cpp"
     "delegation.hpp"
     "explicit_traits.hpp"
+    "message.hpp"
     "opcodes.hpp"
     "opcodes_xmacro.hpp"
+    "page_storage_status.hpp"
+    "result.hpp"
     "revision.cpp"
-    "revision.h"
+    "revision.hpp"
+    "storage_status.hpp"
     "switch_traits.hpp"
     "traits.hpp"
+    "tx_context.hpp"
 
     # Monad specifics
     "monad/revision.h"
@@ -37,7 +44,6 @@ target_include_directories(monad-vm-evm
 )
 
 target_link_libraries(monad-vm-evm
-    PUBLIC evmc::evmc
     PUBLIC monad_core
 )
 

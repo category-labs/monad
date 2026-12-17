@@ -13,17 +13,27 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+#include <category/core/address.hpp>
+#include <category/core/assert.h>
+#include <category/core/byte_string.hpp>
 #include <category/core/bytes.hpp>
+#include <category/core/hex.hpp>
 #include <category/core/keccak.hpp>
+#include <category/execution/ethereum/chain/chain.hpp>
 #include <category/execution/ethereum/chain/ethereum_mainnet.hpp>
 #include <category/execution/ethereum/chain/genesis_state.hpp>
+#include <category/execution/ethereum/chain/hive_net.hpp>
 #include <category/execution/ethereum/core/block.hpp>
 #include <category/execution/ethereum/core/rlp/block_rlp.hpp>
 #include <category/execution/ethereum/core/transaction.hpp>
+#include <category/execution/ethereum/core/units.hpp>
 #include <category/execution/ethereum/db/trie_db.hpp>
+#include <category/execution/ethereum/db/util.hpp>
+#include <category/execution/ethereum/execution_modalities.hpp>
 #include <category/execution/ethereum/reserve_balance.hpp>
 #include <category/execution/ethereum/state2/block_state.hpp>
 #include <category/execution/ethereum/state3/state.hpp>
+#include <category/execution/ethereum/trace/state_tracer.hpp>
 #include <category/execution/ethereum/transaction_gas.hpp>
 #include <category/execution/ethereum/validate_block.hpp>
 #include <category/execution/ethereum/validate_transaction.hpp>
@@ -38,10 +48,20 @@
 #include <category/execution/monad/validate_monad_transaction.hpp>
 #include <category/mpt/db.hpp>
 #include <category/vm/evm/explicit_traits.hpp>
+#include <category/vm/evm/revision.hpp>
 #include <category/vm/evm/traits.hpp>
+#include <category/vm/vm.hpp>
 #include <monad/test/traits_test.hpp>
 
+#include <ankerl/unordered_dense.h>
+
 #include <bitset>
+#include <cstdint>
+#include <limits>
+#include <memory>
+#include <optional>
+#include <variant>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -51,12 +71,44 @@ TYPED_TEST(MonadTraitsTest, compute_gas_refund)
 {
     uint64_t const refund = compute_gas_refund<typename TestFixture::Trait>(
         Transaction{.gas_limit = 21'000}, 20'000, 1'000);
-    if constexpr (TestFixture::REV >= MONAD_ONE) {
+    if constexpr (TestFixture::Trait::charges_gas_limit()) {
         EXPECT_EQ(refund, 0);
     }
     else {
         EXPECT_EQ(refund, 20'200);
     }
+}
+
+TEST(HiveNet, ChainConfig)
+{
+    HiveNet const chain;
+
+    EXPECT_EQ(chain.get_chain_id(), uint256_t{3503995874084926ULL});
+    // Merged from genesis (PoS): Berlin/London/Paris/Shanghai active at
+    // genesis, Cancun at timestamp 30, Prague at timestamp 60. Dispatch is
+    // purely by timestamp.
+    EXPECT_EQ(chain.get_revision(0, 0), EvmRevision::Shanghai);
+    EXPECT_EQ(chain.get_revision(3, 30), EvmRevision::Cancun);
+    EXPECT_EQ(chain.get_revision(5, 59), EvmRevision::Cancun);
+    EXPECT_EQ(chain.get_revision(6, 60), EvmRevision::Prague);
+
+    GenesisState const genesis_state = chain.get_genesis_state();
+    EXPECT_EQ(genesis_state.header.difficulty, uint256_t{0x20000});
+    EXPECT_EQ(genesis_state.header.gas_limit, 0x5f5e100);
+    EXPECT_EQ(
+        genesis_state.header.extra_data,
+        from_hex("0x68697665636861696e").value());
+    EXPECT_EQ(genesis_state.header.base_fee_per_gas, uint256_t{0x3b9aca00});
+    EXPECT_EQ(genesis_state.header.withdrawals_root, NULL_ROOT);
+
+    // Genesis hash as recorded in the Hive runner fixtures (chain.rlp).
+    mpt::Db db{std::make_unique<InMemoryMachine>()};
+    TrieDb tdb{db};
+    load_genesis_state(genesis_state, tdb);
+    BlockHeader const header = tdb.read_eth_header();
+    EXPECT_EQ(
+        to_bytes(keccak256(rlp::encode_block_header(header))),
+        0x17456e286687a308b6525a6a73852ff4c89836bfef24338cc46cdf44d28055b0_bytes32);
 }
 
 TYPED_TEST(TraitsTest, Genesis)
@@ -75,7 +127,12 @@ TYPED_TEST(TraitsTest, Genesis)
 
         auto result =
             static_validate_header<typename TestFixture::Trait>(header);
-        if constexpr (TestFixture::Trait::evm_rev() >= MONAD_ETH_PRAGUE) {
+        if constexpr (TestFixture::Trait::eip_7843_active()) {
+            // EIP-7843 (Amsterdam) requires block_access_list_hash and
+            // slot_number in the header, predating this header
+            EXPECT_TRUE(result.has_error());
+        }
+        else if constexpr (TestFixture::Trait::eip_7685_header_active()) {
             EXPECT_TRUE(result.has_value());
         }
         else {
@@ -95,10 +152,10 @@ TYPED_TEST(TraitsTest, Genesis)
             to_bytes(keccak256(rlp::encode_block_header(header)));
         EXPECT_EQ(
             hash,
-            0xb711505d8f46fc921ae824f847f26c5c3657bf6c8b9dcf07ffdf3357a143bca9_bytes32);
+            0x1b92d942a27b0433f5b1b1d7b9e50a61c6e1a1a103f62a4d6693e5095b3e2b68_bytes32);
         auto result =
             static_validate_header<typename TestFixture::Trait>(header);
-        if constexpr (TestFixture::Trait::evm_rev() < MONAD_ETH_LONDON) {
+        if constexpr (!TestFixture::Trait::eip_1559_header_active()) {
             EXPECT_TRUE(result.has_value());
         }
         else {
@@ -121,7 +178,9 @@ TYPED_TEST(TraitsTest, Genesis)
 
         auto result =
             static_validate_header<typename TestFixture::Trait>(header);
-        if constexpr (TestFixture::Trait::evm_rev() == MONAD_ETH_CANCUN) {
+        if constexpr (
+            TestFixture::Trait::eip_4844_header_active() &&
+            !TestFixture::Trait::eip_7685_header_active()) {
             EXPECT_TRUE(result.has_value());
         }
         else {
@@ -166,7 +225,7 @@ void run_revert_transaction_test(
     {
         State state{bs, Incarnation{0, 0}};
         uint256_t const initial_balance =
-            uint256_t{initial_balance_mon} * 1000000000000000000ULL;
+            uint256_t{initial_balance_mon} * ETHER;
         state.add_to_balance(SENDER, initial_balance);
         if (prevent_dip_bitset & (1 << IsDelegated)) {
             byte_string const code{
@@ -180,7 +239,7 @@ void run_revert_transaction_test(
         bs.merge(state);
     }
 
-    uint256_t const gas_fee = uint256_t{gas_fee_mon} * 1000000000000000000ULL;
+    uint256_t const gas_fee = uint256_t{gas_fee_mon} * ETHER;
     uint256_t const gas_limit = gas_fee / BASE_FEE_PER_GAS;
     MONAD_ASSERT(
         (gas_fee % BASE_FEE_PER_GAS) == 0 &&
@@ -198,7 +257,7 @@ void run_revert_transaction_test(
         senders.push_back(SENDER);
     }
     else {
-        senders.push_back(Address{2});
+        senders.emplace_back(2);
     }
     senders.emplace_back(SENDER);
     std::vector<std::vector<std::optional<Address>>> authorities = {};
@@ -206,13 +265,13 @@ void run_revert_transaction_test(
         authorities.push_back({SENDER});
     }
     else {
-        authorities.push_back({});
+        authorities.emplace_back();
     }
     if (prevent_dip_bitset & (1 << AuthorityInTransaction)) {
         authorities.push_back({SENDER});
     }
     else {
-        authorities.push_back({});
+        authorities.emplace_back();
     }
 
     // Create sets for the new ChainContext structure
@@ -229,7 +288,7 @@ void run_revert_transaction_test(
     ankerl::unordered_dense::segmented_set<Address> const
         senders_and_authorities = {SENDER};
 
-    ChainContext<traits> chain_context{
+    ChainContext<traits> const chain_context{
         .grandparent_senders_and_authorities =
             grandparent_senders_and_authorities,
         .parent_senders_and_authorities = parent_senders_and_authorities,
@@ -249,9 +308,9 @@ void run_revert_transaction_test(
             noop_state_tracer,
             chain_context);
         state.subtract_from_balance(SENDER, gas_fee);
-        uint256_t const value = uint256_t{value_mon} * 1000000000000000000ULL;
+        uint256_t const value = uint256_t{value_mon} * ETHER;
         state.subtract_from_balance(SENDER, value);
-        bool should_revert = revert_transaction<traits>(
+        bool const should_revert = revert_transaction<traits>(
             SENDER,
             tx,
             BASE_FEE_PER_GAS,
@@ -259,7 +318,8 @@ void run_revert_transaction_test(
             state,
             noop_state_tracer,
             chain_context);
-        bool should_revert_cached = revert_transaction_cached<traits>(state);
+        bool const should_revert_cached =
+            revert_transaction_cached<traits>(state);
 
         EXPECT_EQ(should_revert, expected)
             << std::bitset<64>{prevent_dip_bitset};
@@ -297,7 +357,7 @@ TYPED_TEST(
 TYPED_TEST(MonadTraitsTest, revert_transaction_no_dip_gas_fee_with_value_true)
 {
     constexpr auto should_revert = [] {
-        if (TestFixture::Trait::monad_rev() >= MONAD_FOUR) {
+        if (TestFixture::Trait::reserve_balance_active()) {
             return true;
         }
         else {
@@ -337,10 +397,9 @@ TYPED_TEST(MonadTraitsTest, revert_transaction_no_dip_gas_fee_with_value_false)
 
 TYPED_TEST(MonadTraitsTest, reserve_balance_checks_disabled_before_monad_four)
 {
-    if constexpr (TestFixture::Trait::monad_rev() < MONAD_FOUR) {
-        // For revisions before MONAD_FOUR, reserve-balance tracking must stay
-        // disabled. If it is accidentally enabled, this case hits
-        // sender_gas_fees > reserve for a non-dipping sender and throws.
+    if constexpr (!TestFixture::Trait::reserve_balance_active()) {
+        // If reserve-balance tracking were enabled here, this case would hit
+        // sender_gas_fees > reserve for a non-dipping sender and throw.
         run_revert_transaction_test<typename TestFixture::Trait>(
             (1 << IsDelegated), // not allowed to dip into reserve
             20, // initial balance (MON)
@@ -356,15 +415,12 @@ TYPED_TEST(
     sender_gas_fee_above_reserve_stays_failed_after_large_credit)
 {
     using traits = typename TestFixture::Trait;
-    if constexpr (traits::monad_rev() < MONAD_FOUR) {
+    if constexpr (!traits::reserve_balance_active()) {
         GTEST_SKIP() << "reserve-balance checks are disabled before MONAD_FOUR";
     }
 
     static constexpr Address SENDER{1};
     static constexpr uint256_t BASE_FEE_PER_GAS = 10;
-    auto const to_wei = [](uint64_t mon) {
-        return uint256_t{mon} * 1000000000000000000ULL;
-    };
 
     mpt::Db db{std::make_unique<InMemoryMachine>()};
     TrieDb tdb{db};
@@ -373,12 +429,12 @@ TYPED_TEST(
 
     {
         State init_state{bs, Incarnation{0, 0}};
-        init_state.add_to_balance(SENDER, to_wei(20));
+        init_state.add_to_balance(SENDER, 20_ether);
         MONAD_ASSERT(bs.can_merge(init_state));
         bs.merge(init_state);
     }
 
-    uint256_t const sender_gas_fee = to_wei(11); // reserve is capped at 10 MON
+    uint256_t const sender_gas_fee = 11_ether; // reserve is capped at 10 MON
     uint256_t const gas_limit_u256 = sender_gas_fee / BASE_FEE_PER_GAS;
     MONAD_ASSERT(
         (sender_gas_fee % BASE_FEE_PER_GAS) == 0 &&
@@ -430,17 +486,13 @@ TYPED_TEST(
 
 TYPED_TEST(MonadTraitsTest, staking_contract_balance_drop_does_not_revert)
 {
-    if constexpr (TestFixture::Trait::monad_rev() < MONAD_FOUR) {
+    if constexpr (!TestFixture::Trait::reserve_balance_active()) {
         GTEST_SKIP() << "reserve-balance checks are disabled before MONAD_FOUR";
     }
 
     using traits = typename TestFixture::Trait;
     constexpr Address sender{1};
     constexpr uint256_t base_fee_per_gas = 10;
-
-    auto const to_wei = [](uint64_t mon) {
-        return uint256_t{mon} * staking::MON;
-    };
 
     mpt::Db db{std::make_unique<InMemoryMachine>()};
     TrieDb tdb{db};
@@ -449,13 +501,13 @@ TYPED_TEST(MonadTraitsTest, staking_contract_balance_drop_does_not_revert)
 
     {
         State state{bs, Incarnation{0, 0}};
-        state.add_to_balance(sender, to_wei(20));
-        state.add_to_balance(staking::STAKING_CA, to_wei(10));
+        state.add_to_balance(sender, 20_ether);
+        state.add_to_balance(staking::STAKING_CA, 10_ether);
         MONAD_ASSERT(bs.can_merge(state));
         bs.merge(state);
     }
 
-    uint256_t const sender_gas_fee = to_wei(1);
+    uint256_t const sender_gas_fee = 1_ether;
     uint256_t const gas_limit_u256 = sender_gas_fee / base_fee_per_gas;
     MONAD_ASSERT(
         (sender_gas_fee % base_fee_per_gas) == 0 &&
@@ -487,7 +539,7 @@ TYPED_TEST(MonadTraitsTest, staking_contract_balance_drop_does_not_revert)
         noop_state_tracer,
         chain_context);
     state.subtract_from_balance(sender, sender_gas_fee);
-    state.subtract_from_balance(staking::STAKING_CA, to_wei(1));
+    state.subtract_from_balance(staking::STAKING_CA, 1_ether);
 
     EXPECT_FALSE(revert_transaction<traits>(
         sender,
@@ -576,9 +628,6 @@ TYPED_TEST(MonadTraitsTest, reserve_checks_code_hash)
     static constexpr Address SENDER{1};
     static constexpr Address NEW_CONTRACT{2};
     static constexpr uint64_t BASE_FEE_PER_GAS = 10;
-    auto const to_wei = [](uint64_t mon) {
-        return uint256_t{mon} * 1000000000000000000ULL;
-    };
 
     mpt::Db db{std::make_unique<InMemoryMachine>()};
     TrieDb tdb{db};
@@ -587,8 +636,8 @@ TYPED_TEST(MonadTraitsTest, reserve_checks_code_hash)
 
     {
         State init_state{bs, Incarnation{0, 0}};
-        init_state.add_to_balance(SENDER, to_wei(20));
-        init_state.add_to_balance(NEW_CONTRACT, to_wei(3));
+        init_state.add_to_balance(SENDER, 20_ether);
+        init_state.add_to_balance(NEW_CONTRACT, 3_ether);
         MONAD_ASSERT(bs.can_merge(init_state));
         bs.merge(init_state);
     }
@@ -623,7 +672,7 @@ TYPED_TEST(MonadTraitsTest, reserve_checks_code_hash)
         init_reserve_balance_context<traits>(
             state, SENDER, tx, BASE_FEE_PER_GAS, 0, noop_state_tracer, context);
         state.subtract_from_balance(SENDER, gas_cost);
-        state.subtract_from_balance(NEW_CONTRACT, to_wei(3));
+        state.subtract_from_balance(NEW_CONTRACT, 3_ether);
         byte_string const contract_code{0x60, 0x00};
         state.set_code(NEW_CONTRACT, contract_code);
     };
@@ -635,11 +684,11 @@ TYPED_TEST(MonadTraitsTest, reserve_checks_code_hash)
         SENDER, tx, BASE_FEE_PER_GAS, 0, state, noop_state_tracer, context);
     bool const should_revert_cached = revert_transaction_cached<traits>(state);
 
-    if constexpr (traits::monad_rev() < MONAD_FOUR) {
+    if constexpr (!traits::reserve_balance_active()) {
         EXPECT_FALSE(should_revert);
         EXPECT_FALSE(should_revert_cached);
     }
-    else if constexpr (traits::monad_rev() >= MONAD_EIGHT) {
+    else if constexpr (traits::reserve_balance_uses_recent_code_hash()) {
         EXPECT_FALSE(should_revert);
         EXPECT_FALSE(should_revert_cached);
     }
@@ -655,9 +704,6 @@ TYPED_TEST(MonadTraitsTest, reserve_checks_empty_code_hash)
     static constexpr Address SENDER{1};
     static constexpr Address NEW_CONTRACT{2};
     static constexpr uint64_t BASE_FEE_PER_GAS = 10;
-    auto const to_wei = [](uint64_t mon) {
-        return uint256_t{mon} * 1000000000000000000ULL;
-    };
 
     mpt::Db db{std::make_unique<InMemoryMachine>()};
     TrieDb tdb{db};
@@ -666,8 +712,8 @@ TYPED_TEST(MonadTraitsTest, reserve_checks_empty_code_hash)
 
     {
         State init_state{bs, Incarnation{0, 0}};
-        init_state.add_to_balance(SENDER, to_wei(20));
-        init_state.add_to_balance(NEW_CONTRACT, to_wei(3));
+        init_state.add_to_balance(SENDER, 20_ether);
+        init_state.add_to_balance(NEW_CONTRACT, 3_ether);
         MONAD_ASSERT(bs.can_merge(init_state));
         bs.merge(init_state);
     }
@@ -702,14 +748,14 @@ TYPED_TEST(MonadTraitsTest, reserve_checks_empty_code_hash)
     init_reserve_balance_context<traits>(
         state, SENDER, tx, BASE_FEE_PER_GAS, 0, noop_state_tracer, context);
     state.subtract_from_balance(SENDER, gas_cost);
-    state.subtract_from_balance(NEW_CONTRACT, to_wei(3));
+    state.subtract_from_balance(NEW_CONTRACT, 3_ether);
     state.set_code(NEW_CONTRACT, {});
 
     bool const should_revert = revert_transaction<traits>(
         SENDER, tx, BASE_FEE_PER_GAS, 0, state, noop_state_tracer, context);
     bool const should_revert_cached = revert_transaction_cached<traits>(state);
 
-    if constexpr (traits::monad_rev() < MONAD_FOUR) {
+    if constexpr (!traits::reserve_balance_active()) {
         EXPECT_FALSE(should_revert);
         EXPECT_FALSE(should_revert_cached);
     }
@@ -726,9 +772,6 @@ TYPED_TEST(MonadTraitsTest, reserve_checks_prefunded_init_selfdestruct)
     constexpr Address NEW_CONTRACT{2};
     constexpr Address BENEFICIARY{3};
     constexpr uint64_t BASE_FEE_PER_GAS = 10;
-    auto const to_wei = [](uint64_t mon) {
-        return uint256_t{mon} * 1000000000000000000ULL;
-    };
 
     mpt::Db db{std::make_unique<InMemoryMachine>()};
     TrieDb tdb{db};
@@ -737,8 +780,8 @@ TYPED_TEST(MonadTraitsTest, reserve_checks_prefunded_init_selfdestruct)
 
     {
         State init_state{bs, Incarnation{0, 0}};
-        init_state.add_to_balance(SENDER, to_wei(20));
-        init_state.add_to_balance(NEW_CONTRACT, to_wei(3));
+        init_state.add_to_balance(SENDER, 20_ether);
+        init_state.add_to_balance(NEW_CONTRACT, 3_ether);
         MONAD_ASSERT(bs.can_merge(init_state));
         bs.merge(init_state);
     }
@@ -781,19 +824,19 @@ TYPED_TEST(MonadTraitsTest, reserve_checks_prefunded_init_selfdestruct)
     auto const [inserted, initial_balance] =
         state.selfdestruct<traits>(NEW_CONTRACT, BENEFICIARY);
     EXPECT_TRUE(inserted);
-    EXPECT_EQ(initial_balance, to_wei(3));
+    EXPECT_EQ(initial_balance, 3_ether);
     EXPECT_EQ(state.get_balance(NEW_CONTRACT), 0);
-    EXPECT_EQ(state.get_balance(BENEFICIARY), to_wei(3));
+    EXPECT_EQ(state.get_balance(BENEFICIARY), 3_ether);
 
     bool const should_revert = revert_transaction<traits>(
         SENDER, tx, BASE_FEE_PER_GAS, 0, state, noop_state_tracer, context);
     bool const should_revert_cached = revert_transaction_cached<traits>(state);
 
-    if constexpr (traits::monad_rev() < MONAD_FOUR) {
+    if constexpr (!traits::reserve_balance_active()) {
         EXPECT_FALSE(should_revert);
         EXPECT_FALSE(should_revert_cached);
     }
-    else if constexpr (traits::monad_rev() >= MONAD_NINE) {
+    else if constexpr (traits::reserve_balance_skips_init_selfdestruct()) {
         EXPECT_FALSE(should_revert);
         EXPECT_FALSE(should_revert_cached);
     }
@@ -813,9 +856,10 @@ TYPED_TEST(MonadTraitsTest, system_transaction_sender_is_authority)
     std::vector<std::optional<Address>> const authorities = {SYSTEM_SENDER};
 
     trace::StateTracer noop_state_tracer = std::monostate{};
+    auto mode = ExecutionMode{};
     auto const res = validate_transaction<typename TestFixture::Trait>(
-        {}, {}, state, 0, authorities, noop_state_tracer);
-    if constexpr (TestFixture::Trait::monad_rev() < MONAD_FOUR) {
+        {}, {}, state, 0, authorities, noop_state_tracer, mode);
+    if constexpr (!TestFixture::Trait::staking_active()) {
         EXPECT_TRUE(res.has_value());
     }
     else {

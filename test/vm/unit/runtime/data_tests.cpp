@@ -15,11 +15,12 @@
 
 #include "fixture.hpp"
 
+#include <category/core/byte_string.hpp>
+#include <category/core/bytes.hpp>
+#include <category/core/int.hpp>
 #include <category/core/runtime/uint256.hpp>
 #include <category/vm/runtime/data.hpp>
 #include <category/vm/runtime/transmute.hpp>
-
-#include <evmc/evmc.h>
 
 #include <cstdint>
 #include <limits>
@@ -27,7 +28,7 @@
 using namespace monad;
 using namespace monad::vm;
 using namespace monad::vm::runtime;
-using namespace monad::vm::compiler::test;
+using namespace monad::vm::test;
 
 constexpr auto addr = uint256_t{678};
 constexpr auto wei = uint256_t{782374};
@@ -35,17 +36,14 @@ constexpr auto wei = uint256_t{782374};
 template <typename Trait>
 constexpr auto gas_remaining_cold_access()
 {
+    static_assert(Trait::evm_rev() >= EvmRevision::Berlin);
+
     if constexpr (is_monad_trait_v<Trait>) {
-        if constexpr (Trait::monad_rev() >= MONAD_SEVEN) {
+        if constexpr (Trait::monad_pricing_version() >= 1) {
             return 0;
         }
     }
-    if constexpr (Trait::evm_rev() <= MONAD_ETH_ISTANBUL) {
-        return 10'000;
-    }
-    else {
-        return 7'500;
-    }
+    return 7'500;
 };
 
 TYPED_TEST(RuntimeTraitsTest, BalanceCold)
@@ -116,10 +114,8 @@ TYPED_TEST(RuntimeTraitsTest, CallDataCopyAll)
     auto copy = TestFixture::wrap(calldatacopy<traits>);
 
     constexpr auto initial_gas = [] {
-        if constexpr (is_monad_trait_v<typename TestFixture::Trait>) {
-            if constexpr (TestFixture::Trait::monad_rev() >= MONAD_NINE) {
-                return 14;
-            }
+        if constexpr (TestFixture::Trait::mip_3_active()) {
+            return 14;
         }
         return 24;
     }();
@@ -140,10 +136,8 @@ TYPED_TEST(RuntimeTraitsTest, CallDataCopyPartial)
     auto copy = TestFixture::wrap(calldatacopy<traits>);
 
     constexpr auto initial_gas = [] {
-        if constexpr (is_monad_trait_v<typename TestFixture::Trait>) {
-            if constexpr (TestFixture::Trait::monad_rev() >= MONAD_NINE) {
-                return 4;
-            }
+        if constexpr (TestFixture::Trait::mip_3_active()) {
+            return 4;
         }
         return 12;
     }();
@@ -173,10 +167,8 @@ TYPED_TEST(RuntimeTraitsTest, CallDataCopyOutOfBounds)
     auto copy = TestFixture::wrap(calldatacopy<traits>);
 
     constexpr auto initial_gas = [] {
-        if constexpr (is_monad_trait_v<typename TestFixture::Trait>) {
-            if constexpr (TestFixture::Trait::monad_rev() >= MONAD_NINE) {
-                return 28;
-            }
+        if constexpr (TestFixture::Trait::mip_3_active()) {
+            return 28;
         }
         return 51;
     }();
@@ -206,10 +198,8 @@ TYPED_TEST(RuntimeTraitsTest, CodeCopyAll)
     auto copy = TestFixture::wrap(codecopy<traits>);
 
     constexpr auto initial_gas = [] {
-        if constexpr (is_monad_trait_v<typename TestFixture::Trait>) {
-            if constexpr (TestFixture::Trait::monad_rev() >= MONAD_NINE) {
-                return 14;
-            }
+        if constexpr (TestFixture::Trait::mip_3_active()) {
+            return 14;
         }
         return 24;
     }();
@@ -230,10 +220,8 @@ TYPED_TEST(RuntimeTraitsTest, CodeCopyPartial)
     auto copy = TestFixture::wrap(codecopy<traits>);
 
     constexpr auto initial_gas = [] {
-        if constexpr (is_monad_trait_v<typename TestFixture::Trait>) {
-            if constexpr (TestFixture::Trait::monad_rev() >= MONAD_NINE) {
-                return 4;
-            }
+        if constexpr (TestFixture::Trait::mip_3_active()) {
+            return 4;
         }
         return 12;
     }();
@@ -263,10 +251,8 @@ TYPED_TEST(RuntimeTraitsTest, CodeCopyOutOfBounds)
     auto copy = TestFixture::wrap(codecopy<traits>);
 
     constexpr auto initial_gas = [] {
-        if constexpr (is_monad_trait_v<typename TestFixture::Trait>) {
-            if constexpr (TestFixture::Trait::monad_rev() >= MONAD_NINE) {
-                return 28;
-            }
+        if constexpr (TestFixture::Trait::mip_3_active()) {
+            return 28;
         }
         return 51;
     }();
@@ -296,13 +282,11 @@ TYPED_TEST(RuntimeTraitsTest, ExtCodeCopy)
     auto copy = TestFixture::wrap(extcodecopy<traits>);
 
     this->host_.accounts[address_from_uint256(addr)].code =
-        evmc::bytes(this->code_.begin(), this->code_.end());
+        byte_string(this->code_.begin(), this->code_.end());
 
     constexpr auto initial_gas = [] {
-        if constexpr (is_monad_trait_v<typename TestFixture::Trait>) {
-            if constexpr (TestFixture::Trait::monad_rev() >= MONAD_NINE) {
-                return 10'003;
-            }
+        if constexpr (TestFixture::Trait::mip_3_active()) {
+            return 10'003;
         }
         return 10'006;
     }();
@@ -324,13 +308,11 @@ TYPED_TEST(RuntimeTraitsTest, ExtCodeCopyOutOfBounds)
     auto copy = TestFixture::wrap(extcodecopy<traits>);
 
     this->host_.accounts[address_from_uint256(addr)].code =
-        evmc::bytes(this->code_.begin(), this->code_.end());
+        byte_string(this->code_.begin(), this->code_.end());
 
     constexpr auto initial_gas = [] {
-        if constexpr (is_monad_trait_v<typename TestFixture::Trait>) {
-            if constexpr (TestFixture::Trait::monad_rev() >= MONAD_NINE) {
-                return 10'003;
-            }
+        if constexpr (TestFixture::Trait::mip_3_active()) {
+            return 10'003;
         }
         return 10'006;
     }();
@@ -356,7 +338,7 @@ TYPED_TEST(RuntimeTraitsTest, ExtCodeSize)
     auto size = TestFixture::wrap(extcodesize<traits>);
 
     this->host_.accounts[address_from_uint256(addr)].code =
-        evmc::bytes(this->code_.begin(), this->code_.end());
+        byte_string(this->code_.begin(), this->code_.end());
 
     this->ctx_.gas_remaining = 10'000;
 
@@ -370,7 +352,7 @@ TYPED_TEST(RuntimeTraitsTest, ExtCodeHash)
     auto hash = TestFixture::wrap(extcodehash<traits>);
 
     this->host_.accounts[address_from_uint256(addr)].codehash =
-        bytes32_from_uint256(713682);
+        store_be_as<bytes32_t>(uint256_t{713682});
 
     this->ctx_.gas_remaining = 10'000;
 
@@ -396,10 +378,8 @@ TYPED_TEST(RuntimeTraitsTest, ReturnDataCopyAll)
     auto copy = TestFixture::wrap(returndatacopy<traits>);
 
     constexpr auto initial_gas = [] {
-        if constexpr (is_monad_trait_v<typename TestFixture::Trait>) {
-            if constexpr (TestFixture::Trait::monad_rev() >= MONAD_NINE) {
-                return 14;
-            }
+        if constexpr (TestFixture::Trait::mip_3_active()) {
+            return 14;
         }
         return 24;
     }();

@@ -16,74 +16,40 @@
 #pragma once
 
 #include <category/core/address.hpp>
-#include <category/core/assert.h>
 #include <category/core/bytes.hpp>
+#include <category/core/int.hpp>
 #include <category/core/runtime/uint256.hpp>
-
-#include <evmc/evmc.h>
-#include <evmc/evmc.hpp>
-
-#include <immintrin.h>
-
-// Load `load_size` bytes from `src_buffer` and clear the remaining upper bytes
-// of the result. It is required that `load_size <= 32`. If `load_size <= 0`
-// then zero is returned.
-extern "C" __m256i
-monad_vm_runtime_load_bounded_le(uint8_t const *src_buffer, int64_t load_size);
-
-// Note: monad_vm_runtime_load_bounded_le_raw uses non-standard
-// calling convention. See transmute.S. Use the
-// monad_vm_runtime_load_bounded_le function for a version
-// using standard calling convention.
-extern "C" __m256i monad_vm_runtime_load_bounded_le_raw();
+#include <category/vm/runtime/transmute/intrinsics.hpp>
 
 namespace monad::vm::runtime
 {
-    static_assert(sizeof(evmc_address) == 20);
-    static_assert(sizeof(bytes32_t) == 32);
+    static_assert(sizeof(Address) == 20);
+    static_assert(sizeof(monad_bytes32) == 32);
     static_assert(sizeof(uint256_t) == 32);
-
-    [[gnu::always_inline]]
-    inline uint256_t
-    uint256_load_bounded_le(uint8_t const *const bytes, int64_t const max_len)
-    {
-        if (MONAD_LIKELY(max_len >= 32)) {
-            return uint256_t::load_le_unsafe(bytes);
-        }
-        return uint256_t{monad_vm_runtime_load_bounded_le(bytes, max_len)};
-    }
 
     [[gnu::always_inline]]
     inline uint256_t
     uint256_load_bounded_be(uint8_t const *const bytes, int64_t const max_len)
     {
-        return uint256_load_bounded_le(bytes, max_len).to_be();
-    }
-
-    [[gnu::always_inline]]
-    inline bytes32_t bytes32_from_uint256(uint256_t const &x)
-    {
-        bytes32_t ret;
-        x.store_be(ret.bytes);
-        return ret;
+        return bswap(uint256_load_bounded_le(bytes, max_len));
     }
 
     [[gnu::always_inline]]
     inline Address address_from_uint256(uint256_t const &x)
     {
-        auto const *bytes = x.as_bytes();
+        auto const *bytes = as_bytes(x);
 
         uint64_t t2;
         std::memcpy(&t2, bytes, 8);
-        t2 = std::byteswap(t2);
+        t2 = bswap(t2);
 
         uint64_t t1;
         std::memcpy(&t1, bytes + 8, 8);
-        t1 = std::byteswap(t1);
+        t1 = bswap(t1);
 
         uint32_t t0;
         std::memcpy(&t0, bytes + 16, 4);
-        t0 = std::byteswap(t0);
+        t0 = bswap(t0);
 
         Address ret;
         std::memcpy(ret.bytes, &t0, 4);
@@ -93,25 +59,19 @@ namespace monad::vm::runtime
     }
 
     [[gnu::always_inline]]
-    inline uint256_t uint256_from_bytes32(bytes32_t const &x)
-    {
-        return uint256_t::load_be(x.bytes);
-    }
-
-    [[gnu::always_inline]]
     inline uint256_t uint256_from_address(Address const &addr)
     {
         uint32_t t2;
         std::memcpy(&t2, addr.bytes, 4);
-        t2 = std::byteswap(t2);
+        t2 = bswap(t2);
 
         uint64_t t1;
         std::memcpy(&t1, addr.bytes + 4, 8);
-        t1 = std::byteswap(t1);
+        t1 = bswap(t1);
 
         uint64_t t0;
         std::memcpy(&t0, addr.bytes + 12, 8);
-        t0 = std::byteswap(t0);
+        t0 = bswap(t0);
 
         alignas(uint256_t) uint8_t ret[32];
         std::memcpy(ret, &t0, 8);

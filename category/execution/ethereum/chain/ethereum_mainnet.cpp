@@ -13,7 +13,10 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+#include <category/core/assert.h>
+#include <category/execution/ethereum/chain/blob_schedule.hpp>
 #include <category/execution/ethereum/chain/ethereum_mainnet.hpp>
+#include <category/vm/evm/revision.hpp>
 
 #include <category/core/config.hpp>
 #include <category/core/hex.hpp>
@@ -25,8 +28,6 @@
 #include <category/execution/ethereum/execute_transaction.hpp>
 #include <category/execution/ethereum/validate_block.hpp>
 
-#include <evmc/evmc.h>
-
 #include <boost/outcome/config.hpp>
 #include <boost/outcome/success_failure.hpp>
 #include <boost/outcome/try.hpp>
@@ -34,43 +35,56 @@
 #include <cstdint>
 #include <optional>
 
+using BOOST_OUTCOME_V2_NAMESPACE::success;
+
 MONAD_NAMESPACE_BEGIN
 
-using BOOST_OUTCOME_V2_NAMESPACE::success;
+using namespace eth_forks;
 
 uint256_t EthereumMainnet::get_chain_id() const
 {
     return 1;
 };
 
-monad_eth_revision EthereumMainnet::get_revision(
+EvmRevision EthereumMainnet::get_revision(
     uint64_t const block_number, uint64_t const timestamp) const
 {
-    if (MONAD_LIKELY(timestamp >= 1746612311)) {
-        return MONAD_ETH_PRAGUE;
+    if (MONAD_LIKELY(timestamp >= OSAKA_ACTIVATION_TIMESTAMP)) {
+        return EvmRevision::Osaka;
     }
-    else if (timestamp >= 1710338135) {
-        return MONAD_ETH_CANCUN;
+    else if (timestamp >= PRAGUE_ACTIVATION_TIMESTAMP) {
+        return EvmRevision::Prague;
     }
-    else if (timestamp >= 1681338455) {
-        return MONAD_ETH_SHANGHAI;
+    else if (timestamp >= CANCUN_ACTIVATION_TIMESTAMP) {
+        return EvmRevision::Cancun;
     }
-    else if (block_number >= 15537394) {
-        return MONAD_ETH_PARIS;
+    else if (timestamp >= SHANGHAI_ACTIVATION_TIMESTAMP) {
+        return EvmRevision::Shanghai;
     }
-    else if (block_number >= 12965000) {
-        return MONAD_ETH_LONDON;
+    else if (block_number >= PARIS_ACTIVATION_BLOCK_NUMBER) {
+        return EvmRevision::Paris;
     }
-    else if (block_number >= 12244000) {
-        return MONAD_ETH_BERLIN;
+    else if (block_number >= LONDON_ACTIVATION_BLOCK_NUMBER) {
+        return EvmRevision::London;
     }
-    else if (block_number >= 9069000) {
-        return MONAD_ETH_ISTANBUL;
-    }
-    else if (block_number >= 7280000) {
-        return MONAD_ETH_PETERSBURG;
+    else if (block_number >= BERLIN_ACTIVATION_BLOCK_NUMBER) {
+        return EvmRevision::Berlin;
     }
     MONAD_ASSERT(false, "unsupported fork");
+}
+
+BlobSchedule EthereumMainnet::get_blob_schedule(uint64_t const timestamp) const
+{
+    if (timestamp >= BPO1_ACTIVATION_TIMESTAMP) {
+        if (MONAD_LIKELY(timestamp >= BPO2_ACTIVATION_TIMESTAMP)) {
+            return BPO2_BLOB_SCHEDULE;
+        }
+        return BPO1_BLOB_SCHEDULE;
+    }
+    if (timestamp >= PRAGUE_ACTIVATION_TIMESTAMP) {
+        return PRAGUE_BLOB_SCHEDULE;
+    }
+    return CANCUN_BLOB_SCHEDULE;
 }
 
 GenesisState EthereumMainnet::get_genesis_state() const

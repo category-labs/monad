@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #include <category/core/byte_string.hpp>
+#include <category/core/int.hpp>
 #include <category/core/likely.h>
 #include <category/core/result.hpp>
 #include <category/core/rlp/config.hpp>
@@ -24,10 +25,14 @@
 #include <category/execution/ethereum/rlp/decode.hpp>
 #include <category/execution/ethereum/rlp/encode2.hpp>
 #include <category/execution/ethereum/trace/call_frame.hpp>
+#include <category/vm/evm/call_status.hpp>
 
 #include <boost/outcome/try.hpp>
 
+#include <cstddef>
+#include <cstdint>
 #include <span>
+#include <utility>
 #include <vector>
 
 MONAD_RLP_NAMESPACE_BEGIN
@@ -125,7 +130,7 @@ Result<CallFrame> decode_call_frame(byte_string_view &enc)
     BOOST_OUTCOME_TRY(call_frame.output, decode_string(payload));
     BOOST_OUTCOME_TRY(
         auto const status, decode_unsigned<unsigned char>(payload));
-    call_frame.status = static_cast<enum evmc_status_code>(status);
+    call_frame.status = static_cast<CallStatus>(status);
     BOOST_OUTCOME_TRY(call_frame.depth, decode_unsigned<uint64_t>(payload));
 
     if (MONAD_UNLIKELY(payload.empty())) {

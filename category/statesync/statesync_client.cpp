@@ -14,22 +14,30 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #include <category/core/assert.h>
+#include <category/core/byte_string.hpp>
 #include <category/core/bytes.hpp>
-#include <category/core/config.hpp>
 #include <category/core/keccak.hpp>
 #include <category/core/likely.h>
 #include <category/execution/ethereum/core/block.hpp>
 #include <category/execution/ethereum/core/rlp/block_rlp.hpp>
 #include <category/execution/ethereum/db/trie_db.hpp>
 #include <category/execution/ethereum/db/util.hpp>
+#include <category/execution/monad/db/state_machine_init.hpp>
+#include <category/mpt/update.hpp>
+#include <category/mpt/util.hpp>
 #include <category/statesync/statesync_client.h>
 #include <category/statesync/statesync_client_context.hpp>
+#include <category/statesync/statesync_messages.h>
 #include <category/statesync/statesync_protocol.hpp>
 #include <category/statesync/statesync_version.h>
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <optional>
+#include <utility>
 
 using namespace monad;
 using namespace monad::mpt;
@@ -37,16 +45,23 @@ using namespace monad::mpt;
 unsigned const MONAD_SQPOLL_DISABLED = unsigned(-1);
 
 monad_statesync_client_context *monad_statesync_client_context_create(
-    char const *const *const dbname_paths, size_t const len,
-    unsigned const sq_thread_cpu, monad_statesync_client *const sync,
+    char const *const dbname_path, unsigned const sq_thread_cpu,
+    monad_statesync_client *const sync,
     void (*statesync_send_request)(
         monad_statesync_client *, monad_sync_request))
 {
-    std::vector<std::filesystem::path> const paths{
-        dbname_paths, dbname_paths + len};
-    MONAD_ASSERT(!paths.empty());
+    // Checked before constructing the path: std::filesystem::path faults on a
+    // null pointer rather than yielding something empty to diagnose.
+    MONAD_ASSERT_PRINTF(
+        dbname_path != nullptr && *dbname_path != '\0',
+        "dbname_path must name the database's storage device");
+    std::filesystem::path const path{dbname_path};
+    // C ABI entry, runs in a foreign process; register the state machine
+    // factory so the kind-driven Db ctor can resolve the persisted `monad`
+    // kind. Idempotent: re-registration overwrites the prior factory.
+    register_monad_state_machines();
     return new monad_statesync_client_context{
-        paths,
+        path,
         sq_thread_cpu == MONAD_SQPOLL_DISABLED
             ? std::nullopt
             : std::make_optional(sq_thread_cpu),
@@ -81,6 +96,11 @@ bool monad_statesync_client_has_reached_target(
     return true;
 }
 
+// `version` is what the caller declares this client can decode, not the result
+// of a handshake: production passes monad_statesync_version(), this build's own
+// newest, so the page-record branch is the only one taken there. Peer version
+// negotiation lives in bft and gates what a *server* sends; it does not reach
+// here. Tests pass a lower value to exercise the older branch.
 void monad_statesync_client_handle_new_peer(
     monad_statesync_client_context *const ctx, uint64_t const prefix,
     uint32_t const version)
@@ -89,13 +109,12 @@ void monad_statesync_client_handle_new_peer(
     auto &ptr = ctx->protocol.at(prefix);
     // TODO: handle switching peers
     MONAD_ASSERT(!ptr);
-    switch (version) {
-    case 1:
-        ptr = std::make_unique<StatesyncProtocolV1>();
-        break;
-    default:
-        MONAD_ASSERT(false);
-    };
+    if (version >= MONAD_STATESYNC_VERSION_1_3) {
+        ptr = std::make_unique<StatesyncProtocolV1_3>(version);
+    }
+    else {
+        ptr = std::make_unique<StatesyncProtocolV1_2>(version);
+    }
 }
 
 void monad_statesync_client_handle_target(
@@ -177,6 +196,8 @@ bool monad_statesync_client_finalize(monad_statesync_client_context *const ctx)
         return false;
     }
 
+    // Roll the db forward from its synced version to the target, replaying the
+    // trailing block headers.
     if (latest_version != tgrt.number) {
         ctx->db.move_trie_version_forward(latest_version, tgrt.number);
         bytes32_t expected = tgrt.parent_hash;
@@ -214,12 +235,16 @@ bool monad_statesync_client_finalize(monad_statesync_client_context *const ctx)
                 false);
         }
     }
+
+    // The client db is page-encoded, so a target from before MIP-8 fails
+    // this root comparison rather than being detected up front.
+    ctx->tdb.set_block_and_prefix(tgrt.number);
+    if (ctx->tdb.state_root() != tgrt.state_root) {
+        return false;
+    }
+
     ctx->db.update_finalized_version(tgrt.number);
-
-    TrieDb db{ctx->db};
-    MONAD_ASSERT(db.get_block_number() == tgrt.number);
-
-    return db.state_root() == tgrt.state_root;
+    return true;
 }
 
 void monad_statesync_client_context_destroy(

@@ -15,14 +15,17 @@
 
 #include <category/core/address.hpp>
 #include <category/core/assert.h>
+#include <category/core/byte_string.hpp>
 #include <category/core/bytes.hpp>
 #include <category/core/config.hpp>
 #include <category/core/int.hpp>
-#include <category/core/monad_exception.hpp>
+#include <category/core/likely.h>
 #include <category/execution/ethereum/chain/chain.hpp>
 #include <category/execution/ethereum/core/transaction.hpp>
+#include <category/execution/ethereum/core/units.hpp>
 #include <category/execution/ethereum/reserve_balance.hpp>
 #include <category/execution/ethereum/state3/state.hpp>
+#include <category/execution/ethereum/trace/state_tracer.hpp>
 #include <category/execution/ethereum/transaction_gas.hpp>
 #include <category/execution/monad/chain/monad_chain.hpp>
 #include <category/execution/monad/reserve_balance.h>
@@ -61,7 +64,7 @@ bool dipped_into_reserve(
     MONAD_ASSERT(ctx.senders.size() == ctx.authorities.size());
 
     static constexpr bool allow_init_selfdestruct_exemption =
-        traits::monad_rev() >= MONAD_NINE;
+        traits::reserve_balance_skips_init_selfdestruct();
 
     uint256_t const gas_fees =
         uint256_t{tx.gas_limit} * gas_price<traits>(tx, base_fee_per_gas);
@@ -70,7 +73,7 @@ bool dipped_into_reserve(
         MONAD_ASSERT(orig.contains(addr));
         bytes32_t const orig_code_hash = orig.at(addr).get_code_hash();
         bytes32_t const effective_code_hash =
-            (traits::monad_rev() >= MONAD_EIGHT)
+            traits::reserve_balance_uses_recent_code_hash()
                 ? cur_account.recent().get_code_hash()
                 : orig_code_hash;
         bool effective_is_delegated = false;
@@ -194,10 +197,9 @@ bool ReserveBalance::subject_account(Address const &address)
         return false;
     }
 
-    OriginalAccountState &orig_state = state_->original_account_state(address);
-    bytes32_t const effective_code_hash = use_recent_code_hash_
-                                              ? state_->get_code_hash(address)
-                                              : orig_state.get_code_hash();
+    bytes32_t const effective_code_hash =
+        use_recent_code_hash_ ? state_->get_code_hash(address)
+                              : state_->get_original_code_hash(address);
     if (effective_code_hash == NULL_HASH) {
         return true;
     }
@@ -332,7 +334,7 @@ void ReserveBalance::init_from_tx(
             return true;
         }
         else {
-            return traits::monad_rev() < MONAD_FOUR;
+            return !traits::reserve_balance_active();
         }
     }();
 
@@ -351,12 +353,12 @@ void ReserveBalance::init_from_tx(
     MONAD_ASSERT(i < ctx.senders.size());
     MONAD_ASSERT(i < ctx.authorities.size());
     MONAD_ASSERT(ctx.senders.size() == ctx.authorities.size());
-    use_recent_code_hash_ = traits::monad_rev() >= MONAD_EIGHT;
-    allow_init_selfdestruct_exemption_ = traits::monad_rev() >= MONAD_NINE;
+    use_recent_code_hash_ = traits::reserve_balance_uses_recent_code_hash();
+    allow_init_selfdestruct_exemption_ =
+        traits::reserve_balance_skips_init_selfdestruct();
     bytes32_t const sender_code_hash =
-        use_recent_code_hash_
-            ? state_->get_code_hash(sender)
-            : state_->original_account_state(sender).get_code_hash();
+        use_recent_code_hash_ ? state_->get_code_hash(sender)
+                              : state_->get_original_code_hash(sender);
     bool const sender_can_dip = can_sender_dip_into_reserve<traits>(
         sender, i, is_delegated(*state_, sender_code_hash, state_tracer), ctx);
     tracking_enabled_ = true;
@@ -392,11 +394,11 @@ bool revert_transaction(
     uint256_t const &base_fee_per_gas, uint64_t const i, State &state,
     trace::StateTracer &state_tracer, ChainContext<traits> const &ctx)
 {
-    if constexpr (traits::monad_rev() >= MONAD_FOUR) {
+    if constexpr (traits::reserve_balance_active()) {
         return dipped_into_reserve<traits>(
             sender, tx, base_fee_per_gas, i, state_tracer, ctx, state);
     }
-    else if constexpr (traits::monad_rev() >= MONAD_ZERO) {
+    else {
         return false;
     }
 }
@@ -406,10 +408,10 @@ EXPLICIT_MONAD_TRAITS(revert_transaction);
 template <Traits traits>
 bool revert_transaction_cached(State &state)
 {
-    if constexpr (traits::monad_rev() >= MONAD_FOUR) {
+    if constexpr (traits::reserve_balance_active()) {
         return dipped_into_reserve_cached(state.rb_);
     }
-    else if constexpr (traits::monad_rev() >= MONAD_ZERO) {
+    else {
         return false;
     }
 }
@@ -453,10 +455,9 @@ template <Traits traits>
 uint256_t get_max_reserve(Address const &)
 {
     // TODO: implement precompile (support reading from orig)
-    constexpr uint256_t WEI_PER_MON{1000000000000000000};
     return uint256_t{
                monad_default_max_reserve_balance_mon(traits::monad_rev())} *
-           WEI_PER_MON;
+           ETHER;
 }
 
 EXPLICIT_MONAD_TRAITS(get_max_reserve);

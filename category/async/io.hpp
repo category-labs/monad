@@ -59,26 +59,13 @@ class AsyncIO final
 {
 private:
     friend class read_single_buffer_sender;
-    using _storage_pool = class storage_pool;
-    using chunk_t = _storage_pool::chunk_t;
-
-    struct chunk_ref_
-    {
-        chunk_t &chunk;
-        int io_uring_read_fd{-1}, io_uring_write_fd{-1}; // NOT POSIX fds!
-
-        constexpr explicit chunk_ref_(chunk_t &chunk_)
-            : chunk{chunk_}
-            , io_uring_read_fd{chunk.read_fd().first}
-            , io_uring_write_fd{chunk.write_fd(0).first}
-        {
-        }
-    };
-
     pid_t const owning_tid_;
     class storage_pool *storage_pool_{nullptr};
-    chunk_ref_ cnv_chunk_;
-    std::vector<chunk_ref_> seq_chunks_;
+    // The pool has one device, so every chunk is read and written through its
+    // descriptor: one registered-file index serves all of them. NOT POSIX fds.
+    int io_uring_read_fd_{-1}, io_uring_write_fd_{-1};
+    size_t seq_chunks_count_{0};
+    file_offset_t chunk_capacity_{0};
 
     monad::io::Ring &uring_, *wr_uring_{nullptr};
     monad::io::Buffers &rwbuf_;
@@ -154,17 +141,17 @@ public:
 
     size_t chunk_count() const noexcept
     {
-        return seq_chunks_.size();
+        return seq_chunks_count_;
     }
 
     file_offset_t chunk_capacity(size_t const id) const noexcept
     {
         MONAD_ASSERT_PRINTF(
-            id < seq_chunks_.size(),
+            id < seq_chunks_count_,
             "id %zu seq chunks size %zu",
             id,
-            seq_chunks_.size());
-        return seq_chunks_[id].chunk.capacity();
+            seq_chunks_count_);
+        return chunk_capacity_;
     }
 
     //! The instance for this thread
@@ -298,16 +285,11 @@ public:
         return poll_nonblocking(count);
     }
 
-    void wait_until_done()
+    void flush()
     {
         while (io_in_flight() > 0) {
             poll_blocking(size_t(-1));
         }
-    }
-
-    void flush()
-    {
-        wait_until_done();
     }
 
     void reset_records()
@@ -407,7 +389,7 @@ public:
 
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wpedantic"
-        ConnectedOperationType state[0];
+        ConnectedOperationType state[];
 #pragma GCC diagnostic pop
 
         constexpr registered_io_buffer_with_connected_operation() = default;
@@ -494,8 +476,6 @@ private:
             std::allocator_traits<connected_operation_storage_allocator_type_>;
         unsigned char *mem = (unsigned char *)traits::allocate(
             connected_operation_storage_pool_, 1);
-        MONAD_ASSERT_PRINTF(
-            mem != nullptr, "failed due to %s", strerror(errno));
         auto ret = std::unique_ptr<
             connected_type,
             io_connected_operation_unique_ptr_deleter>(
@@ -647,7 +627,7 @@ private:
 using erased_connected_operation_ptr =
     AsyncIO::erased_connected_operation_unique_ptr_type;
 
-static_assert(sizeof(AsyncIO) == 272);
+static_assert(sizeof(AsyncIO) == 256);
 static_assert(alignof(AsyncIO) == 8);
 
 namespace detail

@@ -14,45 +14,54 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #include "event.hpp"
-#include "runloop_ethereum.hpp"
-#include "runloop_monad.hpp"
-#include "runloop_monad_ethblocks.hpp"
 
 #include <category/core/assert.h>
 #include <category/core/basic_formatter.hpp>
 #include <category/core/cli/help_formatter.hpp>
 #include <category/core/config.hpp>
+#include <category/core/event/owned_event_ring.hpp>
 #include <category/core/fiber/priority_pool.hpp>
 #include <category/core/likely.h>
 #include <category/core/log.hpp>
 #include <category/core/monad_exception.hpp>
 #include <category/core/procfs/statm.h>
+#include <category/core/seeded_fast_hash.hpp>
 #include <category/execution/ethereum/block_hash_buffer.hpp>
+#include <category/execution/ethereum/block_hash_buffer/util.hpp>
 #include <category/execution/ethereum/chain/chain_config.h>
-#include <category/execution/ethereum/chain/ethereum_mainnet.hpp>
 #include <category/execution/ethereum/chain/genesis_state.hpp>
-#include <category/execution/ethereum/chain/hive_net.hpp>
 #include <category/execution/ethereum/core/fmt/bytes_fmt.hpp>
 #include <category/execution/ethereum/core/log_level_map.hpp>
 #include <category/execution/ethereum/core/rlp/block_rlp.hpp>
 #include <category/execution/ethereum/db/block_db.hpp>
+#include <category/execution/ethereum/db/state_machine_init.hpp>
 #include <category/execution/ethereum/db/trie_db.hpp>
+#include <category/execution/ethereum/db/util.hpp>
 #include <category/execution/ethereum/event/exec_event_ctypes.h>
+#include <category/execution/ethereum/event/exec_event_recorder.hpp>
 #include <category/execution/ethereum/precompiles.hpp>
 #include <category/execution/ethereum/state2/block_state.hpp>
 #include <category/execution/ethereum/trace/call_tracer.hpp>
 #include <category/execution/ethereum/trace/event_trace.hpp>
-#include <category/execution/monad/chain/monad_devnet.hpp>
-#include <category/execution/monad/chain/monad_mainnet.hpp>
-#include <category/execution/monad/chain/monad_testnet.hpp>
+#include <category/execution/monad/chain/chain_factory.hpp>
+#include <category/execution/monad/chain/monad_chain.hpp>
+#include <category/execution/monad/db/state_machine_init.hpp>
+#include <category/execution/runloop/runloop_ethereum.hpp>
+#include <category/execution/runloop/runloop_monad.hpp>
+#include <category/execution/runloop/runloop_monad_ethblocks.hpp>
 #include <category/mpt/ondisk_db_config.hpp>
 #include <category/statesync/statesync_server_network.hpp>
 #include <category/statesync/statesync_thread.hpp>
+#include <category/vm/evm/traits.hpp>
 #include <category/vm/vm.hpp>
 
 #include <CLI/CLI.hpp>
 
 #include <boost/outcome/try.hpp>
+
+#include <nlohmann/json.hpp>
+
+#include <quill/std/FilesystemPath.h>
 
 #include <algorithm>
 #include <chrono>
@@ -63,11 +72,9 @@
 #include <limits>
 #include <optional>
 #include <signal.h>
-#include <stdexcept>
 #include <string>
 #include <sys/sysinfo.h>
 #include <unistd.h>
-#include <vector>
 
 MONAD_NAMESPACE_BEGIN
 
@@ -105,6 +112,15 @@ void backtrace_terminate_handler()
     cxx_runtime_terminate_handler();
 }
 
+// Return `true` iff the ripemd account exists and is an empty account. This
+// is the only state where YP K.1 can affect observable behavior, via EIP-161
+// later destroying the ripemd account.
+bool ripemd_account_exists_and_is_empty(Db &db)
+{
+    auto acct = db.read_account(ripemd_address);
+    return acct && is_empty(*acct);
+}
+
 MONAD_ANONYMOUS_NAMESPACE_END
 
 using namespace monad;
@@ -130,10 +146,13 @@ try {
     bool as_eth_blocks = false;
     std::chrono::seconds block_db_timeout = std::chrono::seconds::zero();
     std::string exec_event_ring_config;
+    std::unique_ptr<OwnedEventRing> exec_event_ring;
+    std::optional<ExecutionEventRecorder> opt_exec_recorder;
     unsigned sq_thread_cpu = static_cast<unsigned>(get_nprocs() - 1);
+    bool disable_sq_thread_cpu = false;
     std::optional<unsigned> ro_sq_thread_cpu;
-    std::vector<fs::path> dbname_paths;
-    fs::path snapshot;
+    fs::path dbname_path;
+    fs::path db_stats_file;
     fs::path dump_snapshot;
     std::string statesync;
     fs::path chain_rlp_path;
@@ -162,17 +181,29 @@ try {
         sq_thread_cpu,
         "sq_thread_cpu field in io_uring_params, to specify the cpu set "
         "kernel poll thread is bound to in SQPOLL mode");
+    cli.add_flag(
+        "--disable-sq-thread-cpu,--disable_sq_thread_cpu",
+        disable_sq_thread_cpu,
+        "disable SQPOLL for the rw db (skip the kernel io_uring poll "
+        "thread); --sq-thread-cpu is ignored when set");
     cli.add_option(
         "--ro-sq-thread-cpu,--ro_sq_thread_cpu",
         ro_sq_thread_cpu,
         "sq_thread_cpu for the read only db (optional, disables SQPOLL if not "
         "specified)");
-    cli.add_option(
+    CLI::Option *const db_option = cli.add_option(
         "--db",
-        dbname_paths,
-        "A comma-separated list of previously created database paths. You can "
-        "configure the storage pool with one or more files/devices. If no "
-        "value is passed, the replay will run with an in-memory triedb");
+        dbname_path,
+        "A previously created database path. If no value is passed, the "
+        "replay will run with an in-memory triedb");
+    cli.add_option(
+           "--db-stats-file,--db_stats_file",
+           db_stats_file,
+           "Path of a file to publish triedb update counters into, for a "
+           "metrics scraper in another process to read. Must be on a "
+           "filesystem shared with that process; a tmpfs avoids writing it "
+           "back to disk")
+        ->needs(db_option);
     cli.add_option(
         "--dump-snapshot,--dump_snapshot",
         dump_snapshot,
@@ -189,24 +220,8 @@ try {
            "timeout in seconds for reading blocks from blockdb (0 = no retry)")
         ->needs(as_eth_blocks_flag);
     cli.add_option("--chain-rlp", chain_rlp_path, "path to chain rlp file");
-    auto *const group =
-        cli.add_option_group("load", "methods to initialize the db");
-    group
-        ->add_option(
-            "--snapshot", snapshot, "snapshot file path to load db from")
-        ->check([](std::string const &s) -> std::string {
-            fs::path const path{s};
-            if (!fs::is_regular_file(path / "accounts")) {
-                return "missing accounts";
-            }
-            if (!fs::is_regular_file(path / "code")) {
-                return "missing code";
-            }
-            return "";
-        });
-    group->add_option(
+    cli.add_option(
         "--statesync", statesync, "socket for statesync communication");
-    group->require_option(0, 1);
     CLI::Option const *const exec_event_ring_option =
         cli.add_option(
                "--exec-event-ring",
@@ -236,6 +251,9 @@ try {
     init_root_logger(log_level);
     LOG_INFO("running with commit '{}'", GIT_COMMIT_HASH);
 
+    auto const hash_seed = set_hash_seed();
+    LOG_INFO("execution: hashtable seed: {}", hash_seed);
+
     // Initialize the event system if --exec-event-ring is specified
     if (exec_event_ring_option->count() > 0) {
         if (empty(exec_event_ring_config)) {
@@ -246,13 +264,28 @@ try {
         }
         auto config = try_parse_event_ring_config(exec_event_ring_config);
         MONAD_ASSERT(config, "not validated by CLI11?");
-        if (init_execution_event_recorder(std::move(*config)) != 0) {
+        if (init_execution_event_ring(std::move(*config), exec_event_ring) !=
+            0) {
+            // We don't log the return code; it's reported in the extensive
+            // diagnostic logs emitted by init_execution_event_ring on failure
             LOG_ERROR(
                 "cannot continue without execution event ring `{}`",
                 exec_event_ring_config);
             return 1;
         }
+
+        if (auto ex_recorder = ExecutionEventRecorder::from_event_ring(
+                exec_event_ring->get_event_ring())) {
+            opt_exec_recorder = std::move(*ex_recorder);
+        }
+        else {
+            LOG_ERROR(
+                "event library error -- {}", monad_event_ring_get_last_error());
+            return 1;
+        }
     }
+    ExecutionEventRecorder *const exec_recorder =
+        opt_exec_recorder ? std::addressof(*opt_exec_recorder) : nullptr;
 
 #ifdef ENABLE_EVENT_TRACING
     event_tracer = create_event_tracer(trace_log);
@@ -260,7 +293,7 @@ try {
 
     MONAD_ASSERT(init_trusted_setup());
 
-    auto const db_in_memory = dbname_paths.empty();
+    auto const db_in_memory = dbname_path.empty();
     [[maybe_unused]] auto const load_start_time =
         std::chrono::steady_clock::now();
 
@@ -268,64 +301,58 @@ try {
     if (!statesync.empty()) {
         net.emplace(statesync.c_str());
     }
+
+    auto chain = make_chain(chain_config);
+
+    // The on-disk Db ctor reads the persisted state_machine_kind from
+    // db_metadata and constructs the StateMachine via the registry. The
+    // in-memory path has no metadata to read from and constructs the SM
+    // inline.
+    register_ethereum_state_machines();
+    register_monad_state_machines();
+
     mpt::Db raw_db = [&] {
         if (!db_in_memory) {
-            return mpt::Db{
-                std::make_unique<OnDiskMachine>(),
-                mpt::OnDiskDbConfig{
-                    .append = true,
-                    .compaction = !no_compaction,
-                    .rewind_to_latest_finalized = true,
-                    .rd_buffers = 8192,
-                    .wr_buffers = 32,
-                    .uring_entries = 128,
-                    .sq_thread_cpu = sq_thread_cpu,
-                    .dbname_paths = dbname_paths}};
+            return mpt::Db{mpt::OnDiskDbConfig{
+                .append = true,
+                .compaction = !no_compaction,
+                .rewind_to_latest_finalized = true,
+                .rd_buffers = 8192,
+                .wr_buffers = 32,
+                .uring_entries = 128,
+                .sq_thread_cpu = disable_sq_thread_cpu
+                                     ? std::optional<unsigned>{}
+                                     : std::optional<unsigned>{sq_thread_cpu},
+                .dbname_path = dbname_path,
+                .stats_file_path =
+                    db_stats_file.empty()
+                        ? std::optional<fs::path>{}
+                        : std::optional<fs::path>{db_stats_file}}};
         }
-        return mpt::Db{std::make_unique<InMemoryMachine>()};
-    }();
-
-    auto chain = [chain_config] -> std::unique_ptr<Chain> {
-        switch (chain_config) {
-        case CHAIN_CONFIG_ETHEREUM_MAINNET:
-            return std::make_unique<EthereumMainnet>();
-        case CHAIN_CONFIG_MONAD_DEVNET:
-            return std::make_unique<MonadDevnet>();
-        case CHAIN_CONFIG_MONAD_TESTNET:
-            return std::make_unique<MonadTestnet>();
-        case CHAIN_CONFIG_MONAD_MAINNET:
-            return std::make_unique<MonadMainnet>();
-        case CHAIN_CONFIG_HIVE_NET:
-            return std::make_unique<HiveNet>();
+        // In memory db: initialize state machine based on chain revision
+        auto const *const monad_chain =
+            dynamic_cast<MonadChain const *>(chain.get());
+        GenesisState const genesis_state = chain->get_genesis_state();
+        if (monad_chain != nullptr &&
+            mip_8_active(monad_chain->get_monad_revision(
+                genesis_state.header.timestamp))) {
+            return mpt::Db{std::make_unique<MonadInMemoryMachine>()};
         }
-        MONAD_ASSERT(false);
+        else {
+            return mpt::Db{std::make_unique<InMemoryMachine>()};
+        }
     }();
 
     TrieDb triedb{
         raw_db,
-        /*enable_multiblock_cache=*/true}; // init block number to latest
-                                           // finalized block
+        /*enable_multiblock_cache=*/true};
+
+    // Only the primary timeline is opened. A secondary timeline left over
+    // from the dual-db migration is ignored by every runloop.
+
     // Note: in memory db block number is always zero
     uint64_t const init_block_num = [&] {
-        if (!snapshot.empty()) {
-            if (triedb.get_root() != nullptr) {
-                throw std::runtime_error(
-                    "can not load checkpoint into non-empty database");
-            }
-            LOG_INFO("Loading from binary checkpoint in {}", snapshot);
-            std::ifstream accounts(snapshot / "accounts");
-            std::ifstream code(snapshot / "code");
-            auto const n = std::stoul(snapshot.stem());
-            auto root = load_from_binary(raw_db, accounts, code, n);
-            // load the eth header for snapshot
-            BlockDb block_db{block_db_path};
-            Block block;
-            MONAD_ASSERT_PRINTF(
-                block_db.get(n, block), "FATAL: Could not load block %lu", n);
-            root = load_header(std::move(root), raw_db, block.header);
-            triedb.reset_root(std::move(root), n);
-        }
-        else if (triedb.get_root() == nullptr) {
+        if (triedb.get_root() == nullptr) {
             MONAD_ASSERT(statesync.empty());
             LOG_INFO("loading from genesis");
             GenesisState const genesis_state = chain->get_genesis_state();
@@ -336,11 +363,14 @@ try {
 
     std::unique_ptr<monad::StateSyncServer> sync_server;
     if (!statesync.empty()) {
+        // Requires a page-encoded primary (asserted by the server context).
+        // The server traversal expands each page leaf into slot-format
+        // upserts, so the wire protocol is unchanged.
         sync_server = monad::make_statesync_server(monad::StateSyncServerConfig{
             .triedb = &triedb,
             .network = &net.value(),
             .ro_sq_thread_cpu = ro_sq_thread_cpu,
-            .dbname_paths = dbname_paths});
+            .dbname_path = dbname_path});
     }
 
     LOG_INFO(
@@ -372,8 +402,8 @@ try {
 
     if (!db_in_memory) {
         mpt::AsyncIOContext io_ctx{mpt::ReadOnlyOnDiskDbConfig{
-            .sq_thread_cpu = ro_sq_thread_cpu, .dbname_paths = dbname_paths}};
-        mpt::Db rodb{io_ctx};
+            .sq_thread_cpu = ro_sq_thread_cpu, .dbname_path = dbname_path}};
+        mpt::Db rodb{io_ctx, monad::mpt::timeline_id::primary};
         initialized_headers_from_triedb = init_block_hash_buffer_from_triedb(
             rodb, start_block_num, block_hash_buffer);
     }
@@ -406,6 +436,13 @@ try {
 
     Db &db = sync_server ? static_cast<Db &>(*sync_server->ctx)
                          : static_cast<Db &>(triedb);
+    // Due to YP K.1, Deletion of an Account Despite Out-of-gas, Monad does
+    // not generally support the ripemd account existing as an empty account.
+    // This is because compiled native code may revert a basic block before
+    // entry, and so can early revert a basic block without touching the
+    // ripemd account. Therefore assert that the ripemd account is in a valid
+    // state, where YP K.1 cannot affect observable behavior:
+    MONAD_ASSERT(!ripemd_account_exists_and_is_empty(db));
     auto const result = [&] {
         switch (chain_config) {
         case CHAIN_CONFIG_ETHEREUM_MAINNET:
@@ -419,7 +456,8 @@ try {
                 block_num,
                 end_block_num,
                 stop,
-                trace_calls);
+                trace_calls,
+                exec_recorder);
         case CHAIN_CONFIG_HIVE_NET:
             return runloop_ethereum(
                 *chain,
@@ -432,10 +470,11 @@ try {
                 end_block_num,
                 stop,
                 trace_calls,
+                exec_recorder,
                 chain_rlp_path);
         case CHAIN_CONFIG_MONAD_DEVNET:
         case CHAIN_CONFIG_MONAD_TESTNET:
-        case CHAIN_CONFIG_MONAD_MAINNET:
+        case CHAIN_CONFIG_MONAD_MAINNET: {
             if (as_eth_blocks) {
                 return runloop_monad_ethblocks(
                     dynamic_cast<MonadChain const &>(*chain),
@@ -448,7 +487,8 @@ try {
                     end_block_num,
                     stop,
                     trace_calls,
-                    block_db_timeout);
+                    block_db_timeout,
+                    exec_recorder);
             }
             else {
                 return runloop_monad(
@@ -462,8 +502,10 @@ try {
                     block_num,
                     end_block_num,
                     stop,
-                    trace_calls);
+                    trace_calls,
+                    exec_recorder);
             }
+        }
         }
         MONAD_ABORT_PRINTF("Unsupported chain");
     }();
@@ -503,10 +545,10 @@ try {
         LOG_INFO("Dump db of block: {}", block_num);
         mpt::AsyncIOContext io_ctx(mpt::ReadOnlyOnDiskDbConfig{
             .sq_thread_cpu = ro_sq_thread_cpu,
-            .dbname_paths = dbname_paths,
+            .dbname_path = dbname_path,
             .concurrent_read_io_limit = 128});
         mpt::Db db{io_ctx};
-        TrieDb ro_db{db};
+        TrieDb ro_db{db, false};
         write_to_file(ro_db.to_json(), dump_snapshot, block_num);
     }
     return result.has_error() ? EXIT_FAILURE : EXIT_SUCCESS;

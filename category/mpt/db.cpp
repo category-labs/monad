@@ -26,27 +26,36 @@
 #include <category/core/assert.h>
 #include <category/core/byte_string.hpp>
 #include <category/core/bytes.hpp>
+#include <category/core/config.hpp>
 #include <category/core/io/buffers.hpp>
 #include <category/core/io/ring.hpp>
 #include <category/core/log.hpp>
 #include <category/core/result.hpp>
+#include <category/core/thread_idle.hpp>
 #include <category/mpt/config.hpp>
 #include <category/mpt/db_error.hpp>
 #include <category/mpt/db_metadata_context.hpp>
+#include <category/mpt/db_stats_shm.hpp>
+#include <category/mpt/detail/timeline.hpp>
 #include <category/mpt/find_request_sender.hpp>
 #include <category/mpt/nibbles_view.hpp>
 #include <category/mpt/node.hpp>
 #include <category/mpt/node_cache.hpp>
 #include <category/mpt/node_cursor.hpp>
 #include <category/mpt/ondisk_db_config.hpp>
+#include <category/mpt/state_machine_kind.hpp>
 #include <category/mpt/traverse.hpp>
+#include <category/mpt/traverse_ordered.hpp>
 #include <category/mpt/trie.hpp>
 #include <category/mpt/update.hpp>
 #include <category/mpt/util.hpp>
 
 #include <boost/fiber/operations.hpp>
 
+#include <algorithm>
+#include <array>
 #include <atomic>
+#include <bit>
 #include <cerrno>
 #include <chrono>
 #include <condition_variable>
@@ -57,6 +66,8 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
+#include <span>
 #include <thread>
 #include <utility>
 #include <variant>
@@ -64,10 +75,26 @@
 
 #include <fcntl.h>
 #include <linux/fs.h>
+#include <pthread.h>
 #include <unistd.h>
 
 #undef BLOCK_SIZE // without this concurrentqueue.h gets sad
 #include <concurrentqueue.h>
+
+MONAD_ANONYMOUS_NAMESPACE_BEGIN
+
+// Size the completion queue to hold every read that can be in flight
+monad::io::RingConfig read_ring_config(
+    unsigned const uring_entries, std::optional<unsigned> const sq_thread_cpu,
+    unsigned const concurrent_read_io_limit)
+{
+    MONAD_ASSERT(concurrent_read_io_limit > 0);
+    monad::io::RingConfig config{uring_entries, sq_thread_cpu};
+    config.cq_entries = std::bit_ceil(2 * concurrent_read_io_limit);
+    return config;
+}
+
+MONAD_ANONYMOUS_NAMESPACE_END
 
 MONAD_MPT_NAMESPACE_BEGIN
 
@@ -76,6 +103,7 @@ struct Db::Impl
     virtual ~Impl() = default;
 
     virtual UpdateAux &aux() = 0;
+
     virtual Node::SharedPtr upsert_fiber_blocking(
         Node::SharedPtr, UpdateList &&, uint64_t, bool enable_compaction,
         bool can_write_to_fast, bool write_root) = 0;
@@ -86,12 +114,16 @@ struct Db::Impl
         NodeCursor const &root, NibblesView const &key, uint64_t version) = 0;
     virtual size_t prefetch_fiber_blocking(Node::SharedPtr const &) = 0;
     virtual Node::SharedPtr load_root_for_version(uint64_t version) = 0;
+
     virtual size_t poll(bool blocking, size_t count) = 0;
     virtual bool traverse_fiber_blocking(
         Node::SharedPtr, TraverseMachine &, uint64_t version,
         size_t concurrency_limit) = 0;
     virtual void
     move_trie_version_fiber_blocking(uint64_t src, uint64_t dest) = 0;
+    virtual timeline_id tid() const = 0;
+
+    virtual mpt::state_machine_kind state_machine_type() const = 0;
 };
 
 AsyncIOContext::AsyncIOContext(ReadOnlyOnDiskDbConfig const &options)
@@ -100,14 +132,15 @@ AsyncIOContext::AsyncIOContext(ReadOnlyOnDiskDbConfig const &options)
         pool_options.open_read_only = true;
         pool_options.disable_mismatching_storage_pool_check =
             options.disable_mismatching_storage_pool_check;
-        MONAD_ASSERT(!options.dbname_paths.empty());
+        MONAD_ASSERT(!options.dbname_path.empty());
         return async::storage_pool{
-            options.dbname_paths,
+            options.dbname_path,
             async::storage_pool::mode::open_existing,
             pool_options};
     }()}
-    , read_ring{monad::io::RingConfig{
-          options.uring_entries, options.sq_thread_cpu}}
+    , read_ring{read_ring_config(
+          options.uring_entries, options.sq_thread_cpu,
+          options.concurrent_read_io_limit)}
     , buffers{io::make_buffers_for_read_only(
           read_ring, options.rd_buffers,
           async::AsyncIO::MONAD_IO_BUFFERS_READ_SIZE)}
@@ -122,33 +155,36 @@ AsyncIOContext::AsyncIOContext(OnDiskDbConfig const &options)
     : pool{[&] -> async::storage_pool {
         async::storage_pool::creation_flags pool_options;
         pool_options.num_cnv_chunks = options.root_offsets_chunk_count + 1;
+        pool_options.set_chunk_capacity(options.chunk_capacity);
         auto const len = options.file_size_db * 1024 * 1024 * 1024 + 24576;
-        if (options.dbname_paths.empty()) {
+        if (options.dbname_path.empty()) {
             return async::storage_pool{
                 async::use_anonymous_sized_inode_tag{}, len, pool_options};
         }
         // initialize db file on disk
-        for (auto const &dbname_path : options.dbname_paths) {
-            if (!std::filesystem::exists(dbname_path)) {
-                int const fd = ::open(
-                    dbname_path.c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
-                MONAD_ASSERT_PRINTF(
-                    fd != -1, "open failed due to %s", strerror(errno));
-                auto const unfd =
-                    monad::make_scope_exit([fd]() noexcept { ::close(fd); });
-                MONAD_ASSERT_PRINTF(
-                    ::ftruncate(fd, len) != -1,
-                    "ftruncate failed due to %s",
-                    strerror(errno));
-            }
+        if (!std::filesystem::exists(options.dbname_path)) {
+            int const fd = ::open(
+                options.dbname_path.c_str(),
+                O_CREAT | O_RDWR | O_CLOEXEC,
+                0600);
+            MONAD_ASSERT_PRINTF(
+                fd != -1, "open failed due to %s", strerror(errno));
+            auto const unfd =
+                monad::make_scope_exit([fd]() noexcept { ::close(fd); });
+            MONAD_ASSERT_PRINTF(
+                ::ftruncate(fd, len) != -1,
+                "ftruncate failed due to %s",
+                strerror(errno));
         }
         return async::storage_pool{
-            options.dbname_paths,
+            options.dbname_path,
             options.append ? async::storage_pool::mode::open_existing
                            : async::storage_pool::mode::truncate,
             pool_options};
     }()}
-    , read_ring{{options.uring_entries, options.sq_thread_cpu}}
+    , read_ring{read_ring_config(
+          options.uring_entries, options.sq_thread_cpu,
+          options.concurrent_read_io_limit)}
     , write_ring{io::RingConfig{options.wr_buffers}}
     , buffers{io::make_buffers_for_segregated_read_write(
           read_ring, *write_ring, options.rd_buffers, options.wr_buffers,
@@ -164,12 +200,16 @@ AsyncIOContext::AsyncIOContext(OnDiskDbConfig const &options)
 class Db::ROOnDiskBlocking final : public Db::Impl
 {
     UpdateAux aux_;
+    timeline_id const tid_;
 
 public:
-    explicit ROOnDiskBlocking(AsyncIOContext &io_ctx)
+    ROOnDiskBlocking(AsyncIOContext &io_ctx, timeline_id const tid)
         : aux_(io_ctx.io)
+        , tid_{tid}
     {
     }
+
+    virtual ~ROOnDiskBlocking() = default;
 
     virtual UpdateAux &aux() override
     {
@@ -190,12 +230,12 @@ public:
             return {NodeCursor{}, find_result::root_node_is_null_failure};
         }
         // the root we last loaded does not contain the version we want to find
-        if (!aux().metadata_ctx().version_is_valid_ondisk(version)) {
+        if (!aux().metadata_ctx().version_is_valid_ondisk(version, tid_)) {
             return {NodeCursor{}, find_result::version_no_longer_exist};
         }
-        auto const res = find_blocking(aux(), root, key, version);
+        auto const res = find_blocking(aux(), root, key, version, tid_);
         // verify version still valid in history after success
-        return aux().metadata_ctx().version_is_valid_ondisk(version)
+        return aux().metadata_ctx().version_is_valid_ondisk(version, tid_)
                    ? res
                    : find_cursor_result_type{
                          NodeCursor{}, find_result::version_no_longer_exist};
@@ -229,19 +269,29 @@ public:
         size_t const concurrency_limit) override
     {
         return preorder_traverse_ondisk(
-            aux(), std::move(node), machine, version, concurrency_limit);
+            aux(), std::move(node), machine, version, tid_, concurrency_limit);
     }
 
     virtual Node::SharedPtr
     load_root_for_version(uint64_t const version) override
     {
         auto const root_offset =
-            aux().metadata_ctx().get_root_offset_at_version(version);
+            aux().metadata_ctx().get_root_offset_at_version(version, tid_);
         if (root_offset == INVALID_OFFSET) {
             return nullptr;
         }
 
-        return read_node_blocking(aux(), root_offset, version);
+        return read_node_blocking(aux(), root_offset, version, tid_);
+    }
+
+    virtual timeline_id tid() const override
+    {
+        return tid_;
+    }
+
+    virtual mpt::state_machine_kind state_machine_type() const override
+    {
+        return aux_.metadata_ctx().get_state_machine_kind(tid_);
     }
 };
 
@@ -268,7 +318,14 @@ public:
         bool, bool) override
     {
         return aux_.do_update(
-            std::move(root), *machine_, std::move(list), version, false);
+            std::move(root),
+            *machine_,
+            std::move(list),
+            version,
+            /*compaction=*/false,
+            /*can_write_to_fast=*/true,
+            /*write_root=*/true,
+            timeline_id::primary);
     }
 
     virtual Node::SharedPtr copy_trie_fiber_blocking(
@@ -282,7 +339,7 @@ public:
         NodeCursor const &root, NibblesView const &key,
         uint64_t const version) override
     {
-        return find_blocking(aux(), root, key, version);
+        return find_blocking(aux(), root, key, version, timeline_id::primary);
     }
 
     virtual size_t prefetch_fiber_blocking(Node::SharedPtr const &) override
@@ -311,6 +368,17 @@ public:
     {
         return nullptr;
     }
+
+    virtual timeline_id tid() const override
+    {
+        return timeline_id::primary;
+    }
+
+    virtual mpt::state_machine_kind state_machine_type() const override
+    {
+        MONAD_ASSERT(machine_);
+        return machine_->kind();
+    }
 };
 
 class OnDiskDbServiceThread
@@ -326,6 +394,7 @@ public:
         bool enable_compaction;
         bool can_write_to_fast;
         bool write_root;
+        timeline_id tid;
     };
 
     struct FiberCopyTrieRequest
@@ -336,6 +405,7 @@ public:
         Node::SharedPtr dest_root;
         NibblesView dest;
         uint64_t dest_version;
+        timeline_id tid;
         bool write_root;
     };
 
@@ -353,6 +423,7 @@ public:
         std::reference_wrapper<TraverseMachine> machine;
         uint64_t version;
         size_t concurrency_limit;
+        timeline_id tid{timeline_id::primary};
     };
 
     struct MoveSubtrieRequest
@@ -360,27 +431,30 @@ public:
         ::boost::fibers::promise<void> promise;
         uint64_t src;
         uint64_t dest;
+        timeline_id tid;
     };
 
     struct FiberLoadRootVersionRequest
     {
         ::boost::fibers::promise<Node::SharedPtr> promise;
         uint64_t version;
+        timeline_id tid;
     };
 
-    struct RODbFiberFindOwningNodeRequest
+    struct FiberFindOwningNodeRequest
     {
         ::boost::fibers::promise<find_result_type<NodeCursor>> promise;
         NodeCursor start;
         NibblesView key;
         uint64_t version;
+        timeline_id tid;
     };
 
     using Comms = std::variant<
         std::monostate, fiber_find_request_t, FiberUpsertRequest,
         FiberLoadAllFromBlockRequest, FiberTraverseRequest, MoveSubtrieRequest,
         FiberLoadRootVersionRequest, FiberCopyTrieRequest,
-        RODbFiberFindOwningNodeRequest>;
+        FiberFindOwningNodeRequest>;
 
 private:
     ::moodycamel::ConcurrentQueue<Comms> comms_;
@@ -391,8 +465,38 @@ private:
     {
         OnDiskDbServiceThread *parent;
         AsyncIOContext async_io;
+        // Declared before aux so it outlives the aux that points at it.
+        std::optional<DbStatsPublisher> stats_publisher;
         UpdateAux aux;
         std::atomic<bool> sleeping{false}, done{false};
+
+        static constexpr uint64_t THREAD_IDLE_PUBLISH_INTERVAL_NS =
+            1'000'000'000;
+        uint64_t last_thread_idle_publish_ns{0};
+        std::array<ThreadIdleSample, ThreadIdleRegistry::MAX_THREADS>
+            last_thread_idle_samples{};
+        size_t last_thread_idle_count{0};
+
+        void maybe_publish_thread_idle(uint64_t const now_ns)
+        {
+            if (!stats_publisher.has_value() ||
+                now_ns - last_thread_idle_publish_ns <
+                    THREAD_IDLE_PUBLISH_INTERVAL_NS) {
+                return;
+            }
+            std::array<ThreadIdleSample, ThreadIdleRegistry::MAX_THREADS>
+                samples;
+            size_t const n = ThreadIdleRegistry::global().snapshot(samples);
+            auto const current = std::span{samples}.first(n);
+            keep_idle_monotonic(
+                current,
+                std::span{last_thread_idle_samples}.first(
+                    last_thread_idle_count));
+            stats_publisher->publish_thread_idle(current);
+            std::ranges::copy(current, last_thread_idle_samples.begin());
+            last_thread_idle_count = n;
+            last_thread_idle_publish_ns = now_ns;
+        }
 
         DbAsyncWorker(
             OnDiskDbServiceThread *const parent,
@@ -407,8 +511,15 @@ private:
             OnDiskDbServiceThread *const parent, OnDiskDbConfig const &options)
             : parent(parent)
             , async_io(options)
+            , stats_publisher(
+                  options.stats_file_path.has_value()
+                      ? DbStatsPublisher::create(*options.stats_file_path)
+                      : std::nullopt)
             , aux{async_io.io, options.fixed_history_length}
         {
+            if (stats_publisher.has_value()) {
+                aux.set_stats_publisher(&stats_publisher.value());
+            }
             if (options.rewind_to_latest_finalized) {
                 auto const latest_block_id =
                     aux.metadata_ctx().get_latest_finalized_version();
@@ -426,11 +537,10 @@ private:
             inflight_map_owning_t inflight;
             NodeCache node_cache{node_lru_max_mem};
 
-            Comms request;
             unsigned did_nothing_count = 0;
             while (!done.load(std::memory_order_acquire)) {
                 bool did_nothing = true;
-                if (parent->comms_.try_dequeue(request)) {
+                if (Comms request; parent->comms_.try_dequeue(request)) {
                     if (auto *req = std::get_if<8>(&request); req != nullptr) {
                         if (req->start.is_valid()) {
                             find_owning_notify_fiber_future(
@@ -440,7 +550,8 @@ private:
                                 std::move(req->promise),
                                 req->start,
                                 req->key,
-                                req->version);
+                                req->version,
+                                req->tid);
                         }
                         else {
                             MONAD_ASSERT(req->key.empty());
@@ -449,19 +560,21 @@ private:
                                 node_cache,
                                 inflight,
                                 std::move(req->promise),
-                                req->version);
+                                req->version,
+                                req->tid);
                         }
                     }
                     else if (auto *req = std::get_if<4>(&request);
                              req != nullptr) {
                         // verify version is valid
                         if (aux.metadata_ctx().version_is_valid_ondisk(
-                                req->version)) {
+                                req->version, req->tid)) {
                             req->promise.set_value(preorder_traverse_ondisk(
                                 aux,
                                 std::move(req->root),
                                 req->machine,
                                 req->version,
+                                req->tid,
                                 req->concurrency_limit));
                         }
                         else {
@@ -483,6 +596,8 @@ private:
                 if (did_nothing_count > 1000000) {
                     std::unique_lock g(parent->lock_);
                     sleeping.store(true, std::memory_order_release);
+                    // Pairs with the fence in submit()
+                    std::atomic_thread_fence(std::memory_order_seq_cst);
                     /* Very irritatingly, Boost.Fiber may have fibers scheduled
                      which weren't ready before, and if we sleep forever here
                      then they never run and cause anything waiting on them to
@@ -501,11 +616,19 @@ private:
         // Runs in the triedb worker thread
         void rwdb_run()
         {
-            Comms request;
             unsigned did_nothing_count = 0;
+            constexpr char thread_name[] = "triedb rw";
+            pthread_setname_np(pthread_self(), thread_name);
+            auto const idle_registration =
+                ThreadIdleRegistry::global().claim(thread_name);
+            ThreadIdleCounter *const idle_counter = idle_registration.counter();
             while (!done.load(std::memory_order_acquire)) {
+                // Taken before the iteration because poll_nonblocking runs
+                // completion handlers, whose work must count as busy.
+                uint64_t const iteration_start_ns = monotonic_ns();
                 bool did_nothing = true;
-                if (parent->comms_.try_dequeue(request)) {
+                bool dequeued = false;
+                if (Comms request; parent->comms_.try_dequeue(request)) {
                     if (auto *req = std::get_if<1>(&request); req != nullptr) {
                         find_notify_fiber_future(
                             aux, std::move(req->promise), req->start, req->key);
@@ -519,7 +642,8 @@ private:
                             req->version,
                             req->enable_compaction,
                             req->can_write_to_fast,
-                            req->write_root));
+                            req->write_root,
+                            req->tid));
                     }
                     else if (auto *req = std::get_if<3>(&request);
                              req != nullptr) {
@@ -530,12 +654,13 @@ private:
                              req != nullptr) {
                         // verify version is valid
                         if (aux.metadata_ctx().version_is_valid_ondisk(
-                                req->version)) {
+                                req->version, req->tid)) {
                             req->promise.set_value(preorder_traverse_ondisk(
                                 aux,
                                 std::move(req->root),
                                 req->machine,
                                 req->version,
+                                req->tid,
                                 req->concurrency_limit));
                         }
                         else {
@@ -544,17 +669,22 @@ private:
                     }
                     else if (auto *req = std::get_if<5>(&request);
                              req != nullptr) {
-                        aux.move_trie_version_forward(req->src, req->dest);
+                        aux.move_trie_version_forward(
+                            req->src, req->dest, req->tid);
                         req->promise.set_value();
                     }
                     else if (auto *req = std::get_if<6>(&request);
                              req != nullptr) {
                         auto const root_offset =
                             aux.metadata_ctx().get_root_offset_at_version(
-                                req->version);
-                        MONAD_ASSERT(root_offset != INVALID_OFFSET);
-                        req->promise.set_value(
-                            read_node_blocking(aux, root_offset, req->version));
+                                req->version, req->tid);
+                        if (root_offset == INVALID_OFFSET) {
+                            req->promise.set_value(nullptr);
+                        }
+                        else {
+                            req->promise.set_value(read_node_blocking(
+                                aux, root_offset, req->version, req->tid));
+                        }
                     }
                     else if (auto *req = std::get_if<7>(&request);
                              req != nullptr) {
@@ -565,12 +695,23 @@ private:
                             std::move(req->dest_root),
                             req->dest,
                             req->dest_version,
+                            req->tid,
                             req->write_root);
                         req->promise.set_value(std::move(root));
                     }
                     did_nothing = false;
+                    dequeued = true;
                 }
-                async_io.io.poll_nonblocking(1);
+                size_t const reaped = async_io.io.poll_nonblocking(1);
+                if (idle_counter != nullptr) {
+                    if (dequeued || reaped != 0) {
+                        idle_counter->mark_busy_at(iteration_start_ns);
+                    }
+                    else {
+                        idle_counter->mark_idle_at(iteration_start_ns);
+                    }
+                }
+                maybe_publish_thread_idle(iteration_start_ns);
                 if (did_nothing && async_io.io.io_in_flight() > 0) {
                     did_nothing = false;
                 }
@@ -581,8 +722,13 @@ private:
                     did_nothing_count = 0;
                 }
                 if (did_nothing_count > 1000000) {
+                    if (idle_counter != nullptr) {
+                        idle_counter->mark_idle();
+                    }
                     std::unique_lock g(parent->lock_);
                     sleeping.store(true, std::memory_order_release);
+                    // Pairs with the fence in submit()
+                    std::atomic_thread_fence(std::memory_order_seq_cst);
                     /* Very irritatingly, Boost.Fiber may have fibers scheduled
                      which weren't ready before, and if we sleep forever here
                      then they never run and cause anything waiting on them to
@@ -654,6 +800,10 @@ public:
     {
         MONAD_ASSERT(worker_ != nullptr);
         comms_.enqueue(std::move(request));
+        // Pairs with the worker's pre-sleep fence: each side stores, then
+        // loads what the other side stored. Neither lock_ nor acquire/release
+        // orders a store before a later load.
+        std::atomic_thread_fence(std::memory_order_seq_cst);
         if (worker_->sleeping.load(std::memory_order_acquire)) {
             std::unique_lock const g(lock_);
             cond_.notify_one();
@@ -676,23 +826,53 @@ public:
 class Db::RWOnDisk final : public Impl
 {
     std::shared_ptr<OnDiskDbServiceThread> worker_thread_;
-    // instantiated at construction and never changed, so safe to read without
-    // synchronization after constructor finishes
+    // Owned by this RWOnDisk. Reset by promote_secondary_to_primary: the
+    // promoted trie was written with the sibling's machine, so any upsert
+    // on this Db before close+reopen would corrupt hashes. A null check
+    // before each upsert traps that mistake.
     std::unique_ptr<StateMachine> machine_;
+    timeline_id const tid_;
     bool const compaction_;
+
+    // A write_root=false upsert leaves V unflushed on this RWOnDisk's
+    // timeline. Per-RWOnDisk because tid_ is fixed at construction.
     uint64_t unflushed_version_{INVALID_BLOCK_NUM};
 
 public:
     RWOnDisk(
         std::shared_ptr<OnDiskDbServiceThread> worker_thread,
-        std::unique_ptr<StateMachine> machine, bool compaction)
+        std::unique_ptr<StateMachine> machine, timeline_id const tid,
+        bool const compaction)
         : worker_thread_(std::move(worker_thread))
         , machine_{std::move(machine)}
+        , tid_{tid}
         , compaction_{compaction}
-        , unflushed_version_{INVALID_BLOCK_NUM}
     {
         MONAD_ASSERT(worker_thread_ != nullptr);
         MONAD_ASSERT(machine_);
+    }
+
+    void clear_machine() noexcept
+    {
+        machine_.reset();
+    }
+
+    // Returns a fresh RWOnDisk wired to the same worker thread (and thus the
+    // same UpdateAux, AsyncIO, and storage pool) but bound to a different
+    // machine + timeline. Used to mint a secondary Db that shares the
+    // primary's underlying service thread.
+    std::unique_ptr<RWOnDisk> spawn_sibling(
+        std::unique_ptr<StateMachine> machine, timeline_id const tid) const
+    {
+        MONAD_ASSERT(machine_ != nullptr);
+        MONAD_ASSERT(machine != nullptr);
+        return std::make_unique<RWOnDisk>(
+            worker_thread_, std::move(machine), tid, compaction_);
+    }
+
+    long worker_thread_use_count() const noexcept
+    {
+        return worker_thread_.use_count();
     }
 
     virtual UpdateAux &aux() override
@@ -705,11 +885,11 @@ public:
         NodeCursor const &start, NibblesView const &key,
         uint64_t const version) override
     {
-        // It's sufficient to validate the version once before starting the
-        // lookup, because RWDb never performs upserts concurrently with reads.
-        // Skip version check if looking up from an unflushed version
+        // Validating once suffices — RWDb does not interleave upserts and
+        // reads. An unflushed-version hit on this timeline bypasses the
+        // ondisk check since the version is in-memory only.
         if (unflushed_version_ != version &&
-            !aux().metadata_ctx().version_is_valid_ondisk(version)) {
+            !aux().metadata_ctx().version_is_valid_ondisk(version, tid_)) {
             return {NodeCursor{}, find_result::version_no_longer_exist};
         }
         ::boost::fibers::promise<find_cursor_result_type> promise;
@@ -725,11 +905,12 @@ public:
         bool const enable_compaction, bool const can_write_to_fast,
         bool const write_root) override
     {
+        MONAD_ASSERT(machine_ != nullptr);
         if (unflushed_version_ != INVALID_BLOCK_NUM &&
             unflushed_version_ != version) {
-            LOG_WARNING_CFORMAT(
-                "Update version %lu while db hasn't flushed the last update on "
-                "version %lu, the unflushed progress will be lost after this "
+            LOG_WARNING(
+                "Update version {} while db hasn't flushed the last update on "
+                "version {}, the unflushed progress will be lost after this "
                 "point",
                 version,
                 unflushed_version_);
@@ -745,7 +926,8 @@ public:
             .version = version,
             .enable_compaction = enable_compaction && compaction_,
             .can_write_to_fast = can_write_to_fast,
-            .write_root = write_root});
+            .write_root = write_root,
+            .tid = tid_});
         return fut.get();
     }
 
@@ -755,13 +937,17 @@ public:
         ::boost::fibers::promise<void> promise;
         auto fut = promise.get_future();
         worker_thread_->submit(OnDiskDbServiceThread::MoveSubtrieRequest{
-            .promise = std::move(promise), .src = src, .dest = dest});
+            .promise = std::move(promise),
+            .src = src,
+            .dest = dest,
+            .tid = tid_});
         fut.get();
     }
 
     // threadsafe
     virtual size_t prefetch_fiber_blocking(Node::SharedPtr const &root) override
     {
+        MONAD_ASSERT(machine_ != nullptr);
         ::boost::fibers::promise<size_t> promise;
         auto fut = promise.get_future();
         worker_thread_->submit(
@@ -789,21 +975,24 @@ public:
             .root = std::move(node),
             .machine = machine,
             .version = version,
-            .concurrency_limit = concurrency_limit});
+            .concurrency_limit = concurrency_limit,
+            .tid = tid_});
         return fut.get();
     }
 
     virtual Node::SharedPtr
     load_root_for_version(uint64_t const version) override
     {
-        if (!aux().metadata_ctx().version_is_valid_ondisk(version)) {
+        if (!aux().metadata_ctx().version_is_valid_ondisk(version, tid_)) {
             return nullptr;
         }
         ::boost::fibers::promise<Node::SharedPtr> promise;
         auto fut = promise.get_future();
         worker_thread_->submit(
             OnDiskDbServiceThread::FiberLoadRootVersionRequest{
-                .promise = std::move(promise), .version = version});
+                .promise = std::move(promise),
+                .version = version,
+                .tid = tid_});
         return fut.get();
     }
 
@@ -814,9 +1003,9 @@ public:
     {
         if (unflushed_version_ != INVALID_BLOCK_NUM &&
             unflushed_version_ != dest_version) {
-            LOG_WARNING_CFORMAT(
-                "Update version %lu while db hasn't flushed the last update on "
-                "version %lu, the unflushed progress will be lost after this "
+            LOG_WARNING(
+                "Update version {} while db hasn't flushed the last update on "
+                "version {}, the unflushed progress will be lost after this "
                 "point",
                 dest_version,
                 unflushed_version_);
@@ -832,58 +1021,118 @@ public:
             .dest_root = std::move(dest_root),
             .dest = dest_prefix,
             .dest_version = dest_version,
+            .tid = tid_,
             .write_root = write_root});
         return fut.get();
     }
-};
 
-struct RODb::Impl final
-{
-    std::shared_ptr<OnDiskDbServiceThread> worker_thread_;
-
-    explicit Impl(std::shared_ptr<OnDiskDbServiceThread> worker_thread)
-        : worker_thread_(std::move(worker_thread))
+    virtual timeline_id tid() const override
     {
-        MONAD_ASSERT(worker_thread_ != nullptr);
+        return tid_;
     }
 
-    UpdateAux &aux()
+    virtual mpt::state_machine_kind state_machine_type() const override
+    {
+        return worker_thread_->aux().metadata_ctx().get_state_machine_kind(
+            tid_);
+    }
+};
+
+class Db::ROOnDiskAsync final : public Db::Impl
+{
+    std::shared_ptr<OnDiskDbServiceThread> worker_thread_;
+    timeline_id const tid_;
+
+public:
+    ROOnDiskAsync(
+        std::shared_ptr<OnDiskDbServiceThread> worker_thread,
+        timeline_id const tid)
+        : worker_thread_(std::move(worker_thread))
+        , tid_(tid)
+    {
+        MONAD_ASSERT(worker_thread_ != nullptr);
+        MONAD_ASSERT(
+            worker_thread_->aux().metadata_ctx().timeline_active(tid_),
+            "read-only Db opened on an inactive timeline");
+    }
+
+    // Sibling handle on `tid` sharing this service thread and node cache.
+    std::unique_ptr<ROOnDiskAsync> spawn_sibling(timeline_id const tid) const
+    {
+        return std::make_unique<ROOnDiskAsync>(worker_thread_, tid);
+    }
+
+    virtual UpdateAux &aux() override
     {
         return worker_thread_->aux();
     }
 
-    find_owning_cursor_result_type find_fiber_blocking(
-        NodeCursor const &start, NibblesView const &key, uint64_t const version)
+    virtual Node::SharedPtr upsert_fiber_blocking(
+        Node::SharedPtr, UpdateList &&, uint64_t, bool, bool, bool) override
     {
-        ::boost::fibers::promise<find_owning_cursor_result_type> promise;
+        MONAD_ABORT();
+    }
+
+    virtual Node::SharedPtr copy_trie_fiber_blocking(
+        Node::SharedPtr, NibblesView, Node::SharedPtr, NibblesView, uint64_t,
+        bool) override
+    {
+        MONAD_ABORT();
+    }
+
+    virtual void move_trie_version_fiber_blocking(uint64_t, uint64_t) override
+    {
+        MONAD_ABORT();
+    }
+
+    virtual size_t prefetch_fiber_blocking(Node::SharedPtr const &) override
+    {
+        MONAD_ABORT();
+    }
+
+    // threadsafe
+    virtual find_cursor_result_type find_fiber_blocking(
+        NodeCursor const &start, NibblesView const &key,
+        uint64_t const version) override
+    {
+        ::boost::fibers::promise<find_cursor_result_type> promise;
         auto fut = promise.get_future();
         worker_thread_->submit(
-            OnDiskDbServiceThread::RODbFiberFindOwningNodeRequest{
+            OnDiskDbServiceThread::FiberFindOwningNodeRequest{
                 .promise = std::move(promise),
                 .start = start,
                 .key = key,
-                .version = version});
+                .version = version,
+                .tid = tid_});
         return fut.get();
     }
 
-    NodeCursor load_root_fiber_blocking(uint64_t const version)
+    // threadsafe. The service thread serves the root from its node cache.
+    virtual Node::SharedPtr
+    load_root_for_version(uint64_t const version) override
     {
-        auto const root_offset =
-            aux().metadata_ctx().get_root_offset_at_version(version);
-        if (root_offset == INVALID_OFFSET) {
-            return {};
+        if (aux().metadata_ctx().get_root_offset_at_version(version, tid_) ==
+            INVALID_OFFSET) {
+            return nullptr;
         }
         auto [cursor, result] = find_fiber_blocking({}, {}, version);
-        if (result == find_result::success) {
-            MONAD_ASSERT(cursor.is_valid());
-            return cursor;
+        if (result != find_result::success) {
+            return nullptr;
         }
-        return {};
+        MONAD_ASSERT(cursor.is_valid());
+        return cursor.node;
     }
 
-    bool traverse_fiber_blocking(
+    // The service thread pumps its own i/o.
+    virtual size_t poll(bool, size_t) override
+    {
+        return 0;
+    }
+
+    // threadsafe
+    virtual bool traverse_fiber_blocking(
         Node::SharedPtr node, TraverseMachine &machine, uint64_t const version,
-        size_t const concurrency_limit)
+        size_t const concurrency_limit) override
     {
         ::boost::fibers::promise<bool> promise;
         auto fut = promise.get_future();
@@ -892,30 +1141,22 @@ struct RODb::Impl final
             .root = std::move(node),
             .machine = machine,
             .version = version,
-            .concurrency_limit = concurrency_limit});
+            .concurrency_limit = concurrency_limit,
+            .tid = tid_});
         return fut.get();
     }
+
+    virtual timeline_id tid() const override
+    {
+        return tid_;
+    }
+
+    virtual mpt::state_machine_kind state_machine_type() const override
+    {
+        return worker_thread_->aux().metadata_ctx().get_state_machine_kind(
+            tid_);
+    }
 };
-
-RODb::RODb(ReadOnlyOnDiskDbConfig const &options)
-    : impl_(std::make_unique<Impl>(
-          std::make_shared<OnDiskDbServiceThread>(options)))
-{
-}
-
-RODb::~RODb() = default;
-
-uint64_t RODb::get_latest_version() const
-{
-    MONAD_ASSERT(impl_);
-    return impl_->aux().metadata_ctx().db_history_max_version();
-}
-
-uint64_t RODb::get_earliest_version() const
-{
-    MONAD_ASSERT(impl_);
-    return impl_->aux().metadata_ctx().db_history_min_valid_version();
-}
 
 DbError find_result_to_db_error(find_result const result) noexcept
 {
@@ -936,63 +1177,62 @@ DbError find_result_to_db_error(find_result const result) noexcept
     }
 }
 
-Result<NodeCursor> RODb::find(
-    NodeCursor const &node_cursor, NibblesView const key,
-    uint64_t const block_id) const
-{
-    MONAD_ASSERT(impl_);
-    if (!node_cursor.is_valid()) {
-        return DbError::version_no_longer_exist;
-    }
-    if (key.empty()) {
-        return node_cursor;
-    }
-    auto [cursor, result] =
-        impl_->find_fiber_blocking(node_cursor, key, block_id);
-    if (result != find_result::success) {
-        return find_result_to_db_error(result);
-    }
-    MONAD_ASSERT(cursor.is_valid());
-    MONAD_ASSERT(cursor.node->has_value());
-    return cursor;
-}
-
-Result<NodeCursor>
-RODb::find(NibblesView const key, uint64_t const block_id) const
-{
-    MONAD_ASSERT(impl_);
-    NodeCursor const cursor = impl_->load_root_fiber_blocking(block_id);
-    return find(cursor, key, block_id);
-}
-
-bool RODb::traverse(
-    NodeCursor const &cursor, TraverseMachine &machine, uint64_t const block_id,
-    size_t const concurrency_limit)
-{
-    MONAD_ASSERT(impl_);
-    MONAD_ASSERT(cursor.is_valid());
-    return impl_->traverse_fiber_blocking(
-        cursor.node, machine, block_id, concurrency_limit);
-}
-
 Db::Db(std::unique_ptr<StateMachine> machine)
     : impl_{std::make_unique<InMemory>(std::move(machine))}
 {
 }
 
 Db::Db(std::unique_ptr<StateMachine> machine, OnDiskDbConfig const &config)
-    : impl_{std::make_unique<RWOnDisk>(
-          std::make_shared<OnDiskDbServiceThread>(config), std::move(machine),
-          config.compaction)}
+    : impl_{[&] {
+        auto const machine_kind = machine->kind();
+        auto impl = std::make_unique<RWOnDisk>(
+            std::make_shared<OnDiskDbServiceThread>(config),
+            std::move(machine),
+            timeline_id::primary,
+            config.compaction);
+        impl->aux().metadata_ctx().set_state_machine_kind(
+            timeline_id::primary, machine_kind);
+        return impl;
+    }()}
 {
     MONAD_ASSERT(impl_->aux().is_on_disk());
 }
 
-Db::Db(AsyncIOContext &io_ctx)
-    : impl_{std::make_unique<ROOnDiskBlocking>(io_ctx)}
+Db::Db(OnDiskDbConfig const &config)
+{
+    auto worker = std::make_shared<OnDiskDbServiceThread>(config);
+    auto machine = create_state_machine(
+        worker->aux().metadata_ctx().get_state_machine_kind(
+            timeline_id::primary));
+    impl_ = std::make_unique<RWOnDisk>(
+        std::move(worker),
+        std::move(machine),
+        timeline_id::primary,
+        config.compaction);
+    MONAD_ASSERT(impl_->aux().is_on_disk());
+}
+
+Db::Db(ReadOnlyOnDiskDbConfig const &config)
+    : impl_{std::make_unique<ROOnDiskAsync>(
+          std::make_shared<OnDiskDbServiceThread>(config),
+          timeline_id::primary)}
+{
+    MONAD_ASSERT(impl_->aux().is_on_disk());
+}
+
+Db::Db(AsyncIOContext &io_ctx, timeline_id const tid)
+    : impl_{std::make_unique<ROOnDiskBlocking>(io_ctx, tid)}
 {
 }
 
+Db::Db(std::unique_ptr<Impl> impl)
+    : impl_{std::move(impl)}
+{
+    MONAD_ASSERT(impl_);
+}
+
+Db::Db(Db &&) noexcept = default;
+Db &Db::operator=(Db &&) noexcept = default;
 Db::~Db() = default;
 
 Result<NodeCursor> Db::find(
@@ -1000,6 +1240,12 @@ Result<NodeCursor> Db::find(
     uint64_t const block_id) const
 {
     MONAD_ASSERT(impl_);
+    if (!root.is_valid()) {
+        return DbError::version_no_longer_exist;
+    }
+    if (key.empty()) {
+        return root;
+    }
     auto const [it, result] = impl_->find_fiber_blocking(root, key, block_id);
     if (result != find_result::success) {
         return find_result_to_db_error(result);
@@ -1077,7 +1323,23 @@ bool Db::traverse_blocking(
     MONAD_ASSERT(impl_);
     MONAD_ASSERT(cursor.is_valid());
     return preorder_traverse_blocking(
-        impl_->aux(), *cursor.node, machine, block_id);
+        impl_->aux(), *cursor.node, machine, block_id, impl_->tid());
+}
+
+bool Db::traverse_ordered(
+    NodeCursor const &cursor, OrderedTraverseMachine &machine,
+    uint64_t const block_id, size_t const concurrency_limit)
+{
+    MONAD_ASSERT(impl_);
+    MONAD_ASSERT(is_read_only());
+    MONAD_ASSERT(cursor.is_valid());
+    return preorder_traverse_ondisk_ordered(
+        impl_->aux(),
+        cursor.node,
+        machine,
+        block_id,
+        impl_->tid(),
+        concurrency_limit);
 }
 
 void Db::update_finalized_version(uint64_t const version)
@@ -1095,7 +1357,8 @@ void Db::update_verified_version(uint64_t const version)
     MONAD_ASSERT(!is_read_only());
     if (is_on_disk()) {
         MONAD_ASSERT(
-            version <= impl_->aux().metadata_ctx().db_history_max_version());
+            version <=
+            impl_->aux().metadata_ctx().db_history_max_version(tid()));
         impl_->aux().metadata_ctx().set_latest_verified_version(version);
     } // noop for in memory db
 }
@@ -1164,14 +1427,25 @@ uint64_t Db::get_latest_version() const
 {
     MONAD_ASSERT(impl_);
     MONAD_ASSERT(is_on_disk());
-    return impl_->aux().metadata_ctx().db_history_max_version();
+    return impl_->aux().metadata_ctx().db_history_max_version(tid());
 }
 
 uint64_t Db::get_earliest_version() const
 {
     MONAD_ASSERT(impl_);
     MONAD_ASSERT(is_on_disk());
-    return impl_->aux().metadata_ctx().db_history_min_valid_version();
+    return impl_->aux().metadata_ctx().db_history_min_valid_version(tid());
+}
+
+DbStorageStats Db::get_storage_stats() const
+{
+    MONAD_ASSERT(impl_);
+    if (!is_on_disk()) {
+        return {0, 0};
+    }
+    auto const [capacity, used] =
+        impl_->aux().io->storage_pool().device().capacity();
+    return {capacity, used};
 }
 
 size_t Db::prefetch(Node::SharedPtr const &root)
@@ -1214,6 +1488,116 @@ UpdateAux &Db::aux()
     return impl_->aux();
 }
 
+mpt::state_machine_kind Db::state_machine_type() const
+{
+    MONAD_ASSERT(impl_);
+    return impl_->state_machine_type();
+}
+
+Db Db::activate_secondary_timeline(
+    std::unique_ptr<StateMachine> secondary_machine)
+{
+    MONAD_ASSERT(impl_);
+    MONAD_ASSERT(secondary_machine);
+    MONAD_ASSERT(is_on_disk() && !is_read_only());
+    auto *const rw = static_cast<RWOnDisk *>(impl_.get());
+    MONAD_ASSERT(rw->tid() == timeline_id::primary);
+    MONAD_ASSERT(rw->worker_thread_use_count() == 1);
+    MONAD_ASSERT(
+        !rw->aux().metadata_ctx().timeline_active(timeline_id::secondary),
+        "secondary timeline already active, cannot activate again");
+    rw->aux().activate_secondary_timeline();
+    rw->aux().metadata_ctx().set_state_machine_kind(
+        timeline_id::secondary, secondary_machine->kind());
+    return Db{rw->spawn_sibling(
+        std::move(secondary_machine), timeline_id::secondary)};
+}
+
+std::optional<Db>
+Db::open_secondary_timeline(std::unique_ptr<StateMachine> secondary_machine)
+{
+    MONAD_ASSERT(impl_);
+    MONAD_ASSERT(secondary_machine);
+    MONAD_ASSERT(is_on_disk() && !is_read_only());
+    auto *const rw = static_cast<RWOnDisk *>(impl_.get());
+    MONAD_ASSERT(rw->tid() == timeline_id::primary);
+    MONAD_ASSERT(rw->worker_thread_use_count() == 1);
+    if (!rw->aux().metadata_ctx().timeline_active(timeline_id::secondary)) {
+        return std::nullopt;
+    }
+    rw->aux().metadata_ctx().set_state_machine_kind(
+        timeline_id::secondary, secondary_machine->kind());
+    return Db{rw->spawn_sibling(
+        std::move(secondary_machine), timeline_id::secondary)};
+}
+
+std::optional<Db> Db::open_secondary_timeline()
+{
+    MONAD_ASSERT(impl_);
+    MONAD_ASSERT(is_on_disk());
+    MONAD_ASSERT(impl_->tid() == timeline_id::primary);
+    if (!timeline_active(timeline_id::secondary)) {
+        return std::nullopt;
+    }
+    if (is_read_only()) {
+        auto *const ro = dynamic_cast<ROOnDiskAsync *>(impl_.get());
+        MONAD_ASSERT(
+            ro != nullptr,
+            "open_secondary_timeline on a read-only Db needs the "
+            "ReadOnlyOnDiskDbConfig constructor");
+        return Db{ro->spawn_sibling(timeline_id::secondary)};
+    }
+    auto *const rw = static_cast<RWOnDisk *>(impl_.get());
+    MONAD_ASSERT(rw->worker_thread_use_count() == 1);
+    auto const kind =
+        rw->aux().metadata_ctx().get_state_machine_kind(timeline_id::secondary);
+    auto machine = create_state_machine(kind); // will assert if undefined
+    return Db{rw->spawn_sibling(std::move(machine), timeline_id::secondary)};
+}
+
+void Db::promote_secondary_to_primary()
+{
+    MONAD_ASSERT(impl_);
+    MONAD_ASSERT(is_on_disk() && !is_read_only());
+    auto *const rw = static_cast<RWOnDisk *>(impl_.get());
+    MONAD_ASSERT(rw->tid() == timeline_id::primary);
+    MONAD_ASSERT(rw->worker_thread_use_count() == 1);
+    rw->aux().promote_secondary_to_primary();
+    // The promoted trie was written with the secondary's machine; clear
+    // this Db's binding so any stray upsert before the expected
+    // close+reopen traps instead of silently corrupting hashes.
+    rw->clear_machine();
+}
+
+void Db::deactivate_secondary_timeline()
+{
+    MONAD_ASSERT(impl_);
+    MONAD_ASSERT(is_on_disk() && !is_read_only());
+    auto *const rw = static_cast<RWOnDisk *>(impl_.get());
+    MONAD_ASSERT(rw->tid() == timeline_id::primary);
+    MONAD_ASSERT(rw->worker_thread_use_count() == 1);
+    rw->aux().deactivate_secondary_timeline();
+}
+
+bool Db::timeline_active(timeline_id const tid) const
+{
+    MONAD_ASSERT(impl_);
+    return impl_->aux().metadata_ctx().timeline_active(tid);
+}
+
+bool Db::version_is_valid_ondisk(uint64_t const version) const
+{
+    MONAD_ASSERT(impl_);
+    MONAD_ASSERT(is_on_disk());
+    return impl_->aux().metadata_ctx().version_is_valid_ondisk(version, tid());
+}
+
+timeline_id Db::tid() const
+{
+    MONAD_ASSERT(impl_);
+    return impl_->tid();
+}
+
 uint64_t Db::get_history_length() const
 {
     return is_on_disk() ? impl_->aux().metadata_ctx().version_history_length()
@@ -1222,6 +1606,7 @@ uint64_t Db::get_history_length() const
 
 AsyncContext::AsyncContext(Db &db, size_t const node_lru_max_mem)
     : aux(db.impl_->aux())
+    , tid(db.impl_->tid())
     , node_cache(node_lru_max_mem)
 {
 }
@@ -1281,7 +1666,7 @@ namespace detail
             std::shared_ptr<Node> root{};
             bool const block_alive_after_read =
                 sender->context.aux.metadata_ctx().version_is_valid_ondisk(
-                    sender->block_id);
+                    sender->block_id, sender->context.tid);
             if (block_alive_after_read) {
                 sender->root = detail::deserialize_node_from_receiver_result(
                     std::move(buffer_), buffer_off, io_state);
@@ -1312,6 +1697,7 @@ namespace detail
         async::erased_connected_operation *const io_state;
         uint64_t const version;
         UpdateAux &aux;
+        timeline_id const tid;
 
         static constexpr bool lifetime_managed_internally = true;
 
@@ -1325,10 +1711,11 @@ namespace detail
                 delete this_io_state;
                 return;
             }
-            get_result = aux.metadata_ctx().version_is_valid_ondisk(version)
-                             ? std::move(res).assume_value()
-                             : find_result_type<T>{
-                                   T{}, find_result::version_no_longer_exist};
+            get_result =
+                aux.metadata_ctx().version_is_valid_ondisk(version, tid)
+                    ? std::move(res).assume_value()
+                    : find_result_type<T>{
+                          T{}, find_result::version_no_longer_exist};
 
             io_state->completed(async::success());
             delete this_io_state;
@@ -1344,7 +1731,8 @@ namespace detail
         case op_t::op_get_data1:
         case op_t::op_get_node1: {
             chunk_offset_t const offset =
-                context.aux.metadata_ctx().get_root_offset_at_version(block_id);
+                context.aux.metadata_ctx().get_root_offset_at_version(
+                    block_id, context.tid);
             auto const virt_offset = context.aux.physical_to_virtual(offset);
             NodeCache::ConstAccessor acc;
             if (context.node_cache.find(acc, virt_offset)) {
@@ -1387,7 +1775,8 @@ namespace detail
         case op_t::op_get_data2:
         case op_t::op_get_node2: {
             // verify version is valid in db history before doing anything
-            if (!context.aux.metadata_ctx().version_is_valid_ondisk(block_id)) {
+            if (!context.aux.metadata_ctx().version_is_valid_ondisk(
+                    block_id, context.tid)) {
                 get_result = {T{}, find_result::version_no_longer_exist};
                 io_state->completed(async::success());
                 return async::success();
@@ -1401,9 +1790,10 @@ namespace detail
                     cur,
                     block_id,
                     nv,
-                    op_type == op_t::op_get2),
+                    op_type == op_t::op_get2,
+                    context.tid),
                 find_request_receiver_t<T>{
-                    get_result, io_state, block_id, context.aux}));
+                    get_result, io_state, block_id, context.aux, context.tid}));
             state->initiate();
             return async::success();
         }

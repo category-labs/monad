@@ -20,9 +20,10 @@
 #include <category/core/assert.h>
 #include <category/core/io/buffers.hpp>
 #include <category/core/io/ring.hpp>
-#include <category/core/keccak.h>
 #include <category/core/test_util/gtest_signal_stacktrace_printer.hpp> // NOLINT
+#include <category/crypto/keccak.h>
 #include <category/mpt/config.hpp>
+#include <category/mpt/detail/timeline.hpp>
 #include <category/mpt/nibbles_view.hpp>
 #include <category/mpt/node.hpp>
 #include <category/mpt/test/test_fixtures_base.hpp>
@@ -102,7 +103,8 @@ TEST_F(DbConcurrencyTest1, version_outdated_during_blocking_find)
     Node::SharedPtr root = read_node_blocking(
         state()->aux,
         state()->aux.metadata_ctx().get_root_offset_at_version(latest_version),
-        latest_version);
+        latest_version,
+        timeline_id::primary);
     ASSERT_TRUE(root);
     auto const &key = state()->keys.front().first;
     auto const &value = state()->keys.front().first;
@@ -112,6 +114,7 @@ TEST_F(DbConcurrencyTest1, version_outdated_during_blocking_find)
     std::future<int> completion_future = completion_promise.get_future();
     std::mutex lock;
     std::condition_variable cond;
+    bool first_find_done = false;
 
     auto find_loop = [&](std::stop_token const stop_token) {
         // Read only aux
@@ -128,8 +131,12 @@ TEST_F(DbConcurrencyTest1, version_outdated_during_blocking_find)
             for (unsigned idx = 0; idx < root->number_of_children(); ++idx) {
                 root->move_next(idx).reset();
             }
-            auto [node_cursor, res] =
-                find_blocking(ro_aux, NodeCursor{root}, key, latest_version);
+            auto [node_cursor, res] = find_blocking(
+                ro_aux,
+                NodeCursor{root},
+                key,
+                latest_version,
+                timeline_id::primary);
             if (res != find_result::success) {
                 ASSERT_EQ(res, find_result::version_no_longer_exist);
                 completion_promise.set_value(count);
@@ -140,6 +147,7 @@ TEST_F(DbConcurrencyTest1, version_outdated_during_blocking_find)
             ++count;
             if (count == 1) {
                 std::unique_lock const g(lock);
+                first_find_done = true;
                 cond.notify_one();
             }
         }
@@ -150,12 +158,12 @@ TEST_F(DbConcurrencyTest1, version_outdated_during_blocking_find)
     // Erase the version when the first read finishes
     {
         std::unique_lock g(lock);
-        cond.wait(g);
+        cond.wait(g, [&] { return first_find_done; });
     }
     // Erase the version being read should trigger a find failure and ends the
     // reader thread
     state()->aux.metadata_ctx().update_root_offset(
-        latest_version, INVALID_OFFSET);
+        latest_version, INVALID_OFFSET, timeline_id::primary);
     EXPECT_FALSE(
         state()->aux.metadata_ctx().version_is_valid_ondisk(latest_version));
 
@@ -185,7 +193,8 @@ TEST_F(DbConcurrencyTest2, version_outdated_during_blocking_traverse)
     Node::SharedPtr root = read_node_blocking(
         state()->aux,
         state()->aux.metadata_ctx().get_root_offset_at_version(latest_version),
-        latest_version);
+        latest_version,
+        timeline_id::primary);
     ASSERT_TRUE(root);
 
     // Create a promise/future pair to track completion
@@ -193,6 +202,7 @@ TEST_F(DbConcurrencyTest2, version_outdated_during_blocking_traverse)
     std::future<int> completion_future = completion_promise.get_future();
     std::mutex lock;
     std::condition_variable cond;
+    bool first_traverse_done = false;
 
     auto traverse_loop = [&](std::stop_token const stop_token) {
         // Read only aux
@@ -217,6 +227,7 @@ TEST_F(DbConcurrencyTest2, version_outdated_during_blocking_traverse)
             ++count;
             if (count == 1) {
                 std::unique_lock const g(lock);
+                first_traverse_done = true;
                 cond.notify_one();
             }
         }
@@ -226,11 +237,11 @@ TEST_F(DbConcurrencyTest2, version_outdated_during_blocking_traverse)
     // Erase the version when the first traverse finishes
     {
         std::unique_lock g(lock);
-        cond.wait(g);
+        cond.wait(g, [&] { return first_traverse_done; });
     }
     // Erase the version being read should stop traverse in the reader thread
     state()->aux.metadata_ctx().update_root_offset(
-        latest_version, INVALID_OFFSET);
+        latest_version, INVALID_OFFSET, timeline_id::primary);
     EXPECT_FALSE(
         state()->aux.metadata_ctx().version_is_valid_ondisk(latest_version));
 

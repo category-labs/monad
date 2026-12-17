@@ -23,13 +23,15 @@
 #include <category/execution/ethereum/core/receipt.hpp>
 #include <category/execution/ethereum/reserve_balance.hpp>
 #include <category/execution/ethereum/state3/account_state.hpp>
+#include <category/execution/ethereum/state3/state_interface.hpp>
 #include <category/execution/ethereum/state3/version_stack.hpp>
 #include <category/execution/ethereum/types/incarnation.hpp>
 #include <category/execution/monad/reserve_balance.hpp>
+#include <category/vm/evm/access_status.hpp>
+#include <category/vm/evm/page_storage_status.hpp>
+#include <category/vm/evm/storage_status.hpp>
 #include <category/vm/evm/traits.hpp>
 #include <category/vm/vm.hpp>
-
-#include <evmc/evmc.h>
 
 #include <ankerl/unordered_dense.h>
 
@@ -44,8 +46,10 @@ MONAD_NAMESPACE_BEGIN
 
 class BlockState;
 
-class State
+class State : public StateBase<State>
 {
+    friend class StateBase<State>;
+
     template <typename K, typename V>
     using Map = ankerl::unordered_dense::segmented_map<K, V>;
 
@@ -88,9 +92,24 @@ private:
 
     AccountState &current_account_state(Address const &);
 
+    void zero_storage(Address const &, AccountState &);
+
     std::optional<Account> const &recent_account(Address const &);
 
     std::optional<Account> &current_account(Address const &);
+
+    template <bool page>
+    AccessStatus access_storage_impl(Address const &, bytes32_t const &key);
+
+    PageStorageStatus update_page_impl(
+        Address const &, bytes32_t const &key, StorageStatus status);
+
+    template <SelfdestructRule rule>
+    std::pair<bool, uint256_t>
+    selfdestruct_impl(Address const &, Address const &beneficiary);
+
+    template <SelfdestructRule rule>
+    void destruct_suicides_impl();
 
 public:
     State(BlockState &, Incarnation, bool relaxed_validation = false);
@@ -125,19 +144,15 @@ public:
 public:
     void set_original_nonce(Address const &, uint64_t nonce);
 
+    void set_validate_exact_balance(Address const &);
+
     ////////////////////////////////////////
-
-    bool account_exists(Address const &);
-
-    bool account_is_dead(Address const &);
-
-    uint64_t get_nonce(Address const &);
 
     uint256_t get_balance(Address const &);
 
     uint256_t get_original_balance(Address const &);
 
-    bytes32_t get_code_hash(Address const &);
+    bytes32_t get_original_code_hash(Address const &);
 
     bool is_destructed(Address const &);
 
@@ -157,7 +172,7 @@ public:
 
     void subtract_from_balance(Address const &, uint256_t const &delta);
 
-    evmc_storage_status
+    StorageStatus
     set_storage(Address const &, bytes32_t const &key, bytes32_t const &value);
 
     void set_transient_storage(
@@ -165,19 +180,9 @@ public:
 
     void touch(Address const &);
 
-    evmc_access_status access_account(Address const &);
-
-    evmc_access_status access_storage(Address const &, bytes32_t const &key);
+    AccessStatus access_account(Address const &);
 
     ////////////////////////////////////////
-
-    template <Traits traits>
-    std::pair<bool, uint256_t>
-    selfdestruct(Address const &, Address const &beneficiary);
-
-    // YP (87)
-    template <Traits traits>
-    void destruct_suicides();
 
     // YP (88)
     void destruct_touched_dead();
@@ -241,5 +246,7 @@ public:
     bool record_balance_constraint_for_debit(
         Address const &, uint256_t const &debit);
 };
+
+static_assert(StateInterface<State>);
 
 MONAD_NAMESPACE_END

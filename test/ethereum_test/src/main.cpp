@@ -14,12 +14,13 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #include <category/core/config.hpp>
+#include <category/core/event/owned_event_ring.hpp>
 #include <category/core/log.hpp>
 #include <category/execution/ethereum/core/log_level_map.hpp>
 #include <category/execution/ethereum/trace/call_tracer.hpp>
 #include <category/execution/ethereum/trace/event_trace.hpp>
 #include <category/vm/evm/monad/revision.h>
-#include <category/vm/evm/revision.h>
+#include <category/vm/evm/revision.hpp>
 
 #include <blockchain_test.hpp>
 #include <event.hpp>
@@ -27,7 +28,8 @@
 #include <revision_map.hpp>
 #include <transaction_test.hpp>
 
-#include <evmc/evmc.h>
+#include <quill/Frontend.h>
+#include <quill/sinks/NullSink.h>
 
 #include <CLI/CLI.hpp>
 
@@ -35,11 +37,18 @@
 
 #include <chrono>
 #include <cstddef>
+#include <cstdlib>
+#include <filesystem>
+#include <memory>
 #include <optional>
+#include <ranges>
+#include <set>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <unordered_map>
 #include <variant>
+#include <vector>
 
 MONAD_NAMESPACE_BEGIN
 
@@ -55,11 +64,12 @@ int main(int argc, char *argv[])
     auto log_level = quill::LogLevel::None;
     std::optional<std::string> fork_name;
     std::optional<std::string> vm_mode_name;
-    std::optional<std::variant<monad_eth_revision, monad_revision>> revision =
+    std::optional<std::variant<EvmRevision, monad_revision>> revision =
         std::nullopt;
     std::optional<size_t> txn_index = std::nullopt;
     std::string record_exec_events_path;
-    std::optional<std::filesystem::path> blockchain_tests_path;
+    std::unique_ptr<OwnedEventRing> exec_event_ring;
+    std::vector<std::filesystem::path> blockchain_tests_paths;
     std::optional<std::filesystem::path> transaction_tests_path;
     bool trace_calls = false;
     unsigned sleep_seconds = 0;
@@ -86,8 +96,9 @@ int main(int argc, char *argv[])
     app.add_flag("--trace_calls", trace_calls, "Enable call tracing");
     app.add_option(
            "--blockchain-tests",
-           blockchain_tests_path,
-           "Path to blockchain tests, overrides the hard-coded tests path.")
+           blockchain_tests_paths,
+           "Path to blockchain tests, overrides the hard-coded tests path. May "
+           "be given multiple times to register several test directories.")
         ->check(CLI::ExistingPath);
     app.add_option(
            "--transaction-tests",
@@ -110,22 +121,27 @@ int main(int argc, char *argv[])
         vm_mode = vm::VM::mode_from_string(vm_mode_name.value());
     }
 
-    quill::start(true);
-    quill::get_root_logger()->set_log_level(log_level);
 #ifdef ENABLE_EVENT_TRACING
-    event_tracer = quill::create_logger("event_trace", quill::null_handler());
+    event_tracer = quill::Frontend::create_or_get_logger(
+        "event_trace",
+        quill::Frontend::create_or_get_sink<quill::NullSink>("null_sink"));
 #endif
+    init_root_logger(log_level);
 
     if (record_exec_events->count() > 0) {
-        test::init_exec_event_recorder(record_exec_events_path);
+        exec_event_ring = test::init_exec_event_ring(record_exec_events_path);
     }
 
     std::this_thread::sleep_for(std::chrono::seconds{sleep_seconds});
 
-    if (blockchain_tests_path || transaction_tests_path) {
-        if (blockchain_tests_path) {
+    if (!blockchain_tests_paths.empty() || transaction_tests_path) {
+        for (auto const &blockchain_tests_path : blockchain_tests_paths) {
             test::register_blockchain_tests_path(
-                *blockchain_tests_path, revision, vm_mode, trace_calls);
+                blockchain_tests_path,
+                revision,
+                vm_mode,
+                trace_calls,
+                exec_event_ring ? exec_event_ring->get_event_ring() : nullptr);
         }
         if (transaction_tests_path) {
             test::register_transaction_tests_path(
@@ -133,18 +149,28 @@ int main(int argc, char *argv[])
         }
     }
     else {
-        test::register_blockchain_tests(revision, vm_mode, trace_calls);
+        test::register_blockchain_tests(
+            revision,
+            vm_mode,
+            trace_calls,
+            exec_event_ring ? exec_event_ring->get_event_ring() : nullptr);
         test::register_transaction_tests(revision);
     }
 
     int return_code = RUN_ALL_TESTS();
 
-    if (::testing::UnitTest::GetInstance()->test_to_run_count() == 0) {
+    // gtest gives the first runnable test to shard 0, so only it is empty
+    // when nothing matched.
+    char const *const shard_index = std::getenv("GTEST_SHARD_INDEX");
+    bool const first_shard =
+        shard_index == nullptr || std::string_view{shard_index} == "0";
+    if (first_shard &&
+        ::testing::UnitTest::GetInstance()->test_to_run_count() == 0) {
         LOG_ERROR("No tests were run.");
         return_code = -1;
     }
 
-    quill::flush();
+    flush_logger();
 
     return return_code;
 }

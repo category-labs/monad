@@ -19,7 +19,7 @@ use itertools::Itertools;
 #[cfg(feature = "alloy")]
 use crate::ffi;
 use crate::ffi::{
-    monad_c_address, monad_c_bytes32, monad_c_eth_txn_header, monad_c_eth_txn_receipt,
+    monad_address, monad_bytes32, monad_c_eth_txn_header, monad_c_eth_txn_receipt,
     monad_c_uint256_ne, monad_exec_block_end, monad_exec_block_start, monad_exec_txn_call_frame,
 };
 
@@ -309,8 +309,8 @@ impl ExecutedBlock {
 #[allow(missing_docs)]
 #[derive(Clone, Debug)]
 pub struct ExecutedTxn {
-    pub hash: monad_c_bytes32,
-    pub sender: monad_c_address,
+    pub hash: monad_bytes32,
+    pub sender: monad_address,
     pub header: monad_c_eth_txn_header,
     pub input: Box<[u8]>,
     pub access_list: Box<[ExecutedTxnAccessListEntry]>,
@@ -388,7 +388,7 @@ impl ExecutedTxn {
                             )),
                             nonce: *nonce,
                         },
-                        if *y_parity { 1 } else { 0 },
+                        *y_parity,
                         alloy_primitives::U256::from_limbs(r.limbs),
                         alloy_primitives::U256::from_limbs(s.limbs),
                     )
@@ -510,8 +510,8 @@ impl ExecutedTxn {
 #[allow(missing_docs)]
 #[derive(Clone, Debug)]
 pub struct ExecutedTxnLog {
-    pub address: monad_c_address,
-    pub topic: Box<[monad_c_bytes32]>,
+    pub address: monad_address,
+    pub topic: Box<[monad_bytes32]>,
     pub data: Box<[u8]>,
 }
 
@@ -545,8 +545,8 @@ pub struct ExecutedTxnCallFrame {
 #[allow(missing_docs)]
 #[derive(Clone, Debug)]
 pub struct ExecutedTxnAccessListEntry {
-    pub address: monad_c_address,
-    pub storage_keys: Box<[monad_c_bytes32]>,
+    pub address: monad_address,
+    pub storage_keys: Box<[monad_bytes32]>,
 }
 
 /// Authorization reconstructed from execution events.
@@ -554,10 +554,10 @@ pub struct ExecutedTxnAccessListEntry {
 #[derive(Clone, Debug)]
 pub struct ExecutedTxnSignedAuthorization {
     pub chain_id: monad_c_uint256_ne,
-    pub address: monad_c_address,
+    pub address: monad_address,
     pub nonce: u64,
 
-    pub y_parity: bool,
+    pub y_parity: u8,
     pub r: monad_c_uint256_ne,
     pub s: monad_c_uint256_ne,
 }

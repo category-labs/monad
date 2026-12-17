@@ -57,6 +57,11 @@ struct BlockHeader
     std::optional<bytes32_t> parent_beacon_block_root{std::nullopt}; // EIP-4788
     std::optional<bytes32_t> requests_hash{std::nullopt}; // EIP-7685
 
+    // Monad does not implement BALs. If EIP-7843 is active, we carry
+    // an all-zero BAL hash to maintain parity with Ethereum's RLP format.
+    std::optional<bytes32_t> block_access_list_hash{std::nullopt}; // EIP-7928
+    std::optional<uint64_t> slot_number{std::nullopt}; // EIP-7843
+
     friend bool operator==(BlockHeader const &, BlockHeader const &) = default;
 };
 
@@ -70,10 +75,10 @@ struct Block
     friend bool operator==(Block const &, Block const &) = default;
 };
 
-static_assert(sizeof(BlockHeader) == 760);
+static_assert(sizeof(BlockHeader) == 808);
 static_assert(alignof(BlockHeader) == 8);
 
-static_assert(sizeof(Block) == 840);
+static_assert(sizeof(Block) == 888);
 static_assert(alignof(Block) == 8);
 
 MONAD_NAMESPACE_END

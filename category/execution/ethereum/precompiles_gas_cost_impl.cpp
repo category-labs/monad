@@ -14,14 +14,20 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #include <category/core/byte_string.hpp>
+#include <category/core/config.hpp>
 #include <category/core/int.hpp>
+#include <category/core/likely.h>
 #include <category/execution/ethereum/precompiles.hpp>
 #include <category/execution/ethereum/precompiles_bls12.hpp>
 #include <category/vm/evm/explicit_traits.hpp>
+#include <category/vm/evm/revision.hpp>
+#include <category/vm/evm/traits.hpp>
 
 #include <algorithm>
+#include <cstdint>
 #include <cstring>
 #include <limits>
+#include <optional>
 
 namespace
 {
@@ -64,12 +70,9 @@ uint64_t identity_gas_cost(byte_string_view const input)
 template <Traits traits>
 uint64_t ecadd_gas_cost(byte_string_view const)
 {
-    if constexpr (traits::evm_rev() >= MONAD_ETH_ISTANBUL) {
-        return 150; // EIP-1108
-    }
-    else {
-        return 500; // EIP-196
-    }
+    static_assert(traits::evm_rev() >= EvmRevision::Istanbul);
+
+    return 150; // EIP-1108
 }
 
 EXPLICIT_EVM_TRAITS(ecadd_gas_cost);
@@ -77,12 +80,9 @@ EXPLICIT_EVM_TRAITS(ecadd_gas_cost);
 template <Traits traits>
 uint64_t ecmul_gas_cost(byte_string_view const)
 {
-    if constexpr (traits::evm_rev() >= MONAD_ETH_ISTANBUL) {
-        return 6'000; // EIP-1108
-    }
-    else {
-        return 40'000; // EIP-196
-    }
+    static_assert(traits::evm_rev() >= EvmRevision::Istanbul);
+
+    return 6'000; // EIP-1108
 }
 
 EXPLICIT_EVM_TRAITS(ecmul_gas_cost);
@@ -106,6 +106,8 @@ EXPLICIT_EVM_TRAITS(blake2bf_gas_cost);
 template <Traits traits>
 static uint256_t mult_complexity(uint256_t const &max_len) noexcept
 {
+    static_assert(traits::evm_rev() >= EvmRevision::Berlin);
+
     if constexpr (traits::eip_7883_active()) {
         uint256_t const words{(max_len + 7) >> 3}; // ceil(max_len/8)
         if (max_len > 32) {
@@ -115,35 +117,23 @@ static uint256_t mult_complexity(uint256_t const &max_len) noexcept
             return 16;
         }
     }
-    else if constexpr (traits::eip_2565_active()) {
+    else {
+        // EIP-2565 repricing since Berlin
         uint256_t const words{(max_len + 7) >> 3}; // ceil(max_len/8)
         return words * words;
-    }
-    else {
-        uint256_t const max_len_squared{max_len * max_len};
-        if (max_len <= 64) {
-            return max_len_squared;
-        }
-        else if (max_len <= 1024) {
-            return (max_len_squared >> 2) + 96 * max_len - 3072;
-        }
-        else {
-            return (max_len_squared >> 4) + 480 * max_len - 199680;
-        }
     }
 }
 
 template <Traits traits>
 static uint256_t expmod_gas_denominator() noexcept
 {
+    static_assert(traits::evm_rev() >= EvmRevision::Berlin);
+
     if constexpr (traits::eip_7883_active()) {
         return 1;
     }
-    else if constexpr (traits::eip_2565_active()) {
-        return 3;
-    }
     else {
-        return 20; // Pre EIP-2565 (EIP-198)
+        return 3; // EIP-2565 repricing since Berlin
     }
 }
 
@@ -166,14 +156,13 @@ uint256_t expmod_iteration_count(uint256_t exp_len256, size_t bit_len) noexcept
 template <Traits traits>
 constexpr uint64_t expmod_min_gas()
 {
+    static_assert(traits::evm_rev() >= EvmRevision::Berlin);
+
     if constexpr (traits::eip_7883_active()) {
         return 500;
     }
-    else if constexpr (traits::eip_2565_active()) {
-        return 200;
-    }
     else {
-        return 0; // Pre EIP-2565 (EIP-198)
+        return 200; // EIP-2565 repricing since Berlin
     }
 }
 

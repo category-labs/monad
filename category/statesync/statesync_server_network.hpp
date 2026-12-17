@@ -15,10 +15,14 @@
 
 #pragma once
 
+#include <category/core/assert.h>
 #include <category/core/byte_string.hpp>
 #include <category/core/config.hpp>
 #include <category/core/log.hpp>
 #include <category/statesync/statesync_messages.h>
+
+#include <quill/bundled/fmt/ranges.h>
+#include <quill/std/Chrono.h>
 
 #include <array>
 #include <chrono>
@@ -38,6 +42,12 @@ struct monad_statesync_server_network
 
     void connect()
     {
+        MONAD_ASSERT_PRINTF(
+            path.size() < sizeof(sockaddr_un::sun_path),
+            "statesync socket path is too long (%zu bytes, max %zu): %s",
+            path.size(),
+            sizeof(sockaddr_un::sun_path) - 1,
+            path.c_str());
         fd = socket(AF_UNIX, SOCK_STREAM, 0);
         MONAD_ASSERT_PRINTF(
             fd >= 0, "failed to create socket: %s", strerror(errno));
@@ -73,7 +83,7 @@ struct monad_statesync_server_network
         }
     }
 
-    monad_statesync_server_network(char const *const path)
+    explicit monad_statesync_server_network(char const *const path)
         : path{path}
     {
         shutdown_eventfd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
@@ -100,6 +110,27 @@ MONAD_NAMESPACE_BEGIN
 namespace
 {
     constexpr size_t SEND_BATCH_SIZE = 64 * 1024;
+
+    // No `default` label: a new monad_sync_type must be classified here or
+    // the build fails, rather than aborting the serving process at runtime.
+    constexpr bool is_upsert(monad_sync_type const type)
+    {
+        switch (type) {
+        case SYNC_TYPE_UPSERT_CODE:
+        case SYNC_TYPE_UPSERT_ACCOUNT:
+        case SYNC_TYPE_UPSERT_STORAGE:
+        case SYNC_TYPE_UPSERT_ACCOUNT_DELETE:
+        case SYNC_TYPE_UPSERT_STORAGE_DELETE:
+        case SYNC_TYPE_UPSERT_HEADER:
+        case SYNC_TYPE_UPSERT_STORAGE_PAGE:
+            return true;
+        case SYNC_TYPE_REQUEST:
+        case SYNC_TYPE_TARGET:
+        case SYNC_TYPE_DONE:
+            return false;
+        }
+        return false;
+    }
 
     void send(int const fd, byte_string_view const buf)
     {
@@ -203,12 +234,7 @@ inline void statesync_server_send_upsert(
 {
     MONAD_ASSERT(v1 != nullptr || size1 == 0);
     MONAD_ASSERT(v2 != nullptr || size2 == 0);
-    MONAD_ASSERT(
-        type == SYNC_TYPE_UPSERT_CODE || type == SYNC_TYPE_UPSERT_ACCOUNT ||
-        type == SYNC_TYPE_UPSERT_STORAGE ||
-        type == SYNC_TYPE_UPSERT_ACCOUNT_DELETE ||
-        type == SYNC_TYPE_UPSERT_STORAGE_DELETE ||
-        type == SYNC_TYPE_UPSERT_HEADER);
+    MONAD_ASSERT(is_upsert(type));
 
     [[maybe_unused]] auto const start = std::chrono::steady_clock::now();
     net->obuf.push_back(type);

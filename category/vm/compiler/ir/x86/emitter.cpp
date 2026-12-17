@@ -15,6 +15,7 @@
 
 #include <category/core/assert.h>
 #include <category/core/cases.hpp>
+#include <category/core/int.hpp>
 #include <category/core/likely.h>
 #include <category/core/runtime/uint256.hpp>
 #include <category/vm/compiler/ir/basic_blocks.hpp>
@@ -22,22 +23,23 @@
 #include <category/vm/compiler/ir/x86/types.hpp>
 #include <category/vm/compiler/ir/x86/virtual_stack.hpp>
 #include <category/vm/compiler/types.hpp>
+#include <category/vm/evm/tx_context.hpp>
 #include <category/vm/interpreter/intercode.hpp>
 #include <category/vm/runtime/math.hpp>
+#include <category/vm/runtime/math/intrinsics.hpp>
 #include <category/vm/runtime/storage.hpp>
-#include <category/vm/runtime/transmute.hpp>
+#include <category/vm/runtime/transmute/intrinsics.hpp>
 #include <category/vm/runtime/types.hpp>
 #include <category/vm/utils/debug.hpp>
 
-#include <asmjit/core/api-config.h>
-#include <asmjit/core/codeholder.h>
+#include <asmjit/axl/commons.h>
+#include <asmjit/core/build_defs.h>
+#include <asmjit/core/code_holder.h>
 #include <asmjit/core/emitter.h>
-#include <asmjit/core/globals.h>
-#include <asmjit/core/jitruntime.h>
+#include <asmjit/core/error.h>
+#include <asmjit/core/jit_runtime.h>
 #include <asmjit/core/operand.h>
-#include <asmjit/x86/x86operand.h>
-
-#include <evmc/evmc.h>
+#include <asmjit/x86/x86_operand.h>
 
 #include <algorithm>
 #include <array>
@@ -50,10 +52,12 @@
 #include <functional>
 #include <iostream>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <unordered_map>
 #include <utility>
@@ -65,7 +69,7 @@ namespace x86 = asmjit::x86;
 
 using monad::Cases;
 
-static_assert(ASMJIT_ARCH_X86 == 64);
+static_assert(ASMJIT_TARGET_ARCH_X86 == 64);
 
 namespace
 {
@@ -116,16 +120,21 @@ namespace
         return x86::qword_ptr(x86::rbp, offset.offset * 32);
     }
 
-    x86::Ymm avx_reg_to_ymm(AvxReg const reg)
+    x86::Mem stack_offset_to_ymm_mem(StackOffset const offset)
     {
-        MONAD_DEBUG_ASSERT(reg.reg < 32);
-        return x86::Ymm(reg.reg);
+        return x86::ymmword_ptr(x86::rbp, offset.offset * 32);
     }
 
-    x86::Xmm avx_reg_to_xmm(AvxReg const reg)
+    x86::Vec avx_reg_to_ymm(AvxReg const reg)
     {
         MONAD_DEBUG_ASSERT(reg.reg < 32);
-        return x86::Xmm(reg.reg);
+        return x86::ymm(reg.reg);
+    }
+
+    x86::Vec avx_reg_to_xmm(AvxReg const reg)
+    {
+        MONAD_DEBUG_ASSERT(reg.reg < 32);
+        return x86::xmm(reg.reg);
     }
 
     void runtime_print_gas_remaining_impl(
@@ -232,7 +241,7 @@ namespace monad::vm::compiler::native
     {
     }
 
-    void Emitter::EmitErrorHandler::handleError(
+    void Emitter::EmitErrorHandler::handle_error(
         asmjit::Error, char const *const msg, asmjit::BaseEmitter *)
     {
         throw Emitter::Error(std::format("x86 emitter error: {}", msg));
@@ -284,7 +293,7 @@ namespace monad::vm::compiler::native
     template <size_t N>
     size_t Emitter::RoSubdata<N>::DataHash::operator()(Data const &x) const
     {
-        static_assert((N != 1) && (std::popcount(N) == 1));
+        static_assert(N == 2 || N == 4 || N % 8 == 0);
         if constexpr (N == 2) {
             uint16_t d;
             std::memcpy(&d, x.data(), N);
@@ -323,15 +332,7 @@ namespace monad::vm::compiler::native
 
     asmjit::x86::Mem Emitter::RoData::add_literal(Literal const &lit)
     {
-        return add32(lit.value);
-    }
-
-    template <typename F>
-    asmjit::x86::Mem Emitter::RoData::add_external_function(F f)
-    {
-        static_assert(sizeof(F) == sizeof(uint64_t));
-        static_assert(alignof(F) == alignof(uint64_t));
-        return add8(reinterpret_cast<uint64_t>(f));
+        return add32(lit.value).clone_resized(8);
     }
 
     asmjit::x86::Mem Emitter::RoData::add32(uint256_t const &x)
@@ -343,14 +344,43 @@ namespace monad::vm::compiler::native
         }
 
         std::array<uint8_t, 32> a;
-        x.store_le(a.data());
+        store_le(a.data(), x);
         int32_t const next_offset = static_cast<int32_t>(data_.size()) << 5;
         auto const [it, is_new] = sub32_.offmap.emplace(a, next_offset);
         if (is_new) {
             data_.push_back(x);
         }
         int32_t const offset = it->second;
-        return x86::qword_ptr(label_, offset);
+        return x86::ymmword_ptr(label_, offset);
+    }
+
+    // The three values are stored contiguously, so that a load may span
+    // two of them, starting `line_offset` bytes into a 64 byte cache line.
+    asmjit::x86::Mem Emitter::RoData::add96(
+        uint256_t const &x0, uint256_t const &x1, uint256_t const &x2,
+        int32_t const line_offset)
+    {
+        // The bound in `add32`, with room for a padding chunk and all three
+        if (MONAD_UNLIKELY(data_.size() >= (1 << 26) - 3)) {
+            throw Nativecode::SizeEstimateOutOfBounds{estimate_size()};
+        }
+
+        std::array<uint8_t, 96> a;
+        store_le(a.data(), x0);
+        store_le(a.data() + 32, x1);
+        store_le(a.data() + 64, x2);
+        auto const [it, is_new] = sub96_.offmap.try_emplace(a);
+        if (is_new) {
+            if (((static_cast<int32_t>(data_.size()) << 5) & 63) !=
+                line_offset) {
+                data_.emplace_back();
+            }
+            it->second = static_cast<int32_t>(data_.size()) << 5;
+            data_.push_back(x0);
+            data_.push_back(x1);
+            data_.push_back(x2);
+        }
+        return x86::qword_ptr(label_, it->second);
     }
 
     asmjit::x86::Mem
@@ -373,9 +403,7 @@ namespace monad::vm::compiler::native
     {
         std::array<uint8_t, 4> x;
         std::memcpy(x.data(), &x0, 4);
-        auto m = add<4>(x);
-        m.setSize(4);
-        return m;
+        return add<4>(x);
     }
 
     template <size_t N>
@@ -425,12 +453,12 @@ namespace monad::vm::compiler::native
                 static_cast<size_t>(next_partial_index) < data_.size());
             static_assert(sizeof(size_t) >= sizeof(next_partial_index));
             auto &a = data_[static_cast<size_t>(next_partial_index)];
-            std::memcpy(a.as_bytes() + next_partial_sub_index, &x, N);
+            std::memcpy(as_bytes(a) + next_partial_sub_index, &x, N);
             partial_index_ = next_partial_index;
             partial_sub_index_ = next_partial_sub_index + n;
         }
         int32_t const offset = it->second;
-        return x86::qword_ptr(label_, offset);
+        return x86::ptr(label_, offset, N);
     }
 
     size_t Emitter::RoData::estimate_size()
@@ -497,8 +525,7 @@ namespace monad::vm::compiler::native
         if (spill_avx_) {
             em_->as_.vzeroupper();
         }
-        auto const fn_mem = em_->rodata_.add_external_function(runtime_fun_);
-        em_->as_.call(fn_mem);
+        em_->as_.call(asmjit::imm(runtime_fun_));
     }
 
     size_t Emitter::RuntimeImpl::implicit_arg_count()
@@ -564,11 +591,11 @@ namespace monad::vm::compiler::native
     }
 
     void Emitter::RuntimeImpl::mov_reg_arg(
-        asmjit::x86::Gpq const &reg, RuntimeArg &&arg)
+        asmjit::x86::Gp const &reg, RuntimeArg &&arg)
     {
         std::visit(
             Cases{
-                [&](x86::Gpq const &x) { em_->as_.mov(reg, x); },
+                [&](x86::Gp const &x) { em_->as_.mov(reg, x); },
                 [&](asmjit::Imm const &x) { em_->as_.mov(reg, x); },
                 [&](x86::Mem const &x) { em_->as_.lea(reg, x); },
             },
@@ -580,7 +607,7 @@ namespace monad::vm::compiler::native
     {
         std::visit(
             Cases{
-                [&](x86::Gpq const &x) {
+                [&](x86::Gp const &x) {
                     em_->as_.mov(x86::qword_ptr(x86::rsp, sp_offset), x);
                 },
                 [&](asmjit::Imm const &x) {
@@ -599,18 +626,21 @@ namespace monad::vm::compiler::native
         CompilerConfig const &config)
         : runtime_debug_trace_{config.runtime_debug_trace}
         , as_{init_code_holder(rt, config.asm_log_path)}
-        , epilogue_label_{as_.newNamedLabel("ContractEpilogue")}
-        , error_label_{as_.newNamedLabel("Error")}
+        , epilogue_label_{as_.new_named_label("ContractEpilogue")}
+        , error_label_{as_.new_named_label("Error")}
         , jump_table_label_{std::nullopt}
         , keep_stack_in_next_block_{}
         , gpq256_regs_{Gpq256{x86::r12, x86::r13, x86::r14, x86::r15}, Gpq256{x86::r8, x86::r9, x86::r10, x86::r11}, Gpq256{x86::rcx, x86::rsi, x86::rdx, x86::rdi}}
         , bytecode_size_{codesize}
-        , rodata_{as_.newNamedLabel("ROD")}
+        , rodata_{as_.new_named_label("ROD")}
         , exponential_constant_fold_counter_{0}
-        , accumulated_static_work_{0}
+        , touched_memory_end_{0}
+        , final_stack_dep_counts_{
+              std::make_unique_for_overwrite<int32_t[]>(1024)}
     {
-#ifdef MONAD_VM_TESTING
-        as_.addDiagnosticOptions(kValidateAssembler);
+#ifdef MONAD_COMPILER_TESTING
+        as_.add_diagnostic_options(
+            asmjit::DiagnosticOptions::kValidateAssembler);
 #endif
         contract_prologue();
     }
@@ -635,6 +665,9 @@ namespace monad::vm::compiler::native
     {
         contract_epilogue();
 
+        if (!load_bounded_le_handlers_.empty()) {
+            checked_debug_comment("calldataload bounded loads");
+        }
         for (auto const &[lbl, fn, back] : load_bounded_le_handlers_) {
             as_.bind(lbl);
             as_.call(fn);
@@ -644,20 +677,20 @@ namespace monad::vm::compiler::native
         error_block(error_label_, runtime::StatusCode::Error);
 
         // By putting jump table in the text section, we can use the
-        // `code_holder_.labelOffset` function to compute the relative
+        // `code_holder_.label_offset` function to compute the relative
         // distance between the `error_label_` and the
         // `jump_table_label_` instead of using the built in
-        // `as_.embedLabelDelta` functionality when emitting the jump
+        // `as_.embed_label_delta` functionality when emitting the jump
         // table. Saves significant compile time to calculate this
         // relative label distance ourselves, instead of asmjit doing the
-        // same calculation again and again for `as_.embedLabelDelta`.
+        // same calculation again and again for `as_.embed_label_delta`.
         as_.align(asmjit::AlignMode::kData, 4);
         if (jump_table_label_) {
             as_.bind(jump_table_label_.value());
             int32_t const error_offset = [&] {
                 int64_t const x = std::bit_cast<int64_t>(
-                    code_holder_.labelOffset(error_label_) -
-                    code_holder_.labelOffset(jump_table_label_.value()));
+                    code_holder_.label_offset(error_label_) -
+                    code_holder_.label_offset(jump_table_label_.value()));
                 MONAD_DEBUG_ASSERT(
                     x <= std::numeric_limits<int32_t>::max() &&
                     x >= std::numeric_limits<int32_t>::min());
@@ -667,16 +700,16 @@ namespace monad::vm::compiler::native
             for (size_t bid = 0; bid < *bytecode_size_; ++bid) {
                 auto const lbl = jump_dests_.find(bid);
                 if (lbl != jump_dests_.end()) {
-                    as_.embedInt32(error_offset, error_offset_repeat_count);
+                    as_.embed_int32(error_offset, error_offset_repeat_count);
                     error_offset_repeat_count = 0;
-                    as_.embedLabelDelta(
+                    as_.embed_label_delta(
                         lbl->second, jump_table_label_.value(), 4);
                 }
                 else {
                     ++error_offset_repeat_count;
                 }
             }
-            as_.embedInt32(error_offset, error_offset_repeat_count);
+            as_.embed_int32(error_offset, error_offset_repeat_count);
         }
 
         static char const *const ro_section_name = "ro";
@@ -692,12 +725,12 @@ namespace monad::vm::compiler::native
         // harmless in practice. So only emit ro section if non-empty.
         if (!is_ro_section_empty) {
             asmjit::Section *ro_section;
-            code_holder_.newSection(
-                &ro_section,
+            code_holder_.new_section(
+                asmjit::Out{ro_section},
                 ro_section_name,
                 ro_section_name_len,
                 asmjit::SectionFlags::kReadOnly,
-                32,
+                64,
                 ro_section_index);
             as_.section(ro_section);
 
@@ -722,14 +755,14 @@ namespace monad::vm::compiler::native
     asmjit::CodeHolder *Emitter::init_code_holder(
         asmjit::JitRuntime const &rt, char const *const log_path)
     {
-        code_holder_.setErrorHandler(&error_handler_);
+        code_holder_.set_error_handler(&error_handler_);
         if (log_path) {
             FILE *log_file = fopen(log_path, "w");
             MONAD_ASSERT(log_file);
-            debug_logger_.setFile(log_file);
-            code_holder_.setLogger(&debug_logger_);
+            debug_logger_.set_file(log_file);
+            code_holder_.set_logger(&debug_logger_);
         }
-        code_holder_.init(rt.environment(), rt.cpuFeatures());
+        code_holder_.init(rt.environment(), rt.cpu_features());
         return &code_holder_;
     }
 
@@ -775,25 +808,21 @@ namespace monad::vm::compiler::native
 
     void Emitter::runtime_print_gas_remaining(std::string const &msg)
     {
-        auto const msg_lbl = as_.newLabel();
+        auto const msg_lbl = as_.new_label();
         debug_messages_.emplace_back(msg_lbl, msg);
-        auto const fn_mem =
-            rodata_.add_external_function(runtime_print_gas_remaining_impl);
 
         discharge_deferred_comparison();
         spill_caller_save_regs(true);
         as_.lea(x86::rdi, x86::qword_ptr(msg_lbl));
         as_.mov(x86::rsi, reg_context);
         as_.vzeroupper();
-        as_.call(fn_mem);
+        as_.call(asmjit::imm(runtime_print_gas_remaining_impl));
     }
 
     void Emitter::runtime_print_input_stack(std::string const &msg)
     {
-        auto const msg_lbl = as_.newLabel();
+        auto const msg_lbl = as_.new_label();
         debug_messages_.emplace_back(msg_lbl, msg);
-        auto const fn_mem =
-            rodata_.add_external_function(runtime_print_input_stack_impl);
 
         discharge_deferred_comparison();
         spill_caller_save_regs(true);
@@ -801,7 +830,7 @@ namespace monad::vm::compiler::native
         as_.mov(x86::rsi, reg_stack);
         as_.mov(x86::rdx, x86::qword_ptr(x86::rsp, sp_offset_stack_size));
         as_.vzeroupper();
-        as_.call(fn_mem);
+        as_.call(asmjit::imm(runtime_print_input_stack_impl));
     }
 
     /**
@@ -823,9 +852,6 @@ namespace monad::vm::compiler::native
 
         checked_debug_comment("Store stack in transient storage");
 
-        auto const fn_mem =
-            rodata_.add_external_function(runtime_store_input_stack_impl);
-
         discharge_deferred_comparison();
         spill_caller_save_regs(true);
 
@@ -846,11 +872,11 @@ namespace monad::vm::compiler::native
         as_.mov(x86::rcx, 0);
         as_.mov(x86::r8, base_offset);
         as_.vzeroupper();
-        as_.call(fn_mem);
+        as_.call(asmjit::imm(runtime_store_input_stack_impl));
 
         as_.add(x86::rsp, current_stack_size * 32);
 
-        auto const skip_lbl = as_.newLabel();
+        auto const skip_lbl = as_.new_label();
         as_.test(x86::eax, x86::eax);
         as_.jz(skip_lbl);
 
@@ -864,17 +890,15 @@ namespace monad::vm::compiler::native
         as_.mov(x86::rcx, current_stack_size);
         as_.mov(x86::r8, base_offset);
 
-        as_.call(fn_mem);
+        as_.call(asmjit::imm(runtime_store_input_stack_impl));
 
         as_.bind(skip_lbl);
     }
 
     void Emitter::runtime_print_top2(std::string const &msg)
     {
-        auto const msg_lbl = as_.newLabel();
+        auto const msg_lbl = as_.new_label();
         debug_messages_.emplace_back(msg_lbl, msg);
-        auto const fn_mem =
-            rodata_.add_external_function(runtime_print_top2_impl);
 
         discharge_deferred_comparison();
         spill_caller_save_regs(true);
@@ -904,15 +928,13 @@ namespace monad::vm::compiler::native
             as_.lea(x86::rdx, m);
         }
         as_.vzeroupper();
-        as_.call(fn_mem);
+        as_.call(asmjit::imm(runtime_print_top2_impl));
     }
 
     void Emitter::runtime_print_top1(std::string const &msg)
     {
-        auto const msg_lbl = as_.newLabel();
+        auto const msg_lbl = as_.new_label();
         debug_messages_.emplace_back(msg_lbl, msg);
-        auto const fn_mem =
-            rodata_.add_external_function(runtime_print_top1_impl);
 
         discharge_deferred_comparison();
         spill_caller_save_regs(true);
@@ -931,19 +953,12 @@ namespace monad::vm::compiler::native
             as_.lea(x86::rsi, m);
         }
         as_.vzeroupper();
-        as_.call(fn_mem);
+        as_.call(asmjit::imm(runtime_print_top1_impl));
     }
 
     void Emitter::breakpoint()
     {
         as_.int3();
-    }
-
-    void Emitter::checked_debug_comment(std::string const &msg)
-    {
-        if (debug_logger_.file()) {
-            unchecked_debug_comment(msg);
-        }
     }
 
     void Emitter::swap_general_regs(StackElem &x, StackElem &y)
@@ -980,7 +995,7 @@ namespace monad::vm::compiler::native
 
     void Emitter::fail_with_error(asmjit::Error const e)
     {
-        as_.reportError(e);
+        as_.report_error(e);
         std::unreachable();
     }
 
@@ -995,49 +1010,48 @@ namespace monad::vm::compiler::native
         // awaiting code gen for CALLDATALOAD instructions +
         // awaiting code gen for BYTE instructions +
         // size of read-only data section +
-        // size of jump table
-        return code_holder_.textSection()->realSize() +
+        // size of jump table +
+        // size of address table for out of range calls
+        auto const *const addrtab = code_holder_.address_table_section();
+        return code_holder_.text_section()->real_size() +
                (load_bounded_le_handlers_.size() << 5) +
-               rodata_.estimate_size() + (*bytecode_size_ << 2);
+               rodata_.estimate_size() + (*bytecode_size_ << 2) +
+               (addrtab ? addrtab->virtual_size() : 0);
     }
 
     void Emitter::add_jump_dest(byte_offset const d)
     {
+        if (MONAD_LIKELY(!debug_logger_.file())) {
+            jump_dests_.emplace(d, as_.new_label());
+            return;
+        }
         char name[2 * sizeof(byte_offset) + 2];
         static_assert(sizeof(byte_offset) <= sizeof(long));
         auto const isize = snprintf(name, sizeof(name), "B%lx", d);
         auto const size = static_cast<size_t>(isize);
         MONAD_DEBUG_ASSERT(size < sizeof(name));
-        jump_dests_.emplace(d, as_.newNamedLabel(name, size));
+        jump_dests_.emplace(d, as_.new_named_label(name, size));
     }
 
     bool Emitter::begin_new_block(basic_blocks::Block const &b)
     {
-        if (debug_logger_.file()) {
-            unchecked_debug_comment(std::format("{}", b));
-        }
+        checked_debug_comment("  0x{:02x}:", b.offset);
         if (keep_stack_in_next_block_) {
+            // `touched_memory_end_` is only valid if this block has no
+            // other entry.
+            MONAD_DEBUG_ASSERT(
+                !jump_dests_.contains(static_cast<byte_offset>(b.offset)));
             stack_.continue_block(b);
         }
         else {
             stack_.begin_new_block(b);
+            touched_memory_end_ = 0;
         }
         return block_prologue(b);
     }
 
-    void Emitter::gas_decrement_static_work(int64_t const gas)
+    void Emitter::gas_decrement_and_check(int64_t const gas)
     {
-        if (gas) {
-            gas_decrement_no_check(gas);
-            if (!accumulate_static_work(gas)) {
-                as_.jl(error_label_);
-            }
-        }
-    }
-
-    void Emitter::gas_decrement_unbounded_work(int64_t const gas)
-    {
-        accumulated_static_work_ = 0;
         if (gas) {
             gas_decrement_no_check(gas);
             as_.jl(error_label_);
@@ -1063,7 +1077,7 @@ namespace monad::vm::compiler::native
             x86::Mem m = stack_offset_to_mem(off);
             for (size_t i = 0; i < 4; ++i) {
                 as_.mov(m, gpq[i]);
-                m.addOffset(8);
+                m.add_offset(8);
             }
         }
     }
@@ -1071,7 +1085,7 @@ namespace monad::vm::compiler::native
     void Emitter::spill_avx_reg_range(uint8_t const start)
     {
         for (auto const &[reg, off] : stack_.spill_avx_reg_range(start)) {
-            as_.vmovaps(stack_offset_to_mem(off), avx_reg_to_ymm(reg));
+            as_.vmovaps(stack_offset_to_ymm_mem(off), avx_reg_to_ymm(reg));
         }
     }
 
@@ -1085,7 +1099,8 @@ namespace monad::vm::compiler::native
         auto [elem, reserv, offset] = stack_.alloc_avx_reg();
         if (offset.has_value()) {
             as_.vmovaps(
-                stack_offset_to_mem(*offset), avx_reg_to_ymm(*elem->avx_reg()));
+                stack_offset_to_ymm_mem(*offset),
+                avx_reg_to_ymm(*elem->avx_reg()));
         }
         return {elem, reserv};
     }
@@ -1096,7 +1111,8 @@ namespace monad::vm::compiler::native
         auto offset = stack_.insert_avx_reg_without_reserv(elem);
         if (offset.has_value()) {
             as_.vmovaps(
-                stack_offset_to_mem(*offset), avx_reg_to_ymm(*elem.avx_reg()));
+                stack_offset_to_ymm_mem(*offset),
+                avx_reg_to_ymm(*elem.avx_reg()));
         }
     }
 
@@ -1105,7 +1121,8 @@ namespace monad::vm::compiler::native
         auto [reserv, offset] = stack_.insert_avx_reg(elem);
         if (offset.has_value()) {
             as_.vmovaps(
-                stack_offset_to_mem(*offset), avx_reg_to_ymm(*elem->avx_reg()));
+                stack_offset_to_ymm_mem(*offset),
+                avx_reg_to_ymm(*elem->avx_reg()));
         }
         return reserv;
     }
@@ -1266,34 +1283,18 @@ namespace monad::vm::compiler::native
             return;
         }
 
+        checked_debug_comment("gas decrement");
         as_.sub(
             x86::qword_ptr(reg_context, runtime::context_offset_gas_remaining),
             static_cast<int32_t>(gas));
     }
 
-    void Emitter::gas_decrement_no_check(x86::Gpq const gas)
+    void Emitter::gas_decrement_no_check(x86::Gp const gas)
     {
+        checked_debug_comment("gas decrement");
         as_.sub(
             x86::qword_ptr(reg_context, runtime::context_offset_gas_remaining),
             gas);
-    }
-
-    bool Emitter::accumulate_static_work(int64_t const work)
-    {
-        MONAD_DEBUG_ASSERT(work >= 0);
-        MONAD_DEBUG_ASSERT(
-            work <= std::numeric_limits<int64_t>::max() -
-                        STATIC_WORK_GAS_CHECK_THRESHOLD + 1);
-        MONAD_DEBUG_ASSERT(
-            accumulated_static_work_ < STATIC_WORK_GAS_CHECK_THRESHOLD);
-
-        accumulated_static_work_ += work;
-
-        if (accumulated_static_work_ >= STATIC_WORK_GAS_CHECK_THRESHOLD) {
-            accumulated_static_work_ = 0;
-            return false;
-        }
-        return true;
     }
 
     bool Emitter::block_prologue(basic_blocks::Block const &b)
@@ -1313,9 +1314,15 @@ namespace monad::vm::compiler::native
 
         auto const min_delta = stack_.min_delta();
         auto const max_delta = stack_.max_delta();
-        if (min_delta < -1024 || max_delta > 1024) {
+        if (max_delta - min_delta > 1024) {
+            // No stack size passes both of the checks below.
+            checked_debug_comment("stack bound check");
             as_.jmp(error_label_);
             return false;
+        }
+        if (stack_.did_min_delta_decrease() ||
+            stack_.did_max_delta_increase()) {
+            checked_debug_comment("stack bound check");
         }
         auto const size_mem = x86::qword_ptr(x86::rsp, sp_offset_stack_size);
         if (stack_.did_min_delta_decrease()) {
@@ -1339,6 +1346,7 @@ namespace monad::vm::compiler::native
     {
         auto const delta = stack_.delta();
         if (delta != 0) {
+            checked_debug_comment("adjust by stack delta");
             auto const ssm = x86::qword_ptr(x86::rsp, sp_offset_stack_size);
             if constexpr (preserve_eflags) {
                 as_.mov(x86::rax, ssm);
@@ -1370,6 +1378,10 @@ namespace monad::vm::compiler::native
             // Nothing on the stack.
             MONAD_DEBUG_ASSERT(stack_.missing_spill_count() == 0);
             return;
+        }
+        if (MONAD_UNLIKELY(debug_logger_.file()) &&
+            stack_.missing_spill_count()) {
+            unchecked_debug_comment("write to final stack offsets");
         }
 
         // The macros defined below are for counting the number of stack
@@ -1410,7 +1422,7 @@ namespace monad::vm::compiler::native
         if (spill_elem_has_new_mem_location) {
             MONAD_DEBUG_ASSERT(spill_elem->stack_offset().has_value());
             as_.vmovaps(
-                stack_offset_to_mem(*spill_elem->stack_offset()), init_yx1);
+                stack_offset_to_ymm_mem(*spill_elem->stack_offset()), init_yx1);
             // The above mov was a write to a final stack offset if and only
             // if the new stack offset is a stack index of the stack element:
             MONAD_COMPILER_X86_INC_FINAL_WRITE_COUNT_IF(
@@ -1426,9 +1438,20 @@ namespace monad::vm::compiler::native
         //
         // Such a dependency means that `d` is occupying a final stack offset
         // to which stack element `e` needs to be located before leaving the
-        // basic block. The below map `dep_counts` is used to count the number
-        // of dependencies of all the stack elements on the stack.
-        std::unordered_map<StackElem *, int32_t> dep_counts;
+        // basic block. `dep_count(e)` is the number of dependencies of stack
+        // element `e`, stored in `final_stack_dep_counts_` at the lowest stack
+        // index of `e`. The vector `elems` holds the stack elements in stack
+        // index order, which keeps the emitted code independent of heap
+        // addresses.
+        auto const n = static_cast<size_t>(top_index - min_delta) + 1;
+        MONAD_DEBUG_ASSERT(n <= 1024);
+        std::fill_n(final_stack_dep_counts_.get(), n, 0);
+        auto const dep_count = [&](StackElem const *e) -> int32_t & {
+            return final_stack_dep_counts_[static_cast<size_t>(
+                *e->stack_indices().begin() - min_delta)];
+        };
+        std::vector<StackElem *> elems;
+        elems.reserve(n);
         for (int32_t i = min_delta; i <= top_index; ++i) {
             auto const d = stack_.get(i);
 
@@ -1440,7 +1463,7 @@ namespace monad::vm::compiler::native
                 // Already visited
                 continue;
             }
-            dep_counts.insert({d.get(), 0}); // No override
+            elems.push_back(d.get());
             if (!d->stack_offset().has_value()) {
                 continue;
             }
@@ -1455,24 +1478,36 @@ namespace monad::vm::compiler::native
             if (d->avx_reg().has_value()) {
                 continue;
             }
-            ++dep_counts[e];
+            ++dep_count(e);
         }
 
         // The `non_dep` vector contains all the stack elements without
         // dependencies.
         std::vector<StackElem *> non_dep;
-        for (auto const &[e, c] : dep_counts) {
-            if (c == 0) {
+        for (StackElem *const e : elems) {
+            if (dep_count(e) == 0) {
                 non_dep.push_back(e);
             }
         }
 
+        // A 256-bit load of words stored from general registers stalls store
+        // forwarding, so if there is a free AVX register, then we use it to
+        // put such stack elements in `yx1` word by word.
+        auto const temp_x = [&]() -> std::optional<x86::Vec> {
+            if (!stack_.has_free_avx_reg()) {
+                return std::nullopt;
+            }
+            auto [t, _, spill] = stack_.alloc_avx_reg();
+            MONAD_DEBUG_ASSERT(!spill);
+            return avx_reg_to_xmm(*t->avx_reg());
+        }();
+
         // Write all the stack elements without dependencies. Suppose stack
         // element `e` depends on stack element `d` and `d` does not have
         // any dependencies, i.e. is element of `non_dep`. After writing `d`
-        // to its final stack offsets, we decrease `dep_counts[e]`, because
+        // to its final stack offsets, we decrease `dep_count(e)`, because
         // it is now safe to write `e` to the stack offset which was occupied
-        // by `d`. Insert `e` into `non_dep` if `dep_counts[e]` becomes zero.
+        // by `d`. Insert `e` into `non_dep` if `dep_count(e)` becomes zero.
         while (!non_dep.empty()) {
             StackElem *d = non_dep.back();
             non_dep.pop_back();
@@ -1491,10 +1526,25 @@ namespace monad::vm::compiler::native
             if (!d->avx_reg()) {
                 // Put stack element d in the `yx1` AVX register.
                 if (d->stack_offset()) {
-                    as_.vmovaps(yx1, stack_offset_to_mem(*d->stack_offset()));
+                    if (temp_x &&
+                        d->stack_offset()->moved_from == PrevLoc::GprReg) {
+                        mov_words_to_ymm(
+                            stack_offset_to_mem256(*d->stack_offset()),
+                            yx1,
+                            *temp_x);
+                    }
+                    else {
+                        as_.vmovaps(
+                            yx1, stack_offset_to_ymm_mem(*d->stack_offset()));
+                    }
                 }
                 else if (d->literal()) {
                     mov_literal_to_ymm(*d->literal(), yx1);
+                }
+                else if (temp_x && is.size() > 1) {
+                    MONAD_DEBUG_ASSERT(d->general_reg().has_value());
+                    mov_words_to_ymm(
+                        general_reg_to_gpq256(*d->general_reg()), yx1, *temp_x);
                 }
                 else {
                     MONAD_DEBUG_ASSERT(d->general_reg().has_value());
@@ -1506,7 +1556,7 @@ namespace monad::vm::compiler::native
                     ++it;
                     // Put in `yx1` if there are more final stack offsets:
                     if (it != is.end()) {
-                        as_.vmovaps(yx1, m);
+                        as_.vmovaps(yx1, m.clone_resized(32));
                     }
                     MONAD_COMPILER_X86_INC_FINAL_WRITE_COUNT();
                 }
@@ -1515,7 +1565,8 @@ namespace monad::vm::compiler::native
             for (; it != is.end(); ++it) {
                 if (!d->stack_offset() || d->stack_offset()->offset != *it) {
                     as_.vmovaps(
-                        stack_offset_to_mem(StackOffset{*it, PrevLoc::AvxReg}),
+                        stack_offset_to_ymm_mem(
+                            StackOffset{*it, PrevLoc::AvxReg}),
                         yx1);
                     MONAD_COMPILER_X86_INC_FINAL_WRITE_COUNT();
                 }
@@ -1531,8 +1582,8 @@ namespace monad::vm::compiler::native
                 if (e == d) {
                     continue;
                 }
-                MONAD_DEBUG_ASSERT(dep_counts[e] > 0);
-                if (--dep_counts[e] == 0) {
+                MONAD_DEBUG_ASSERT(dep_count(e) > 0);
+                if (--dep_count(e) == 0) {
                     non_dep.push_back(e);
                 }
             }
@@ -1559,7 +1610,8 @@ namespace monad::vm::compiler::native
 
         // Write the remaining stack elements in cycles to their final stack
         // offsets.
-        for (auto const [e, ec] : dep_counts) {
+        for (StackElem *const e : elems) {
+            auto const ec = dep_count(e);
             MONAD_DEBUG_ASSERT(ec >= 0);
             if (ec == 0) {
                 // Since stack element e as no dependencies, it has
@@ -1571,10 +1623,10 @@ namespace monad::vm::compiler::native
             cycle.reserve(2);
             StackElem *d = e;
             do {
-                MONAD_DEBUG_ASSERT(dep_counts[d] == 1);
+                MONAD_DEBUG_ASSERT(dep_count(d) == 1);
                 MONAD_DEBUG_ASSERT(!d->avx_reg().has_value());
                 MONAD_DEBUG_ASSERT(d->stack_offset().has_value());
-                dep_counts[d] = 0;
+                dep_count(d) = 0;
                 cycle.push_back(d);
                 MONAD_DEBUG_ASSERT(
                     d->stack_offset()->offset <= stack_.top_index());
@@ -1584,7 +1636,7 @@ namespace monad::vm::compiler::native
 
             MONAD_DEBUG_ASSERT(cycle.size() >= 2);
             as_.vmovaps(
-                yx1, stack_offset_to_mem(*cycle.back()->stack_offset()));
+                yx1, stack_offset_to_ymm_mem(*cycle.back()->stack_offset()));
 
             // Write all the stack elements in the cycle containing e to
             // their final stack offsets.
@@ -1593,10 +1645,12 @@ namespace monad::vm::compiler::native
                 // Invariant:
                 // stack element `cycle[k]` is located in AVX register `yx1`.
                 as_.vmovaps(
-                    yx2, stack_offset_to_mem(*cycle[k - 1]->stack_offset()));
+                    yx2,
+                    stack_offset_to_ymm_mem(*cycle[k - 1]->stack_offset()));
                 for (int32_t const i : cycle[k]->stack_indices()) {
                     as_.vmovaps(
-                        stack_offset_to_mem(StackOffset{i, PrevLoc::AvxReg}),
+                        stack_offset_to_ymm_mem(
+                            StackOffset{i, PrevLoc::AvxReg}),
                         yx1);
                     MONAD_COMPILER_X86_INC_FINAL_WRITE_COUNT();
                 }
@@ -1604,7 +1658,8 @@ namespace monad::vm::compiler::native
             }
             for (int32_t const i : e->stack_indices()) {
                 as_.vmovaps(
-                    stack_offset_to_mem(StackOffset{i, PrevLoc::AvxReg}), yx1);
+                    stack_offset_to_ymm_mem(StackOffset{i, PrevLoc::AvxReg}),
+                    yx1);
                 MONAD_COMPILER_X86_INC_FINAL_WRITE_COUNT();
             }
         }
@@ -1650,6 +1705,12 @@ namespace monad::vm::compiler::native
             debug_logger_.log(line.c_str());
             debug_logger_.log("\n");
         }
+    }
+
+    void Emitter::unchecked_debug_comment(
+        std::string_view const fmt, std::format_args const args)
+    {
+        unchecked_debug_comment(std::vformat(fmt, args));
     }
 
     // Does not update eflags
@@ -1759,7 +1820,7 @@ namespace monad::vm::compiler::native
         return 8;
     }
 
-    template <asmjit::x86::Gpq gpq>
+    template <asmjit::x86::Gp gpq>
     uint8_t Emitter::volatile_gpq_index()
     {
         static_assert(
@@ -1813,10 +1874,10 @@ namespace monad::vm::compiler::native
             elem = std::move(t);
         }
         if constexpr (assume_aligned) {
-            as_.vmovaps(mem, avx_reg_to_ymm(reg));
+            as_.vmovaps(mem.clone_resized(32), avx_reg_to_ymm(reg));
         }
         else {
-            as_.vmovups(mem, avx_reg_to_ymm(reg));
+            as_.vmovups(mem.clone_resized(32), avx_reg_to_ymm(reg));
         }
     }
 
@@ -1834,7 +1895,7 @@ namespace monad::vm::compiler::native
         x86::Mem temp{mem};
         for (auto const &r : general_reg_to_gpq256(reg)) {
             as_.mov(temp, r);
-            temp.addOffset(8);
+            temp.add_offset(8);
         }
     }
 
@@ -1843,14 +1904,16 @@ namespace monad::vm::compiler::native
         StackElemRef elem, asmjit::x86::Mem const &mem)
     {
         if (elem->avx_reg()) {
-            as_.vmovups(mem, avx_reg_to_ymm(*elem->avx_reg()));
+            as_.vmovups(
+                mem.clone_resized(32), avx_reg_to_ymm(*elem->avx_reg()));
         }
         else if (elem->general_reg()) {
             mov_general_reg_to_mem(*elem->general_reg(), mem);
         }
         else if constexpr (remember_intermediate) {
             mov_stack_elem_to_avx_reg(elem);
-            as_.vmovups(mem, avx_reg_to_ymm(*elem->avx_reg()));
+            as_.vmovups(
+                mem.clone_resized(32), avx_reg_to_ymm(*elem->avx_reg()));
         }
         else if (elem->literal()) {
             mov_literal_to_mem<false, false>(elem, mem);
@@ -1859,8 +1922,8 @@ namespace monad::vm::compiler::native
             MONAD_DEBUG_ASSERT(elem->stack_offset().has_value());
             auto [t, reserv] = alloc_avx_reg();
             auto const ymm = avx_reg_to_ymm(*t->avx_reg());
-            as_.vmovaps(ymm, stack_offset_to_mem(*elem->stack_offset()));
-            as_.vmovups(mem, ymm);
+            as_.vmovaps(ymm, stack_offset_to_ymm_mem(*elem->stack_offset()));
+            as_.vmovups(mem.clone_resized(32), ymm);
         }
     }
 
@@ -1899,7 +1962,7 @@ namespace monad::vm::compiler::native
     {
         for (size_t i = 0; i < 4; ++i) {
             as_.mov(gpq[i], mem);
-            mem.addOffset(8);
+            mem.add_offset(8);
         }
     }
 
@@ -1929,14 +1992,15 @@ namespace monad::vm::compiler::native
             }
             else {
                 auto const m = x86::qword_ptr(x86::rsp, sp_offset_temp_word1);
-                as_.vmovups(m, avx_reg_to_ymm(*elem->avx_reg()));
+                as_.vmovups(
+                    m.clone_resized(32), avx_reg_to_ymm(*elem->avx_reg()));
                 mov_mem_to_gpq256(m, gpq);
             }
         }
     }
 
     void Emitter::mov_stack_elem_low64_to_gpq(
-        StackElemRef const elem, x86::Gpq const gp)
+        StackElemRef const elem, x86::Gp const gp)
     {
         if (elem->general_reg()) {
             auto const &gp256 = general_reg_to_gpq256(*elem->general_reg());
@@ -1956,7 +2020,7 @@ namespace monad::vm::compiler::native
         }
     }
 
-    void Emitter::mov_literal_to_ymm(Literal const &lit, x86::Ymm const &y)
+    void Emitter::mov_literal_to_ymm(Literal const &lit, x86::Vec const &y)
     {
         if (lit.value == 0) {
             as_.vpxor(y, y, y);
@@ -1980,9 +2044,22 @@ namespace monad::vm::compiler::native
             as_.vmovups(y.xmm(), m);
         }
         else {
-            auto const m = rodata_.add_literal(lit);
+            auto const m = rodata_.add32(lit.value);
             as_.vmovaps(y, m);
         }
+    }
+
+    template <typename Word>
+    void Emitter::mov_words_to_ymm(
+        std::array<Word, 4> const &words, x86::Vec const &y,
+        x86::Vec const &temp)
+    {
+        MONAD_DEBUG_ASSERT(y.id() != temp.id());
+        as_.vmovq(y.xmm(), words[0]);
+        as_.vmovq(temp, words[2]);
+        as_.vpinsrq(y.xmm(), y.xmm(), words[1], 1);
+        as_.vpinsrq(temp, temp, words[3], 1);
+        as_.vinserti128(y, y, temp, 1);
     }
 
     void Emitter::mov_stack_elem_to_avx_reg(StackElemRef elem)
@@ -2077,18 +2154,12 @@ namespace monad::vm::compiler::native
         MONAD_DEBUG_ASSERT(elem->general_reg().has_value());
         Gpq256 const &gpq = general_reg_to_gpq256(*elem->general_reg());
         auto const reserv0 = insert_avx_reg(elem);
-        auto const elem_avx = *elem->avx_reg();
-        auto const xmm0 = avx_reg_to_xmm(elem_avx);
-        auto const ymm0 = avx_reg_to_ymm(elem_avx);
+        auto const ymm0 = avx_reg_to_ymm(*elem->avx_reg());
 
         auto [temp_reg, reserv1] = alloc_avx_reg();
         auto const xmm1 = avx_reg_to_xmm(*temp_reg->avx_reg());
 
-        as_.vmovq(xmm0, gpq[0]);
-        as_.vmovq(xmm1, gpq[2]);
-        as_.vpinsrq(xmm0, xmm0, gpq[1], 1);
-        as_.vpinsrq(xmm1, xmm1, gpq[3], 1);
-        as_.vinserti128(ymm0, ymm0, xmm1, 1);
+        mov_words_to_ymm(gpq, ymm0, xmm1);
     }
 
     void Emitter::mov_literal_to_avx_reg(StackElemRef const elem)
@@ -2104,7 +2175,7 @@ namespace monad::vm::compiler::native
         auto const reserv = insert_avx_reg(elem);
         as_.vmovaps(
             avx_reg_to_ymm(*elem->avx_reg()),
-            stack_offset_to_mem(*elem->stack_offset()));
+            stack_offset_to_ymm_mem(*elem->stack_offset()));
     }
 
     void Emitter::mov_avx_reg_to_stack_offset(StackElemRef elem)
@@ -2119,7 +2190,7 @@ namespace monad::vm::compiler::native
         MONAD_DEBUG_ASSERT(elem->avx_reg().has_value());
         stack_.insert_stack_offset(elem, preferred, PrevLoc::AvxReg);
         auto const y = avx_reg_to_ymm(*elem->avx_reg());
-        as_.vmovaps(stack_offset_to_mem(*elem->stack_offset()), y);
+        as_.vmovaps(stack_offset_to_ymm_mem(*elem->stack_offset()), y);
     }
 
     void Emitter::mov_general_reg_to_stack_offset(StackElem &elem)
@@ -2229,23 +2300,23 @@ namespace monad::vm::compiler::native
         auto const &gpq = general_reg_to_gpq256(*e->general_reg());
         for (size_t i = 0; i < 4; ++i) {
             as_.movbe(gpq[3 - i], m);
-            m.addOffset(8);
+            m.add_offset(8);
         }
     }
 
     void Emitter::bswap_to_ymm(
-        std::variant<asmjit::x86::Ymm, asmjit::x86::Mem> const src,
-        asmjit::x86::Ymm const dst)
+        std::variant<asmjit::x86::Vec, asmjit::x86::Mem> const src,
+        asmjit::x86::Vec const dst)
     {
         // Permute qwords:
         // {b0, ..., b7, b8, ..., b15, b16, ..., b23, b24, ..., b31} ->
         // {b24, ..., b31, b16, ..., b23, b8, ..., b15, b0, ..., b7}
-        if (auto const *y = std::get_if<x86::Ymm>(&src)) {
+        if (auto const *y = std::get_if<x86::Vec>(&src)) {
             as_.vpermq(dst, *y, 27);
         }
         else {
             MONAD_DEBUG_ASSERT(std::holds_alternative<x86::Mem>(src));
-            as_.vpermq(dst, std::get<x86::Mem>(src), 27);
+            as_.vpermq(dst, std::get<x86::Mem>(src).clone_resized(32), 27);
         }
         auto const t = rodata_.add32(
             {0x0001020304050607,
@@ -2281,15 +2352,14 @@ namespace monad::vm::compiler::native
     void Emitter::mov_stack_elem_to_mem_be(StackElemRef const e, x86::Mem m)
     {
         if (e->literal()) {
-            auto const x =
-                uint256_t::load_be_unsafe(e->literal()->value.as_bytes());
+            auto const x = bswap(e->literal()->value);
             mov_literal_to_mem<false>(Literal{x}, m);
         }
         else if (e->general_reg()) {
             auto const &gpq = general_reg_to_gpq256(*e->general_reg());
             for (size_t i = 0; i < 4; ++i) {
                 as_.movbe(m, gpq[3 - i]);
-                m.addOffset(8);
+                m.add_offset(8);
             }
         }
         else {
@@ -2303,7 +2373,7 @@ namespace monad::vm::compiler::native
                 MONAD_DEBUG_ASSERT(e->stack_offset().has_value());
                 bswap_to_ymm(stack_offset_to_mem(*e->stack_offset()), y);
             }
-            as_.vmovups(m, y);
+            as_.vmovups(m.clone_resized(32), y);
         }
     }
 
@@ -2331,6 +2401,14 @@ namespace monad::vm::compiler::native
     {
         MONAD_ASSERT(swap_ix > 0);
         stack_.swap(stack_.top_index() - static_cast<int32_t>(swap_ix));
+    }
+
+    // No discharge
+    void Emitter::exchange(uint8_t const n, uint8_t const m)
+    {
+        MONAD_ASSERT(n > 0);
+        MONAD_ASSERT(m > n);
+        stack_.exchange(stack_.top_index() - n, stack_.top_index() - m);
     }
 
     // Discharge through `lt` overload
@@ -2613,7 +2691,7 @@ namespace monad::vm::compiler::native
     // Discharge
     void Emitter::clz()
     {
-        auto const elem = stack_.pop();
+        auto elem = stack_.pop();
 
         if (elem->literal()) {
             auto const &x = elem->literal()->value;
@@ -2624,31 +2702,36 @@ namespace monad::vm::compiler::native
         discharge_deferred_comparison();
 
         if (elem->general_reg()) {
-            auto const &gpq = general_reg_to_gpq256(*elem->general_reg());
-            std::array<asmjit::x86::Gpq, 4> const &gpq_r64 = {
-                gpq[0].r64(), gpq[1].r64(), gpq[2].r64(), gpq[3].r64()};
-            array_leading_zeros(gpq_r64);
+            Gpq256 const &src = general_reg_to_gpq256(*elem->general_reg());
+            auto [dst, _] = alloc_or_release_general_reg(std::move(elem), {});
+            array_leading_zeros(
+                src, general_reg_to_gpq256(*dst->general_reg()));
+            stack_.push(std::move(dst));
         }
         else if (elem->stack_offset()) {
-            array_leading_zeros(stack_offset_to_mem256(*elem->stack_offset()));
+            auto [dst, _] = alloc_general_reg();
+            array_leading_zeros(
+                stack_offset_to_mem256(*elem->stack_offset()),
+                general_reg_to_gpq256(*dst->general_reg()));
+            stack_.push(std::move(dst));
         }
-        else if (elem->avx_reg()) {
-            // There are no methods to compute CLZ directly from YMM registers
-            // without writing the data to memory. So we spill to the stack and
-            // use array_leading_zeros.
-            mov_stack_elem_to_stack_offset(elem);
-            array_leading_zeros(stack_offset_to_mem256(*elem->stack_offset()));
+        else {
+            MONAD_ASSERT(elem->avx_reg().has_value());
+            AvxRegReserv const elem_reserv{elem};
+            auto [dst, dst_reserv] = alloc_general_reg();
+            auto [tmp, tmp_reserv] = alloc_avx_reg();
+            Gpq256 const &gpq = general_reg_to_gpq256(*dst->general_reg());
+            auto const x = avx_reg_to_xmm(*elem->avx_reg());
+            auto const t = avx_reg_to_xmm(*tmp->avx_reg());
+            // Faster than spilling and reloading the words
+            as_.vmovq(gpq[0], x);
+            as_.vpextrq(gpq[1], x, 1);
+            as_.vextracti128(t, avx_reg_to_ymm(*elem->avx_reg()), 1);
+            as_.vmovq(gpq[2], t);
+            as_.vpextrq(gpq[3], t, 1);
+            array_leading_zeros(gpq, gpq);
+            stack_.push(std::move(dst));
         }
-
-        auto [dst, _] = alloc_general_reg();
-        Gpq256 const &gpq = general_reg_to_gpq256(*dst->general_reg());
-        // mov eax into dst[0]
-        as_.mov(gpq[0].r32(), x86::eax);
-        // zero other parts
-        as_.xor_(gpq[1].r32(), gpq[1].r32());
-        as_.xor_(gpq[2].r32(), gpq[2].r32());
-        as_.xor_(gpq[3].r32(), gpq[3].r32());
-        stack_.push(dst);
     }
 
     // Discharge through `and_` overload
@@ -2867,7 +2950,7 @@ namespace monad::vm::compiler::native
         });
 
         if (left_loc == LocationType::AvxReg) {
-            x86::Ymm const &y = avx_reg_to_ymm(*dst->avx_reg());
+            x86::Vec const &y = avx_reg_to_ymm(*dst->avx_reg());
             as_.vptest(y, y);
         }
         else {
@@ -2906,7 +2989,7 @@ namespace monad::vm::compiler::native
         auto [left, right, loc] = get_una_arguments(false, elem, {});
         MONAD_DEBUG_ASSERT(left == right);
         if (loc == LocationType::AvxReg) {
-            x86::Ymm const y = avx_reg_to_ymm(*left->avx_reg());
+            x86::Vec const y = avx_reg_to_ymm(*left->avx_reg());
             as_.vptest(y, y);
         }
         else {
@@ -2972,7 +3055,7 @@ namespace monad::vm::compiler::native
         }
         MONAD_DEBUG_ASSERT(e->stack_offset().has_value());
         auto m = stack_offset_to_mem(*e->stack_offset());
-        m.addOffset(24);
+        m.add_offset(24);
         as_.mov(x86::rax, m);
         as_.test(x86::rax, x86::rax);
         return Comparison::Less;
@@ -2994,11 +3077,11 @@ namespace monad::vm::compiler::native
 
         auto [left, right, loc] = get_una_arguments(true, elem, {});
         if (loc == LocationType::AvxReg) {
-            x86::Ymm const y_left = avx_reg_to_ymm(*left->avx_reg());
-            x86::Ymm const y_right = avx_reg_to_ymm(*right->avx_reg());
+            x86::Vec const y_left = avx_reg_to_ymm(*left->avx_reg());
+            x86::Vec const y_right = avx_reg_to_ymm(*right->avx_reg());
             if (stack_.has_free_avx_reg()) {
                 auto [tmp, tmp_reserv] = alloc_avx_reg();
-                x86::Ymm const y_tmp = avx_reg_to_ymm(*tmp->avx_reg());
+                x86::Vec const y_tmp = avx_reg_to_ymm(*tmp->avx_reg());
                 as_.vpcmpeqd(y_tmp, y_tmp, y_tmp);
                 as_.vpxor(y_left, y_right, y_tmp);
             }
@@ -3090,64 +3173,67 @@ namespace monad::vm::compiler::native
     // No discharge
     void Emitter::origin()
     {
-        read_evmc_tx_context_address(offsetof(evmc_tx_context, tx_origin));
+        read_tx_context_address(offsetof(TxContext, tx_origin));
     }
 
     // No discharge
     void Emitter::gasprice()
     {
-        read_evmc_tx_context_word(offsetof(evmc_tx_context, tx_gas_price));
+        read_tx_context_word(offsetof(TxContext, tx_gas_price));
     }
 
     // No discharge
     void Emitter::gaslimit()
     {
-        read_evmc_tx_context_uint64_to_word(
-            offsetof(evmc_tx_context, block_gas_limit));
+        read_tx_context_uint64_to_word(offsetof(TxContext, block_gas_limit));
     }
 
     // No discharge
     void Emitter::coinbase()
     {
-        read_evmc_tx_context_address(offsetof(evmc_tx_context, block_coinbase));
+        read_tx_context_address(offsetof(TxContext, block_coinbase));
     }
 
     // No discharge
     void Emitter::timestamp()
     {
-        read_evmc_tx_context_uint64_to_word(
-            offsetof(evmc_tx_context, block_timestamp));
+        read_tx_context_uint64_to_word(offsetof(TxContext, block_timestamp));
     }
 
     // No discharge
     void Emitter::number()
     {
-        read_evmc_tx_context_uint64_to_word(
-            offsetof(evmc_tx_context, block_number));
+        read_tx_context_uint64_to_word(offsetof(TxContext, block_number));
     }
 
     // No discharge
     void Emitter::prevrandao()
     {
-        read_evmc_tx_context_word(offsetof(evmc_tx_context, block_prev_randao));
+        read_tx_context_word(offsetof(TxContext, block_prev_randao));
     }
 
     // No discharge
     void Emitter::chainid()
     {
-        read_evmc_tx_context_word(offsetof(evmc_tx_context, chain_id));
+        read_tx_context_word(offsetof(TxContext, chain_id));
     }
 
     // No discharge
     void Emitter::basefee()
     {
-        read_evmc_tx_context_word(offsetof(evmc_tx_context, block_base_fee));
+        read_tx_context_word(offsetof(TxContext, block_base_fee));
     }
 
     // No discharge
     void Emitter::blobbasefee()
     {
-        read_evmc_tx_context_word(offsetof(evmc_tx_context, blob_base_fee));
+        read_tx_context_word(offsetof(TxContext, blob_base_fee));
+    }
+
+    // No discharge
+    void Emitter::slotnum()
+    {
+        read_tx_context_uint64_to_word(offsetof(TxContext, block_round));
     }
 
     // Discharge
@@ -3184,7 +3270,7 @@ namespace monad::vm::compiler::native
         MONAD_DEBUG_ASSERT(rdi_general_reg == volatile_general_reg);
         MONAD_DEBUG_ASSERT(rsi_general_reg == volatile_general_reg);
 
-        auto const done_label = as_.newLabel();
+        auto const done_label = as_.new_label();
 
         offset->reserve_avx_reg();
         auto [result, reserv] = alloc_avx_reg();
@@ -3214,8 +3300,8 @@ namespace monad::vm::compiler::native
                 as_.sub(x86::rsi, x86::rax);
             }
         }
-        else if (std::holds_alternative<x86::Gpq>(offset_op)) {
-            auto const r = std::get<x86::Gpq>(offset_op);
+        else if (std::holds_alternative<x86::Gp>(offset_op)) {
+            auto const r = std::get<x86::Gp>(offset_op);
             // We always have `r` not part of the volatile general reg:
             // According to `is_bounded_by_bits`, if `r` is part of volatile
             // general reg, then the stack elem `offset` is live (the case
@@ -3239,16 +3325,16 @@ namespace monad::vm::compiler::native
             as_.mov(x86::esi, x86::dword_ptr(reg_context, size_offset));
         }
 
-        auto const load_bounded_label = as_.newLabel();
+        auto const load_bounded_label = as_.new_label();
         auto const load_bounded_fn =
-            rodata_.add_external_function(monad_vm_runtime_load_bounded_le_raw);
-        auto const bswap_label = as_.newLabel();
+            asmjit::imm(monad_vm_runtime_load_bounded_le_raw);
+        auto const bswap_label = as_.new_label();
         load_bounded_le_handlers_.emplace_back(
             load_bounded_label, load_bounded_fn, bswap_label);
 
         as_.cmp(x86::rsi, 32);
         as_.jl(load_bounded_label);
-        as_.vmovups(x86::ymm15, x86::byte_ptr(x86::rdi));
+        as_.vmovups(x86::ymm15, x86::ymmword_ptr(x86::rdi));
 
         as_.bind(bswap_label);
         bswap_to_ymm(x86::ymm15, result_y);
@@ -3299,7 +3385,7 @@ namespace monad::vm::compiler::native
         if (!mem) {
             return;
         }
-        mem->setSize(1);
+        mem->set_size(1);
         if (value->general_reg()) {
             auto const &gpq = general_reg_to_gpq256(*value->general_reg());
             as_.mov(*mem, gpq[0].r8());
@@ -3313,11 +3399,20 @@ namespace monad::vm::compiler::native
         }
         else {
             MONAD_DEBUG_ASSERT(value->stack_offset().has_value());
-            MONAD_DEBUG_ASSERT(volatile_general_reg == rcx_general_reg);
-            MONAD_DEBUG_ASSERT(
-                !stack_.is_general_reg_on_stack(volatile_general_reg));
-            as_.mov(x86::cl, stack_offset_to_mem(*value->stack_offset()));
-            as_.mov(*mem, x86::cl);
+            auto src = stack_offset_to_mem(*value->stack_offset());
+            src.set_size(4);
+            if (stack_.has_free_general_reg()) {
+                auto [tmp, tmp_reserv] = alloc_general_reg();
+                auto const &gpq = general_reg_to_gpq256(*tmp->general_reg());
+                as_.mov(gpq[0].r32(), src);
+                as_.mov(*mem, gpq[0].r8());
+            }
+            else {
+                auto [tmp, tmp_reserv] = alloc_avx_reg();
+                auto const tmp_x = avx_reg_to_xmm(*tmp->avx_reg());
+                as_.vmovd(tmp_x, src);
+                as_.vpextrb(*mem, tmp_x, 0);
+            }
         }
     }
 
@@ -3383,6 +3478,7 @@ namespace monad::vm::compiler::native
     // Discharge
     void Emitter::call_runtime_impl(RuntimeImpl &rt)
     {
+        checked_debug_comment("runtime call");
         discharge_deferred_comparison();
         spill_caller_save_regs(rt.spill_avx_regs());
         size_t const n = rt.explicit_arg_count();
@@ -3415,7 +3511,7 @@ namespace monad::vm::compiler::native
         // `JUMPI` instruction potentially spilling the same stack elements as
         // the predecessor block.
         bool const spill_stack =
-            jump_dests_.count(static_cast<byte_offset>(ft.offset)) ||
+            jump_dests_.contains(static_cast<byte_offset>(ft.offset)) ||
             (ft.terminator == basic_blocks::Terminator::JumpI &&
              stack_.missing_spill_count() > 3 + ft.instrs.size());
         if (spill_stack) {
@@ -3568,7 +3664,7 @@ namespace monad::vm::compiler::native
         else if (!dest->stack_offset()) {
             MONAD_DEBUG_ASSERT(dest->avx_reg().has_value());
             x86::Mem const m = x86::qword_ptr(x86::rsp, sp_offset_temp_word1);
-            as_.vmovups(m, avx_reg_to_ymm(*dest->avx_reg()));
+            as_.vmovups(m.clone_resized(32), avx_reg_to_ymm(*dest->avx_reg()));
             op = m;
         }
         return {op, spill_elem};
@@ -3592,8 +3688,10 @@ namespace monad::vm::compiler::native
                 stack_.remove_general_reg(*dest);
             }
         }
-        jump_table_label_ = jump_table_label_ ? jump_table_label_
-                                              : as_.newNamedLabel("JumpTable");
+        jump_table_label_ = jump_table_label_
+                                ? jump_table_label_
+                                : as_.new_named_label("JumpTable");
+        checked_debug_comment("jump table lookup");
         if (std::holds_alternative<Gpq256>(dest_op)) {
             Gpq256 const &gpq = std::get<Gpq256>(dest_op);
             as_.cmp(gpq[0], *bytecode_size_);
@@ -3610,21 +3708,21 @@ namespace monad::vm::compiler::native
         else {
             MONAD_DEBUG_ASSERT(std::holds_alternative<x86::Mem>(dest_op));
             x86::Mem m = std::get<x86::Mem>(dest_op);
-            if (m.baseReg() == x86::rbp) {
+            if (m.base_reg() == x86::rbp) {
                 // Since `adjust_by_stack_delta` has been called before this
                 // function, we need to adjust when accessing EVM stack memory.
-                m.addOffset(-(stack_.delta() * 32));
+                m.add_offset(-(stack_.delta() * 32));
             }
             // Registers rcx and rdx are available, because `block_prologue` has
             // already written stack elements to their final stack offsets.
             as_.mov(x86::rcx, m);
             as_.cmp(x86::rcx, *bytecode_size_);
             as_.jnb(error_label_);
-            m.addOffset(8);
+            m.add_offset(8);
             as_.mov(x86::rdx, m);
-            m.addOffset(8);
+            m.add_offset(8);
             as_.or_(x86::rdx, m);
-            m.addOffset(8);
+            m.add_offset(8);
             as_.or_(x86::rdx, m);
             as_.jnz(error_label_);
 
@@ -3762,7 +3860,7 @@ namespace monad::vm::compiler::native
             conditional_jmp(jump_dest_label(lit), comp);
         }
         else {
-            auto const fallthrough_lbl = as_.newLabel();
+            auto const fallthrough_lbl = as_.new_label();
             // Note that `cond` is not live here.
             auto [op, spill_elem] = non_literal_jump_dest_operand(dest, {});
             write_to_final_stack_offsets();
@@ -3803,7 +3901,7 @@ namespace monad::vm::compiler::native
             conditional_jmp(jump_dest_label(lit), comp);
         }
         else {
-            asmjit::Label const fallthrough_lbl = as_.newLabel();
+            asmjit::Label const fallthrough_lbl = as_.new_label();
             conditional_jmp(fallthrough_lbl, negate_comparison(comp));
             // The jump_stack_elem_dest function will spill to stack
             // and/or adjust by stack delta.
@@ -3817,12 +3915,12 @@ namespace monad::vm::compiler::native
         x86::Mem m = x86::qword_ptr(reg_context, offset);
         auto [dst, _] = alloc_general_reg();
         Gpq256 const &gpq = general_reg_to_gpq256(*dst->general_reg());
-        m.setSize(4);
+        m.set_size(4);
         as_.movbe(gpq[2].r32(), m);
-        m.addOffset(4);
-        m.setSize(8);
+        m.add_offset(4);
+        m.set_size(8);
         as_.movbe(gpq[1], m);
-        m.addOffset(8);
+        m.add_offset(8);
         as_.movbe(gpq[0], m);
         if (stack_.has_deferred_comparison()) {
             as_.mov(gpq[3], 0);
@@ -3833,7 +3931,7 @@ namespace monad::vm::compiler::native
         stack_.push(std::move(dst));
     }
 
-    void Emitter::read_evmc_tx_context_address(int32_t const offset)
+    void Emitter::read_tx_context_address(int32_t const offset)
     {
         auto [dst, _] = alloc_general_reg();
         Gpq256 const &gpq = general_reg_to_gpq256(*dst->general_reg());
@@ -3842,12 +3940,12 @@ namespace monad::vm::compiler::native
             x86::qword_ptr(
                 reg_context, runtime::context_offset_env_tx_context));
         x86::Mem m = x86::qword_ptr(gpq[3], offset);
-        m.setSize(4);
+        m.set_size(4);
         as_.movbe(gpq[2].r32(), m);
-        m.addOffset(4);
-        m.setSize(8);
+        m.add_offset(4);
+        m.set_size(8);
         as_.movbe(gpq[1], m);
-        m.addOffset(8);
+        m.add_offset(8);
         as_.movbe(gpq[0], m);
         if (stack_.has_deferred_comparison()) {
             as_.mov(gpq[3], 0);
@@ -3863,7 +3961,7 @@ namespace monad::vm::compiler::native
         stack_.push(read_mem_be(x86::qword_ptr(reg_context, offset)));
     }
 
-    void Emitter::read_evmc_tx_context_word(int32_t const offset)
+    void Emitter::read_tx_context_word(int32_t const offset)
     {
         as_.mov(
             x86::rax,
@@ -3890,7 +3988,7 @@ namespace monad::vm::compiler::native
         stack_.push(std::move(dst));
     }
 
-    void Emitter::read_evmc_tx_context_uint64_to_word(int32_t const offset)
+    void Emitter::read_tx_context_uint64_to_word(int32_t const offset)
     {
         auto [dst, _] = alloc_general_reg();
         Gpq256 const &gpq = general_reg_to_gpq256(*dst->general_reg());
@@ -4079,14 +4177,14 @@ namespace monad::vm::compiler::native
         else {
             MONAD_ASSERT(e->stack_offset().has_value());
             x86::Mem mem = stack_offset_to_mem(*e->stack_offset());
-            mem.addOffset(8);
+            mem.add_offset(8);
             as_.mov(x86::rax, mem);
-            mem.addOffset(8);
+            mem.add_offset(8);
             as_.or_(x86::rax, mem);
-            mem.addOffset(8);
+            mem.add_offset(8);
             as_.or_(x86::rax, mem);
             as_.mov(x86::eax, bound);
-            mem.addOffset(-24);
+            mem.add_offset(-24);
             if (stack_.has_free_general_reg()) {
                 auto [e, reserv] = alloc_general_reg();
                 auto const q = general_reg_to_gpq256(*e->general_reg())[0];
@@ -4120,13 +4218,13 @@ namespace monad::vm::compiler::native
         // we set the size to 1 so that asmjit generates a
         // movzx dst BYTE PTR [src_mem]
         // instruction and only copies a single byte
-        src_mem.setSize(1);
+        src_mem.set_size(1);
 
         as_.xor_(dst_gpq[1].r32(), dst_gpq[1].r32());
         as_.xor_(dst_gpq[2].r32(), dst_gpq[2].r32());
         as_.xor_(dst_gpq[3].r32(), dst_gpq[3].r32());
 
-        src_mem.addOffset(31 - static_cast<int64_t>(i[0]));
+        src_mem.add_offset(31 - static_cast<int64_t>(i[0]));
         as_.movzx(dst_gpq[0].r32(), src_mem);
 
         stack_.push(std::move(dst));
@@ -4172,9 +4270,9 @@ namespace monad::vm::compiler::native
             // we set the size to 1 so that asmjit generates a
             // movzx dst BYTE PTR [src_mem]
             // instruction and only copies a single byte
-            src_mem.setSize(1);
+            src_mem.set_size(1);
 
-            src_mem.setIndex(dst_gpq[0]);
+            src_mem.set_index(dst_gpq[0]);
             as_.movzx(dst_gpq[0], src_mem);
         }
         else {
@@ -4212,7 +4310,7 @@ namespace monad::vm::compiler::native
 
         uint64_t const byte_index = 31 - i[0];
         uint64_t const word_index = byte_index >> 3;
-        x86::Gpq const s = src_gpq[word_index];
+        x86::Gp const s = src_gpq[word_index];
         if (&src_gpq == &dst_gpq) {
             std::swap(dst_gpq[0], dst_gpq[word_index]);
         }
@@ -4224,11 +4322,11 @@ namespace monad::vm::compiler::native
             }
             as_.shr(dst_gpq[0], shift);
             if (shift < 56) {
-                as_.movzx(dst_gpq[0].r32(), dst_gpq[0].r8Lo());
+                as_.movzx(dst_gpq[0].r32(), dst_gpq[0].r8_lo());
             }
         }
         else {
-            as_.movzx(dst_gpq[0].r32(), s.r8Lo());
+            as_.movzx(dst_gpq[0].r32(), s.r8_lo());
         }
 
         as_.xor_(dst_gpq[1].r32(), dst_gpq[1].r32());
@@ -4252,7 +4350,7 @@ namespace monad::vm::compiler::native
             std::move(src), std::tuple_cat(std::make_tuple(ix), live));
         Gpq256 const &dst_gpq = general_reg_to_gpq256(*dst->general_reg());
 
-        x86::Gpq ix0;
+        x86::Gp ix0;
         if (ix->general_reg()) {
             Gpq256 const &ix_gpq = general_reg_to_gpq256(*ix->general_reg());
             ix0 = ix_gpq[0];
@@ -4295,7 +4393,7 @@ namespace monad::vm::compiler::native
         as_.shl(dst_gpq[1], 3);
 
         as_.shrx(dst_gpq[0], dst_gpq[0], dst_gpq[1]);
-        as_.movzx(dst_gpq[0].r32(), dst_gpq[0].r8Lo());
+        as_.movzx(dst_gpq[0].r32(), dst_gpq[0].r8_lo());
         as_.xor_(dst_gpq[1].r32(), dst_gpq[1].r32());
 
         stack_.push(std::move(dst));
@@ -4377,7 +4475,7 @@ namespace monad::vm::compiler::native
         as_.sub(x86::rax, 31);
         as_.cmova(x86::rax, rodata_.add8(1));
         as_.neg(x86::rax);
-        as_.vmovd(scratch_ymm.xmm(), x86::rax);
+        as_.vmovq(scratch_ymm.xmm(), x86::rax);
         as_.vpsrld(scratch_ymm.xmm(), scratch_ymm.xmm(), 2);
         as_.vpermps(dst_ymm, scratch_ymm, src_ymm);
 
@@ -4411,7 +4509,7 @@ namespace monad::vm::compiler::native
         auto const tmp_y = avx_reg_to_ymm(*tmp->avx_reg());
 
         uint256_t shuf = std::numeric_limits<uint256_t>::max();
-        std::memset(shuf.as_bytes() + ix + 1, ix, static_cast<size_t>(31 - ix));
+        std::memset(as_bytes(shuf) + ix + 1, ix, static_cast<size_t>(31 - ix));
         as_.vmovaps(tmp_y, rodata_.add32(shuf));
         // tmp_y[0] = -1
         // tmp_y[1] = -1
@@ -4467,7 +4565,7 @@ namespace monad::vm::compiler::native
         auto const sign_reg_offset = static_cast<size_t>(ix) % 8;
 
         Gpq256 const *dst_gpq;
-        x86::Gpq dst_sign_reg;
+        x86::Gp dst_sign_reg;
 
         if (src->general_reg()) {
             auto const &src_gpq = general_reg_to_gpq256(*src->general_reg());
@@ -4489,7 +4587,7 @@ namespace monad::vm::compiler::native
             // Then we sign extend the register with the sign bit (so called
             // `sign_reg`).
             if (sign_reg_offset == 0) {
-                as_.movsx(dst_sign_reg, src_sign_reg.r8Lo());
+                as_.movsx(dst_sign_reg, src_sign_reg.r8_lo());
             }
             else if (sign_reg_offset == 1) {
                 as_.movsx(dst_sign_reg, src_sign_reg.r16());
@@ -4524,19 +4622,19 @@ namespace monad::vm::compiler::native
 
             for (size_t i = 0; i < sign_reg_ix; ++i) {
                 as_.mov((*dst_gpq)[i], src_mem);
-                src_mem.addOffset(8);
+                src_mem.add_offset(8);
             }
 
             if (sign_reg_offset == 0) {
-                src_mem.setSize(1);
+                src_mem.set_size(1);
                 as_.movsx(dst_sign_reg, src_mem);
             }
             else if (sign_reg_offset == 1) {
-                src_mem.setSize(2);
+                src_mem.set_size(2);
                 as_.movsx(dst_sign_reg, src_mem);
             }
             else if (sign_reg_offset == 3) {
-                src_mem.setSize(4);
+                src_mem.set_size(4);
                 as_.movsxd(dst_sign_reg, src_mem);
             }
             else if (sign_reg_offset == 7) {
@@ -4629,8 +4727,8 @@ namespace monad::vm::compiler::native
         GeneralRegReserv const src_reserv{src};
         auto [dst, dst_reserv] = alloc_general_reg();
 
-        x86::Gpq shift;
-        std::variant<x86::Gpd, x86::Mem> shift63;
+        x86::Gp shift;
+        std::variant<x86::Gp, x86::Mem> shift63;
         if (stack_.has_free_general_reg()) {
             auto [e, reserv] = alloc_general_reg();
             auto const &gpq = general_reg_to_gpq256(*e->general_reg());
@@ -4645,8 +4743,8 @@ namespace monad::vm::compiler::native
         }
 
         auto cmovb_shift = [&, this] {
-            if (std::holds_alternative<x86::Gpd>(shift63)) {
-                as_.cmovb(shift.r32(), std::get<x86::Gpd>(shift63));
+            if (std::holds_alternative<x86::Gp>(shift63)) {
+                as_.cmovb(shift.r32(), std::get<x86::Gp>(shift63));
             }
             else {
                 as_.cmovb(shift.r32(), std::get<x86::Mem>(shift63));
@@ -4785,8 +4883,8 @@ namespace monad::vm::compiler::native
             base_mem = x86::qword_ptr(reg_context);
         }
         auto byte_mem = base_mem;
-        byte_mem.setSize(1);
-        byte_mem.setIndex(x86::rax);
+        byte_mem.set_size(1);
+        byte_mem.set_index(x86::rax);
         as_.vpbroadcastb(tmp_y, byte_mem);
         // tmp_y = {sign_byte, sign_byte, ...}
         as_.vpsraw(tmp_y, tmp_y, 15);
@@ -4797,11 +4895,11 @@ namespace monad::vm::compiler::native
         as_.vpcmpgtb(dst_y, dst_y, rodata_.add32(mem));
         // dst_y = {f(-1), f(0), f(1), ..., f(30)}
         // where f(i) = if byte_ix > i then -1 else 0
-        as_.vpblendvb(dst_y, tmp_y, base_mem, dst_y);
+        as_.vpblendvb(dst_y, tmp_y, base_mem.clone_resized(32), dst_y);
         // dst_y = {g(0), g(1), ..., g(31)}
         // where g(i) = if byte_ix >= i then base_mem[i] else tmp_y[i]
 
-        if (base_mem.baseReg() == reg_context) {
+        if (base_mem.base_reg() == reg_context) {
             as_.pop(reg_context);
         }
 
@@ -4886,7 +4984,7 @@ namespace monad::vm::compiler::native
             }
             else {
                 x86::Mem value_mem = std::get<x86::Mem>(value_op);
-                value_mem.addOffset(24);
+                value_mem.add_offset(24);
                 as_.mov(dst_gpq[3], value_mem);
             }
             as_.sar(dst_gpq[3], 63);
@@ -4929,7 +5027,7 @@ namespace monad::vm::compiler::native
             if constexpr (shift_type == ShiftType::SAR) {
                 if (dword_shift != 0) {
                     x86::Mem tmp = std::get<x86::Mem>(value_op);
-                    tmp.addOffset(24);
+                    tmp.add_offset(24);
                     as_.mov(x86::rax, tmp);
                     as_.sar(x86::rax, 63);
                 }
@@ -4937,11 +5035,11 @@ namespace monad::vm::compiler::native
             for (unsigned i = 0; i < 4 - dword_shift; ++i) {
                 x86::Mem tmp = std::get<x86::Mem>(value_op);
                 if constexpr (shift_type == ShiftType::SHL) {
-                    tmp.addOffset((3 - dword_shift - i) << 3);
+                    tmp.add_offset((3 - dword_shift - i) << 3);
                     as_.mov(dst_gpq[3 - i], tmp);
                 }
                 else {
-                    tmp.addOffset((dword_shift + i) << 3);
+                    tmp.add_offset((dword_shift + i) << 3);
                     as_.mov(dst_gpq[i], tmp);
                 }
             }
@@ -5136,12 +5234,13 @@ namespace monad::vm::compiler::native
             discharge_deferred_comparison();
         }
 
-        if (value->avx_reg()) {
-            return shift_avx_reg_by_non_literal<shift_type>(
-                std::move(shift), std::move(value), live);
+        if (value->literal()) {
+            auto const value_literal = value->literal()->value;
+            value.reset(); // Potentially clear locations
+            return shift_literal_by_non_literal<shift_type>(
+                std::move(shift), value_literal, live);
         }
-        else if (value->literal()) {
-            mov_literal_to_avx_reg(value);
+        else if (value->avx_reg()) {
             return shift_avx_reg_by_non_literal<shift_type>(
                 std::move(shift), std::move(value), live);
         }
@@ -5155,6 +5254,81 @@ namespace monad::vm::compiler::native
             return shift_general_reg_by_non_literal<shift_type>(
                 std::move(shift), std::move(value), live);
         }
+    }
+
+    template <Emitter::ShiftType shift_type, typename... LiveSet>
+    StackElemRef Emitter::shift_literal_by_non_literal(
+        StackElemRef shift, uint256_t const &value,
+        std::tuple<LiveSet...> const &live)
+    {
+        destructive_mov_stack_elem_to_bounded_rax(std::move(shift), 256, live);
+
+        // With `value` stored next to 64 bytes of fill, shifting by 8 * k + b
+        // bits is a load at byte offset k shifted by b bits, combined with
+        // the bits carried in from a load one byte further into the fill.
+        // Neither load crosses a cache line for shifts below 256, and the
+        // mask for b sits in 16 bytes of the table neither load reaches.
+        x86::Mem window;
+        x86::Mem bit_mask;
+        if constexpr (shift_type == ShiftType::SHL) {
+            window = rodata_.add96({7, 0, 0, 0}, 0, value, 32);
+            bit_mask = window;
+            window.add_offset(64);
+        }
+        else {
+            bool const negative =
+                shift_type == ShiftType::SAR && (value[3] >> 63);
+            uint256_t const fill =
+                negative ? std::numeric_limits<uint256_t>::max() : 0;
+            window = rodata_.add96(value, fill, {fill[0], fill[1], 7, 0}, 0);
+            bit_mask = window;
+            bit_mask.add_offset(80);
+        }
+
+        auto [dst, dst_reserv] = alloc_avx_reg();
+        auto [tmp1_elem, tmp1_reserv] = alloc_avx_reg();
+        auto [tmp2_elem, tmp2_reserv] = alloc_avx_reg();
+        auto const out = avx_reg_to_ymm(*dst->avx_reg());
+        auto const tmp1 = avx_reg_to_ymm(*tmp1_elem->avx_reg());
+        auto const tmp2 = avx_reg_to_ymm(*tmp2_elem->avx_reg());
+
+        x86::Gp base = reg_context;
+        if (stack_.has_free_general_reg()) {
+            auto [e, reserv] = alloc_general_reg();
+            // Safe because we are done allocating registers:
+            base = general_reg_to_gpq256(*e->general_reg())[0];
+        }
+        else {
+            as_.push(reg_context);
+        }
+
+        as_.lea(base, window);
+        as_.vmovd(tmp1.xmm(), x86::eax);
+        as_.vpand(tmp1.xmm(), tmp1.xmm(), bit_mask.clone_resized(16));
+        as_.shr(x86::eax, 3);
+        if constexpr (shift_type == ShiftType::SHL) {
+            as_.neg(x86::rax);
+        }
+        int32_t const carry_offset = shift_type == ShiftType::SHL ? -1 : 1;
+        as_.vmovups(out, x86::ptr(base, x86::rax));
+        as_.vmovups(tmp2, x86::ptr(base, x86::rax, 0, carry_offset));
+        if constexpr (shift_type == ShiftType::SHL) {
+            as_.vpsllq(out, out, tmp1.xmm());
+            as_.vpsllq(tmp2, tmp2, tmp1.xmm());
+            as_.vpsrlq(tmp2, tmp2, 8);
+        }
+        else {
+            as_.vpsrlq(out, out, tmp1.xmm());
+            as_.vpsrlq(tmp2, tmp2, tmp1.xmm());
+            as_.vpsllq(tmp2, tmp2, 8);
+        }
+        as_.vpor(out, out, tmp2);
+
+        if (base == reg_context) {
+            as_.pop(reg_context);
+        }
+
+        return dst;
     }
 
     template <Emitter::ShiftType shift_type, typename... LiveSet>
@@ -5195,7 +5369,7 @@ namespace monad::vm::compiler::native
         }
 
         bool restore_reg_context{};
-        std::variant<x86::Gpq, x86::Mem> sign{x86::rax};
+        std::variant<x86::Gp, x86::Mem> sign{x86::rax};
         if (restore_rcx_from_rax) {
             if (stack_.has_free_general_reg()) {
                 auto [tmp, _] = alloc_general_reg();
@@ -5241,8 +5415,8 @@ namespace monad::vm::compiler::native
             as_.cmovae(dst_gpq[2], dst_gpq[1]);
             as_.cmovae(dst_gpq[1], dst_gpq[0]);
             auto sign_gpq = dst_gpq[0];
-            if (std::holds_alternative<x86::Gpq>(sign)) {
-                sign_gpq = std::get<x86::Gpq>(sign);
+            if (std::holds_alternative<x86::Gp>(sign)) {
+                sign_gpq = std::get<x86::Gp>(sign);
                 as_.cmovae(dst_gpq[0], sign_gpq);
             }
             else {
@@ -5268,8 +5442,8 @@ namespace monad::vm::compiler::native
             as_.cmovae(dst_gpq[1], dst_gpq[2]);
             as_.cmovae(dst_gpq[2], dst_gpq[3]);
             auto sign_gpq = dst_gpq[3];
-            if (std::holds_alternative<x86::Gpq>(sign)) {
-                sign_gpq = std::get<x86::Gpq>(sign);
+            if (std::holds_alternative<x86::Gp>(sign)) {
+                sign_gpq = std::get<x86::Gp>(sign);
                 as_.cmovae(dst_gpq[3], sign_gpq);
             }
             else {
@@ -5607,7 +5781,7 @@ namespace monad::vm::compiler::native
     {
         auto dst_op = get_operand(dst, dst_loc);
         auto src_op = get_operand(src, src_loc);
-        MONAD_DEBUG_ASSERT(!std::holds_alternative<x86::Ymm>(src_op));
+        MONAD_DEBUG_ASSERT(!std::holds_alternative<x86::Vec>(src_op));
 
         size_t instr_ix = 0;
         auto isnop = [&] -> std::function<bool(size_t, size_t)> {
@@ -5637,7 +5811,7 @@ namespace monad::vm::compiler::native
                         if (!src->literal()) {
                             for (size_t i = 0; i < 4; ++i) {
                                 (as_.*GM[instr_ix++])(dst_gpq[i], temp);
-                                temp.addOffset(8);
+                                temp.add_offset(8);
                             }
                             return;
                         }
@@ -5651,7 +5825,7 @@ namespace monad::vm::compiler::native
                                     (as_.*GM[instr_ix++])(dst_gpq[i], temp);
                                 }
                             }
-                            temp.addOffset(8);
+                            temp.add_offset(8);
                         }
                     },
                     [&](Imm256 const &src_imm) {
@@ -5661,7 +5835,7 @@ namespace monad::vm::compiler::native
                             }
                         }
                     },
-                    [](x86::Ymm const &) { std::unreachable(); },
+                    [](x86::Vec const &) { std::unreachable(); },
                 },
                 src_op);
         }
@@ -5678,7 +5852,7 @@ namespace monad::vm::compiler::native
                             if (!isnop(instr_ix, i)) {
                                 (as_.*MG[instr_ix++])(temp, src_gpq[i]);
                             }
-                            temp.addOffset(8);
+                            temp.add_offset(8);
                         }
                     },
                     [&](Imm256 const &src_imm) {
@@ -5687,7 +5861,7 @@ namespace monad::vm::compiler::native
                             if (!isnop(instr_ix, i)) {
                                 (as_.*MI[instr_ix++])(temp, src_imm[i]);
                             }
-                            temp.addOffset(8);
+                            temp.add_offset(8);
                         }
                     },
                     [](auto const &) { std::unreachable(); },
@@ -5956,21 +6130,21 @@ namespace monad::vm::compiler::native
         }
         auto left_op = get_operand(left, left_loc);
         auto right_op = get_operand(
-            right, right_loc, std::holds_alternative<x86::Ymm>(left_op));
+            right, right_loc, std::holds_alternative<x86::Vec>(left_op));
         MONAD_DEBUG_ASSERT(dst->avx_reg().has_value());
-        MONAD_DEBUG_ASSERT(std::holds_alternative<x86::Ymm>(left_op));
-        if (std::holds_alternative<x86::Ymm>(right_op)) {
+        MONAD_DEBUG_ASSERT(std::holds_alternative<x86::Vec>(left_op));
+        if (std::holds_alternative<x86::Vec>(right_op)) {
             (as_.*VV)(
                 avx_reg_to_ymm(*dst->avx_reg()),
-                std::get<x86::Ymm>(left_op),
-                std::get<x86::Ymm>(right_op));
+                std::get<x86::Vec>(left_op),
+                std::get<x86::Vec>(right_op));
         }
         else {
             MONAD_DEBUG_ASSERT(std::holds_alternative<x86::Mem>(right_op));
             (as_.*VM)(
                 avx_reg_to_ymm(*dst->avx_reg()),
-                std::get<x86::Ymm>(left_op),
-                std::get<x86::Mem>(right_op));
+                std::get<x86::Vec>(left_op),
+                std::get<x86::Mem>(right_op).clone_resized(32));
         }
     }
 
@@ -6015,17 +6189,17 @@ namespace monad::vm::compiler::native
         else {
             MONAD_DEBUG_ASSERT(elem->stack_offset().has_value());
             auto mem = stack_offset_to_mem(*elem->stack_offset());
-            mem.addOffset(8);
+            mem.add_offset(8);
             as_.mov(x86::rax, mem);
-            mem.addOffset(8);
+            mem.add_offset(8);
             as_.or_(x86::rax, mem);
-            mem.addOffset(8);
+            mem.add_offset(8);
             as_.or_(x86::rax, mem);
         }
     }
 
     template <uint8_t bits, typename... LiveSet>
-    std::variant<std::monostate, asmjit::x86::Gpq, uint64_t>
+    std::variant<std::monostate, asmjit::x86::Gp, uint64_t>
     Emitter::is_bounded_by_bits(
         StackElemRef elem, asmjit::Label const &skip_label,
         std::tuple<LiveSet...> const &live)
@@ -6035,6 +6209,7 @@ namespace monad::vm::compiler::native
         if (elem->literal()) {
             auto const &lit = elem->literal()->value;
             if (lit >= uint64_t{1} << bits) {
+                checked_debug_comment("offset bound check");
                 as_.jmp(skip_label);
                 return {};
             }
@@ -6044,6 +6219,7 @@ namespace monad::vm::compiler::native
         static constexpr auto mask = std::numeric_limits<uint64_t>::max()
                                      << bits;
 
+        checked_debug_comment("offset bound check");
         if (elem->general_reg()) {
             auto const &gpq = general_reg_to_gpq256(*elem->general_reg());
             if (is_live(elem, live)) {
@@ -6086,14 +6262,14 @@ namespace monad::vm::compiler::native
         MONAD_DEBUG_ASSERT(elem->stack_offset().has_value());
 
         auto mem = stack_offset_to_mem(*elem->stack_offset());
-        mem.addOffset(8);
+        mem.add_offset(8);
         as_.mov(x86::rax, mem);
-        mem.addOffset(8);
+        mem.add_offset(8);
         as_.or_(x86::rax, mem);
-        mem.addOffset(8);
+        mem.add_offset(8);
         as_.or_(x86::rax, mem);
         as_.jnz(skip_label);
-        mem.addOffset(-24);
+        mem.add_offset(-24);
         as_.mov(x86::rax, mem);
         if constexpr (bits < 32) {
             as_.test(x86::rax, mask);
@@ -6130,7 +6306,20 @@ namespace monad::vm::compiler::native
         // rdi_general_reg.
         MONAD_DEBUG_ASSERT(rdi_general_reg == volatile_general_reg);
 
-        auto const after_increase_label = as_.newLabel();
+        if (!offset->literal()) {
+            // Memory never shrinks, so these checks need to pass only once.
+            if (offset->touched_memory_size() >= read_size) {
+                mov_stack_elem_low64_to_gpq(offset, x86::rax);
+                as_.add(
+                    x86::rax,
+                    x86::qword_ptr(
+                        reg_context, runtime::context_offset_memory_data));
+                return x86::qword_ptr(x86::rax);
+            }
+            offset->set_touched_memory_size(read_size);
+        }
+
+        auto const after_increase_label = as_.new_label();
 
         auto const offset_op = is_bounded_by_bits<runtime::Memory::offset_bits>(
             std::move(offset), error_label_, live);
@@ -6139,12 +6328,22 @@ namespace monad::vm::compiler::native
             return std::nullopt;
         }
 
+        checked_debug_comment("memory expansion check");
         if (std::holds_alternative<uint64_t>(offset_op)) {
+            auto const lit = std::get<uint64_t>(offset_op);
+            auto const read_end = static_cast<int32_t>(lit) + read_size;
+            if (read_end <= touched_memory_end_) {
+                as_.mov(
+                    x86::rax,
+                    x86::qword_ptr(
+                        reg_context, runtime::context_offset_memory_data));
+                return x86::qword_ptr(x86::rax, static_cast<int32_t>(lit));
+            }
+            touched_memory_end_ = read_end;
+
             release_volatile_general_reg(live);
             spill_avx_reg_range(5);
 
-            auto const lit = std::get<uint64_t>(offset_op);
-            auto const read_end = static_cast<int32_t>(lit) + read_size;
             static_assert(sizeof(runtime::Memory::size) == sizeof(uint32_t));
             as_.cmp(
                 x86::dword_ptr(
@@ -6154,8 +6353,8 @@ namespace monad::vm::compiler::native
             as_.mov(x86::rdi, read_end);
         }
         else {
-            MONAD_DEBUG_ASSERT(std::holds_alternative<x86::Gpq>(offset_op));
-            auto const r = std::get<x86::Gpq>(offset_op);
+            MONAD_DEBUG_ASSERT(std::holds_alternative<x86::Gp>(offset_op));
+            auto const r = std::get<x86::Gp>(offset_op);
             if (r != x86::rax) {
                 as_.mov(x86::rax, r);
             }
@@ -6171,14 +6370,10 @@ namespace monad::vm::compiler::native
             as_.jae(after_increase_label);
         }
 
-        auto const increase_memory_fn =
+        as_.call(asmjit::imm(
             memory_version == runtime::Memory::Version::V1
-                ? rodata_.add_external_function(
-                      monad_vm_runtime_increase_memory_raw_v1)
-                : rodata_.add_external_function(
-                      monad_vm_runtime_increase_memory_raw_mip3);
-
-        as_.call(increase_memory_fn);
+                ? monad_vm_runtime_increase_memory_raw_v1
+                : monad_vm_runtime_increase_memory_raw_mip3));
 
         as_.bind(after_increase_label);
 
@@ -6191,7 +6386,7 @@ namespace monad::vm::compiler::native
             return x86::qword_ptr(x86::rax, static_cast<int32_t>(lit));
         }
         else {
-            MONAD_DEBUG_ASSERT(std::holds_alternative<x86::Gpq>(offset_op));
+            MONAD_DEBUG_ASSERT(std::holds_alternative<x86::Gp>(offset_op));
             static_assert(sizeof(runtime::Memory::data) == sizeof(uint64_t));
             as_.add(
                 x86::rax,
@@ -6227,7 +6422,7 @@ namespace monad::vm::compiler::native
             auto m = stack_offset_to_mem(*elem->stack_offset());
             as_.sub(d[0], m);
             for (size_t i = 1; i < 4; ++i) {
-                m.addOffset(8);
+                m.add_offset(8);
                 as_.sbb(d[i], m);
             }
         }
@@ -6261,22 +6456,22 @@ namespace monad::vm::compiler::native
     // Does not update eflags
     template <typename LeftOpType>
     void
-    Emitter::mulx(x86::Gpq dst1, x86::Gpq dst2, LeftOpType left, x86::Gpq right)
+    Emitter::mulx(x86::Gp dst1, x86::Gp dst2, LeftOpType left, x86::Gp right)
     {
         as_.mov(x86::rdx, left);
         as_.mulx(dst1, dst2, right);
     }
 
     template <bool Is32Bit, typename LeftOpType>
-    void Emitter::gpr_mul_by_gpq(x86::Gpq dst, LeftOpType left, x86::Gpq right)
+    void Emitter::gpr_mul_by_gpq(x86::Gp dst, LeftOpType left, x86::Gp right)
     {
         as_.mov(dst, right);
         if constexpr (Is32Bit) {
-            if constexpr (std::is_same_v<LeftOpType, x86::Gpq>) {
+            if constexpr (std::is_same_v<LeftOpType, x86::Gp>) {
                 as_.imul(dst.r32(), left.r32());
             }
             else {
-                as_.imul(dst.r32(), left);
+                as_.imul(dst.r32(), left.clone_resized(4));
             }
         }
         else {
@@ -6287,15 +6482,15 @@ namespace monad::vm::compiler::native
     // Sets overflow and carry flags according to imul
     template <bool Is32Bit, typename LeftOpType>
     void Emitter::gpr_mul_by_int32_via_imul(
-        x86::Gpq dst, LeftOpType left, int32_t right)
+        x86::Gp dst, LeftOpType left, int32_t right)
     {
         MONAD_DEBUG_ASSERT(right != 0 && right != 1);
         if constexpr (Is32Bit) {
-            if constexpr (std::is_same_v<LeftOpType, x86::Gpq>) {
+            if constexpr (std::is_same_v<LeftOpType, x86::Gp>) {
                 as_.imul(dst.r32(), left.r32(), right);
             }
             else {
-                as_.imul(dst.r32(), left, right);
+                as_.imul(dst.r32(), left.clone_resized(4), right);
             }
         }
         else {
@@ -6305,26 +6500,26 @@ namespace monad::vm::compiler::native
 
     template <bool Is32Bit, typename LeftOpType>
     void Emitter::gpr_mul_by_uint64_via_shl(
-        x86::Gpq dst, LeftOpType left, uint64_t right)
+        x86::Gp dst, LeftOpType left, uint64_t right)
     {
         MONAD_DEBUG_ASSERT(std::popcount(right) == 1);
         if constexpr (Is32Bit) {
             MONAD_DEBUG_ASSERT(right <= std::numeric_limits<uint32_t>::max());
-            if constexpr (std::is_same_v<LeftOpType, x86::Gpq>) {
+            if constexpr (std::is_same_v<LeftOpType, x86::Gp>) {
                 // Always mov when right == 1 to clear upper 32 bits of dst:
                 if (dst != left || right == 1) {
                     as_.mov(dst.r32(), left.r32());
                 }
             }
             else {
-                as_.mov(dst.r32(), left);
+                as_.mov(dst.r32(), left.clone_resized(4));
             }
             if (right > 1) {
                 as_.shl(dst.r32(), std::bit_width(right) - 1);
             }
         }
         else {
-            if constexpr (std::is_same_v<LeftOpType, x86::Gpq>) {
+            if constexpr (std::is_same_v<LeftOpType, x86::Gp>) {
                 if (dst != left) {
                     as_.mov(dst, left);
                 }
@@ -6339,8 +6534,8 @@ namespace monad::vm::compiler::native
     }
 
     template <bool Is32Bit, typename LeftOpType>
-    void Emitter::gpr_mul_by_uint64(
-        x86::Gpq dst, LeftOpType left, uint64_t pre_right)
+    void
+    Emitter::gpr_mul_by_uint64(x86::Gp dst, LeftOpType left, uint64_t pre_right)
     {
         uint64_t right = pre_right;
         if constexpr (Is32Bit) {
@@ -6362,7 +6557,7 @@ namespace monad::vm::compiler::native
 
     template <bool Is32Bit, typename LeftOpType>
     void Emitter::gpr_mul_by_rax_or_uint64(
-        asmjit::x86::Gpq dst, LeftOpType left, std::optional<uint64_t> i)
+        asmjit::x86::Gp dst, LeftOpType left, std::optional<uint64_t> i)
     {
         if constexpr (Is32Bit) {
             if (i) {
@@ -6378,7 +6573,7 @@ namespace monad::vm::compiler::native
     }
 
     void Emitter::mul_with_bit_size_by_rax(
-        size_t const bit_size, x86::Gpq const *const dst, Operand const &left,
+        size_t const bit_size, x86::Gp const *const dst, Operand const &left,
         std::optional<uint64_t> const value_of_rax)
     {
         if ((bit_size & 63) && (bit_size & 63) <= 32) {
@@ -6394,7 +6589,7 @@ namespace monad::vm::compiler::native
     // Scrambles rdx
     template <bool Has32Bit>
     void Emitter::mul_with_bit_size_and_has_32_bit_by_rax(
-        size_t bit_size, x86::Gpq const *dst, Operand const &left,
+        size_t bit_size, x86::Gp const *dst, Operand const &left,
         std::optional<uint64_t> value_of_rax)
     {
         MONAD_DEBUG_ASSERT(bit_size > 0 && bit_size <= 256);
@@ -6403,7 +6598,7 @@ namespace monad::vm::compiler::native
 
         auto const last_ix = div64_ceil(bit_size) - 1;
 
-        auto next_dst_pair = [&](size_t i) -> std::pair<x86::Gpq, x86::Gpq> {
+        auto next_dst_pair = [&](size_t i) -> std::pair<x86::Gp, x86::Gp> {
             auto const dst1 = i == last_ix - 1 ? x86::rax : dst[i + 1];
             auto const dst2 = i == 0 ? dst[0] : x86::rdx;
             return {dst1, dst2};
@@ -6449,22 +6644,22 @@ namespace monad::vm::compiler::native
         else {
             MONAD_ASSERT(std::holds_alternative<x86::Mem>(left));
             auto mem = std::get<x86::Mem>(left);
-            mem.addOffset(static_cast<int64_t>(last_ix) * 8);
+            mem.add_offset(static_cast<int64_t>(last_ix) * 8);
             gpr_mul_by_rax_or_uint64<Has32Bit>(dst[last_ix], mem, value_of_rax);
-            mem.addOffset(-(static_cast<int64_t>(last_ix) * 8));
+            mem.add_offset(-(static_cast<int64_t>(last_ix) * 8));
             for (size_t i = 0; i < last_ix; ++i) {
                 auto [dst1, dst2] = next_dst_pair(i);
                 mulx(dst1, dst2, mem, right);
                 post_add(i);
-                mem.addOffset(8);
+                mem.add_offset(8);
             }
         }
     }
 
     Emitter::MulEmitter::MulEmitter(
         size_t const bit_size, Emitter &em, Operand const &left,
-        RightMulArg const &right, x86::Gpq const *const dst,
-        x86::Gpq const *const tmp)
+        RightMulArg const &right, x86::Gp const *const dst,
+        x86::Gp const *const tmp)
         : bit_size_{bit_size}
         , em_{em}
         , left_{left}
@@ -6476,7 +6671,7 @@ namespace monad::vm::compiler::native
     }
 
     void Emitter::MulEmitter::init_mul_dst(
-        size_t const sub_size, x86::Gpq *const mul_dst)
+        size_t const sub_size, x86::Gp *const mul_dst)
     {
         size_t const N = div64_ceil(sub_size);
         if (is_dst_initialized_) {
@@ -6494,7 +6689,7 @@ namespace monad::vm::compiler::native
 
     template <bool Has32Bit>
     void
-    Emitter::MulEmitter::mul_sequence(size_t sub_size, x86::Gpq const *mul_dst)
+    Emitter::MulEmitter::mul_sequence(size_t sub_size, x86::Gp const *mul_dst)
     {
         size_t const word_count = div64_ceil(bit_size_);
         size_t const N = div64_ceil(sub_size);
@@ -6519,10 +6714,10 @@ namespace monad::vm::compiler::native
                 size_t i = 0;
                 for (; i < N - 1; ++i) {
                     em_.as_.mov(mul_dst[i], lmem);
-                    lmem.addOffset(8);
+                    lmem.add_offset(8);
                 }
                 if constexpr (Has32Bit) {
-                    em_.as_.mov(mul_dst[i].r32(), lmem);
+                    em_.as_.mov(mul_dst[i].r32(), lmem.clone_resized(4));
                 }
                 else {
                     em_.as_.mov(mul_dst[i], lmem);
@@ -6542,7 +6737,8 @@ namespace monad::vm::compiler::native
                         return std::optional<uint64_t>{};
                     },
                     [&](x86::Mem r) {
-                        r.addOffset(static_cast<int64_t>((word_count - N) * 8));
+                        r.add_offset(
+                            static_cast<int64_t>((word_count - N) * 8));
                         em_.as_.mov(x86::rax, r);
                         return std::optional<uint64_t>{};
                     },
@@ -6581,9 +6777,10 @@ namespace monad::vm::compiler::native
                         }
                     },
                     [&](x86::Mem r) {
-                        r.addOffset(static_cast<int64_t>((word_count - N) * 8));
+                        r.add_offset(
+                            static_cast<int64_t>((word_count - N) * 8));
                         if constexpr (Has32Bit) {
-                            em_.as_.mov(mul_dst[0].r32(), r);
+                            em_.as_.mov(mul_dst[0].r32(), r.clone_resized(4));
                             em_.as_.imul(mul_dst[0].r32(), lgpq[0].r32());
                         }
                         else {
@@ -6617,7 +6814,8 @@ namespace monad::vm::compiler::native
                         if constexpr (Has32Bit) {
                             em_.as_.mov(
                                 mul_dst[0].r32(), r[word_count - N].r32());
-                            em_.as_.imul(mul_dst[0].r32(), lmem);
+                            em_.as_.imul(
+                                mul_dst[0].r32(), lmem.clone_resized(4));
                         }
                         else {
                             em_.as_.mov(mul_dst[0], r[word_count - N]);
@@ -6625,10 +6823,12 @@ namespace monad::vm::compiler::native
                         }
                     },
                     [&](x86::Mem r) {
-                        r.addOffset(static_cast<int64_t>((word_count - N) * 8));
+                        r.add_offset(
+                            static_cast<int64_t>((word_count - N) * 8));
                         if constexpr (Has32Bit) {
-                            em_.as_.mov(mul_dst[0].r32(), r);
-                            em_.as_.imul(mul_dst[0].r32(), lmem);
+                            em_.as_.mov(mul_dst[0].r32(), r.clone_resized(4));
+                            em_.as_.imul(
+                                mul_dst[0].r32(), lmem.clone_resized(4));
                         }
                         else {
                             em_.as_.mov(mul_dst[0], r);
@@ -6642,7 +6842,7 @@ namespace monad::vm::compiler::native
 
     template <bool Has32Bit>
     void
-    Emitter::MulEmitter::update_dst(size_t sub_size, x86::Gpq const *mul_dst)
+    Emitter::MulEmitter::update_dst(size_t sub_size, x86::Gp const *mul_dst)
     {
         if (is_dst_initialized_) {
             size_t const word_count = div64_ceil(bit_size_);
@@ -6677,7 +6877,7 @@ namespace monad::vm::compiler::native
     }
 
     template <bool Has32Bit>
-    void Emitter::MulEmitter::compose(size_t sub_size, x86::Gpq *mul_dst)
+    void Emitter::MulEmitter::compose(size_t sub_size, x86::Gp *mul_dst)
     {
         size_t const i = div64_ceil(bit_size_) - div64_ceil(sub_size);
         if (!std::holds_alternative<uint256_t>(right_) ||
@@ -6694,7 +6894,7 @@ namespace monad::vm::compiler::native
     template <bool Has32Bit>
     void Emitter::MulEmitter::emit_loop()
     {
-        x86::Gpq mul_dst[4];
+        x86::Gp mul_dst[4];
         auto sub_size = bit_size_;
         while (sub_size > 64) {
             compose<Has32Bit>(sub_size, mul_dst);
@@ -6788,7 +6988,7 @@ namespace monad::vm::compiler::native
 
         auto spill_elem = tmp;
         auto spill_elem_reserv = tmp_reserv;
-        std::optional<x86::Gpq> spill_gpq;
+        std::optional<x86::Gp> spill_gpq;
         if (needs_mulx && stack_.has_free_general_reg()) {
             auto [s, r] = alloc_general_reg();
             spill_elem = s;
@@ -6896,7 +7096,7 @@ namespace monad::vm::compiler::native
                 ? Operand{general_reg_to_gpq256(*left->general_reg())}
                 : Operand{stack_offset_to_mem(*left->stack_offset())};
         MONAD_DEBUG_ASSERT(dst_word_count <= 4);
-        x86::Gpq emit_tmp[3];
+        x86::Gp emit_tmp[3];
         if (tmp != dst) {
             auto &tmp_gpq = general_reg_to_gpq256(*tmp->general_reg());
             for (size_t i = 0, n = 0; n < dst_word_count - 1; ++i) {
@@ -7112,17 +7312,17 @@ namespace monad::vm::compiler::native
             }
             MONAD_DEBUG_ASSERT(elem->stack_offset().has_value());
             auto mem = stack_offset_to_mem(*elem->stack_offset());
-            mem.addOffset(24);
+            mem.add_offset(24);
             as_.mov(x86::rax, static_cast<uint64_t>(1) << 63);
             as_.test(mem, x86::rax);
             as_.setnz(x86::byte_ptr(x86::rsp, sp_offset_temp_word1));
 
             MONAD_DEBUG_ASSERT(index <= 3);
-            mem.addOffset(static_cast<int64_t>(index) * 8 - 24);
+            mem.add_offset(static_cast<int64_t>(index) * 8 - 24);
             as_.mov(x86::rax, mask);
             as_.and_(x86::rax, mem);
             while (index--) {
-                mem.addOffset(-8);
+                mem.add_offset(-8);
                 as_.or_(x86::rax, mem);
             }
             as_.setnz(x86::al);
@@ -7180,7 +7380,7 @@ namespace monad::vm::compiler::native
             auto mem = stack_offset_to_mem(*dst->stack_offset());
             as_.add(mem, x86::rax);
             for (size_t i = 1; i < 4; ++i) {
-                mem.addOffset(8);
+                mem.add_offset(8);
                 as_.adc(mem, 0);
             }
         }
@@ -7295,8 +7495,8 @@ namespace monad::vm::compiler::native
         auto const &dst_gpq = general_reg_to_gpq256(*dst->general_reg());
 
         auto const sign_mem = rodata_.add8(static_cast<uint64_t>(1) << 63);
-        auto const non_negative_lbl = as_.newLabel();
-        auto const after_lbl = as_.newLabel();
+        auto const non_negative_lbl = as_.new_label();
+        auto const after_lbl = as_.new_label();
 
         auto emit_mask = [&] {
             if (is_literal_bounded({mask})) {
@@ -7308,7 +7508,7 @@ namespace monad::vm::compiler::native
                 auto m = rodata_.add_literal({mask});
                 for (size_t i = 0; i < 4; ++i) {
                     as_.and_(dst_gpq[i], m);
-                    m.addOffset(8);
+                    m.add_offset(8);
                 }
             }
         };
@@ -7486,12 +7686,12 @@ namespace monad::vm::compiler::native
             size_t const occupied_bits =
                 i + 1 == numQwords ? exp - (i * 64) : 64;
             if (occupied_bits <= 32) {
-                as_.mov(gpq[i].r32(), mem);
+                as_.mov(gpq[i].r32(), mem.clone_resized(4));
             }
             else {
                 as_.mov(gpq[i].r64(), mem);
             }
-            mem.addOffset(8);
+            mem.add_offset(8);
         }
     }
 
@@ -7514,7 +7714,7 @@ namespace monad::vm::compiler::native
             size_t const occupied_bits =
                 i + 1 == numQwords ? exp - (i * 64) : 64;
             if (occupied_bits <= 32) {
-                as_.mov(gpq[i].r32(), lit.value[i]);
+                as_.mov(gpq[i].r32(), static_cast<uint32_t>(lit.value[i]));
             }
             else {
                 as_.mov(gpq[i].r64(), lit.value[i]);
@@ -7700,7 +7900,7 @@ namespace monad::vm::compiler::native
             get_mod2_bin_dest_and_source(a_elem, b_elem, exp, {});
         auto left_op = get_operand(left, left_loc);
         auto right_op = get_operand(right, right_loc);
-        MONAD_DEBUG_ASSERT(!std::holds_alternative<x86::Ymm>(right_op));
+        MONAD_DEBUG_ASSERT(!std::holds_alternative<x86::Vec>(right_op));
 
         size_t const numQwords = div64_ceil(exp);
 
@@ -7726,7 +7926,7 @@ namespace monad::vm::compiler::native
                 Cases{
                     [&](x86::Gp const &dst) {
                         if ((exp & 63) == 8) {
-                            as_.movzx(dst.r32(), dst.r8Lo());
+                            as_.movzx(dst.r32(), dst.r8_lo());
                             return;
                         }
 
@@ -7791,7 +7991,7 @@ namespace monad::vm::compiler::native
                     [&](x86::Mem const &c) {
                         x86::Mem temp{c};
                         for (size_t i = numQwords; i < 4; i++) {
-                            temp.addOffset(8);
+                            temp.add_offset(8);
                             as_.mov(temp, 0);
                         }
                     }},
@@ -7831,13 +8031,13 @@ namespace monad::vm::compiler::native
                     },
                     [&](x86::Mem const &b) {
                         x86::Mem temp{b};
-                        temp.addOffset(static_cast<int64_t>(start_offset) * 8);
+                        temp.add_offset(static_cast<int64_t>(start_offset) * 8);
                         for (size_t i = start_offset; i < numQwords; i++) {
                             size_t const bits_occupied =
                                 i + 1 == numQwords ? exp - (i * 64) : 64;
                             if (i == start_offset) {
                                 if (bits_occupied <= 32) {
-                                    as_.add(a[i].r32(), temp);
+                                    as_.add(a[i].r32(), temp.clone_resized(4));
                                 }
                                 else {
                                     MONAD_DEBUG_ASSERT(bits_occupied <= 64);
@@ -7846,14 +8046,14 @@ namespace monad::vm::compiler::native
                             }
                             else {
                                 if (bits_occupied <= 32) {
-                                    as_.adc(a[i].r32(), temp);
+                                    as_.adc(a[i].r32(), temp.clone_resized(4));
                                 }
                                 else {
                                     MONAD_DEBUG_ASSERT(bits_occupied <= 64);
                                     as_.adc(a[i].r64(), temp);
                                 }
                             }
-                            temp.addOffset(8);
+                            temp.add_offset(8);
                         }
                         emit_mask(a[numQwords - 1]);
                         clear_upper_dest(a);
@@ -7884,7 +8084,7 @@ namespace monad::vm::compiler::native
                         emit_mask(a[numQwords - 1]);
                         clear_upper_dest(a);
                     },
-                    [](x86::Ymm const &) { std::unreachable(); },
+                    [](x86::Vec const &) { std::unreachable(); },
                 },
                 right_op);
         }
@@ -7897,15 +8097,15 @@ namespace monad::vm::compiler::native
                 Cases{
                     [&](Gpq256 const &b) {
                         x86::Mem temp{a};
-                        temp.addOffset(
+                        temp.add_offset(
                             static_cast<int64_t>(start_offset) * 8 - 8);
                         for (size_t i = start_offset; i < numQwords; i++) {
-                            temp.addOffset(8);
+                            temp.add_offset(8);
                             size_t const bits_occupied =
                                 i + 1 == numQwords ? exp - (i * 64) : 64;
                             if (i == start_offset) {
                                 if (bits_occupied <= 32) {
-                                    as_.add(temp, b[i].r32());
+                                    as_.add(temp.clone_resized(4), b[i].r32());
                                 }
                                 else {
                                     MONAD_DEBUG_ASSERT(bits_occupied <= 64);
@@ -7914,7 +8114,7 @@ namespace monad::vm::compiler::native
                             }
                             else {
                                 if (bits_occupied <= 32) {
-                                    as_.adc(temp, b[i].r32());
+                                    as_.adc(temp.clone_resized(4), b[i].r32());
                                 }
                                 else {
                                     MONAD_DEBUG_ASSERT(bits_occupied <= 64);
@@ -7927,23 +8127,23 @@ namespace monad::vm::compiler::native
                     },
                     [&](Imm256 const &b) {
                         x86::Mem temp{a};
-                        temp.addOffset(
+                        temp.add_offset(
                             static_cast<int64_t>(start_offset) * 8 - 8);
                         for (size_t i = start_offset; i < numQwords; i++) {
-                            temp.addOffset(8);
+                            temp.add_offset(8);
                             size_t const bits_occupied =
                                 i + 1 == numQwords ? exp - (i * 64) : 64;
                             if (i == start_offset) {
                                 if (bits_occupied <= 8) {
-                                    temp.setSize(1);
-                                    as_.add(temp, b[i]);
+                                    temp.set_size(1);
+                                    as_.add(temp, b[i].value_as<int8_t>());
                                 }
                                 else if (bits_occupied <= 16) {
-                                    temp.setSize(2);
-                                    as_.add(temp, b[i]);
+                                    temp.set_size(2);
+                                    as_.add(temp, b[i].value_as<int16_t>());
                                 }
                                 else if (bits_occupied <= 32) {
-                                    temp.setSize(4);
+                                    temp.set_size(4);
                                     as_.add(temp, b[i]);
                                 }
                                 else {
@@ -7953,15 +8153,15 @@ namespace monad::vm::compiler::native
                             }
                             else {
                                 if (bits_occupied <= 8) {
-                                    temp.setSize(1);
-                                    as_.adc(temp, b[i]);
+                                    temp.set_size(1);
+                                    as_.adc(temp, b[i].value_as<int8_t>());
                                 }
                                 else if (bits_occupied <= 16) {
-                                    temp.setSize(2);
-                                    as_.adc(temp, b[i]);
+                                    temp.set_size(2);
+                                    as_.adc(temp, b[i].value_as<int16_t>());
                                 }
                                 else if (bits_occupied <= 32) {
-                                    temp.setSize(4);
+                                    temp.set_size(4);
                                     as_.adc(temp, b[i]);
                                 }
                                 else {
@@ -7970,7 +8170,7 @@ namespace monad::vm::compiler::native
                                 }
                             }
                         };
-                        temp.setSize(8);
+                        temp.set_size(8);
                         emit_mask(temp);
                         clear_upper_dest(temp);
                     },
@@ -8064,7 +8264,7 @@ namespace monad::vm::compiler::native
 
         MONAD_DEBUG_ASSERT(stack_.top()->stack_offset().has_value());
         auto res_mem = stack_offset_to_mem(*stack_.top()->stack_offset());
-        res_mem.addOffset(static_cast<int64_t>(last_ix * 8));
+        res_mem.add_offset(static_cast<int64_t>(last_ix * 8));
         if (exp & 63) {
             auto const last_mask = mask[last_ix];
             if (std::bit_width(last_mask) < 32) {
@@ -8076,45 +8276,40 @@ namespace monad::vm::compiler::native
             }
         }
         if (last_ix < 3) {
-            res_mem.addOffset(8);
+            res_mem.add_offset(8);
             MONAD_DEBUG_ASSERT(last_ix == 2);
             as_.mov(res_mem, 0);
         }
     }
 
-    // Count the number of leading zeros of the value.
-    // The operands in `arr` must be ordered from least to most significant.
-    //
-    // The implementation optimizes for uniformly distributed values, using a
-    // branched approach to return early when the first non-zero word is found.
-    // For uniformly distributed values, this is more efficient than a cascade
-    // of cmov instructions since the probability of the most significant word
-    // being zero is 1 / 2^64.
-    template <typename T, size_t N>
-    void Emitter::array_leading_zeros(std::array<T, N> const &arr)
+    // Count the number of leading zeros of `src` into `dst`.
+    // The operands in `src` must be ordered from least to most significant.
+    // The registers of `src` may coincide with the registers of `dst`.
+    template <typename T>
+    void
+    Emitter::array_leading_zeros(std::array<T, 4> const &src, Gpq256 const &dst)
     {
-        auto const end_lbl = as_.newLabel();
-        for (size_t i = N; i >= 1; --i) {
-            auto const word_offset = static_cast<int32_t>(64 * (N - i));
-            // Compute number of leading zeros. CF == 1 iff arr[i] == 0
-            as_.lzcnt(x86::rax, arr[i - 1]);
+        // The operands are traversed from least significant to most significant
+        // so that the last non-zero operand determines the result.
+        for (size_t i = 0; i < 4; ++i) {
+            auto const word_offset = static_cast<int32_t>(64 * (3 - i));
+            // Compute number of leading zeros. CF == 1 iff src[i] == 0
+            as_.lzcnt(dst[i], src[i]);
             if (word_offset != 0) {
                 // Leave flags unchanged
-                as_.lea(x86::eax, x86::ptr(x86::eax, word_offset));
+                as_.lea(dst[i].r32(), x86::ptr(dst[i], word_offset));
             }
-            // If arr[i - 1] != 0, jump to end_lbl
-            as_.jnc(end_lbl);
+            if (i != 0) {
+                as_.cmovnc(dst[0].r32(), dst[i].r32()); // if src[i] != 0
+            }
         }
-        as_.bind(end_lbl);
+        for (size_t i = 1; i < 4; ++i) {
+            as_.xor_(dst[i].r32(), dst[i].r32());
+        }
     }
 
     // Count the byte width (number of significant bytes) of the value.
     // The operands in `arr` must be ordered from least to most significant.
-    //
-    // Unlike `array_leading_zeros`, this implementation does not optimize the
-    // case where the input value is uniformly distributed, since
-    // array_byte_width is only used on EXP exponents, which are biased towards
-    // smaller values.
     template <typename T, size_t N>
     void Emitter::array_byte_width(std::array<T, N> const &arr)
     {
@@ -8160,7 +8355,7 @@ namespace monad::vm::compiler::native
     {
         if (elem->general_reg()) {
             auto const &gpq = general_reg_to_gpq256(*elem->general_reg());
-            std::array<asmjit::x86::Gpq, 4> const &gpq_r64 = {
+            std::array<asmjit::x86::Gp, 4> const &gpq_r64 = {
                 gpq[0].r64(), gpq[1].r64(), gpq[2].r64(), gpq[3].r64()};
             array_byte_width(gpq_r64);
         }
@@ -8191,7 +8386,7 @@ namespace monad::vm::compiler::native
 
         auto const exponent_byte_size = count_significant_bytes(exp);
         // The static work cost of EXP is already sufficient to cover for
-        // the accumulated static work by an optimized EXP, so no gas check:
+        // the work of an optimized EXP, so no gas check:
         auto const gas = static_cast<int32_t>(exponent_byte_size * gas_factor);
         if (gas) {
             gas_decrement_no_check(gas);

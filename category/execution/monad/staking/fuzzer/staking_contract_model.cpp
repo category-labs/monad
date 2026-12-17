@@ -14,11 +14,36 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #include <category/core/address.hpp>
+#include <category/core/assert.h>
+#include <category/core/byte_string.hpp>
+#include <category/core/bytes.hpp>
+#include <category/core/int.hpp>
+#include <category/core/result.hpp>
+#include <category/core/runtime/unaligned.hpp>
+#include <category/execution/ethereum/core/account.hpp>
+#include <category/execution/ethereum/core/block.hpp>
 #include <category/execution/ethereum/core/contract/abi_encode.hpp>
 #include <category/execution/ethereum/core/contract/abi_signatures.hpp>
+#include <category/execution/ethereum/core/contract/big_endian.hpp>
+#include <category/execution/ethereum/core/contract/storage_array.hpp>
+#include <category/execution/ethereum/core/contract/storage_variable.hpp>
 #include <category/execution/ethereum/db/test/commit_simple.hpp>
+#include <category/execution/ethereum/state2/state_deltas.hpp>
 #include <category/execution/monad/staking/fuzzer/staking_contract_model.hpp>
+#include <category/execution/monad/staking/staking_contract.hpp>
+#include <category/execution/monad/staking/util/constants.hpp>
+#include <category/execution/monad/staking/util/delegator.hpp>
 #include <category/vm/evm/explicit_traits.hpp>
+#include <category/vm/evm/traits.hpp>
+
+#include <bit>
+#include <cstdint>
+#include <cstring>
+#include <limits>
+#include <optional>
+#include <unordered_set>
+#include <utility>
+#include <vector>
 
 namespace
 {
@@ -49,7 +74,7 @@ namespace monad::staking::test
     {
         commit_simple(
             trie_db_,
-            sd(
+            StateDeltas(
                 {{STAKING_CA,
                   StateDelta{
                       .account =
@@ -157,6 +182,11 @@ namespace monad::staking::test
         return contract_.vars.val_id(a).load().native();
     }
 
+    uint64_t StakingContractModel::proposer_val_id()
+    {
+        return contract_.vars.proposer_val_id.load().native();
+    }
+
     uint64_t StakingContractModel::val_id_bls(Address const &a)
     {
         return contract_.vars.val_id_bls(a).load().native();
@@ -237,7 +267,7 @@ namespace monad::staking::test
     uint256_t StakingContractModel::withdrawal_reward(
         u64_be const val_id, Address const &addr, u8_be const id)
     {
-        auto withdraw =
+        auto const withdraw =
             contract_.vars.withdrawal_request(val_id, addr, id).load();
         if (withdraw.epoch.native() == 0) {
             return 0;
@@ -322,7 +352,7 @@ namespace monad::staking::test
         if (res.has_value()) {
             active_consensus_stake_.clear();
             active_consensus_commission_.clear();
-            auto valset_consensus = contract_.vars.valset_consensus;
+            auto const valset_consensus = contract_.vars.valset_consensus;
             uint64_t const n = valset_consensus.length();
             for (uint64_t i = 0; i < n; ++i) {
                 u64_be const val_id = valset_consensus.get(i).load();
@@ -353,7 +383,7 @@ namespace monad::staking::test
         auto res = contract_.syscall_reward<traits>(input, reward.native());
         post_call(res);
         if (res.has_value()) {
-            u64_be v = contract_.vars.val_id(addr).load();
+            u64_be const v = contract_.vars.val_id(addr).load();
             auto const p = active_consensus_commission_[v.native()];
             auto const c = (reward.native() * p) / MON;
             auto const a = contract_.vars.val_execution(v).auth_address();
@@ -365,6 +395,26 @@ namespace monad::staking::test
     }
 
     EXPLICIT_MONAD_TRAITS_MEMBER(StakingContractModel::syscall_reward)
+
+    Result<void>
+    StakingContractModel::distribute_priority_fees(u256_be const &fees)
+    {
+        pre_call(std::bit_cast<uint256_be_t>(fees));
+        auto res = contract_.distribute_priority_fees(fees.native());
+        post_call(res);
+        if (res.has_value()) {
+            u64_be const v = contract_.vars.proposer_val_id.load();
+            auto const p = active_consensus_commission_[v.native()];
+            auto const c = (fees.native() * p) / MON;
+            auto const a = contract_.vars.val_execution(v).auth_address();
+            unit_bias_rewards_[{v.native(), a}] += c * UNIT_BIAS;
+            if (fees.native() - c >= limits::min_external_reward()) {
+                distribute_reward(v, u256_be{fees.native() - c});
+                error_bound_ += 1;
+            }
+        }
+        return res;
+    }
 
     template <Traits traits>
     Result<u64_be> StakingContractModel::precompile_add_validator(
@@ -394,7 +444,7 @@ namespace monad::staking::test
                                : contract_.vars.epoch.load().native() + 1;
 
         add_delegator_stake(
-            val_id.native(), addr, epoch, uint256_t::load_be(value.bytes));
+            val_id.native(), addr, epoch, load_be<uint256_t>(value));
 
         val_id_to_historic_delegators_[val_id.native()].insert(addr);
 
@@ -420,7 +470,7 @@ namespace monad::staking::test
                                : contract_.vars.epoch.load().native() + 1;
 
         add_delegator_stake(
-            val_id.native(), sender, epoch, uint256_t::load_be(value.bytes));
+            val_id.native(), sender, epoch, load_be<uint256_t>(value));
 
         val_id_to_historic_delegators_[val_id.native()].insert(sender);
 
@@ -581,7 +631,7 @@ namespace monad::staking::test
         auto const input = encoder.encode_final();
         auto res = dispatch<traits>(input, sender, value);
         if (res.has_value()) {
-            auto const rew = uint256_t::load_be(value.bytes);
+            auto const rew = load_be<uint256_t>(value);
             distribute_reward(val_id, u256_be{rew});
             error_bound_ += 1;
         }
@@ -613,7 +663,7 @@ namespace monad::staking::test
         uint64_t const val_id, Address const &addr, uint64_t const epoch)
     {
         auto const &m = delegator_stake_[{val_id, addr}];
-        auto it = m.lower_bound(epoch);
+        auto const it = m.lower_bound(epoch);
         return it == m.end() ? uint256_t{} : it->second;
     }
 
@@ -664,8 +714,8 @@ namespace monad::staking::test
 
         uint256_t computed_total_stake;
         for (auto const &a : dels) {
-            auto x = get_delegator_stake(v, a, epoch) +
-                     get_withdrawal_stake(v, a, epoch);
+            auto const x = get_delegator_stake(v, a, epoch) +
+                           get_withdrawal_stake(v, a, epoch);
             unit_bias_rewards_[{v, a}] += x * rr;
             computed_total_stake += x;
         }
@@ -675,7 +725,7 @@ namespace monad::staking::test
     void StakingContractModel::pre_call(uint256_be_t const &value)
     {
         state_.push();
-        state_.add_to_balance(STAKING_CA, uint256_t::load_be(value.bytes));
+        state_.add_to_balance(STAKING_CA, load_be<uint256_t>(value));
     }
 
     template <typename T>

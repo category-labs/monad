@@ -13,17 +13,24 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+#include <category/core/address.hpp>
 #include <category/core/byte_string.hpp>
+#include <category/core/bytes.hpp>
 #include <category/core/int.hpp>
+#include <category/core/rlp/decode_error.hpp>
 #include <category/core/runtime/uint256.hpp>
+#include <category/execution/ethereum/core/rlp/address_rlp.hpp>
+#include <category/execution/ethereum/core/rlp/bytes_rlp.hpp>
+#include <category/execution/ethereum/core/rlp/int_rlp.hpp>
 #include <category/execution/ethereum/core/rlp/transaction_rlp.hpp>
 #include <category/execution/ethereum/core/transaction.hpp>
-
-#include <evmc/evmc.hpp>
+#include <category/execution/ethereum/rlp/decode.hpp>
+#include <category/execution/ethereum/rlp/encode2.hpp>
 
 #include <gtest/gtest.h>
 
 #include <cstddef>
+#include <limits>
 #include <optional>
 
 using namespace monad;
@@ -34,7 +41,7 @@ TEST(Rlp_Transaction, DecodeEncodeAccessList)
 {
     // Empty List
     monad::AccessList const a{};
-    auto encoded_access_list1 = encode_access_list(a);
+    auto const encoded_access_list1 = encode_access_list(a);
     auto const empty_access_list = monad::byte_string({0xc0});
     EXPECT_EQ(encoded_access_list1, empty_access_list);
 
@@ -130,7 +137,7 @@ TEST(Rlp_Transaction, DecodeEncodeLegacy)
         0x67cbe9d8997f761aecb703304b3800ccf555c9f3dc64214b297fb1966a3b6d83_u256};
 
     monad::Transaction const t{
-        .sc = {.r = r, .s = s}, // no chain_id in legacy transactions
+        .sc = {.signature = {.r = r, .s = s}}, // no chain_id in legacy txs
         .nonce = 9,
         .max_fee_per_gas = price,
         .gas_limit = 21'000,
@@ -162,8 +169,8 @@ TEST(Rlp_Transaction, DecodeEncodeLegacy)
     EXPECT_EQ(decoded_transaction.value().value, t.value);
     EXPECT_EQ(*decoded_transaction.value().to, *t.to);
     EXPECT_EQ(decoded_transaction.value().to.value(), t.to.value());
-    EXPECT_EQ(decoded_transaction.value().sc.r, t.sc.r);
-    EXPECT_EQ(decoded_transaction.value().sc.s, t.sc.s);
+    EXPECT_EQ(decoded_transaction.value().sc.signature.r, t.sc.signature.r);
+    EXPECT_EQ(decoded_transaction.value().sc.signature.s, t.sc.signature.s);
 }
 
 TEST(Rlp_Transaction, DecodeEncodeLegacyNoTo)
@@ -177,7 +184,7 @@ TEST(Rlp_Transaction, DecodeEncodeLegacyNoTo)
         0x67cbe9d8997f761aecb703304b3800ccf555c9f3dc64214b297fb1966a3b6d83_u256};
 
     monad::Transaction const t{
-        .sc = {.r = r, .s = s}, // no chain_id in legacy transactions
+        .sc = {.signature = {.r = r, .s = s}}, // no chain_id in legacy txs
         .nonce = 9,
         .max_fee_per_gas = price,
         .gas_limit = 21'000,
@@ -196,8 +203,8 @@ TEST(Rlp_Transaction, DecodeEncodeLegacyNoTo)
     EXPECT_EQ(decoded_transaction.value().gas_limit, t.gas_limit);
     EXPECT_EQ(decoded_transaction.value().value, t.value);
     EXPECT_EQ(decoded_transaction.value().to.has_value(), false);
-    EXPECT_EQ(decoded_transaction.value().sc.r, t.sc.r);
-    EXPECT_EQ(decoded_transaction.value().sc.s, t.sc.s);
+    EXPECT_EQ(decoded_transaction.value().sc.signature.r, t.sc.signature.r);
+    EXPECT_EQ(decoded_transaction.value().sc.signature.s, t.sc.signature.s);
 }
 
 TEST(Rlp_Transaction, EncodeEip155)
@@ -213,7 +220,7 @@ TEST(Rlp_Transaction, EncodeEip155)
         0x67cbe9d8997f761aecb703304b3800ccf555c9f3dc64214b297fb1966a3b6d83_u256};
 
     monad::Transaction const t{
-        .sc = {.r = r, .s = s, .chain_id = 5}, // Goerli
+        .sc = {.signature = {.r = r, .s = s}, .chain_id = 5}, // Goerli
         .nonce = 9,
         .max_fee_per_gas = price,
         .gas_limit = 21'000,
@@ -245,8 +252,8 @@ TEST(Rlp_Transaction, EncodeEip155)
     EXPECT_EQ(decoded_transaction.value().value, t.value);
     EXPECT_EQ(*decoded_transaction.value().to, *t.to);
     EXPECT_EQ(decoded_transaction.value().to.value(), t.to.value());
-    EXPECT_EQ(decoded_transaction.value().sc.r, t.sc.r);
-    EXPECT_EQ(decoded_transaction.value().sc.s, t.sc.s);
+    EXPECT_EQ(decoded_transaction.value().sc.signature.r, t.sc.signature.r);
+    EXPECT_EQ(decoded_transaction.value().sc.signature.s, t.sc.signature.s);
     EXPECT_EQ(*decoded_transaction.value().sc.chain_id, *t.sc.chain_id);
     EXPECT_EQ(
         decoded_transaction.value().sc.chain_id.value(), t.sc.chain_id.value());
@@ -272,7 +279,7 @@ TEST(Rlp_Transaction, EncodeEip2930)
     static monad::AccessList const a{AccessEntry{access_addr, {key1, key2}}};
 
     monad::Transaction const t{
-        .sc = {.r = r, .s = s, .chain_id = 3}, // Ropsten
+        .sc = {.signature = {.r = r, .s = s}, .chain_id = 3}, // Ropsten
         .nonce = 9,
         .max_fee_per_gas = price,
         .gas_limit = 21'000,
@@ -316,8 +323,8 @@ TEST(Rlp_Transaction, EncodeEip2930)
     EXPECT_EQ(decoded_transaction.value().value, t.value);
     EXPECT_EQ(*decoded_transaction.value().to, *t.to);
     EXPECT_EQ(decoded_transaction.value().to.value(), t.to.value());
-    EXPECT_EQ(decoded_transaction.value().sc.r, t.sc.r);
-    EXPECT_EQ(decoded_transaction.value().sc.s, t.sc.s);
+    EXPECT_EQ(decoded_transaction.value().sc.signature.r, t.sc.signature.r);
+    EXPECT_EQ(decoded_transaction.value().sc.signature.s, t.sc.signature.s);
     EXPECT_EQ(*decoded_transaction.value().sc.chain_id, *t.sc.chain_id);
     EXPECT_EQ(
         decoded_transaction.value().sc.chain_id.value(), t.sc.chain_id.value());
@@ -353,7 +360,11 @@ TEST(Rlp_Transaction, EncodeEip1559TrueParity)
     static monad::AccessList const a{};
 
     monad::Transaction const t{
-        .sc = {.r = r, .s = s, .chain_id = 137, .y_parity = true}, // Polygon
+        .sc =
+            {
+                .signature = {.r = r, .s = s, .y_parity = true},
+                .chain_id = 137,
+            }, // Polygon
         .nonce = 9,
         .max_fee_per_gas = price,
         .gas_limit = 21'000,
@@ -390,8 +401,8 @@ TEST(Rlp_Transaction, EncodeEip1559TrueParity)
     EXPECT_EQ(decoded_transaction.value().value, t.value);
     EXPECT_EQ(*decoded_transaction.value().to, *t.to);
     EXPECT_EQ(decoded_transaction.value().to.value(), t.to.value());
-    EXPECT_EQ(decoded_transaction.value().sc.r, t.sc.r);
-    EXPECT_EQ(decoded_transaction.value().sc.s, t.sc.s);
+    EXPECT_EQ(decoded_transaction.value().sc.signature.r, t.sc.signature.r);
+    EXPECT_EQ(decoded_transaction.value().sc.signature.s, t.sc.signature.s);
     EXPECT_EQ(*decoded_transaction.value().sc.chain_id, *t.sc.chain_id);
     EXPECT_EQ(
         decoded_transaction.value().sc.chain_id.value(), t.sc.chain_id.value());
@@ -429,7 +440,11 @@ TEST(Rlp_Transaction, EncodeEip1559FalseParity)
     static monad::AccessList const a{};
 
     monad::Transaction const t{
-        .sc = {.r = r, .s = s, .chain_id = 137, .y_parity = false}, // Polygon
+        .sc =
+            {
+                .signature = {.r = r, .s = s, .y_parity = false},
+                .chain_id = 137,
+            }, // Polygon
         .nonce = 9,
         .max_fee_per_gas = price,
         .gas_limit = 21'000,
@@ -466,8 +481,8 @@ TEST(Rlp_Transaction, EncodeEip1559FalseParity)
     EXPECT_EQ(decoded_transaction.value().value, t.value);
     EXPECT_EQ(*decoded_transaction.value().to, *t.to);
     EXPECT_EQ(decoded_transaction.value().to.value(), t.to.value());
-    EXPECT_EQ(decoded_transaction.value().sc.r, t.sc.r);
-    EXPECT_EQ(decoded_transaction.value().sc.s, t.sc.s);
+    EXPECT_EQ(decoded_transaction.value().sc.signature.r, t.sc.signature.r);
+    EXPECT_EQ(decoded_transaction.value().sc.signature.s, t.sc.signature.s);
     EXPECT_EQ(*decoded_transaction.value().sc.chain_id, *t.sc.chain_id);
     EXPECT_EQ(
         decoded_transaction.value().sc.chain_id.value(), t.sc.chain_id.value());
@@ -504,7 +519,7 @@ TEST(Rlp_Transaction, IntTypeMismatchRegression)
     auto const bad_chain_id =
         std::make_optional<uint256_t>(0xFFFFFFFFFFFFFFFFFF_u256);
     Transaction const legacy_tx{
-        .sc = {.r = r, .s = s, .chain_id = bad_chain_id},
+        .sc = {.signature = {.r = r, .s = s}, .chain_id = bad_chain_id},
         .nonce = 9,
         .max_fee_per_gas = 20'000'000'000,
         .gas_limit = 21'000,
@@ -530,6 +545,194 @@ TEST(Rlp_Transaction, ParseListMetadataLengthOverflow)
         0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
         0xff, 0xff, 0x0d, 0x93, 0x44, 0x00, 0xc0};
     byte_string_view enc{input};
-    auto result = decode_transaction(enc);
+    auto const result = decode_transaction(enc);
     EXPECT_TRUE(result.has_error());
+}
+
+TEST(Rlp_Transaction, DecodeEip4844BlobHashListTrailingBytes)
+{
+    // Builds a type-3 transaction whose blob_versioned_hashes list contains
+    // one well-formed hash followed by `trailing`, which is appended raw to
+    // the list body. Anything 1-31 bytes long is too short to be a bytes32
+    // and must be rejected, not skipped.
+    auto const encode_blob_tx = [](byte_string const &trailing) {
+        byte_string const hashes =
+            encode_bytes32(
+                0x0101010101010101010101010101010101010101010101010101010101010101_bytes32) +
+            trailing;
+        return byte_string{0x03} +
+               encode_list2(
+                   encode_unsigned(1u), // chain_id
+                   encode_unsigned(0u), // nonce
+                   encode_unsigned(1u), // max_priority_fee_per_gas
+                   encode_unsigned(1u), // max_fee_per_gas
+                   encode_unsigned(21'000u), // gas_limit
+                   encode_address(
+                       0x3535353535353535353535353535353535353535_address),
+                   encode_unsigned(0u), // value
+                   encode_string2(byte_string{}), // data
+                   encode_access_list({}),
+                   encode_unsigned(1u), // max_fee_per_blob_gas
+                   encode_list2(hashes),
+                   encode_unsigned(0u), // y_parity
+                   encode_unsigned(1u), // r
+                   encode_unsigned(1u)); // s
+    };
+
+    {
+        auto const good = encode_blob_tx({});
+        byte_string_view enc{good};
+        auto const result = decode_transaction(enc);
+        ASSERT_FALSE(result.has_error());
+        EXPECT_EQ(result.value().blob_versioned_hashes.size(), 1u);
+    }
+    // Both ends of the 1-31 byte range: a single-byte RLP string, and a
+    // 30-byte RLP string (31 bytes encoded).
+    for (auto const &trailing :
+         {byte_string{0x01}, encode_string2(byte_string(30, 0x01))}) {
+        auto const bad = encode_blob_tx(trailing);
+        byte_string_view enc{bad};
+        auto const result = decode_transaction(enc);
+        EXPECT_TRUE(result.has_error()) << trailing.size();
+    }
+}
+
+TEST(Rlp_Transaction, DecodeEip2718Empty)
+{
+    {
+        byte_string_view enc{};
+        auto const result = decode_transaction_eip2718(enc);
+        ASSERT_TRUE(result.has_error());
+        EXPECT_EQ(result.error(), DecodeError::InputTooShort);
+    }
+
+    {
+        byte_string const body{0xc1, 0x80};
+        byte_string_view enc{body};
+        auto const result = decode_transaction_list(enc, nullptr);
+        ASSERT_TRUE(result.has_error());
+        EXPECT_EQ(result.error(), DecodeError::InputTooShort);
+    }
+}
+
+TEST(Rlp_Transaction, DecodeEip2718TrailingBytes)
+{
+    Transaction const t{
+        .sc = {.signature = {.r = 1, .s = 1, .y_parity = false}, .chain_id = 1},
+        .nonce = 0,
+        .max_fee_per_gas = 1,
+        .gas_limit = 21'000,
+        .value = 0,
+        .to = 0x3535353535353535353535353535353535353535_address,
+        .type = TransactionType::eip1559,
+        .max_priority_fee_per_gas = 1};
+    auto const encoded = encode_transaction(t);
+    ASSERT_EQ(encoded[0], 0x02);
+
+    // Extra RLP item inside the transaction list, after `s`.
+    {
+        byte_string_view payload_view{encoded};
+        payload_view.remove_prefix(1);
+        auto const payload = parse_list_metadata(payload_view);
+        ASSERT_FALSE(payload.has_error());
+        auto const bad =
+            byte_string{0x02} +
+            encode_list2(byte_string{payload.value()} + encode_unsigned(1u));
+        byte_string_view enc{bad};
+        auto const result = decode_transaction_eip2718(enc);
+        ASSERT_TRUE(result.has_error());
+        EXPECT_EQ(result.error(), DecodeError::InputTooLong);
+    }
+
+    // Bytes after the envelope. Unlike a legacy transaction, whose list is
+    // followed directly by the next transaction in a block body, a typed
+    // transaction is always isolated by its string wrapper, so the envelope
+    // must be the whole input.
+    {
+        auto const bad = encoded + byte_string{0xde, 0xad};
+        byte_string_view enc{bad};
+        auto const result = decode_transaction_eip2718(enc);
+        ASSERT_TRUE(result.has_error());
+        EXPECT_EQ(result.error(), DecodeError::InputTooLong);
+    }
+
+    // The same garbage inside the block body's string wrapper.
+    {
+        auto const body =
+            encode_list2(encode_string2(encoded + byte_string{0xde, 0xad}));
+        byte_string_view enc{body};
+        auto const result = decode_transaction_list(enc, nullptr);
+        ASSERT_TRUE(result.has_error());
+        EXPECT_EQ(result.error(), DecodeError::InputTooLong);
+    }
+}
+
+TEST(Rlp_Transaction, DecodeEip2718TypeZero)
+{
+    Transaction const t{
+        .sc = {.signature = {.r = 1, .s = 1, .y_parity = false}, .chain_id = 1},
+        .nonce = 0,
+        .max_fee_per_gas = 1,
+        .gas_limit = 21'000,
+        .value = 0,
+        .to = 0x3535353535353535353535353535353535353535_address,
+        .type = TransactionType::eip2930,
+        .access_list = {AccessEntry{
+            0xa0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0_address, {}}}};
+    auto encoded = encode_transaction(t);
+    ASSERT_EQ(encoded[0], 0x01);
+    encoded[0] = 0x00;
+
+    {
+        byte_string_view enc{encoded};
+        auto const result = decode_transaction(enc);
+        ASSERT_TRUE(result.has_error());
+        EXPECT_EQ(result.error(), DecodeError::InvalidTxnType);
+    }
+
+    {
+        auto const body = encode_list2(encode_string2(encoded));
+        byte_string_view enc{body};
+        auto const result = decode_transaction_list(enc, nullptr);
+        ASSERT_TRUE(result.has_error());
+        EXPECT_EQ(result.error(), DecodeError::InvalidTxnType);
+    }
+}
+
+TEST(Rlp_Transaction, DecodeLegacyInvalidV)
+{
+    auto const encode_legacy_tx = [](uint256_t const &v) {
+        return encode_list2(
+            encode_unsigned(0u), // nonce
+            encode_unsigned(1u), // gas_price
+            encode_unsigned(21'000u), // gas_limit
+            encode_address(0x3535353535353535353535353535353535353535_address),
+            encode_unsigned(0u), // value
+            encode_string2(byte_string{}), // data
+            encode_unsigned(v),
+            encode_unsigned(1u), // r
+            encode_unsigned(1u)); // s
+    };
+
+    for (auto const &v : {0_u256, 1_u256, 26_u256, 29_u256, 34_u256}) {
+        auto const tx = encode_legacy_tx(v);
+        byte_string_view enc{tx};
+        auto const result = decode_transaction(enc);
+        ASSERT_TRUE(result.has_error()) << to_string(v);
+        EXPECT_EQ(result.error(), DecodeError::NonCanonical);
+    }
+
+    for (auto const &v :
+         {27_u256,
+          28_u256,
+          35_u256,
+          36_u256,
+          37_u256,
+          std::numeric_limits<uint256_t>::max()}) {
+        auto const tx = encode_legacy_tx(v);
+        byte_string_view enc{tx};
+        auto const result = decode_transaction(enc);
+        ASSERT_FALSE(result.has_error()) << to_string(v);
+        EXPECT_EQ(encode_transaction(result.value()), tx) << to_string(v);
+    }
 }

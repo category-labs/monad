@@ -13,8 +13,7 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-cmake_policy(SET CMP0144 NEW) # find_package uses upper-case _ROOT variables
-
+include(CheckCXXSourceCompiles)
 include(CheckCXXSourceRuns)
 include(CheckCXXSymbolExists)
 
@@ -58,6 +57,41 @@ function(check_if_boost_fiber_needs_ucontext_macro)
       )
     endif()
   endif()
+  # Boost.Context only annotates fiber switches for ASAN and TSAN in its
+  # ucontext backend.
+  check_cxx_source_compiles("
+  #if defined(__SANITIZE_ADDRESS__)
+  #elif defined(__has_feature)
+  #  if !__has_feature(address_sanitizer)
+  #    error
+  #  endif
+  #else
+  #  error
+  #endif
+  int main() { return 0; }" MONAD_HAVE_ASAN)
+  check_cxx_source_compiles("
+  #if defined(__SANITIZE_THREAD__)
+  #elif defined(__has_feature)
+  #  if !__has_feature(thread_sanitizer)
+  #    error
+  #  endif
+  #else
+  #  error
+  #endif
+  int main() { return 0; }" MONAD_HAVE_TSAN)
+  if(MONAD_HAVE_ASAN)
+    set_property(
+      TARGET Boost::context
+      APPEND
+      PROPERTY INTERFACE_COMPILE_DEFINITIONS BOOST_USE_ASAN BOOST_USE_UCONTEXT)
+    target_sources(boost_fiber PRIVATE fiber/boost_context_ucontext.cpp)
+  elseif(MONAD_HAVE_TSAN)
+    set_property(
+      TARGET Boost::context
+      APPEND
+      PROPERTY INTERFACE_COMPILE_DEFINITIONS BOOST_USE_TSAN BOOST_USE_UCONTEXT)
+    target_sources(boost_fiber PRIVATE fiber/boost_context_ucontext.cpp)
+  endif()
 endfunction()
 check_if_boost_fiber_needs_ucontext_macro()
 
@@ -70,7 +104,9 @@ add_library(
   # config
   "config.hpp"
   # core
+  "address.h"
   "address.hpp"
+  "asan.h"
   "assert.c"
   "assert.h"
   "assume.h"
@@ -80,8 +116,11 @@ add_library(
   "blake3.hpp"
   "byte_string.hpp"
   "bytes.hpp"
+  "bytes32.h"
   "bytes_hash_compare.hpp"
   "cases.hpp"
+  "checked_math.cpp"
+  "checked_math.hpp"
   "cleanup.h"
   "cleanup.c"
   "cpu_relax.h"
@@ -93,8 +132,6 @@ add_library(
   "hex.hpp"
   "int.hpp"
   "is_specialization_of.hpp"
-  "keccak.c"
-  "keccak.h"
   "keccak.hpp"
   "likely.h"
   "log.cpp"
@@ -108,10 +145,16 @@ add_library(
   "path_util.c"
   "path_util.h"
   "result.hpp"
+  "seeded_fast_hash.cpp"
+  "seeded_fast_hash.hpp"
   "size_of.hpp"
   "small_prng.hpp"
   "spinlock.h"
   "srcloc.h"
+  "thread_idle.cpp"
+  "thread_idle.hpp"
+  "thread_local.h"
+  "throw.hpp"
   "tl_tid.c"
   "tl_tid.h"
   "detail/start_lifetime_as_polyfill.hpp"
@@ -126,12 +169,16 @@ add_library(
   "event/event_iterator.h"
   "event/event_iterator_inline.h"
   "event/event_metadata.h"
+  "event/event_recorder.cpp"
   "event/event_recorder.h"
+  "event/event_recorder.hpp"
   "event/event_recorder_inline.h"
   "event/event_ring.c"
   "event/event_ring.h"
   "event/event_ring_util.c"
   "event/event_ring_util.h"
+  "event/owned_event_ring.cpp"
+  "event/owned_event_ring.hpp"
   "event/test_event_ctypes.h"
   "event/test_event_ctypes_metadata.c"
   # fiber
@@ -160,9 +207,12 @@ add_library(
   "rlp/decode_error.hpp"
   "rlp/encode.hpp"
   # runtime
+  "runtime/bit.hpp"
   "runtime/non_temporal_memory.hpp"
   "runtime/uint256.hpp"
   "runtime/uint256/intrinsics.hpp"
+  "runtime/uint256/operations.hpp"
+  "runtime/uint256/operations_impl.hpp"
   "runtime/uint256/portable.hpp"
   "runtime/uint256/types.hpp"
   "runtime/unaligned.hpp"
@@ -195,14 +245,6 @@ if(${CMAKE_SYSTEM_NAME} MATCHES "Linux")
             "procfs/statm.h")
 endif()
 
-target_include_directories(monad_core PRIVATE "${THIRD_PARTY_DIR}/openssl")
-if(${CMAKE_SYSTEM_PROCESSOR} MATCHES "x86_64")
-  target_sources(monad_core PRIVATE "keccak_impl.S")
-else()
-  target_sources(monad_core
-                 PRIVATE "third_party/openssl/crypto/sha/keccak1600.c")
-endif()
-
 monad_compile_options(monad_core)
 target_include_directories(monad_core PUBLIC ${CATEGORY_MAIN_DIR})
 
@@ -220,18 +262,16 @@ else()
   target_link_libraries(monad_core PRIVATE Boost::stacktrace_basic)
 endif()
 
-target_link_libraries(monad_core PUBLIC ankerl_hash)
 target_link_libraries(monad_core PUBLIC Boost::fiber TBB::tbb)
 target_link_libraries(monad_core PUBLIC CLI11::CLI11)
 target_link_libraries(monad_core PUBLIC komihash)
 target_link_libraries(monad_core PUBLIC blake3)
-target_link_libraries(monad_core PUBLIC ethash::keccak)
-target_link_libraries(monad_core PUBLIC evmc)
+target_link_libraries(monad_core PUBLIC monad_crypto)
 target_link_libraries(monad_core PUBLIC quill)
 target_link_libraries(monad_core PUBLIC unordered_dense)
 target_link_libraries(monad_core PUBLIC PkgConfig::zstd)
 if(${CMAKE_SYSTEM_NAME} MATCHES "Linux")
-  target_link_libraries(monad_core PUBLIC hugetlbfs uring)
+  target_link_libraries(monad_core PUBLIC uring)
 endif()
 
 add_library(
@@ -250,7 +290,8 @@ target_link_libraries(monad_core_disas PUBLIC monad_core)
 monad_add_test_folder("${CMAKE_CURRENT_SOURCE_DIR}"
   EXCLUDE "${CMAKE_CURRENT_SOURCE_DIR}/log_ffi_test.cpp"
           "${CMAKE_CURRENT_SOURCE_DIR}/event/event_recorder_test.cpp"
-          "${CMAKE_CURRENT_SOURCE_DIR}/fiber/priority_pool_test.cpp")
+          "${CMAKE_CURRENT_SOURCE_DIR}/fiber/priority_pool_test.cpp"
+          "${CMAKE_CURRENT_SOURCE_DIR}/fiber/fiber_thread_pool_idle_test.cpp")
 
 # log_ffi_test needs default gtest main — incompatible with monad test
 # environment which pre-initializes logging
@@ -258,5 +299,7 @@ monad_add_test(log_ffi_test NO_CUSTOM_MAIN log_ffi_test.cpp)
 monad_add_test(event_recorder_test event/event_recorder_test.cpp
   PROPERTIES RUN_SERIAL TRUE)
 monad_add_test(priority_pool_test fiber/priority_pool_test.cpp
+  PROPERTIES RUN_SERIAL TRUE)
+monad_add_test(fiber_thread_pool_idle_test fiber/fiber_thread_pool_idle_test.cpp
   PROPERTIES RUN_SERIAL TRUE)
 target_compile_definitions(event_reader_extra_test PRIVATE "TEST_DATA_DIR=\"${TEST_DATA_DIR}\"")

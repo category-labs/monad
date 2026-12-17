@@ -89,22 +89,30 @@ namespace allocators
         [[nodiscard]] constexpr T *allocate(size_t const no)
         {
             MONAD_ASSERT(no < size_t(-1) / sizeof(T));
+            void *p;
             if constexpr (alignof(T) > alignof(max_align_t)) {
-                return reinterpret_cast<T *>(
-                    std::aligned_alloc(alignof(T), no * sizeof(T)));
+                p = std::aligned_alloc(alignof(T), no * sizeof(T));
             }
-            return reinterpret_cast<T *>(std::malloc(no * sizeof(T)));
+            else {
+                p = std::malloc(no * sizeof(T));
+            }
+            MONAD_ASSERT(p != nullptr);
+            return reinterpret_cast<T *>(p);
         }
 
         template <class U>
         [[nodiscard]] constexpr T *allocate_overaligned(size_t const no)
         {
             MONAD_ASSERT(no < size_t(-1) / sizeof(T));
+            void *p;
             if constexpr (alignof(U) > alignof(max_align_t)) {
-                return reinterpret_cast<T *>(
-                    std::aligned_alloc(alignof(U), no * sizeof(T)));
+                p = std::aligned_alloc(alignof(U), no * sizeof(T));
             }
-            return reinterpret_cast<T *>(std::malloc(no * sizeof(T)));
+            else {
+                p = std::malloc(no * sizeof(T));
+            }
+            MONAD_ASSERT(p != nullptr);
+            return reinterpret_cast<T *>(p);
         }
 
         constexpr void deallocate(T *const p, size_t const)
@@ -198,7 +206,7 @@ namespace allocators
     //! aware `unique_ptr`.
     template <allocator Alloc, Alloc &(*GetAllocator)(), class... Args>
         requires(std::is_constructible_v<typename Alloc::value_type, Args...>)
-    inline constexpr std::unique_ptr<
+    constexpr std::unique_ptr<
         typename Alloc::value_type,
         unique_ptr_allocator_deleter<Alloc, GetAllocator>>
     allocate_unique(Args &&...args)
@@ -240,7 +248,7 @@ namespace allocators
             std::is_constructible_v<
                 typename decltype(GetAllocator())::type_allocator::value_type,
                 Args...>)
-    inline constexpr std::unique_ptr<
+    constexpr std::unique_ptr<
         typename decltype(GetAllocator())::type_allocator::value_type,
         unique_ptr_aliasing_allocator_deleter<GetAllocator, GetSize>>
     allocate_aliasing_unique(size_t const storagebytes, Args &&...args)

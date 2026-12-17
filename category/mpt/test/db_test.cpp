@@ -16,22 +16,26 @@
 #include "test_fixtures_base.hpp"
 
 #include <category/async/concepts.hpp>
+#include <category/async/config.hpp>
 #include <category/async/connected_operation.hpp>
 #include <category/async/detail/scope_polyfill.hpp>
 #include <category/async/erased_connected_operation.hpp>
+#include <category/async/util.hpp>
 #include <category/core/assert.h>
 #include <category/core/byte_string.hpp>
 #include <category/core/bytes.hpp>
 #include <category/core/fiber/priority_pool.hpp>
 #include <category/core/hex.hpp>
-#include <category/core/keccak.h>
 #include <category/core/result.hpp>
 #include <category/core/runtime/unaligned.hpp>
 #include <category/core/small_prng.hpp>
 #include <category/core/test_util/gtest_signal_stacktrace_printer.hpp> // NOLINT
+#include <category/crypto/keccak.h>
 #include <category/mpt/compute.hpp>
 #include <category/mpt/db.hpp>
 #include <category/mpt/db_error.hpp>
+#include <category/mpt/db_stats_shm.hpp>
+#include <category/mpt/detail/timeline.hpp>
 #include <category/mpt/find_request_sender.hpp>
 #include <category/mpt/nibbles_view.hpp>
 #include <category/mpt/node.hpp>
@@ -39,6 +43,7 @@
 #include <category/mpt/ondisk_db_config.hpp>
 #include <category/mpt/test/test_fixtures_gtest.hpp>
 #include <category/mpt/traverse.hpp>
+#include <category/mpt/traverse_ordered.hpp>
 #include <category/mpt/traverse_util.hpp>
 #include <category/mpt/trie.hpp>
 #include <category/mpt/update.hpp>
@@ -57,6 +62,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <deque>
 #include <filesystem>
@@ -66,11 +72,14 @@
 #include <iterator>
 #include <memory>
 #include <optional>
+#include <string>
 #include <thread>
 #include <type_traits>
 #include <unordered_set>
 #include <utility>
 #include <vector>
+
+#include <unistd.h>
 
 #include <stdlib.h>
 
@@ -162,7 +171,7 @@ namespace
 
         OnDiskDbWithFileAsyncFixture()
             : io_ctx(ReadOnlyOnDiskDbConfig{
-                  .dbname_paths = this->config.dbname_paths})
+                  .dbname_path = this->config.dbname_path})
             , ro_db(io_ctx)
             , ctx(async_context_create(ro_db))
         {
@@ -316,7 +325,7 @@ namespace
     monad::byte_string keccak_int_to_string(size_t const n)
     {
         monad::byte_string ret(KECCAK256_SIZE, 0);
-        keccak256((unsigned char const *)&n, 8, ret.data());
+        monad_keccak256((unsigned char const *)&n, 8, ret.data());
         return ret;
     }
 
@@ -338,7 +347,7 @@ namespace
 
     struct ROOnDiskWithFileFixture : public OnDiskDbWithFileFixture
     {
-        RODb ro_db;
+        Db ro_db;
         monad::fiber::PriorityPool pool;
 
         static constexpr unsigned keys_per_block = 10;
@@ -346,7 +355,7 @@ namespace
 
         ROOnDiskWithFileFixture()
             : ro_db(ReadOnlyOnDiskDbConfig{
-                  .dbname_paths = this->config.dbname_paths,
+                  .dbname_path = this->config.dbname_path,
                   .node_lru_max_mem = 100 * NodeCache::AVERAGE_NODE_SIZE})
             , pool(2, 16)
         {
@@ -391,7 +400,7 @@ TEST_F(OnDiskDbWithFileFixture, multiple_read_only_db_share_one_asyncio)
         make_update(kv[0].first, kv[0].second),
         make_update(kv[1].first, kv[1].second));
 
-    AsyncIOContext io_ctx{ReadOnlyOnDiskDbConfig{.dbname_paths = {dbname}}};
+    AsyncIOContext io_ctx{ReadOnlyOnDiskDbConfig{.dbname_path = dbname}};
     Db rodb1{io_ctx};
     Db rodb2{io_ctx};
 
@@ -441,7 +450,7 @@ TEST_F(OnDiskDbWithFileFixture, read_only_db_single_thread)
         db_get_data(db, root, prefix, first_block_id).value(),
         0x05a697d6698c55ee3e4d472c4907bca2184648bcfdd0e023e7ff7089dc984e7e_bytes);
 
-    AsyncIOContext io_ctx{ReadOnlyOnDiskDbConfig{.dbname_paths = {dbname}}};
+    AsyncIOContext io_ctx{ReadOnlyOnDiskDbConfig{.dbname_path = dbname}};
     Db ro_db{io_ctx};
     auto ro_root = ro_db.load_root_for_version(first_block_id);
     // Verify RO
@@ -702,13 +711,13 @@ TEST_F(OnDiskDbWithFileAsyncFixture, read_only_db_single_thread_async)
 
 TEST_F(OnDiskDbWithFileFixture, open_emtpy_rodb)
 {
-    // construct RODb
-    AsyncIOContext io_ctx{ReadOnlyOnDiskDbConfig{.dbname_paths = {dbname}}};
+    // construct read-only Db
+    AsyncIOContext io_ctx{ReadOnlyOnDiskDbConfig{.dbname_path = dbname}};
     Db const ro_db{io_ctx};
-    // RODb root is invalid
+    // read-only Db root is invalid
     EXPECT_EQ(ro_db.get_latest_version(), INVALID_BLOCK_NUM);
     EXPECT_EQ(ro_db.get_earliest_version(), INVALID_BLOCK_NUM);
-    // RODb find() from any block will fail
+    // read-only Db find() from any block will fail
     EXPECT_EQ(
         ro_db.find({}, 0).assume_error(), DbError::version_no_longer_exist);
 }
@@ -739,8 +748,8 @@ TEST_F(OnDiskDbWithFileFixture, DISABLED_read_only_db_concurrent)
     };
 
     auto keep_query = [&]() {
-        // construct RODb
-        AsyncIOContext io_ctx{ReadOnlyOnDiskDbConfig{.dbname_paths = {dbname}}};
+        // construct read-only Db
+        AsyncIOContext io_ctx{ReadOnlyOnDiskDbConfig{.dbname_path = dbname}};
         Db const ro_db{io_ctx};
 
         uint64_t read_version = 0;
@@ -803,7 +812,7 @@ TEST_F(OnDiskDbWithFileFixture, DISABLED_read_only_db_concurrent)
 
 TEST_F(OnDiskDbWithFileFixture, upsert_but_not_write_root)
 {
-    AsyncIOContext io_ctx{ReadOnlyOnDiskDbConfig{.dbname_paths = {dbname}}};
+    AsyncIOContext io_ctx{ReadOnlyOnDiskDbConfig{.dbname_path = dbname}};
     Db ro_db{io_ctx};
 
     // upsert not write root, rodb reads nothing
@@ -841,7 +850,7 @@ TEST(DbTest, history_length_adjustment_never_under_min)
     OnDiskDbConfig const config{
         .compaction = true,
         .sq_thread_cpu{std::nullopt},
-        .dbname_paths = {dbname}};
+        .dbname_path = dbname};
     Db db{std::make_unique<StateMachineAlwaysEmpty>(), config};
     Node::SharedPtr root{};
 
@@ -878,6 +887,156 @@ TEST(DbTest, history_length_adjustment_never_under_min)
     EXPECT_GT(test::DbAccessor::aux(db).disk_usage(), disk_usage_before);
     EXPECT_EQ(db.get_history_length(), MIN_HISTORY_LENGTH);
 
+    remove(dbname);
+}
+
+TEST(DbTest, history_length_adjustment_reclaims_with_active_secondary)
+{
+    // A lagging secondary pins old chunks under disk pressure; the controller's
+    // reclaim prediction must fold in the combined GC boundary or it mistrims
+    // the primary and trips the post-trim disk-usage assert.
+    auto const dbname = create_temp_file(4);
+    OnDiskDbConfig const config{
+        .compaction = true,
+        .sq_thread_cpu{std::nullopt},
+        .dbname_path = dbname};
+    Db db{std::make_unique<StateMachineAlwaysEmpty>(), config};
+
+    constexpr unsigned nkeys = 100;
+    monad::byte_string const large_value(16 * 1024, 0xf);
+
+    auto batch_upsert = [&](Db &target,
+                            Node::SharedPtr &root,
+                            uint64_t const version,
+                            size_t const salt) {
+        UpdateList ls;
+        std::deque<monad::byte_string> bytes_alloc;
+        std::deque<Update> updates_alloc;
+        for (size_t i = 0; i < nkeys; ++i) {
+            ls.push_front(updates_alloc.emplace_back(Update{
+                .key = bytes_alloc.emplace_back(
+                    keccak_int_to_string(salt + version * nkeys + i)),
+                .value = large_value,
+                .incarnation = false,
+                .next = UpdateList{}}));
+        }
+        root = target.upsert(std::move(root), std::move(ls), version);
+    };
+
+    Node::SharedPtr primary_root{};
+    uint64_t version = 0;
+    for (; version < 5; ++version) {
+        batch_upsert(db, primary_root, version, 0);
+    }
+
+    uint64_t const version_cap = version + 100000;
+    {
+        Db secondary_db = db.activate_secondary_timeline(
+            std::make_unique<StateMachineAlwaysEmpty>());
+        // Secondary writes once at the fork then freezes, pinning fork-era
+        // chunks while the primary races ahead.
+        Node::SharedPtr secondary_root{};
+        batch_upsert(secondary_db, secondary_root, version, 0xD00D0000);
+
+        // After activation clamps history to the post-split capacity.
+        uint64_t const start_history = db.get_history_length();
+        while (db.get_history_length() == start_history &&
+               version < version_cap) {
+            batch_upsert(db, primary_root, version, 0);
+            ++version;
+        }
+        EXPECT_LT(db.get_history_length(), start_history)
+            << "controller never shrank history under disk pressure";
+    }
+    EXPECT_GE(db.get_history_length(), MIN_HISTORY_LENGTH);
+
+    db.deactivate_secondary_timeline();
+    remove(dbname);
+}
+
+TEST(DbTest, history_length_adjustment_trims_both_timelines)
+{
+    // The secondary dual-writes every version the primary writes, as in
+    // production. Under disk pressure the controller must trim both
+    // timelines in tandem: trimming only the primary frees nothing (the
+    // secondary pins the GC boundary) and history collapses to
+    // MIN_HISTORY_LENGTH.
+    //
+    // Sizing: small chunks give fine disk-usage granularity, and small
+    // writes on a 2 GB file put the 0.8 trigger past the ~5000 versions
+    // fast compaction needs before it starts advancing the roots' compact
+    // offsets, without which erased versions reclaim nothing.
+    auto const dbname = create_temp_file(1);
+    OnDiskDbConfig const config{
+        .compaction = true,
+        .sq_thread_cpu{std::nullopt},
+        .dbname_path = dbname,
+        .chunk_capacity = 23}; // 8 MiB chunks, the smallest AsyncIO accepts
+    Db db{std::make_unique<StateMachineAlwaysEmpty>(), config};
+
+    constexpr unsigned nkeys = 25;
+    monad::byte_string const value(2 * 1024, 0xf);
+
+    auto batch_upsert = [&](Db &target,
+                            Node::SharedPtr &root,
+                            uint64_t const version,
+                            size_t const salt) {
+        UpdateList ls;
+        std::deque<monad::byte_string> bytes_alloc;
+        std::deque<Update> updates_alloc;
+        for (size_t i = 0; i < nkeys; ++i) {
+            ls.push_front(updates_alloc.emplace_back(Update{
+                .key = bytes_alloc.emplace_back(keccak_int_to_string(salt + i)),
+                .value = value,
+                .incarnation = false,
+                .next = UpdateList{}}));
+        }
+        root = target.upsert(std::move(root), std::move(ls), version);
+    };
+
+    Node::SharedPtr primary_root{};
+    uint64_t version = 0;
+    for (; version < 5; ++version) {
+        batch_upsert(db, primary_root, version, 0);
+    }
+
+    uint64_t const activation_version = version;
+    uint64_t const version_cap = version + 100000;
+    {
+        Db secondary_db = db.activate_secondary_timeline(
+            std::make_unique<StateMachineAlwaysEmpty>());
+        Node::SharedPtr secondary_root{};
+
+        uint64_t const start_history = db.get_history_length();
+        while (db.get_history_length() == start_history &&
+               version < version_cap) {
+            batch_upsert(secondary_db, secondary_root, version, 0xD00D0000);
+            batch_upsert(db, primary_root, version, 0);
+            ++version;
+        }
+        ASSERT_LT(db.get_history_length(), start_history)
+            << "controller never shrank history under disk pressure";
+        // Both timelines were trimmed, so the minimal cut relieves pressure
+        // without collapsing to the floor. The one-sided trim made every
+        // candidate look unreclaimable and slammed history to
+        // MIN_HISTORY_LENGTH here.
+        EXPECT_GT(db.get_history_length(), MIN_HISTORY_LENGTH);
+        // The secondary was trimmed in tandem with the primary; a one-sided
+        // trim leaves its min valid version pinned at activation.
+        auto const &meta = test::DbAccessor::aux(db).metadata_ctx();
+        EXPECT_GT(
+            meta.db_history_min_valid_version(timeline_id::secondary),
+            activation_version);
+        // Auto-expire advances up to 2 versions per upsert and the primary
+        // upserts last in the loop, so the two can skew by an expire step.
+        auto const primary_min =
+            meta.db_history_min_valid_version(timeline_id::primary);
+        auto const secondary_min =
+            meta.db_history_min_valid_version(timeline_id::secondary);
+        EXPECT_GE(primary_min, secondary_min);
+        EXPECT_LE(primary_min - secondary_min, 2);
+    }
+    db.deactivate_secondary_timeline();
     remove(dbname);
 }
 
@@ -989,7 +1148,7 @@ TEST_F(OnDiskDbWithFileFixture, read_only_db_traverse_as_version_expire)
     };
 
     {
-        AsyncIOContext io_ctx{ReadOnlyOnDiskDbConfig{.dbname_paths = {dbname}}};
+        AsyncIOContext io_ctx{ReadOnlyOnDiskDbConfig{.dbname_path = dbname}};
         Db ro_db{io_ctx};
         // Test both APIs
         test_traverse(ro_db, [&](auto &&...args) {
@@ -999,10 +1158,200 @@ TEST_F(OnDiskDbWithFileFixture, read_only_db_traverse_as_version_expire)
             ro_db, [&](auto &&...args) { return ro_db.traverse(args...); });
     }
     {
-        RODb ro_db(ReadOnlyOnDiskDbConfig{.dbname_paths = {dbname}});
+        Db ro_db(ReadOnlyOnDiskDbConfig{.dbname_path = dbname});
         test_traverse(
             ro_db, [&](auto &&...args) { return ro_db.traverse(args...); });
     }
+}
+
+namespace
+{
+    struct LeafKeyRecorder final : public OrderedTraverseMachine
+    {
+        std::vector<Nibbles> &keys;
+        std::function<void()> before_leaf;
+
+        explicit LeafKeyRecorder(
+            std::vector<Nibbles> &keys, std::function<void()> before_leaf = {})
+            : keys(keys)
+            , before_leaf(std::move(before_leaf))
+        {
+        }
+
+        LeafKeyRecorder(
+            LeafKeyRecorder const &other, unsigned char const branch)
+            : OrderedTraverseMachine(other, branch)
+            , keys(other.keys)
+            , before_leaf(other.before_leaf)
+        {
+        }
+
+        void visit(unsigned char, Node const &node) override
+        {
+            if (node.mask != 0) {
+                return;
+            }
+            if (before_leaf) {
+                before_leaf();
+            }
+            keys.emplace_back(path());
+        }
+
+        std::unique_ptr<OrderedTraverseMachine>
+        clone(unsigned char const branch) const override
+        {
+            return std::make_unique<LeafKeyRecorder>(*this, branch);
+        }
+    };
+}
+
+// A concurrency limit of one leaves almost every read pending, which is where
+// reads are reordered by key and merged by disk offset.
+TEST_F(
+    OnDiskDbWithFileFixture, read_only_db_traverse_ordered_visits_in_key_order)
+{
+    constexpr unsigned nkeys = 2000;
+    auto [bytes_alloc, updates_alloc] = prepare_random_updates(nkeys);
+    UpdateList ls;
+    for (auto &u : updates_alloc) {
+        ls.push_front(u);
+    }
+    root = db.upsert(std::move(root), std::move(ls), 0);
+
+    std::vector<Nibbles> expected;
+    for (auto const &key : bytes_alloc) {
+        expected.emplace_back(NibblesView{key});
+    }
+    std::ranges::sort(expected, [](NibblesView const a, NibblesView const b) {
+        return a < b;
+    });
+
+    AsyncIOContext io_ctx{ReadOnlyOnDiskDbConfig{.dbname_path = dbname}};
+    Db ro_db{io_ctx};
+    auto const root_cursor = ro_db.find({}, 0).value();
+    for (size_t const concurrency_limit : {1uz, 2uz, 16uz, 4096uz}) {
+        std::vector<Nibbles> keys;
+        LeafKeyRecorder machine{keys};
+        ASSERT_TRUE(
+            ro_db.traverse_ordered(root_cursor, machine, 0, concurrency_limit));
+        EXPECT_EQ(keys, expected) << "concurrency_limit=" << concurrency_limit;
+    }
+}
+
+// Read completions polled from inside visit() run while the traverse is part
+// way through visiting; each key must still be visited exactly once. Reads
+// issued inside a completion are not submitted until it returns, so at a
+// concurrency of two the other outstanding read was submitted by an earlier
+// completion, and the first leaf's visit() can wait for it.
+TEST_F(OnDiskDbWithFileFixture, read_only_db_traverse_ordered_polled_from_visit)
+{
+    constexpr unsigned nkeys = 2000;
+    auto [bytes_alloc, updates_alloc] = prepare_random_updates(nkeys);
+    UpdateList ls;
+    for (auto &u : updates_alloc) {
+        ls.push_front(u);
+    }
+    root = db.upsert(std::move(root), std::move(ls), 0);
+
+    std::vector<Nibbles> expected;
+    for (auto const &key : bytes_alloc) {
+        expected.emplace_back(NibblesView{key});
+    }
+    std::ranges::sort(expected, [](NibblesView const a, NibblesView const b) {
+        return a < b;
+    });
+
+    AsyncIOContext io_ctx{ReadOnlyOnDiskDbConfig{.dbname_path = dbname}};
+    Db ro_db{io_ctx};
+    size_t completions_polled = 0;
+    std::vector<Nibbles> keys;
+    LeafKeyRecorder machine{keys, [&] {
+                                size_t polled = 0;
+                                while (polled == 0 &&
+                                       io_ctx.io.reads_in_flight() > 0) {
+                                    polled = ro_db.poll(false);
+                                }
+                                completions_polled += polled;
+                            }};
+    ASSERT_TRUE(
+        ro_db.traverse_ordered(ro_db.find({}, 0).value(), machine, 0, 2));
+    EXPECT_GT(completions_polled, 0u);
+    EXPECT_EQ(keys, expected);
+}
+
+TEST_F(OnDiskDbWithFileFixture, read_only_db_traverse_ordered_as_version_expire)
+{
+    constexpr unsigned nkeys = 20;
+    auto keys_and_updates = prepare_random_updates(nkeys);
+    uint64_t version = 0;
+    auto const upsert_once = [&] {
+        UpdateList ls;
+        for (auto &u : keys_and_updates.second) {
+            ls.push_front(u);
+        }
+        root = db.upsert(std::move(root), std::move(ls), version++);
+    };
+    while (version < MPT_TEST_HISTORY_LENGTH) {
+        upsert_once();
+    }
+
+    AsyncIOContext io_ctx{ReadOnlyOnDiskDbConfig{.dbname_path = dbname}};
+    Db ro_db{io_ctx};
+    uint64_t const earliest_version = ro_db.get_earliest_version();
+    auto const root_cursor = ro_db.find({}, earliest_version).value();
+
+    std::vector<Nibbles> keys;
+    LeafKeyRecorder pruning_machine{keys, [&] {
+                                        if (keys.empty()) {
+                                            upsert_once();
+                                        }
+                                    }};
+    EXPECT_FALSE(ro_db.traverse_ordered(
+        root_cursor, pruning_machine, earliest_version, 1));
+    EXPECT_GT(ro_db.get_earliest_version(), earliest_version);
+    EXPECT_LT(keys.size(), nkeys);
+
+    keys.clear();
+    LeafKeyRecorder machine{keys};
+    EXPECT_FALSE(
+        ro_db.traverse_ordered(root_cursor, machine, earliest_version, 1));
+    EXPECT_TRUE(keys.empty());
+}
+
+// Merkle compute caps a leaf's path at 32 bytes, short of the longest key.
+using OnDiskDbWithFileNoComputeFixture =
+    OnDiskDbWithFileFixtureBase<StateMachineAlwaysEmpty>;
+
+// The longest key a NibblesView can hold must still have a path at its leaf.
+TEST_F(
+    OnDiskDbWithFileNoComputeFixture,
+    read_only_db_traverse_ordered_max_length_keys)
+{
+    constexpr unsigned key_nibbles = 255;
+    // The first nibbles differ, so both leaves hang off the root.
+    std::array<monad::byte_string, 2> const key_bytes{
+        monad::byte_string((key_nibbles + 1) / 2, 0x05),
+        monad::byte_string((key_nibbles + 1) / 2, 0x15)};
+    std::deque<Update> updates_alloc;
+    UpdateList ls;
+    std::vector<Nibbles> expected;
+    for (auto const &bytes : key_bytes) {
+        NibblesView const key{0, key_nibbles, bytes.data()};
+        expected.emplace_back(key);
+        ls.push_front(updates_alloc.emplace_back(Update{
+            .key = key,
+            .value = bytes,
+            .incarnation = false,
+            .next = UpdateList{}}));
+    }
+    root = db.upsert(std::move(root), std::move(ls), 0);
+
+    AsyncIOContext io_ctx{ReadOnlyOnDiskDbConfig{.dbname_path = dbname}};
+    Db ro_db{io_ctx};
+    std::vector<Nibbles> keys;
+    LeafKeyRecorder machine{keys};
+    ASSERT_TRUE(ro_db.traverse_ordered(ro_db.find({}, 0).value(), machine, 0));
+    EXPECT_EQ(keys, expected);
 }
 
 TEST_F(OnDiskDbWithFileFixture, benchmark_blocking_parallel_traverse)
@@ -1033,7 +1382,7 @@ TEST_F(OnDiskDbWithFileFixture, benchmark_blocking_parallel_traverse)
         std::chrono::duration_cast<std::chrono::microseconds>(
             times[times.size() / 8] - begin)
             .count();
-    std::cout << "RODb parallel traversal takes " << parallel_elapsed
+    std::cout << "Parallel traversal takes " << parallel_elapsed
               << " us, 12.5% node took " << parallel_first_node_elapsed
               << " us." << std::endl;
 
@@ -1140,7 +1489,7 @@ TEST_F(OnDiskDbWithFileAsyncFixture, async_get_node_then_async_traverse)
                 result_holder}));
         state->initiate();
     }
-    ctx->aux.io->wait_until_done();
+    ctx->aux.io->flush();
     for (auto const &r : results) {
         EXPECT_TRUE(r.traverse_success);
         EXPECT_EQ(r.num_leaves_traversed, nkeys);
@@ -1159,7 +1508,7 @@ TEST_F(OnDiskDbWithFileAsyncFixture, async_get_node_then_async_traverse)
                 block_id),
             expect_failure}));
     state->initiate();
-    ctx->aux.io->wait_until_done();
+    ctx->aux.io->flush();
     EXPECT_FALSE(expect_failure.traverse_success);
     EXPECT_EQ(expect_failure.num_leaves_traversed, 0);
 }
@@ -1172,11 +1521,11 @@ TEST(DbTest, out_of_order_upserts_to_nonexist_earlier_version)
     OnDiskDbConfig const config{
         .compaction = true,
         .sq_thread_cpu{std::nullopt},
-        .dbname_paths = {dbname},
+        .dbname_path = dbname,
         .fixed_history_length = MPT_TEST_HISTORY_LENGTH};
     Db db{std::make_unique<StateMachineAlwaysEmpty>(), config};
 
-    AsyncIOContext io_ctx{ReadOnlyOnDiskDbConfig{.dbname_paths = {dbname}}};
+    AsyncIOContext io_ctx{ReadOnlyOnDiskDbConfig{.dbname_path = dbname}};
     Db rodb{io_ctx};
 
     constexpr size_t total_keys = 10000;
@@ -1233,10 +1582,10 @@ TEST(DbTest, out_of_order_upserts_with_compaction)
     OnDiskDbConfig const config{
         .compaction = true,
         .sq_thread_cpu{std::nullopt},
-        .dbname_paths = {dbname},
+        .dbname_path = dbname,
         .fixed_history_length = MPT_TEST_HISTORY_LENGTH};
     Db db{std::make_unique<StateMachineAlwaysMerkle>(), config};
-    AsyncIOContext io_ctx{ReadOnlyOnDiskDbConfig{.dbname_paths = {dbname}}};
+    AsyncIOContext io_ctx{ReadOnlyOnDiskDbConfig{.dbname_path = dbname}};
     Db rodb{io_ctx};
 
     auto get_release_offsets = [](monad::byte_string_view const bytes)
@@ -1408,6 +1757,7 @@ TYPED_TEST(DbTest, simple_with_same_prefix)
         0x22f3b7fc4b987d8327ec4525baf4cb35087a75d9250a8a3be45881dd889027ad_bytes);
 
     EXPECT_FALSE(this->db.find(this->root, 0x01_bytes, block_id).has_value());
+    EXPECT_EQ(this->db.find(this->root, {}, block_id).value().node, this->root);
 }
 
 TYPED_TEST(DbTest, simple_with_increasing_block_id_prefix)
@@ -1848,6 +2198,44 @@ TEST(RangedGetTest, path_longer_than_min_and_max)
     EXPECT_EQ(num_results, 2);
 }
 
+TEST(RangedGetTest, sibling_after_rejected_child_keeps_its_path)
+{
+    Db db{std::make_unique<StateMachineAlwaysVarLen>()};
+    Node::SharedPtr root;
+
+    // Under 0x123 the children are branches 4 and 5. Branch 4 passes
+    // should_visit (0x1234 is a prefix of min) but its full key is below min,
+    // so its down() rejects it; branch 5 is in range. All nodes are in memory,
+    // so both children are visited by the same machine.
+    Nibbles const min{0x123456_bytes};
+    Nibbles const max{0x124000_bytes};
+    Nibbles const k_rejected{0x12340000_bytes};
+    Nibbles const k_in{0x12350000_bytes};
+    Nibbles const k_other{0x90000000_bytes};
+    auto const val = 0xdeadbeef_bytes;
+
+    uint64_t const block_id = 0;
+    UpdateList ul;
+    auto u1 = make_update(k_rejected, val);
+    auto u2 = make_update(k_in, val);
+    auto u3 = make_update(k_other, val);
+    ul.push_front(u1);
+    ul.push_front(u2);
+    ul.push_front(u3);
+    root = db.upsert(std::move(root), std::move(ul), block_id);
+
+    std::vector<Nibbles> keys;
+    RangedGetMachine range_machine{
+        min,
+        max,
+        [&keys](NibblesView const key, monad::byte_string_view const) {
+            keys.emplace_back(key);
+        }};
+    ASSERT_TRUE(db.traverse(root, range_machine, block_id));
+    ASSERT_EQ(keys.size(), 1);
+    EXPECT_EQ(NibblesView{keys.front()}, NibblesView{k_in});
+}
+
 TEST_F(OnDiskDbFixture, rw_query_old_version)
 {
     auto const &kv = fixed_updates::kv;
@@ -1919,7 +2307,7 @@ TEST(DbTest, auto_expire_large_set)
     OnDiskDbConfig const config{
         .compaction = true,
         .sq_thread_cpu{std::nullopt},
-        .dbname_paths = {dbname},
+        .dbname_path = dbname,
         .fixed_history_length = history_len};
     Db db{std::make_unique<ExpireMachine>(), config};
     Node::SharedPtr root;
@@ -1948,7 +2336,7 @@ TEST(DbTest, auto_expire_large_set)
                       static_cast<uint64_t>(rand());
             }
             while (!seen.insert(raw).second);
-            keccak256((unsigned char const *)&raw, 8, key.data());
+            monad_keccak256((unsigned char const *)&raw, 8, key.data());
         }
         uint64_t const index = keys_per_block * block_id;
         root = upsert_updates_flat_list(
@@ -1991,7 +2379,7 @@ TEST(DbTest, auto_expire)
     OnDiskDbConfig const config{
         .compaction = true,
         .sq_thread_cpu{std::nullopt},
-        .dbname_paths = {dbname},
+        .dbname_path = dbname,
         .fixed_history_length = 5};
     Db db{std::make_unique<ExpireMachine>(), config};
     Node::SharedPtr root;
@@ -2204,7 +2592,7 @@ TEST_F(OnDiskDbWithFileFixture, copy_trie_to_different_version_modify_state)
         block_id,
         make_update(kv_alloc[0], kv_alloc[0]));
 
-    AsyncIOContext io_ctx{ReadOnlyOnDiskDbConfig{.dbname_paths = {dbname}}};
+    AsyncIOContext io_ctx{ReadOnlyOnDiskDbConfig{.dbname_path = dbname}};
     Db rodb{io_ctx};
 
     // copy trie to a new version
@@ -2314,7 +2702,7 @@ TEST(DbTest, move_trie_version_forward_history_ring_wrap_around)
     OnDiskDbConfig const config{
         .compaction = true,
         .sq_thread_cpu{std::nullopt},
-        .dbname_paths = {dbname}};
+        .dbname_path = dbname};
     Db db{std::make_unique<StateMachineAlwaysEmpty>(), config};
     Node::SharedPtr root;
 
@@ -2420,7 +2808,7 @@ TEST_F(OnDiskDbWithFileFixture, history_ring_buffer_wrap_around)
 TEST_F(OnDiskDbWithFileFixture, move_trie_causes_discontinuous_history)
 {
     EXPECT_EQ(db.get_history_length(), MPT_TEST_HISTORY_LENGTH);
-    AsyncIOContext io_ctx{ReadOnlyOnDiskDbConfig{.dbname_paths = {dbname}}};
+    AsyncIOContext io_ctx{ReadOnlyOnDiskDbConfig{.dbname_path = dbname}};
     Db ro_db{io_ctx};
     EXPECT_EQ(ro_db.get_history_length(), MPT_TEST_HISTORY_LENGTH);
 
@@ -2556,7 +2944,7 @@ TEST_F(OnDiskDbWithFileFixture, move_trie_causes_discontinuous_history)
 TEST_F(OnDiskDbWithFileFixture, move_trie_version_forward_within_history_range)
 {
     EXPECT_EQ(db.get_history_length(), MPT_TEST_HISTORY_LENGTH);
-    AsyncIOContext io_ctx{ReadOnlyOnDiskDbConfig{.dbname_paths = {dbname}}};
+    AsyncIOContext io_ctx{ReadOnlyOnDiskDbConfig{.dbname_path = dbname}};
     Db const ro_db{io_ctx};
     EXPECT_EQ(ro_db.get_history_length(), MPT_TEST_HISTORY_LENGTH);
 
@@ -2596,7 +2984,7 @@ TEST_F(
     move_trie_version_forward_clear_history_versions_out_of_range)
 {
     EXPECT_EQ(db.get_history_length(), MPT_TEST_HISTORY_LENGTH);
-    AsyncIOContext io_ctx{ReadOnlyOnDiskDbConfig{.dbname_paths = {dbname}}};
+    AsyncIOContext io_ctx{ReadOnlyOnDiskDbConfig{.dbname_path = dbname}};
     Db const ro_db{io_ctx};
     EXPECT_EQ(ro_db.get_history_length(), MPT_TEST_HISTORY_LENGTH);
 
@@ -2645,7 +3033,7 @@ TEST_F(
 TEST_F(OnDiskDbWithFileFixture, reset_history_length_concurrent)
 {
     std::atomic<bool> done{false};
-    AsyncIOContext io_ctx{ReadOnlyOnDiskDbConfig{.dbname_paths = {dbname}}};
+    AsyncIOContext io_ctx{ReadOnlyOnDiskDbConfig{.dbname_path = dbname}};
     Db ro_db{io_ctx};
     auto const prefix = 0x00_bytes;
 
@@ -2748,7 +3136,7 @@ TEST_F(OnDiskDbWithFileFixture, rwdb_reset_history_length)
     EXPECT_TRUE(
         db.find(prefix + kv[1].first, min_block_num_before).has_value());
 
-    AsyncIOContext io_ctx{ReadOnlyOnDiskDbConfig{.dbname_paths = {dbname}}};
+    AsyncIOContext io_ctx{ReadOnlyOnDiskDbConfig{.dbname_path = dbname}};
     Db const ro_db{io_ctx};
     EXPECT_EQ(ro_db.get_history_length(), MPT_TEST_HISTORY_LENGTH);
     EXPECT_TRUE(ro_db.find(prefix + kv[1].first, 0).has_error());
@@ -2967,7 +3355,7 @@ TEST_F(OnDiskDbWithFileFixture, move_trie_version_forward_updates_auto_expire)
     EXPECT_EQ(
         test::DbAccessor::aux(db)
             .metadata_ctx()
-            .get_auto_expire_version_metadata(),
+            .get_auto_expire_version_metadata(monad::mpt::timeline_id::primary),
         0);
 
     // Move trie from version 0 to version 1000
@@ -2978,8 +3366,201 @@ TEST_F(OnDiskDbWithFileFixture, move_trie_version_forward_updates_auto_expire)
     EXPECT_EQ(
         test::DbAccessor::aux(db)
             .metadata_ctx()
-            .get_auto_expire_version_metadata(),
+            .get_auto_expire_version_metadata(monad::mpt::timeline_id::primary),
         start_version)
         << "auto_expire_version_metadata should be moved forward with "
            "move_trie_version_forward";
+}
+
+TEST_F(OnDiskDbWithFileFixture, timeline_lifecycle_activate_deactivate)
+{
+    // Insert data on primary timeline
+    auto const k1 = 0x12345678_bytes;
+    auto u1 = make_update(k1, k1);
+    UpdateList ul;
+    ul.push_front(u1);
+    root = db.upsert(std::move(root), std::move(ul), 0);
+    ASSERT_NE(root, nullptr);
+
+    // Initially only primary is active
+    EXPECT_TRUE(db.timeline_active(timeline_id::primary));
+    EXPECT_FALSE(db.timeline_active(timeline_id::secondary));
+
+    // Activate secondary timeline (starts empty; first upsert seeds it)
+    {
+        auto const secondary_db = db.activate_secondary_timeline(
+            std::make_unique<StateMachineAlwaysEmpty>());
+        EXPECT_TRUE(db.timeline_active(timeline_id::secondary));
+    }
+
+    // Deactivate
+    db.deactivate_secondary_timeline();
+    EXPECT_FALSE(db.timeline_active(timeline_id::secondary));
+}
+
+TEST_F(OnDiskDbWithFileFixture, timeline_lifecycle_dual_upsert)
+{
+    // Insert data on primary timeline
+    auto const k1 = 0x12345678_bytes;
+    auto u1 = make_update(k1, k1);
+    UpdateList ul;
+    ul.push_front(u1);
+    root = db.upsert(std::move(root), std::move(ul), 0);
+    ASSERT_NE(root, nullptr);
+
+    // Activate secondary with a different compute
+    auto secondary_db = db.activate_secondary_timeline(
+        std::make_unique<StateMachineAlwaysEmpty>());
+
+    // Upsert the same data on secondary timeline
+    auto const k2 = 0x22345678_bytes;
+    auto u2 = make_update(k2, k2);
+    UpdateList ul2;
+    ul2.push_front(u2);
+
+    // Upsert to primary
+    auto const primary_root = db.upsert(root, std::move(ul2), 1);
+    ASSERT_NE(primary_root, nullptr);
+
+    // Upsert same data to secondary
+    auto u3 = make_update(k2, k2);
+    UpdateList ul3;
+    ul3.push_front(u3);
+    Node::SharedPtr secondary_root;
+    secondary_root =
+        secondary_db.upsert(std::move(secondary_root), std::move(ul3), 1);
+    ASSERT_NE(secondary_root, nullptr);
+
+    // Both roots should exist
+    EXPECT_NE(primary_root.get(), secondary_root.get());
+
+    // Cleanup: destroy secondary Db first, then deactivate
+    {
+        Db const moved_out = std::move(secondary_db);
+        (void)moved_out;
+    }
+    db.deactivate_secondary_timeline();
+}
+
+TEST(OnDiskDb, every_upsert_publishes_to_the_configured_stats_sidecar)
+{
+    auto const path = MONAD_ASYNC_NAMESPACE::working_temporary_directory() /
+                      ("monad_db_stats_ondisk_" + std::to_string(::getpid()));
+    std::filesystem::remove(path);
+    auto const remove_sidecar = monad::make_scope_exit(
+        [&]() noexcept { std::filesystem::remove(path); });
+
+    Db db{
+        std::make_unique<StateMachineAlwaysMerkle>(),
+        OnDiskDbConfig{
+            .fixed_history_length = MPT_TEST_HISTORY_LENGTH,
+            .stats_file_path = path}};
+    auto const reader = DbStatsReader::open(path);
+    ASSERT_TRUE(reader.has_value());
+
+    auto const upsert_and_read = [&](uint64_t const version,
+                                     Node::SharedPtr root) {
+        auto [bytes_alloc, updates_alloc] =
+            prepare_random_updates(10, static_cast<unsigned>(version) * 10);
+        UpdateList ls;
+        for (auto &u : updates_alloc) {
+            ls.push_front(u);
+        }
+        root = db.upsert(std::move(root), std::move(ls), version);
+        auto const published = reader->read_update_stats();
+        EXPECT_TRUE(published.has_value());
+        return std::make_pair(
+            std::move(root),
+            published ? published->nodes_created_or_updated : 0);
+    };
+
+    auto [root, after_first] = upsert_and_read(0, Node::SharedPtr{});
+    ASSERT_NE(root, nullptr);
+    auto const [root2, after_second] = upsert_and_read(1, std::move(root));
+
+    // Growth across two upserts, not just a non-zero reading: a publish that
+    // only ran on the first upsert, or that wrote a constant, passes the
+    // weaker check.
+    EXPECT_GE(after_first, 10u);
+    EXPECT_GT(after_second, after_first);
+}
+
+TEST(OnDiskDb, opens_when_the_stats_sidecar_cannot_be_created)
+{
+    // The sidecar is observability; a path the db cannot write must cost the
+    // operator their metrics and nothing else.
+    Db db{
+        std::make_unique<StateMachineAlwaysMerkle>(),
+        OnDiskDbConfig{
+            .fixed_history_length = MPT_TEST_HISTORY_LENGTH,
+            .stats_file_path = "/nonexistent-directory/monad_db_stats"}};
+
+    auto [bytes_alloc, updates_alloc] = prepare_random_updates(10);
+    UpdateList ls;
+    for (auto &u : updates_alloc) {
+        ls.push_front(u);
+    }
+    auto const root = db.upsert({}, std::move(ls), 0);
+    EXPECT_NE(root, nullptr);
+    EXPECT_FALSE(DbStatsReader::open("/nonexistent-directory/monad_db_stats")
+                     .has_value());
+}
+
+TEST(OnDiskDb, thread_idle_is_published_without_any_upserts)
+{
+    auto const path = MONAD_ASYNC_NAMESPACE::working_temporary_directory() /
+                      ("monad_db_stats_idle_" + std::to_string(::getpid()));
+    std::filesystem::remove(path);
+    auto const remove_sidecar = monad::make_scope_exit(
+        [&]() noexcept { std::filesystem::remove(path); });
+
+    Db const db{
+        std::make_unique<StateMachineAlwaysMerkle>(),
+        OnDiskDbConfig{
+            .fixed_history_length = MPT_TEST_HISTORY_LENGTH,
+            .stats_file_path = path}};
+    auto const reader = DbStatsReader::open(path);
+    ASSERT_TRUE(reader.has_value());
+
+    auto const triedb_idle = [&]() -> std::optional<uint64_t> {
+        auto const section = reader->read_thread_idle();
+        if (!section.has_value()) {
+            return std::nullopt;
+        }
+        for (uint32_t i = 0; i < section->count; ++i) {
+            if (std::strcmp(section->slots[i].name, "triedb rw") == 0) {
+                return section->slots[i].idle_ns;
+            }
+        }
+        return std::nullopt;
+    };
+
+    auto const deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    std::optional<uint64_t> first = triedb_idle();
+    while (!first.has_value() && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        first = triedb_idle();
+    }
+    ASSERT_TRUE(first.has_value()) << "no thread idle publish within 3 s";
+
+    // Blocks stop arriving exactly when the node is idlest; a value frozen
+    // until the next upsert would read as fully busy.
+    //
+    // Poll for the advance instead of sleeping a fixed time. A sleeping
+    // worker publishes late, so publishes can be almost two intervals apart,
+    // and the first two differ by slightly less than one interval because the
+    // first value is sampled after the instant the interval is timed from.
+    // A read that overlaps a publish comes back empty; poll past those too.
+    auto const advance_deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    std::optional<uint64_t> second = triedb_idle();
+    while ((!second.has_value() || *second - *first < 1'000'000'000u) &&
+           std::chrono::steady_clock::now() < advance_deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        second = triedb_idle();
+    }
+    ASSERT_TRUE(second.has_value());
+    EXPECT_GE(*second - *first, 1'000'000'000u)
+        << "published idle time did not advance by 1 s within 30 s";
 }

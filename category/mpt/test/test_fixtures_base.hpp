@@ -243,7 +243,14 @@ namespace monad::test
         for (auto &it : update_vec) {
             update_ls.push_front(it);
         }
-        return upsert(aux, version, sm, std::move(old), std::move(update_ls));
+        return upsert(
+            aux,
+            version,
+            sm,
+            std::move(old),
+            std::move(update_ls),
+            /*write_root=*/true,
+            timeline_id::primary);
     }
 
     template <class... Updates>
@@ -253,7 +260,14 @@ namespace monad::test
     {
         UpdateList update_ls;
         (update_ls.push_front(updates), ...);
-        return upsert(aux, version, sm, std::move(old), std::move(update_ls));
+        return upsert(
+            aux,
+            version,
+            sm,
+            std::move(old),
+            std::move(update_ls),
+            /*write_root=*/true,
+            timeline_id::primary);
     }
 
     template <class... Updates>
@@ -397,7 +411,7 @@ namespace monad::test
                 auto const len =
                     this->sm->get_compute().compute(res.data(), *this->root);
                 if (len < KECCAK256_SIZE) {
-                    keccak256(res.data(), len, res.data());
+                    monad_keccak256(res.data(), len, res.data());
                 }
                 return res;
             }
@@ -473,9 +487,8 @@ namespace monad::test
                     abort();
                 }
                 ::close(fd);
-                std::filesystem::path temppath2(temppath);
                 return MONAD_ASYNC_NAMESPACE::storage_pool(
-                    {&temppath2, 1},
+                    temppath,
                     MONAD_ASYNC_NAMESPACE::storage_pool::mode::create_if_needed,
                     flags);
             }()};
@@ -508,17 +521,15 @@ namespace monad::test
 
             ~state_t()
             {
-                for (auto const &device : pool.devices()) {
-                    auto const path = device.current_path();
-                    if (std::filesystem::exists(path)) {
-                        std::filesystem::remove(path);
-                    }
+                auto const path = pool.device().current_path();
+                if (std::filesystem::exists(path)) {
+                    std::filesystem::remove(path);
                 }
             }
 
             std::ostream &print(std::ostream &s)
             {
-                auto const v = pool.devices().front().capacity();
+                auto const v = pool.device().capacity();
                 std::cout << "\n   Storage pool capacity = " << v.first
                           << " consumed = " << v.second
                           << " chunks = " << pool.chunks(pool.seq);
@@ -537,7 +548,7 @@ namespace monad::test
                      ci != nullptr;
                      ci = ci->next(aux.metadata_ctx().main())) {
                     auto const idx = ci->index(aux.metadata_ctx().main());
-                    auto const &chunk = pool.chunk(pool.seq, idx);
+                    auto const chunk = pool.chunk(pool.seq, idx);
                     std::cout << "\n      Chunk " << idx
                               << " has capacity = " << chunk.capacity()
                               << " consumed = " << chunk.size();
@@ -596,7 +607,10 @@ namespace monad::test
                         sm,
                         std::move(update_ls),
                         version++,
-                        true);
+                        /*compaction=*/true,
+                        /*can_write_to_fast=*/true,
+                        /*write_root=*/true,
+                        timeline_id::primary);
                     size_t count = 0;
                     for (auto const *ci =
                              aux.metadata_ctx().main()->fast_list_begin();

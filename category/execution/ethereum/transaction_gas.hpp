@@ -15,13 +15,12 @@
 
 #pragma once
 
+#include <category/core/checked_math.hpp>
 #include <category/core/config.hpp>
 #include <category/core/int.hpp>
 #include <category/core/result.hpp>
-#include <category/execution/ethereum/core/contract/checked_math.hpp>
+#include <category/execution/ethereum/chain/blob_schedule.hpp>
 #include <category/vm/evm/traits.hpp>
-
-#include <evmc/evmc.h>
 
 #include <cstdint>
 
@@ -36,6 +35,7 @@ uint64_t g_data(Transaction const &) noexcept;
 template <Traits traits>
 uint64_t intrinsic_gas(Transaction const &) noexcept;
 
+template <Traits traits>
 uint64_t floor_data_gas(Transaction const &) noexcept;
 
 template <Traits traits>
@@ -63,41 +63,42 @@ max_gas_cost(uint64_t const gas_limit, uint256_t const max_fee_per_gas) noexcept
 // EIP-4844
 inline constexpr uint64_t GAS_PER_BLOB = 131'072;
 
+// EIP-7918
+inline constexpr uint64_t BLOB_BASE_COST = 8192;
+
 template <Traits traits>
-inline constexpr uint64_t max_blobs_per_block() noexcept
+constexpr BlobSchedule default_blob_schedule() noexcept
 {
     // EIP-7691 increases the blob count where active.
     if constexpr (traits::eip_7691_active()) {
-        return 9;
+        return PRAGUE_BLOB_SCHEDULE;
     }
     else {
-        return 6;
+        return CANCUN_BLOB_SCHEDULE;
     }
 }
 
-template <Traits traits>
-inline constexpr uint64_t max_blob_gas_per_block() noexcept
+constexpr uint64_t
+max_blob_gas_per_block(BlobSchedule const &blob_schedule) noexcept
 {
-    return max_blobs_per_block<traits>() * GAS_PER_BLOB;
+    return blob_schedule.max_blobs_per_block * GAS_PER_BLOB;
 }
 
-template <Traits traits>
-inline constexpr uint64_t blob_base_fee_update_fraction() noexcept
+constexpr uint64_t
+target_blob_gas_per_block(BlobSchedule const &blob_schedule) noexcept
 {
-    // EIP-7691 adjusts the blob base fee update fraction where active.
-    if constexpr (traits::eip_7691_active()) {
-        return 5'007'716;
-    }
-    else {
-        return 3'338'477;
-    }
+    return blob_schedule.target_blobs_per_block * GAS_PER_BLOB;
 }
 
-template <Traits traits>
-uint256_t calc_blob_fee(Transaction const &, uint64_t) noexcept;
+uint256_t
+calc_blob_fee(Transaction const &, uint64_t, BlobSchedule const &) noexcept;
+
+uint256_t get_base_fee_per_blob_gas(uint64_t, BlobSchedule const &) noexcept;
 
 template <Traits traits>
-uint256_t get_base_fee_per_blob_gas(uint64_t) noexcept;
+uint64_t calc_excess_blob_gas(
+    BlockHeader const &parent_header,
+    BlobSchedule const &current_blob_schedule) noexcept;
 
 uint64_t get_total_blob_gas(Transaction const &) noexcept;
 

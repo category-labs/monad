@@ -57,7 +57,7 @@ namespace monad::staking::test
 
         using DelegatorStakeMap = std::unordered_map<
             std::tuple<uint64_t, Address>,
-            std::map<uint64_t, uint256_t, std::greater<uint64_t>>,
+            std::map<uint64_t, uint256_t, std::greater<>>,
             boost::hash<std::tuple<uint64_t, Address>>>;
 
         // delegator_stake[{v, a, e}] is the stake of delegator(v, a)
@@ -118,6 +118,8 @@ namespace monad::staking::test
 
         uint64_t val_id(Address const &);
 
+        uint64_t proposer_val_id();
+
         uint64_t val_id_bls(Address const &);
 
         ValExecution val_execution(u64_be);
@@ -158,6 +160,8 @@ namespace monad::staking::test
 
         template <Traits traits>
         Result<void> syscall_reward(Address const &, u256_be const &);
+
+        Result<void> distribute_priority_fees(u256_be const &);
 
         template <Traits traits>
         Result<u64_be> precompile_add_validator(

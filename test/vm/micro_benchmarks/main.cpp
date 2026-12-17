@@ -13,16 +13,28 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-#include "test_state.hpp"
-
 #include <category/core/address.hpp>
-#include <category/vm/evm/revision.h>
+#include <category/core/int.hpp>
+#include <category/core/keccak.hpp>
+#include <category/execution/ethereum/chain/ethereum_mainnet.hpp>
+#include <category/execution/ethereum/core/units.hpp>
+#include <category/execution/ethereum/db/test/commit_simple.hpp>
+#include <category/execution/ethereum/state2/block_state.hpp>
+#include <category/execution/ethereum/state3/state.hpp>
+#include <category/vm/evm/message.hpp>
+#include <category/vm/evm/result.hpp>
+#include <category/vm/evm/revision.hpp>
+#include <category/vm/interpreter/intercode.hpp>
 #include <category/vm/utils/evm-as/kernel-builder.hpp>
+#include <category/vm/vm.hpp>
 
+#include <test/utils/json_state.hpp>
+
+#include <test/utils/test_state.hpp>
+#include <test/vm/utils/benchmark_vm.hpp>
 #include <test/vm/utils/evm-as_utils.hpp>
-#include <test/vm/vm/test_vm.hpp>
-
-#include <evmone/test/state/host.hpp>
+#include <test/vm/utils/test_block_hash_buffer.hpp>
+#include <test/vm/utils/test_host.hpp>
 
 #include <CLI/CLI.hpp>
 
@@ -37,7 +49,7 @@ using namespace monad::vm;
 using namespace monad::vm::runtime;
 using namespace monad::vm::utils::evm_as;
 
-using traits = EvmTraits<MONAD_ETH_OSAKA>;
+using traits = EvmTraits<EvmRevision::Osaka>;
 
 enum class OutputFormat
 {
@@ -102,7 +114,9 @@ using Assembler =
     std::function<KernelBuilder<traits>(EvmBuilder<traits> const &)>;
 
 using CalldataGenerator =
-    std::function<test::KernelCalldata(EvmBuilder<traits> const &)>;
+    std::function<vm::test::KernelCalldata(EvmBuilder<traits> const &)>;
+
+using BenchTestStateRef = monad::test::TestStateRef<true>;
 
 struct Benchmark
 {
@@ -319,47 +333,92 @@ print_results(std::vector<BenchmarkResult> const &results, OutputFormat format)
     }
 }
 
-static double execute_iteration(
-    evmc::VM &vm, MemoryPool &memory_pool, Address const &code_address,
-    std::vector<uint8_t> const &bytecode, test::KernelCalldata const &calldata)
+static bytes32_t init_execute_state(
+    Address const &code_address, Address const &sender_address,
+    std::vector<uint8_t> const &bytecode, BenchTestStateRef test_state)
 {
-    Address sender_address{200};
+    byte_string_view const raw_code{bytecode.data(), bytecode.size()};
+    auto const code_hash = to_bytes(keccak256(raw_code));
+    auto icode = make_shared_intercode(raw_code);
+    Code code{{code_hash, std::move(icode)}};
 
-    evmone::test::TestState test_state{};
-    test_state.apply(evmone::state::StateDiff{
-        .modified_accounts =
-            {evmone::state::StateDiff::Entry{
-                 .addr = code_address,
-                 .nonce = 1,
-                 .balance = 10 * 30,
-                 .code = std::optional<evmc::bytes>{evmc::bytes(
-                     bytecode.data(), bytecode.size())},
-                 .modified_storage = {}},
-             evmone::state::StateDiff::Entry{
-                 .addr = sender_address,
-                 .nonce = 1,
-                 .balance = 10 * 30,
-                 .code = {},
-                 .modified_storage = {}}},
-        .deleted_accounts = {}});
-    evmone::state::State host_state{test_state};
-    evmone::state::BlockInfo block_info{};
-    evmone::test::TestBlockHashes block_hashes{};
-    evmone::state::Transaction transaction{};
-    auto host = evmone::state::Host(
-        to_evmc_revision(traits::evm_rev()),
-        vm,
-        host_state,
-        block_info,
-        block_hashes,
-        transaction);
-    auto *bvm = reinterpret_cast<BlockchainTestVM *>(vm.get_raw_pointer());
-    auto const *interface = &host.get_interface();
-    auto *ctx = host.to_context();
+    static constexpr uint256_t BALANCE = 1_ether;
+    Account code_account{
+        .balance = BALANCE,
+        .code_hash = code_hash,
+        .nonce = 1,
+    };
+    Account sender_account{
+        .balance = BALANCE,
+        .nonce = 1,
+    };
+
+    StateDelta code_delta{{std::nullopt, code_account}};
+    StateDelta sender_delta{{std::nullopt, sender_account}};
+    StateDeltas deltas{
+        {code_address, code_delta}, {sender_address, sender_delta}};
+
+    monad::test::commit_simple(
+        test_state->trie_db,
+        deltas,
+        code,
+        NULL_HASH_BLAKE3,
+        BlockHeader{.number = 1});
+
+    return code_hash;
+}
+
+static double execute_iteration(
+    vm::VM &vm, MemoryPool &memory_pool, Address const &code_address,
+    std::vector<uint8_t> const &bytecode,
+    vm::test::KernelCalldata const &calldata)
+{
+    auto const json_state = monad::test::JsonState{};
+    auto const test_state = json_state.make_test_state<true>();
+
+    // Nested calls are not part of the measurement: the state's VM returns
+    // success immediately, while the top-level frame runs on `vm`.
+    vm::VM monad_vm;
+    monad_vm.debug_set_execute_override(
+        [](auto &, auto const, auto const *msg, auto const *, auto const)
+            -> vm::Result {
+            return vm::Result{CallStatus::Success, msg->gas};
+        });
+
+    Address const sender_address{200};
+
+    auto const code_hash =
+        init_execute_state(code_address, sender_address, bytecode, test_state);
+    auto const icode =
+        vm.try_insert_varcode_raw(code_hash, bytecode)->intercode();
+    auto const vcode =
+        vm::test::prime_varcode_cache<traits>(vm, code_hash, icode);
+
+    BlockState block_state{test_state->trie_db, monad_vm};
+    monad::State state{block_state, Incarnation{2, 1}};
+
+    monad::test::TestBlockHashBuffer block_hash_buffer{};
+    Transaction tx{};
+    Address const tx_sender{};
+    std::optional<uint256_t> base_fee_per_gas{};
+    std::vector<std::optional<Address>> authorities{};
+    BlockHeader const header{.number = 2};
+    EthereumMainnet const chain{};
+
+    auto test_host = monad::test::TestHost<traits>{
+        block_hash_buffer,
+        state,
+        tx,
+        tx_sender,
+        base_fee_per_gas,
+        authorities,
+        header,
+        chain};
+    auto &host = test_host.get_state_host();
 
     auto msg_memory = memory_pool.alloc_ref();
-    evmc_message msg{
-        .kind = EVMC_CALL,
+    vm::Message msg{
+        .kind = vm::CallKind::Call,
         .flags = 0,
         .depth = 0,
         .gas = std::numeric_limits<int64_t>::max(),
@@ -377,27 +436,21 @@ static double execute_iteration(
 
     auto const start = std::chrono::steady_clock::now();
 
-    auto result = bvm->execute(
-        interface,
-        ctx,
-        to_evmc_revision(traits::evm_rev()),
-        &msg,
-        bytecode.data(),
-        bytecode.size());
+    auto const result = vm.execute<traits>(host, &msg, code_hash, vcode);
 
     auto const stop = std::chrono::steady_clock::now();
 
-    MONAD_ASSERT(result.status_code == EVMC_SUCCESS);
+    MONAD_ASSERT(result.status_code == CallStatus::Success);
 
     return static_cast<double>((stop - start).count());
 }
 
 static std::pair<double, double> execute_against_base(
-    evmc::VM &vm, MemoryPool &memory_pool, Address const &base_code_address,
+    vm::VM &vm, MemoryPool &memory_pool, Address const &base_code_address,
     std::vector<uint8_t> const &base_bytecode,
-    test::KernelCalldata const &base_calldata, Address const &code_address,
-    std::vector<uint8_t> const &bytecode, test::KernelCalldata const &calldata,
-    size_t iteration_count)
+    vm::test::KernelCalldata const &base_calldata, Address const &code_address,
+    std::vector<uint8_t> const &bytecode,
+    vm::test::KernelCalldata const &calldata, size_t iteration_count)
 {
     for (uint32_t i = 0; i < (iteration_count >> 4) + 1; ++i) {
         // warmup
@@ -421,18 +474,19 @@ static std::pair<double, double> execute_against_base(
 }
 
 static std::optional<BenchmarkResult> run_implementation_benchmark(
-    CommandArguments const &args, BlockchainTestVM::Implementation impl,
+    CommandArguments const &args, vm::VM::Mode const mode,
     MemoryPool &memory_pool, Benchmark const &bench)
 {
-    auto *bvm = new BlockchainTestVM{impl};
-    auto vm = evmc::VM(bvm);
+    std::string const impl{vm::test::impl_name(mode)};
 
-    auto const impl_name =
-        std::string{BlockchainTestVM::impl_name(bvm->implementation())};
-
-    if (!filter_search(impl_name, args.impl_filters)) {
+    if (!filter_search(impl, args.impl_filters)) {
         return {};
     }
+
+    vm::VM vm{mode};
+    // Lift the native code size bound so every benchmark kernel compiles.
+    vm.set_compiler_config(
+        {.max_code_size_offset = vm::interpreter::code_size_t::max()});
 
     uint256_t code_address{1000};
     uint256_t const base_code_address{code_address};
@@ -449,7 +503,7 @@ static std::optional<BenchmarkResult> run_implementation_benchmark(
     auto const base_calldata = bench.calldata_generate(bench.baseline_seq);
 
     BenchmarkResult res{
-        .impl = impl_name, .title = bench.title, .base_seq = base_name};
+        .impl = impl, .title = bench.title, .base_seq = base_name};
     auto const seq_count = static_cast<double>(bench.sequence_count);
 
     for (size_t i = 0; i < bench.subject_seqs.size(); ++i) {
@@ -498,12 +552,9 @@ static std::optional<BenchmarkResult> run_implementation_benchmark(
     return res;
 }
 
-using enum BlockchainTestVM::Implementation;
-
-static BlockchainTestVM::Implementation const all_impls[] = {
-    Interpreter,
-    BlockchainTestVM::Implementation::Compiler,
-    Evmone,
+static vm::VM::Mode const all_impls[] = {
+    vm::VM::InterpreterOnly,
+    vm::VM::CompilerOnly,
 };
 
 static void run_benchmark(
@@ -567,6 +618,25 @@ static std::vector<EvmBuilder<traits>> const any_shift_math_builders = {
     EvmBuilder<traits>{}.shr(),
     EvmBuilder<traits>{}.sar()};
 
+static std::vector<EvmBuilder<traits>> const literal_value_shift_builders = {
+    EvmBuilder<traits>{}.push(1).swap1().shl(),
+    EvmBuilder<traits>{}
+        .push(std::numeric_limits<uint256_t>::max())
+        .swap1()
+        .shr(),
+    EvmBuilder<traits>{}.push(uint256_t{1} << 255).swap1().sar()};
+
+static std::vector<EvmBuilder<traits>> const any_load_math_builders = {
+    EvmBuilder<traits>{}.mload(),
+    EvmBuilder<traits>{}.tload(),
+    EvmBuilder<traits>{}.sload()};
+
+static std::vector<EvmBuilder<traits>> const
+    effect_free_any_load_math_builders = {
+        EvmBuilder<traits>{}.pop().push(0),
+        EvmBuilder<traits>{}.pop().push(0),
+        EvmBuilder<traits>{}.pop().push(0)};
+
 static std::vector<EvmBuilder<traits>> operator*(
     std::vector<EvmBuilder<traits>> const &post, EvmBuilder<traits> const &pre)
 {
@@ -596,8 +666,7 @@ static std::vector<EvmBuilder<traits>> operator*(
 
 static uint256_t rand_uint256()
 {
-    static std::random_device rd;
-    static std::mt19937 gen(rd());
+    static std::mt19937 gen{};
     static std::uniform_int_distribution<uint64_t> d(
         0, std::numeric_limits<uint64_t>::max());
     return {d(gen), d(gen), d(gen), d(gen)};
@@ -692,7 +761,7 @@ BenchmarkBuilder &BenchmarkBuilder::run_throughput_benchmark()
                 },
             .calldata_generate =
                 [this](auto const &) {
-                    return test::to_throughput_calldata<traits>(
+                    return vm::test::to_throughput_calldata<traits>(
                         num_inputs_, calldata_);
                 }});
 
@@ -738,10 +807,10 @@ BenchmarkBuilder &BenchmarkBuilder::run_latency_benchmark()
                 },
             .calldata_generate =
                 [this](auto const &seq) {
-                    return test::to_latency_calldata(
+                    return vm::test::to_latency_calldata(
                         seq,
                         num_inputs_,
-                        test::to_throughput_calldata<traits>(
+                        vm::test::to_throughput_calldata<traits>(
                             num_inputs_, calldata_));
                 }});
 
@@ -767,6 +836,31 @@ int main(int argc, char **argv)
         .run_throughput_benchmark()
         .run_latency_benchmark();
 
+    // The prefix puts the input in a stack offset, general reg or avx reg
+    for (auto const &[title, prefix] :
+         {std::pair{"", EvmBuilder<traits>{}},
+          std::pair{"PUSH 1; ADD; ", EvmBuilder<traits>{}.push(1).add()},
+          std::pair{"PUSH 1; XOR; ", EvmBuilder<traits>{}.push(1).xor_()}}) {
+        BenchmarkBuilder(
+            args,
+            results,
+            {.title = std::string{title} + "CLZ, random bit width input",
+             .num_inputs = 1,
+             .has_output = true,
+             .iteration_count = 10,
+             .subject_seqs = {EvmBuilder<traits>{}.append(prefix).clz()}})
+            .make_calldata([](size_t num_inputs) {
+                std::vector<uint8_t> cd(100'000 * num_inputs * 32, 0);
+                for (size_t i = 0; i < cd.size(); i += 32) {
+                    store_be(
+                        &cd[i], rand_uint256() >> (rand_uint256()[0] % 257));
+                }
+                return cd;
+            })
+            .run_throughput_benchmark()
+            .run_latency_benchmark();
+    }
+
     BenchmarkBuilder(
         args,
         results,
@@ -780,7 +874,7 @@ int main(int argc, char **argv)
             auto const off = KernelBuilder<traits>::free_memory_start;
             std::vector<uint8_t> cd(10'000 * num_inputs * 32, 0);
             for (size_t i = 0; i < cd.size(); i += 32) {
-                uint256_t{off}.store_be(&cd[i]);
+                store_be(&cd[i], uint256_t{off});
             }
             return cd;
         })
@@ -800,8 +894,28 @@ int main(int argc, char **argv)
             auto const off = KernelBuilder<traits>::free_memory_start;
             std::vector<uint8_t> cd(10'000 * num_inputs * 32, 0);
             for (size_t i = 0; i < cd.size(); i += 64) {
-                uint256_t{off + i * 2}.store_be(&cd[i]);
-                uint256_t{off + i * 2}.store_be(&cd[i + 32]);
+                store_be(&cd[i], uint256_t{off + i * 2});
+                store_be(&cd[i + 32], uint256_t{off + i * 2});
+            }
+            return cd;
+        })
+        .run_throughput_benchmark()
+        .run_latency_benchmark();
+
+    BenchmarkBuilder(
+        args,
+        results,
+        {.title = "LOAD, constant input",
+         .num_inputs = 1,
+         .has_output = true,
+         .iteration_count = 100,
+         .subject_seqs = any_load_math_builders,
+         .effect_free_subject_seqs = effect_free_any_load_math_builders})
+        .make_calldata([](size_t num_inputs) {
+            auto const off = KernelBuilder<traits>::free_memory_start;
+            std::vector<uint8_t> cd(10'000 * num_inputs * 32, 0);
+            for (size_t i = 0; i < cd.size(); i += 32) {
+                store_be(&cd[i], uint256_t{off});
             }
             return cd;
         })
@@ -833,7 +947,7 @@ int main(int argc, char **argv)
         .make_calldata([](size_t num_inputs) {
             std::vector<uint8_t> cd(4'000 * num_inputs * 32, 0);
             for (size_t i = 0; i < cd.size(); i += 32) {
-                rand_uint256().store_be(&cd[i]);
+                store_be(&cd[i], rand_uint256());
             }
             return cd;
         })
@@ -850,8 +964,8 @@ int main(int argc, char **argv)
         .make_calldata([](size_t num_inputs) {
             std::vector<uint8_t> cd(100'000 * num_inputs * 32, 0);
             for (size_t i = 0; i < cd.size(); i += 64) {
-                (rand_uint256() & 31).store_be(&cd[i]);
-                rand_uint256().store_be(&cd[i + 32]);
+                store_be(&cd[i], (rand_uint256() & 31));
+                store_be(&cd[i + 32], rand_uint256());
             }
             return cd;
         })
@@ -869,8 +983,8 @@ int main(int argc, char **argv)
         .make_calldata([](size_t num_inputs) {
             std::vector<uint8_t> cd(10'000 * num_inputs * 32, 0);
             for (size_t i = 0; i < cd.size(); i += 64) {
-                uint256_t{3}.store_be(&cd[i]);
-                uint256_t{-1, -1, -1, -1}.store_be(&cd[i + 32]);
+                store_be(&cd[i], uint256_t{3});
+                store_be(&cd[i + 32], uint256_t{-1, -1, -1, -1});
             }
             return cd;
         })
@@ -888,8 +1002,8 @@ int main(int argc, char **argv)
         .make_calldata([](size_t num_inputs) {
             std::vector<uint8_t> cd(10'000 * num_inputs * 32, 0);
             for (size_t i = 0; i < cd.size(); i += 64) {
-                uint256_t{3}.store_be(&cd[i]);
-                uint256_t{-1, -1, -1, -1}.store_be(&cd[i + 32]);
+                store_be(&cd[i], uint256_t{3});
+                store_be(&cd[i + 32], uint256_t{-1, -1, -1, -1});
             }
             return cd;
         })
@@ -908,8 +1022,8 @@ int main(int argc, char **argv)
         .make_calldata([](size_t num_inputs) {
             std::vector<uint8_t> cd(10'000 * num_inputs * 32, 0);
             for (size_t i = 0; i < cd.size(); i += 64) {
-                uint256_t{3}.store_be(&cd[i]);
-                uint256_t{-1, -1, -1, -1}.store_be(&cd[i + 32]);
+                store_be(&cd[i], uint256_t{3});
+                store_be(&cd[i + 32], uint256_t{-1, -1, -1, -1});
             }
             return cd;
         })
@@ -927,8 +1041,8 @@ int main(int argc, char **argv)
         .make_calldata([](size_t num_inputs) {
             std::vector<uint8_t> cd(100'000 * num_inputs * 32, 0);
             for (size_t i = 0; i < cd.size(); i += 64) {
-                (rand_uint256() & 255).store_be(&cd[i]);
-                rand_uint256().store_be(&cd[i + 32]);
+                store_be(&cd[i], (rand_uint256() & 255));
+                store_be(&cd[i + 32], rand_uint256());
             }
             return cd;
         })
@@ -946,8 +1060,8 @@ int main(int argc, char **argv)
         .make_calldata([](size_t num_inputs) {
             std::vector<uint8_t> cd(10'000 * num_inputs * 32, 0);
             for (size_t i = 0; i < cd.size(); i += 64) {
-                uint256_t{129}.store_be(&cd[i]);
-                uint256_t{-1, -1, -1, -1}.store_be(&cd[i + 32]);
+                store_be(&cd[i], uint256_t{129});
+                store_be(&cd[i + 32], uint256_t{-1, -1, -1, -1});
             }
             return cd;
         })
@@ -965,12 +1079,36 @@ int main(int argc, char **argv)
         .make_calldata([](size_t num_inputs) {
             std::vector<uint8_t> cd(10'000 * num_inputs * 32, 0);
             for (size_t i = 0; i < cd.size(); i += 32) {
-                rand_uint256().store_be(&cd[i]);
+                store_be(&cd[i], rand_uint256());
             }
             return cd;
         })
         .run_throughput_benchmark()
         .run_latency_benchmark();
+
+    // The prefix puts the shift in a stack offset, general reg or avx reg
+    for (auto const &[title, prefix] :
+         {std::pair{"", EvmBuilder<traits>{}},
+          std::pair{"PUSH 1; ADD; ", EvmBuilder<traits>{}.push(1).add()},
+          std::pair{"PUSH 1; XOR; ", EvmBuilder<traits>{}.push(1).xor_()}}) {
+        BenchmarkBuilder(
+            args,
+            results,
+            {.title = std::string{title} + "PUSH; SWAP1; SHIFT, random input",
+             .num_inputs = 1,
+             .has_output = true,
+             .iteration_count = 100,
+             .subject_seqs = literal_value_shift_builders * prefix})
+            .make_calldata([](size_t num_inputs) {
+                std::vector<uint8_t> cd(10'000 * num_inputs * 32, 0);
+                for (size_t i = 0; i < cd.size(); i += 32) {
+                    store_be(&cd[i], rand_uint256() & 255);
+                }
+                return cd;
+            })
+            .run_throughput_benchmark()
+            .run_latency_benchmark();
+    }
 
     BenchmarkBuilder(
         args,
@@ -1025,7 +1163,7 @@ int main(int argc, char **argv)
         .make_calldata([](size_t num_inputs) {
             std::vector<uint8_t> cd(10'000 * num_inputs * 32, 0);
             for (size_t i = 0; i < cd.size(); i += 32) {
-                uint256_t{77}.store_be(&cd[i]);
+                store_be(&cd[i], uint256_t{77});
             }
             return cd;
         })
@@ -1045,7 +1183,7 @@ int main(int argc, char **argv)
         .make_calldata([](size_t num_inputs) {
             std::vector<uint8_t> cd(10'000 * num_inputs * 32, 0);
             for (size_t i = 0; i < cd.size(); i += 32) {
-                uint256_t{77}.store_be(&cd[i]);
+                store_be(&cd[i], uint256_t{77});
             }
             return cd;
         })
@@ -1064,7 +1202,7 @@ int main(int argc, char **argv)
             std::vector<uint8_t> cd(10'000 * num_inputs * 32, 0);
             for (size_t i = 0; i < cd.size(); i += 100 * 32) {
                 for (size_t j = 0; j < 100; ++j) {
-                    uint256_t{j}.store_be(&cd[i + 32 * j]);
+                    store_be(&cd[i + 32 * j], uint256_t{j});
                 }
             }
             return cd;
@@ -1086,7 +1224,7 @@ int main(int argc, char **argv)
             std::vector<uint8_t> cd(10'000 * num_inputs * 32, 0);
             for (size_t i = 0; i < cd.size(); i += 100 * 32) {
                 for (size_t j = 0; j < 100; ++j) {
-                    uint256_t{j}.store_be(&cd[i + 32 * j]);
+                    store_be(&cd[i + 32 * j], uint256_t{j});
                 }
             }
             return cd;
@@ -1105,7 +1243,7 @@ int main(int argc, char **argv)
         .make_calldata([](size_t num_inputs) {
             std::vector<uint8_t> cd(10'000 * num_inputs * 32, 0);
             for (size_t i = 0; i < cd.size(); i += 32) {
-                uint256_t{22}.store_be(&cd[i]);
+                store_be(&cd[i], uint256_t{22});
             }
             return cd;
         })
@@ -1125,7 +1263,7 @@ int main(int argc, char **argv)
         .make_calldata([](size_t num_inputs) {
             std::vector<uint8_t> cd(10'000 * num_inputs * 32, 0);
             for (size_t i = 0; i < cd.size(); i += 32) {
-                uint256_t{22}.store_be(&cd[i]);
+                store_be(&cd[i], uint256_t{22});
             }
             return cd;
         })
@@ -1144,7 +1282,7 @@ int main(int argc, char **argv)
             std::vector<uint8_t> cd(10'000 * num_inputs * 32, 0);
             for (size_t i = 0; i < cd.size(); i += 30 * 32) {
                 for (size_t j = 0; j < 30; ++j) {
-                    uint256_t{j}.store_be(&cd[i + 32 * j]);
+                    store_be(&cd[i + 32 * j], uint256_t{j});
                 }
             }
             return cd;
@@ -1166,7 +1304,7 @@ int main(int argc, char **argv)
             std::vector<uint8_t> cd(10'000 * num_inputs * 32, 0);
             for (size_t i = 0; i < cd.size(); i += 30 * 32) {
                 for (size_t j = 0; j < 30; ++j) {
-                    uint256_t{j}.store_be(&cd[i + 32 * j]);
+                    store_be(&cd[i + 32 * j], uint256_t{j});
                 }
             }
             return cd;
@@ -1185,9 +1323,9 @@ int main(int argc, char **argv)
         .make_calldata([](size_t num_inputs) {
             std::vector<uint8_t> cd(10'000 * num_inputs * 32, 0);
             for (size_t i = 0; i < cd.size(); i += 96) {
-                uint256_t{0}.store_be(&cd[i]); // value
-                uint256_t{32}.store_be(&cd[i + 32]); // offset
-                uint256_t{32}.store_be(&cd[i + 64]); // size
+                store_be(&cd[i], uint256_t{0}); // value
+                store_be(&cd[i + 32], uint256_t{32}); // offset
+                store_be(&cd[i + 64], uint256_t{32}); // size
             }
             return cd;
         })
@@ -1204,13 +1342,13 @@ int main(int argc, char **argv)
         .make_calldata([](size_t num_inputs) {
             std::vector<uint8_t> cd(10'000 * num_inputs * 32, 0);
             for (size_t i = 0; i < cd.size(); i += num_inputs * 32) {
-                uint256_t{100'000}.store_be(&cd[i]); // gas
-                uint256_t{0}.store_be(&cd[i + 32]); // address
-                uint256_t{0}.store_be(&cd[i + 64]); // value
-                uint256_t{0}.store_be(&cd[i + 96]); // argsOffset
-                uint256_t{64}.store_be(&cd[i + 128]); // argsSize
-                uint256_t{64}.store_be(&cd[i + 160]); // retOffset
-                uint256_t{32}.store_be(&cd[i + 192]); // retSize
+                store_be(&cd[i], uint256_t{100'000}); // gas
+                store_be(&cd[i + 32], uint256_t{0}); // address
+                store_be(&cd[i + 64], uint256_t{0}); // value
+                store_be(&cd[i + 96], uint256_t{0}); // argsOffset
+                store_be(&cd[i + 128], uint256_t{64}); // argsSize
+                store_be(&cd[i + 160], uint256_t{64}); // retOffset
+                store_be(&cd[i + 192], uint256_t{32}); // retSize
             }
             return cd;
         })
@@ -1292,6 +1430,48 @@ int main(int argc, char **argv)
                               .add()
                               .add()},
          .effect_free_subject_seqs = {{KernelBuilder<traits>{}.pop()}}})
+        .make_calldata([](size_t num_inputs) {
+            return std::vector<uint8_t>(10'000 * num_inputs * 32, 1);
+        })
+        .run_throughput_benchmark()
+        .run_latency_benchmark();
+
+    // The block ends with a general reg stack element, or a stack element
+    // spilled from a general reg, at two stack indices
+    std::vector<EvmBuilder<traits>> const block_exit_dup_builders = {
+        EvmBuilder<traits>{}.push(1).add().dup1().jumpdest().swap1().pop(),
+        EvmBuilder<traits>{}
+            .push(1)
+            .add()
+            .dup1()
+            .push(2)
+            .add()
+            .dup1()
+            .push(3)
+            .add()
+            .dup1()
+            .push(4)
+            .add()
+            .dup2()
+            .jumpdest()
+            .swap4()
+            .pop()
+            .pop()
+            .pop()
+            .pop()};
+    std::vector<EvmBuilder<traits>> const block_exit_dup_uses = {
+        EvmBuilder<traits>{},
+        EvmBuilder<traits>{}.push(1).add(),
+        EvmBuilder<traits>{}.push(1).xor_()};
+
+    BenchmarkBuilder(
+        args,
+        results,
+        {.title = "DUP; JUMPDEST, constant input",
+         .num_inputs = 1,
+         .has_output = true,
+         .iteration_count = 100,
+         .subject_seqs = block_exit_dup_uses * block_exit_dup_builders})
         .make_calldata([](size_t num_inputs) {
             return std::vector<uint8_t>(10'000 * num_inputs * 32, 1);
         })

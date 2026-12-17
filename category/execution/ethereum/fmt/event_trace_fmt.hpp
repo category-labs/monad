@@ -15,13 +15,10 @@
 
 #pragma once
 
+// IWYU pragma: always_keep
+
 #include <category/execution/ethereum/trace/event_trace.hpp>
 
 #include <category/core/log.hpp>
 
-MONAD_LOG_LOGGABLE(monad::TraceEvent);
-
-template <>
-struct fmt::formatter<monad::TraceEvent> : public fmt::ostream_formatter
-{
-};
+QUILL_LOGGABLE_DEFERRED_FORMAT(monad::TraceEvent);

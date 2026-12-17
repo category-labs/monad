@@ -68,7 +68,7 @@ byte_string encode_receipt(Receipt const &receipt)
         log_result += encode_log(i);
     }
 
-    auto const receipt_bytes = encode_list2(
+    auto receipt_bytes = encode_list2(
         encode_unsigned(receipt.status),
         encode_unsigned(receipt.gas_used),
         encode_bloom(receipt.bloom),
@@ -78,7 +78,8 @@ byte_string encode_receipt(Receipt const &receipt)
         receipt.type == TransactionType::eip2930 ||
         receipt.type == TransactionType::eip4844 ||
         receipt.type == TransactionType::eip7702) {
-        return static_cast<unsigned char>(receipt.type) + receipt_bytes;
+        receipt_bytes.insert(
+            receipt_bytes.begin(), static_cast<unsigned char>(receipt.type));
     }
     return receipt_bytes;
 }
@@ -99,8 +100,8 @@ Result<std::vector<bytes32_t>> decode_topics(byte_string_view &enc)
     topics.reserve(list_space / topic_size);
 
     while (payload.size() > 0) {
-        BOOST_OUTCOME_TRY(auto topic, decode_bytes32(payload));
-        topics.emplace_back(std::move(topic));
+        BOOST_OUTCOME_TRY(auto const topic, decode_bytes32(payload));
+        topics.emplace_back(topic);
     }
 
     if (MONAD_UNLIKELY(!payload.empty())) {

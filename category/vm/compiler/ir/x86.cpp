@@ -27,7 +27,7 @@
 #include <category/vm/interpreter/intercode.hpp>
 #include <category/vm/runtime/types.hpp>
 
-#include <asmjit/core/jitruntime.h>
+#include <asmjit/core/jit_runtime.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -217,6 +217,9 @@ namespace
         case BlobBaseFee:
             emit.blobbasefee();
             break;
+        case SlotNum:
+            emit.slotnum();
+            break;
         case Pop:
             emit.pop();
             break;
@@ -257,11 +260,18 @@ namespace
             emit.push(instr.immediate_value());
             break;
         case Dup:
+        case DupN:
             emit.dup(instr.index());
             break;
         case Swap:
+        case SwapN:
             emit.swap(instr.index());
             break;
+        case Exchange: {
+            auto const [n, m] = instr.exchange_indices();
+            emit.exchange(n, m);
+            break;
+        }
         case Log:
             switch (instr.index()) {
             case 0:
@@ -336,10 +346,22 @@ namespace
         for (auto const &instr : block.instrs) {
             MONAD_DEBUG_ASSERT(remaining_base_gas >= instr.static_gas_cost());
             remaining_base_gas -= instr.static_gas_cost();
+            emit.checked_debug_comment("      0x{:02x}: {}", instr.pc(), instr);
             emit_instr<traits>(emit, instr, remaining_base_gas);
             require_code_size_in_bound(emit, max_native_size);
             post_instruction_emit(emit, config);
         }
+    }
+
+    byte_offset terminator_pc(BasicBlocksIR const &ir, Block const &block)
+    {
+        if (block.instrs.empty()) {
+            return block.offset +
+                   (ir.jump_dests().contains(block.offset) ? 1 : 0);
+        }
+        Instruction const &last = block.instrs.back();
+        return last.pc() + 1 +
+               (last.opcode() == OpCode::Push ? last.index() : 0);
     }
 
     template <Traits traits>
@@ -350,6 +372,21 @@ namespace
         // because there are no more instructions left in the block.
         constexpr int64_t remaining_base_gas = 0;
         using enum basic_blocks::Terminator;
+        if (block.terminator == FallThrough) {
+            emit.checked_debug_comment(
+                "    {} {}", block.terminator, block.fallthrough_dest);
+        }
+        else if (block.fallthrough_dest == INVALID_BLOCK_ID) {
+            emit.checked_debug_comment(
+                "    0x{:02x}: {}", terminator_pc(ir, block), block.terminator);
+        }
+        else {
+            emit.checked_debug_comment(
+                "    0x{:02x}: {} {}",
+                terminator_pc(ir, block),
+                block.terminator,
+                block.fallthrough_dest);
+        }
         switch (block.terminator) {
         case FallThrough:
             emit.fallthrough();
@@ -383,18 +420,17 @@ namespace
         Emitter &emit, BasicBlocksIR const &ir, Block const &block,
         int64_t const block_base_gas)
     {
-        if (ir.jump_dests().contains(block.offset)) {
-            emit.gas_decrement_unbounded_work(block_base_gas + 1);
-        }
-        else {
-            emit.gas_decrement_static_work(block_base_gas);
-        }
+        int64_t const gas = ir.jump_dests().contains(block.offset)
+                                ? block_base_gas + 1
+                                : block_base_gas;
+        emit.gas_decrement_and_check(gas);
     }
 
     template <Traits traits>
     std::shared_ptr<Nativecode> compile_contract(
-        asmjit::JitRuntime &rt, uint8_t const *contract_code,
-        code_size_t const contract_code_size, CompilerConfig const &config)
+        std::shared_ptr<asmjit::JitRuntime> const &rt,
+        uint8_t const *contract_code, code_size_t const contract_code_size,
+        CompilerConfig const &config)
     {
         auto const ir =
             basic_blocks::make_ir<traits>(contract_code, contract_code_size);
@@ -406,8 +442,9 @@ namespace monad::vm::compiler::native
 {
     template <Traits traits>
     std::shared_ptr<Nativecode> compile(
-        asmjit::JitRuntime &rt, uint8_t const *contract_code,
-        code_size_t const contract_code_size, CompilerConfig const &config)
+        std::shared_ptr<asmjit::JitRuntime> const &rt,
+        uint8_t const *contract_code, code_size_t const contract_code_size,
+        CompilerConfig const &config)
     {
         try {
             return ::compile_contract<traits>(
@@ -431,10 +468,10 @@ namespace monad::vm::compiler::native
 
     template <Traits traits>
     std::shared_ptr<Nativecode> compile_basic_blocks(
-        asmjit::JitRuntime &rt, basic_blocks::BasicBlocksIR const &ir,
-        CompilerConfig const &config)
+        std::shared_ptr<asmjit::JitRuntime> const &rt,
+        basic_blocks::BasicBlocksIR const &ir, CompilerConfig const &config)
     {
-        Emitter emit{rt, ir.codesize, config};
+        Emitter emit{*rt, ir.codesize, config};
         for (auto const &[d, _] : ir.jump_dests()) {
             emit.add_jump_dest(d);
         }
@@ -452,7 +489,7 @@ namespace monad::vm::compiler::native
             require_code_size_in_bound(emit, max_native_size);
         }
         size_t const size_estimate = emit.estimate_size();
-        auto entry = emit.finish_contract(rt);
+        auto entry = emit.finish_contract(*rt);
         MONAD_DEBUG_ASSERT(size_estimate <= *max_native_size);
         return std::make_shared<Nativecode>(
             rt,

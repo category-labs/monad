@@ -33,16 +33,19 @@ MONAD_NAMESPACE_BEGIN
 // simulated blocks.
 class EthSimulateBlockHashBuffer : public LazyBlockHash
 {
-    using LazyBlockHash::N;
+public:
+    static constexpr auto N = LazyBlockHash::N;
 
+private:
     uint64_t const n_;
     uint64_t i_;
     std::optional<bytes32_t const> const base_block_hash_;
-    std::array<bytes32_t, N> simulated_block_hashes_;
+    std::array<bytes32_t, EthSimulateBlockHashBuffer::N>
+        simulated_block_hashes_;
 
 public:
     EthSimulateBlockHashBuffer(
-        mpt::RODb const &db, uint64_t const n,
+        mpt::Db const *db, uint64_t const n,
         std::optional<bytes32_t const> const &base_block_hash);
 
     ~EthSimulateBlockHashBuffer() override = default;
@@ -51,6 +54,8 @@ public:
 
     bytes32_t const &get(uint64_t const) const override;
 
+    // SAFETY: This method is not thread-safe. Therefore it must not run
+    // concurrently with `get`, i.e. only call it between simulated blocks.
     void advance(bytes32_t const &);
 };
 

@@ -20,32 +20,38 @@
 #include <instrumentation_device.hpp>
 #include <stopwatch.hpp>
 
+#include <category/core/byte_string.hpp>
+#include <category/core/hex.hpp>
 #include <category/core/log.hpp>
-#include <category/core/runtime/uint256.hpp>
 #include <category/vm/compiler/ir/basic_blocks.hpp>
 #include <category/vm/compiler/ir/x86/types.hpp>
-#include <category/vm/compiler/types.hpp>
+#include <category/vm/evm/result.hpp>
 #include <category/vm/evm/traits.hpp>
+#include <category/vm/runtime/types.hpp>
 
-#include <asmjit/core/jitruntime.h>
+#include <asmjit/core/jit_allocator.h>
+#include <asmjit/core/jit_runtime.h>
 
 #include <CLI/CLI.hpp>
-
-#include <evmc/evmc.h>
-#include <evmc/evmc.hpp>
 
 #include <nlohmann/json.hpp>
 #include <nlohmann/json_fwd.hpp>
 
+#include <quill/Frontend.h>
+#include <quill/sinks/NullSink.h>
+
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <format>
 #include <ios>
 #include <iostream>
+#include <memory>
 #include <optional>
 #include <ostream>
+#include <print>
 #include <string>
 #include <vector>
 
@@ -123,12 +129,15 @@ static arguments parse_args(int const argc, char **const argv)
         std::exit(app.exit(e));
     }
 
-    monad::start_logger_minimal();
+    monad_root_logger = quill::Frontend::create_or_get_logger(
+        "root",
+        quill::Frontend::create_or_get_sink<quill::NullSink>("null_sink"));
+    monad_root_logger->set_log_level(quill::LogLevel::None);
 
     return args;
 }
 
-static void dump_result(arguments const &args, evmc::Result const &result)
+static void dump_result(arguments const &args, monad::vm::Result const &result)
 {
     if (!args.report_result && !args.wall_clock_time) {
         // Nothing to report.
@@ -145,30 +154,25 @@ static void dump_result(arguments const &args, evmc::Result const &result)
         object["time"] = time;
     }
 
-    if (result.status_code == EVMC_SUCCESS) {
-        if (result.output_size == 0) {
-            object["result"] = json("");
-        }
-        else {
-            auto const x = uint256_t::load_be_unsafe(&result.output_data[0]);
-            object["result"] = json(x.to_string(16));
-        }
+    if (result.status_code == CallStatus::Success) {
+        object["result"] = json(monad::to_hex(
+            monad::byte_string_view{result.output_data, result.output_size}));
     }
     else {
         switch (result.status_code) {
-        case EVMC_FAILURE:
+        case CallStatus::Failure:
             object["error"] = json("failure");
             break;
-        case EVMC_INTERNAL_ERROR:
+        case CallStatus::InternalError:
             object["error"] = json("internal error");
             break;
-        case EVMC_OUT_OF_GAS:
+        case CallStatus::OutOfGas:
             object["error"] = json("out of gas");
             break;
-        case EVMC_STACK_OVERFLOW:
+        case CallStatus::StackOverflow:
             object["error"] = json("stack overflow");
             break;
-        case EVMC_STACK_UNDERFLOW:
+        case CallStatus::StackUnderflow:
             object["error"] = json("stack underflow");
             break;
         default:
@@ -206,14 +210,17 @@ int mce_main(arguments const &args)
         }
     }();
     if (!ir) {
-        LOG_ERROR("Parsing failed.");
-        monad::flush_logger();
+        std::println(stderr, "Parsing failed.");
         abort();
     }
 
-    Binary bin;
+    asmjit::JitAllocator::CreateParams const rt_params{
+        .near_address = reinterpret_cast<uintptr_t>(
+            &monad_vm_runtime_increase_memory_raw_v1),
+    };
+    auto const rt = std::make_shared<asmjit::JitRuntime>(&rt_params);
 
-    asmjit::JitRuntime rt{};
+    Binary bin;
 
     native::CompilerConfig config{};
     if (args.asm_log_file) {
@@ -228,13 +235,13 @@ int mce_main(arguments const &args)
         bin = compiler.compile<traits>(*ir, device);
     }
 
-    evmc::Result const result = [&]() {
+    monad::vm::Result const result = [&]() {
         if (args.instrument_execute) {
-            InstrumentableVM<true> vm(rt);
+            InstrumentableVM<true> vm(*rt);
             return vm.execute<traits>(bin, device);
         }
         else {
-            InstrumentableVM<false> vm(rt);
+            InstrumentableVM<false> vm(*rt);
             return vm.execute<traits>(bin, device);
         }
     }();
@@ -243,7 +250,7 @@ int mce_main(arguments const &args)
 
     auto status_code = result.status_code;
 
-    return status_code == EVMC_SUCCESS ? 0 : 1;
+    return status_code == CallStatus::Success ? 0 : 1;
 }
 
 static std::string uppercase(std::string s)
@@ -259,41 +266,35 @@ int main(int argc, char **argv)
     std::ios_base::sync_with_stdio(false);
     auto args = parse_args(argc, argv);
     std::string const rev = uppercase(args.revision);
-    if (rev == "CONSTANTINOPLE") {
-        return mce_main<EvmTraits<MONAD_ETH_CONSTANTINOPLE>>(args);
-    }
-    else if (rev == "PETERSBURG") {
-        return mce_main<EvmTraits<MONAD_ETH_PETERSBURG>>(args);
-    }
-    else if (rev == "ISTANBUL") {
-        return mce_main<EvmTraits<MONAD_ETH_ISTANBUL>>(args);
-    }
-    else if (rev == "BERLIN") {
-        return mce_main<EvmTraits<MONAD_ETH_BERLIN>>(args);
+    if (rev == "BERLIN") {
+        return mce_main<EvmTraits<EvmRevision::Berlin>>(args);
     }
     else if (rev == "LONDON") {
-        return mce_main<EvmTraits<MONAD_ETH_LONDON>>(args);
+        return mce_main<EvmTraits<EvmRevision::London>>(args);
     }
     else if (rev == "PARIS") {
-        return mce_main<EvmTraits<MONAD_ETH_PARIS>>(args);
+        return mce_main<EvmTraits<EvmRevision::Paris>>(args);
     }
     else if (rev == "SHANGHAI") {
-        return mce_main<EvmTraits<MONAD_ETH_SHANGHAI>>(args);
+        return mce_main<EvmTraits<EvmRevision::Shanghai>>(args);
     }
     else if (rev == "CANCUN") {
-        return mce_main<EvmTraits<MONAD_ETH_CANCUN>>(args);
+        return mce_main<EvmTraits<EvmRevision::Cancun>>(args);
     }
     else if (rev == "PRAGUE") {
-        return mce_main<EvmTraits<MONAD_ETH_PRAGUE>>(args);
+        return mce_main<EvmTraits<EvmRevision::Prague>>(args);
     }
     else if (rev == "OSAKA") {
-        return mce_main<EvmTraits<MONAD_ETH_OSAKA>>(args);
+        return mce_main<EvmTraits<EvmRevision::Osaka>>(args);
+    }
+    else if (rev == "AMSTERDAM") {
+        return mce_main<EvmTraits<EvmRevision::Amsterdam>>(args);
     }
     else if (rev == "LATEST") {
-        return mce_main<EvmTraits<MONAD_ETH_LATEST_STABLE_REVISION>>(args);
+        return mce_main<EvmTraits<EvmRevision::LatestStable>>(args);
     }
     else {
-        LOG_ERROR("unsupported revision '{}'", args.revision);
+        std::println(stderr, "unsupported revision '{}'", args.revision);
         return 1;
     }
 }

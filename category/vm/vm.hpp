@@ -19,6 +19,8 @@
 #include <category/vm/code.hpp>
 #include <category/vm/compiler.hpp>
 #include <category/vm/compiler/ir/x86.hpp>
+#include <category/vm/evm/message.hpp>
+#include <category/vm/evm/result.hpp>
 #include <category/vm/evm/traits.hpp>
 #include <category/vm/host.hpp>
 #include <category/vm/interpreter/execute.hpp>
@@ -27,6 +29,7 @@
 #include <category/vm/utils/debug.hpp>
 
 #include <array>
+#include <functional>
 #include <optional>
 #include <string>
 
@@ -134,15 +137,26 @@ namespace monad::vm
             InterpreterOnly
         };
 
+        using ExecuteOverride = std::function<Result(
+            Host &host, EvmRevision rev, Message const *msg,
+            uint8_t const *code, size_t code_size)>;
+
     private:
         Mode mode_;
         Compiler compiler_;
         CompilerConfig compiler_config_;
         runtime::EvmStackAllocator stack_allocator_;
         MemoryPool memory_pool_;
+        // Execute override functionality for testing purposes:
+        ExecuteOverride execute_override_;
 
     public:
         explicit VM(Mode mode = Dual);
+
+        Mode mode() const
+        {
+            return mode_;
+        }
 
         std::optional<SharedVarcode> find_varcode(bytes32_t const &code_hash)
         {
@@ -171,6 +185,11 @@ namespace monad::vm
             return compiler_config_;
         }
 
+        void set_compiler_config(CompilerConfig const &x)
+        {
+            compiler_config_ = x;
+        }
+
         MemoryPool::Ref message_memory_ref()
         {
             return memory_pool_.alloc_ref();
@@ -185,18 +204,18 @@ namespace monad::vm
         /// the varcode if set. Otherwise execute the intercode with
         /// interpreter and potentially start async compilation.
         template <Traits traits>
-        evmc::Result execute(
-            Host &host, evmc_message const *msg, bytes32_t const &code_hash,
+        Result execute(
+            Host &host, Message const *msg, bytes32_t const &code_hash,
             SharedVarcode const &vcode);
 
         /// Execute the bytecode `code` with interpreter.
         template <Traits traits>
-        evmc::Result execute_bytecode(
-            Host &host, evmc_message const *msg, std::span<uint8_t const> code);
+        Result execute_bytecode(
+            Host &host, Message const *msg, std::span<uint8_t const> code);
 
         /// Like `execute`, but without stack unwind support.
         template <Traits traits>
-        evmc::Result execute_raw(
+        Result execute_raw(
             runtime::Context &rt_ctx, bytes32_t const &code_hash,
             SharedVarcode const &vcode);
 
@@ -205,23 +224,23 @@ namespace monad::vm
         /// the native entrypoint. Otherwise start async compilation and
         /// execute with interpreter.
         template <Traits traits>
-        evmc::Result cached_compile_and_execute_raw(
+        Result cached_compile_and_execute_raw(
             runtime::Context &rt_ctx, bytes32_t const &code_hash,
             SharedIntercode const &icode);
 
         /// Execute with interpreter, without stack unwind support.
         template <Traits traits>
-        evmc::Result execute_intercode_raw(
+        Result execute_intercode_raw(
             runtime::Context &rt_ctx, SharedIntercode const &icode);
 
         /// Like `execute_bytecode`, but without stack unwind support.
         template <Traits traits>
-        evmc::Result execute_bytecode_raw(
+        Result execute_bytecode_raw(
             runtime::Context &rt_ctx, std::span<uint8_t const> code);
 
         /// Execute the entrypoint, without stack unwind support.
         template <Traits traits>
-        evmc::Result execute_native_entrypoint_raw(
+        Result execute_native_entrypoint_raw(
             runtime::Context &, compiler::native::entrypoint_t);
 
         [[nodiscard]]
@@ -239,6 +258,8 @@ namespace monad::vm
         {
             return compiler_.print_stats();
         }
+
+        void debug_set_execute_override(ExecuteOverride);
 
         static std::string mode_to_string(Mode);
         static std::optional<Mode> mode_from_string(std::string);

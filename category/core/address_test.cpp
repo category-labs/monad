@@ -13,13 +13,12 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+#include <category/core/address.h>
 #include <category/core/address.hpp>
 #include <category/core/byte_string.hpp>
 #include <category/core/test_util/gtest_signal_stacktrace_printer.hpp> // NOLINT
 
 #include <gtest/gtest.h>
-
-#include <evmc/evmc.h>
 
 #include <cstdint>
 #include <type_traits>
@@ -117,10 +116,8 @@ TEST(Address, operator_bool_nonzero_is_true)
 
 TEST(Address, equality)
 {
-    constexpr auto a =
-        address_from_hex("0000000000000000000000000000000000000001");
-    constexpr auto b =
-        address_from_hex("0000000000000000000000000000000000000001");
+    constexpr auto a = 0x0000000000000000000000000000000000000001_address;
+    constexpr auto b = 0x0000000000000000000000000000000000000001_address;
     constexpr Address c{uint64_t{2}};
     EXPECT_EQ(a, b);
     EXPECT_NE(a, c);
@@ -165,24 +162,6 @@ TEST(Address, literal_full_width)
         EXPECT_EQ(val.bytes[i + 2], 0xBE);
         EXPECT_EQ(val.bytes[i + 3], 0xEF);
     }
-}
-
-// ---------------------------------------------------------------------------
-// address_from_hex
-// ---------------------------------------------------------------------------
-
-TEST(Address, from_hex_without_prefix)
-{
-    auto const val =
-        address_from_hex("0000000000000000000000000000000000000042");
-    EXPECT_EQ(val.bytes[19], 0x42);
-}
-
-TEST(Address, from_hex_with_prefix)
-{
-    auto const val =
-        address_from_hex("0x0000000000000000000000000000000000000042");
-    EXPECT_EQ(val.bytes[19], 0x42);
 }
 
 // ---------------------------------------------------------------------------
@@ -247,12 +226,12 @@ TEST(Address, usable_in_unordered_set)
 }
 
 // ---------------------------------------------------------------------------
-// evmc_address implicit conversion
+// monad_address implicit conversion
 // ---------------------------------------------------------------------------
 
-TEST(Address, implicit_from_evmc_address)
+TEST(Address, implicit_from_monad_address)
 {
-    evmc_address raw{};
+    monad_address raw{};
     raw.bytes[19] = 0x07;
     Address const wrapped = raw;
     EXPECT_EQ(wrapped.bytes[19], 0x07);
@@ -307,13 +286,13 @@ TEST(Address, standard_layout_and_trivially_copyable)
 }
 
 // ---------------------------------------------------------------------------
-// evmc_address round-trip (base slicing)
+// monad_address round-trip (base slicing)
 // ---------------------------------------------------------------------------
 
-TEST(Address, roundtrip_through_evmc_address)
+TEST(Address, roundtrip_through_monad_address)
 {
     Address const original{uint64_t{0xDEADBEEF}};
-    evmc_address const &base = original;
+    monad_address const &base = original;
     Address const recovered{base};
     EXPECT_EQ(original, recovered);
 }

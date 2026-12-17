@@ -34,6 +34,7 @@
 #include <boost/outcome/try.hpp>
 
 #include <cassert>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -82,9 +83,9 @@ byte_string encode_authorization_list(AuthorizationList const &auth_list)
             encode_unsigned(*auth_entry.sc.chain_id),
             encode_address(auth_entry.address),
             encode_unsigned(auth_entry.nonce),
-            encode_unsigned(auth_entry.sc.y_parity),
-            encode_unsigned(auth_entry.sc.r),
-            encode_unsigned(auth_entry.sc.s));
+            encode_unsigned(auth_entry.sc.signature.y_parity),
+            encode_unsigned(auth_entry.sc.signature.r),
+            encode_unsigned(auth_entry.sc.signature.s));
     }
 
     return encode_list2(result);
@@ -146,8 +147,8 @@ byte_string encode_transaction(Transaction const &txn)
         return encode_list2(
             encode_legacy_base(txn),
             encode_unsigned(get_v(txn.sc)),
-            encode_unsigned(txn.sc.r),
-            encode_unsigned(txn.sc.s));
+            encode_unsigned(txn.sc.signature.r),
+            encode_unsigned(txn.sc.signature.s));
     }
     else {
         auto const prefix =
@@ -155,9 +156,9 @@ byte_string encode_transaction(Transaction const &txn)
 
         return prefix + encode_list2(
                             encode_eip2718_base(txn),
-                            encode_unsigned(txn.sc.y_parity),
-                            encode_unsigned(txn.sc.r),
-                            encode_unsigned(txn.sc.s));
+                            encode_unsigned(txn.sc.signature.y_parity),
+                            encode_unsigned(txn.sc.signature.r),
+                            encode_unsigned(txn.sc.signature.s));
     }
 }
 
@@ -193,8 +194,8 @@ Result<std::vector<bytes32_t>> decode_access_entry_keys(byte_string_view &enc)
     keys.reserve(list_space / key_size);
 
     while (payload.size() > 0) {
-        BOOST_OUTCOME_TRY(auto key, decode_bytes32(payload));
-        keys.emplace_back(std::move(key));
+        BOOST_OUTCOME_TRY(auto const key, decode_bytes32(payload));
+        keys.emplace_back(key);
     }
 
     if (MONAD_UNLIKELY(!payload.empty())) {
@@ -251,9 +252,11 @@ Result<AuthorizationEntry> decode_authorization_entry(byte_string_view &enc)
     BOOST_OUTCOME_TRY(auth_entry.nonce, decode_unsigned<uint64_t>(payload));
 
     BOOST_OUTCOME_TRY(
-        auth_entry.sc.y_parity, decode_unsigned<uint8_t>(payload));
-    BOOST_OUTCOME_TRY(auth_entry.sc.r, decode_unsigned<uint256_t>(payload));
-    BOOST_OUTCOME_TRY(auth_entry.sc.s, decode_unsigned<uint256_t>(payload));
+        auth_entry.sc.signature.y_parity, decode_unsigned<uint8_t>(payload));
+    BOOST_OUTCOME_TRY(
+        auth_entry.sc.signature.r, decode_unsigned<uint256_t>(payload));
+    BOOST_OUTCOME_TRY(
+        auth_entry.sc.signature.s, decode_unsigned<uint256_t>(payload));
 
     if (MONAD_UNLIKELY(!payload.empty())) {
         return DecodeError::InputTooLong;
@@ -292,8 +295,8 @@ Result<Transaction> decode_transaction_legacy(byte_string_view &enc)
     BOOST_OUTCOME_TRY(txn.value, decode_unsigned<uint256_t>(payload));
     BOOST_OUTCOME_TRY(txn.data, decode_string(payload));
     BOOST_OUTCOME_TRY(txn.sc, decode_sc(payload));
-    BOOST_OUTCOME_TRY(txn.sc.r, decode_unsigned<uint256_t>(payload));
-    BOOST_OUTCOME_TRY(txn.sc.s, decode_unsigned<uint256_t>(payload));
+    BOOST_OUTCOME_TRY(txn.sc.signature.r, decode_unsigned<uint256_t>(payload));
+    BOOST_OUTCOME_TRY(txn.sc.signature.s, decode_unsigned<uint256_t>(payload));
 
     if (MONAD_UNLIKELY(!payload.empty())) {
         return DecodeError::InputTooLong;
@@ -305,8 +308,11 @@ Result<Transaction> decode_transaction_legacy(byte_string_view &enc)
 Result<Transaction> decode_transaction_eip2718(byte_string_view &enc)
 {
     Transaction txn;
-    MONAD_ASSERT(enc.size());
+    if (MONAD_UNLIKELY(enc.empty())) {
+        return DecodeError::InputTooShort;
+    }
     if (MONAD_UNLIKELY(
+            enc[0] == static_cast<unsigned char>(TransactionType::legacy) ||
             enc[0] >= static_cast<unsigned char>(TransactionType::LAST))) {
         return DecodeError::InvalidTxnType;
     }
@@ -339,9 +345,9 @@ Result<Transaction> decode_transaction_eip2718(byte_string_view &enc)
         BOOST_OUTCOME_TRY(
             txn.max_fee_per_blob_gas, decode_unsigned<uint256_t>(payload));
         BOOST_OUTCOME_TRY(auto hashes_payload, parse_list_metadata(payload));
-        while (hashes_payload.size() >= sizeof(bytes32_t)) {
+        while (!hashes_payload.empty()) {
             BOOST_OUTCOME_TRY(auto const hash, decode_bytes32(hashes_payload));
-            txn.blob_versioned_hashes.emplace_back(std::move(hash));
+            txn.blob_versioned_hashes.emplace_back(hash);
         }
     }
 
@@ -354,11 +360,12 @@ Result<Transaction> decode_transaction_eip2718(byte_string_view &enc)
             txn.authorization_list, decode_authorization_list(payload));
     }
 
-    BOOST_OUTCOME_TRY(txn.sc.y_parity, decode_unsigned<uint8_t>(payload));
-    BOOST_OUTCOME_TRY(txn.sc.r, decode_unsigned<uint256_t>(payload));
-    BOOST_OUTCOME_TRY(txn.sc.s, decode_unsigned<uint256_t>(payload));
+    BOOST_OUTCOME_TRY(
+        txn.sc.signature.y_parity, decode_unsigned<uint8_t>(payload));
+    BOOST_OUTCOME_TRY(txn.sc.signature.r, decode_unsigned<uint256_t>(payload));
+    BOOST_OUTCOME_TRY(txn.sc.signature.s, decode_unsigned<uint256_t>(payload));
 
-    if (MONAD_UNLIKELY(!payload.empty())) {
+    if (MONAD_UNLIKELY(!payload.empty() || !enc.empty())) {
         return DecodeError::InputTooLong;
     }
 
@@ -379,19 +386,33 @@ Result<Transaction> decode_transaction(byte_string_view &enc)
     }
 }
 
-Result<std::vector<Transaction>> decode_transaction_list(byte_string_view &enc)
+template <NullptrOrRef<std::vector<byte_string_view>> Out>
+Result<std::vector<Transaction>>
+decode_transaction_list(byte_string_view &enc, Out const raw_transactions)
 {
+    constexpr bool keep_raw_transactions = !std::same_as<Out, std::nullptr_t>;
+
     std::vector<Transaction> transactions;
     BOOST_OUTCOME_TRY(auto ls, parse_list_metadata(enc));
 
     // TODO: Reserve txn vector size for better perf
     while (!ls.empty()) {
         if (ls[0] >= 0xc0) {
+            auto const before = ls;
             BOOST_OUTCOME_TRY(auto tx, decode_transaction_legacy(ls));
+            if constexpr (keep_raw_transactions) {
+                raw_transactions.get().push_back(
+                    before.substr(0, before.size() - ls.size()));
+            }
             transactions.emplace_back(std::move(tx));
         }
         else {
             BOOST_OUTCOME_TRY(auto str, parse_string_metadata(ls));
+            // raw_transactions entries must be parsable with
+            // decode_transaction, hence we store the unwrapped str payload
+            if constexpr (keep_raw_transactions) {
+                raw_transactions.get().push_back(str);
+            }
             BOOST_OUTCOME_TRY(auto tx, decode_transaction_eip2718(str));
             transactions.emplace_back(std::move(tx));
         }
@@ -400,5 +421,11 @@ Result<std::vector<Transaction>> decode_transaction_list(byte_string_view &enc)
 
     return transactions;
 }
+
+template Result<std::vector<Transaction>>
+decode_transaction_list<std::nullptr_t>(byte_string_view &, std::nullptr_t);
+template Result<std::vector<Transaction>>
+decode_transaction_list<std::reference_wrapper<std::vector<byte_string_view>>>(
+    byte_string_view &, std::reference_wrapper<std::vector<byte_string_view>>);
 
 MONAD_RLP_NAMESPACE_END

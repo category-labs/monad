@@ -13,15 +13,17 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+#include <category/core/address.hpp>
 #include <category/core/byte_string.hpp>
-#include <category/execution/ethereum/core/block.hpp>
+#include <category/execution/ethereum/core/receipt.hpp>
 #include <category/execution/ethereum/trace/call_frame.hpp>
 #include <category/execution/ethereum/trace/rlp/call_frame_rlp.hpp>
-
-#include <evmc/evmc.hpp>
+#include <category/vm/evm/call_status.hpp>
 
 #include <gtest/gtest.h>
 
+#include <cstdint>
+#include <optional>
 #include <vector>
 
 using namespace monad;
@@ -44,11 +46,11 @@ TEST(Rlp_CallFrame, encode_decode_call_frame)
         .gas_used = 21'000u,
         .input = byte_string{0xaa, 0xbb, 0xcc},
         .output = byte_string{},
-        .status = EVMC_SUCCESS,
+        .status = CallStatus::Success,
         .depth = 0,
     };
 
-    byte_string encoding = rlp::encode_call_frame(call_frame);
+    byte_string const encoding = rlp::encode_call_frame(call_frame);
     byte_string_view encoding_view{encoding};
     auto const decoded_call_frame = rlp::decode_call_frame(encoding_view);
     ASSERT_FALSE(decoded_call_frame.has_error());
@@ -67,7 +69,7 @@ TEST(Rlp_CallFrame, encode_decode_call_frames)
         .gas_used = 21'000u,
         .input = byte_string{0xaa, 0xbb, 0xcc},
         .output = byte_string{},
-        .status = EVMC_SUCCESS,
+        .status = CallStatus::Success,
         .depth = 0,
         .logs = std::nullopt,
     };
@@ -82,7 +84,7 @@ TEST(Rlp_CallFrame, encode_decode_call_frames)
         .gas_used = 10'000u,
         .input = byte_string{0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0x01},
         .output = byte_string{0x01, 0x02},
-        .status = EVMC_REVERT,
+        .status = CallStatus::Revert,
         .depth = 1,
         .logs = std::vector{
             CallFrame::Log{
@@ -111,7 +113,7 @@ TEST(Rlp_CallFrame, encode_decode_call_frames)
 
     std::vector<CallFrame> const call_frames{call_frame1, call_frame2};
 
-    byte_string encoding = rlp::encode_call_frames(call_frames);
+    byte_string const encoding = rlp::encode_call_frames(call_frames);
     byte_string_view encoding_view{encoding};
     auto const decoded_call_frames = rlp::decode_call_frames(encoding_view);
     ASSERT_FALSE(decoded_call_frames.has_error());

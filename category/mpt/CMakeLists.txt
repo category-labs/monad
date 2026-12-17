@@ -13,10 +13,6 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-cmake_minimum_required(VERSION 3.27)
-
-cmake_policy(SET CMP0144 NEW) # find_package uses upper-case _ROOT variables
-
 include(CheckCXXSourceRuns)
 
 project(monad_trie)
@@ -49,6 +45,8 @@ add_library(
   "db_error.hpp"
   "db_metadata_context.cpp"
   "db_metadata_context.hpp"
+  "db_stats_shm.cpp"
+  "db_stats_shm.hpp"
   "find.cpp"
   "find_notify_fiber.cpp"
   "find_request_sender.hpp"
@@ -62,6 +60,8 @@ add_library(
   "request.hpp"
   "read_node_blocking.cpp"
   "state_machine.hpp"
+  "state_machine_kind.cpp"
+  "state_machine_kind.hpp"
   "traverse.hpp"
   "traverse_util.hpp"
   "trie.cpp"
@@ -90,15 +90,12 @@ function(add_trie_test)
   cmake_parse_arguments(ADD_TRIE_TEST "" "${ONE_VALUE_ARGS}"
                         "${MULTI_VALUE_ARGS}" ${ARGN})
 
-  add_executable(
-    ${ADD_TRIE_TEST_TARGET}
-    "${PROJECT_SOURCE_DIR}/../../test/unit/common/src/test/main.cpp"
-    ${ADD_TRIE_TEST_SOURCES})
+  add_executable(${ADD_TRIE_TEST_TARGET} ${ADD_TRIE_TEST_SOURCES})
   monad_compile_options(${ADD_TRIE_TEST_TARGET})
   target_link_libraries(
     ${ADD_TRIE_TEST_TARGET}
-    PUBLIC monad_execution GTest::GTest monad_unit_test_common
-           ${ADD_TRIE_TEST_LINK_LIBRARIES})
+    PUBLIC monad_execution GTest::GTest monad_gtest_main
+           monad_unit_test_common ${ADD_TRIE_TEST_LINK_LIBRARIES})
   gtest_discover_tests(
     ${ADD_TRIE_TEST_TARGET}
     TEST_PREFIX ${PROJECT_NAME}/ TEST_FILTER ${ADD_TRIE_TEST_TEST_FILTER}

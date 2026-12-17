@@ -19,11 +19,10 @@
 #include <category/vm/code.hpp>
 #include <category/vm/compiler/ir/x86.hpp>
 #include <category/vm/evm/traits.hpp>
+#include <category/vm/runtime/types.hpp>
 #include <category/vm/utils/debug.hpp>
 #include <category/vm/utils/log_utils.hpp>
 #include <category/vm/varcode_cache.hpp>
-
-#include <evmc/evmc.h>
 
 #include <tbb/concurrent_hash_map.h>
 #include <tbb/concurrent_queue.h>
@@ -33,6 +32,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <mutex>
 #include <span>
 #include <thread>
@@ -94,7 +94,7 @@ namespace monad::vm
                         bytecode_size);
                     break;
                 }
-                auto compile_time =
+                auto const compile_time =
                     std::chrono::duration_cast<std::chrono::microseconds>(
                         compile_end - compile_start)
                         .count();
@@ -158,8 +158,9 @@ namespace monad::vm
 
         /// Compile `Intercode` for `revision` and return compilation result.
         template <Traits traits>
-        SharedNativecode
-        compile(SharedIntercode const &, CompilerConfig const & = {});
+        SharedNativecode compile(
+            SharedIntercode const &, CompilerConfig const & = {},
+            bytes32_t const &fallback_log_path_base_name = {});
 
         /// Find nativecode in cache, else compile and add to cache.
         template <Traits traits>
@@ -224,18 +225,18 @@ namespace monad::vm
         void compile_loop();
         void dispense_compile_jobs();
 
-        static constexpr asmjit::JitAllocator::CreateParams
-            asmjit_create_params_{
-                .options = asmjit::JitAllocatorOptions::kUseDualMapping,
-            };
+        asmjit::JitAllocator::CreateParams const asmjit_create_params_{
+            .options = asmjit::JitAllocatorOptions::kUseDualMapping,
+            .near_address = reinterpret_cast<uintptr_t>(
+                &monad_vm_runtime_increase_memory_raw_v1),
+        };
 
-        asmjit::JitRuntime asmjit_rt_;
+        std::shared_ptr<asmjit::JitRuntime> asmjit_rt_;
         VarcodeCache varcode_cache_;
         CompileJobMap compile_job_map_;
         CompileJobQueue compile_job_queue_;
         std::condition_variable compile_job_cv_;
         std::mutex compile_job_mutex_;
-        std::unique_lock<std::mutex> compile_job_lock_;
         std::thread compiler_thread_;
         std::atomic_flag stop_flag_;
         size_t compile_job_soft_limit_;

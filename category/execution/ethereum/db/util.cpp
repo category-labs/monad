@@ -13,6 +13,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+#include <category/core/address.hpp>
 #include <category/core/assert.h>
 #include <category/core/byte_string.hpp>
 #include <category/core/bytes.hpp>
@@ -37,6 +38,7 @@
 #include <category/execution/ethereum/db/util.hpp>
 #include <category/execution/ethereum/rlp/decode.hpp>
 #include <category/execution/ethereum/rlp/encode2.hpp>
+#include <category/execution/monad/db/storage_page.hpp>
 #include <category/mpt/compute.hpp>
 #include <category/mpt/db.hpp>
 #include <category/mpt/db_error.hpp>
@@ -44,6 +46,7 @@
 #include <category/mpt/node.hpp>
 #include <category/mpt/ondisk_db_config.hpp>
 #include <category/mpt/state_machine.hpp>
+#include <category/mpt/state_machine_kind.hpp>
 #include <category/mpt/traverse.hpp>
 #include <category/mpt/traverse_util.hpp>
 #include <category/mpt/update.hpp>
@@ -51,22 +54,19 @@
 
 #include <boost/outcome/try.hpp>
 
-#include <nlohmann/json_fwd.hpp>
+#include <nlohmann/json.hpp>
+
+#include <quill/std/Chrono.h>
 
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
-#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <functional>
-#include <istream>
 #include <memory>
 #include <optional>
-#include <span>
-#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -90,253 +90,15 @@ namespace
         return to_bytes(byte_string_view{nibbles.data(), nibbles.data_size()});
     }
 
-    struct BinaryDbLoader
+    struct PagedStorageLeafProcessor
     {
-    private:
-        static constexpr uint64_t CHUNK_SIZE = 1ul << 13; // 8 kb
-
-        ::monad::mpt::Db &db_;
-        std::deque<mpt::Update> update_alloc_;
-        std::deque<byte_string> bytes_alloc_;
-        size_t buf_size_;
-        std::unique_ptr<unsigned char[]> buf_;
-        uint64_t block_id_;
-        Node::SharedPtr root_;
-
-    public:
-        BinaryDbLoader(
-            ::monad::mpt::Db &db, size_t const buf_size,
-            uint64_t const block_id)
-            : db_{db}
-            , buf_size_{buf_size}
-            , buf_{std::make_unique_for_overwrite<unsigned char[]>(buf_size)}
-            , block_id_{block_id}
-            , root_{nullptr}
+        static byte_string process(Node const &node)
         {
-            MONAD_ASSERT(buf_size >= CHUNK_SIZE);
-        };
-
-        Node::SharedPtr load(std::istream &accounts, std::istream &code)
-        {
-            load(
-                accounts,
-                [&](byte_string_view in, UpdateList &updates) {
-                    return parse_accounts(in, updates);
-                },
-                [&](UpdateList account_updates) {
-                    UpdateList updates;
-                    auto state_update = Update{
-                        .key = state_nibbles,
-                        .value = byte_string_view{},
-                        .incarnation = false,
-                        .next = std::move(account_updates),
-                        .version = static_cast<int64_t>(block_id_)};
-                    updates.push_front(state_update);
-
-                    UpdateList finalized_updates;
-                    Update finalized{
-                        .key = finalized_nibbles,
-                        .value = byte_string_view{},
-                        .incarnation = false,
-                        .next = std::move(updates),
-                        .version = static_cast<int64_t>(block_id_),
-                    };
-                    finalized_updates.push_front(finalized);
-                    root_ = db_.upsert(
-                        std::move(root_),
-                        std::move(finalized_updates),
-                        block_id_,
-                        false,
-                        false);
-                    db_.update_finalized_version(block_id_);
-
-                    update_alloc_.clear();
-                    bytes_alloc_.clear();
-                });
-            load(
-                code,
-                [&](byte_string_view in, UpdateList &updates) {
-                    return parse_code(in, updates);
-                },
-                [&](UpdateList code_updates) {
-                    UpdateList updates;
-                    auto code_update = Update{
-                        .key = code_nibbles,
-                        .value = byte_string_view{},
-                        .incarnation = false,
-                        .next = std::move(code_updates),
-                        .version = static_cast<int64_t>(block_id_)};
-                    updates.push_front(code_update);
-
-                    UpdateList finalized_updates;
-                    Update finalized{
-                        .key = finalized_nibbles,
-                        .value = byte_string_view{},
-                        .incarnation = false,
-                        .next = std::move(updates),
-                        .version = static_cast<int64_t>(block_id_),
-                    };
-                    finalized_updates.push_front(finalized);
-                    root_ = db_.upsert(
-                        std::move(root_),
-                        std::move(finalized_updates),
-                        block_id_,
-                        false,
-                        false);
-
-                    update_alloc_.clear();
-                    bytes_alloc_.clear();
-                });
-            return root_;
-        }
-
-    private:
-        static constexpr auto storage_entry_size = sizeof(bytes32_t) * 2;
-        static_assert(storage_entry_size == 64);
-
-        void load(
-            std::istream &input,
-            std::function<size_t(byte_string_view, UpdateList &)> const fparse,
-            std::function<void(UpdateList)> const fwrite)
-        {
-            UpdateList updates;
-            size_t total_processed = 0;
-            size_t total_read = 0;
-            while (input.read((char *)buf_.get() + total_read, CHUNK_SIZE)) {
-                auto const count = static_cast<size_t>(input.gcount());
-                MONAD_ASSERT(count <= CHUNK_SIZE);
-                total_read += count;
-                total_processed += fparse(
-                    byte_string_view{
-                        buf_.get() + total_processed,
-                        total_read - total_processed},
-                    updates);
-                if (MONAD_UNLIKELY((total_read + CHUNK_SIZE) > buf_size_)) {
-                    fwrite(std::move(updates));
-                    std::memmove(
-                        buf_.get(),
-                        buf_.get() + total_processed,
-                        total_read - total_processed);
-                    total_read -= total_processed;
-                    total_processed = 0;
-                    updates.clear();
-                }
-            }
-
-            auto const count = static_cast<size_t>(input.gcount());
-            MONAD_ASSERT(count <= CHUNK_SIZE);
-            total_read += count;
-            total_processed += fparse(
-                byte_string_view{
-                    buf_.get() + total_processed, total_read - total_processed},
-                updates);
-            MONAD_ASSERT(total_processed == total_read);
-            MONAD_ASSERT(input.eof());
-
-            fwrite(std::move(updates));
-        }
-
-        size_t parse_accounts(byte_string_view in, UpdateList &account_updates)
-        {
-            constexpr auto account_fixed_size =
-                sizeof(bytes32_t) + sizeof(uint256_t) + sizeof(uint64_t) +
-                sizeof(bytes32_t) + sizeof(uint64_t);
-            static_assert(account_fixed_size == 112);
-            size_t total_processed = 0;
-            while (in.size() >= account_fixed_size) {
-                constexpr auto num_storage_offset =
-                    account_fixed_size - sizeof(uint64_t);
-                auto const num_storage = unaligned_load<uint64_t>(
-                    in.substr(num_storage_offset, sizeof(uint64_t)).data());
-                auto const storage_size = num_storage * storage_entry_size;
-                auto const entry_size = account_fixed_size + storage_size;
-                MONAD_ASSERT(entry_size <= buf_size_);
-                if (in.size() < entry_size) {
-                    return total_processed;
-                }
-                auto &update = update_alloc_.emplace_back(handle_account(in));
-                if (num_storage) {
-                    update.next = handle_storage(
-                        in.substr(account_fixed_size, storage_size));
-                }
-                account_updates.push_front(update);
-                total_processed += entry_size;
-                in = in.substr(entry_size);
-            }
-            return total_processed;
-        }
-
-        size_t parse_code(byte_string_view in, UpdateList &code_updates)
-        {
-            constexpr auto hash_and_len_size =
-                sizeof(bytes32_t) + sizeof(uint64_t);
-            static_assert(hash_and_len_size == 40);
-            size_t total_processed = 0;
-            while (in.size() >= hash_and_len_size) {
-                auto const code_len = unaligned_load<uint64_t>(
-                    in.substr(sizeof(bytes32_t), sizeof(uint64_t)).data());
-                auto const entry_size = code_len + hash_and_len_size;
-                MONAD_ASSERT(entry_size <= buf_size_);
-                if (in.size() < entry_size) {
-                    return total_processed;
-                }
-                code_updates.push_front(update_alloc_.emplace_back(Update{
-                    .key = in.substr(0, sizeof(bytes32_t)),
-                    .value = in.substr(hash_and_len_size, code_len),
-                    .incarnation = false,
-                    .next = UpdateList{},
-                    .version = static_cast<int64_t>(block_id_)}));
-
-                total_processed += entry_size;
-                in = in.substr(entry_size);
-            }
-            return total_processed;
-        }
-
-        Update handle_account(byte_string_view const curr)
-        {
-            constexpr auto balance_offset = sizeof(bytes32_t);
-            constexpr auto nonce_offset = balance_offset + sizeof(uint256_t);
-            constexpr auto code_hash_offset = nonce_offset + sizeof(uint64_t);
-
-            return Update{
-                .key = curr.substr(0, sizeof(bytes32_t)),
-                .value = bytes_alloc_.emplace_back(encode_account_db(
-                    Address{}, // TODO: Update this when binary checkpoint
-                               // includes unhashed address
-                    Account{
-                        .balance = unaligned_load<uint256_t>(
-                            curr.substr(balance_offset, sizeof(uint256_t))
-                                .data()),
-                        .code_hash = unaligned_load<bytes32_t>(
-                            curr.substr(code_hash_offset, sizeof(bytes32_t))
-                                .data()),
-                        .nonce = unaligned_load<uint64_t>(
-                            curr.substr(nonce_offset, sizeof(uint64_t))
-                                .data())})),
-                .incarnation = false,
-                .next = UpdateList{},
-                .version = static_cast<int64_t>(block_id_)};
-        }
-
-        UpdateList handle_storage(byte_string_view in)
-        {
-            UpdateList storage_updates;
-            while (!in.empty()) {
-                storage_updates.push_front(update_alloc_.emplace_back(Update{
-                    .key = in.substr(0, sizeof(bytes32_t)),
-                    .value = bytes_alloc_.emplace_back(encode_storage_db(
-                        bytes32_t{}, // TODO: update this when binary checkpoint
-                                     // includes unhashed storage slot
-                        unaligned_load<bytes32_t>(
-                            in.substr(sizeof(bytes32_t), sizeof(bytes32_t))
-                                .data()))),
-                    .incarnation = false,
-                    .next = UpdateList{},
-                    .version = static_cast<int64_t>(block_id_)}));
-                in = in.substr(storage_entry_size);
-            }
-            return storage_updates;
+            MONAD_ASSERT(node.has_value());
+            auto const page = decode_storage_leaf_to_page(node.value(), true);
+            auto const commitment = page_commit(page);
+            return rlp::encode_string2(
+                {commitment.bytes, sizeof(commitment.bytes)});
         }
     };
 
@@ -380,8 +142,11 @@ namespace
 
     using AccountMerkleCompute = MerkleComputeBase<AccountLeafProcessor>;
     using StorageMerkleCompute = MerkleComputeBase<StorageLeafProcessor>;
+    using PagedStorageMerkleCompute =
+        MerkleComputeBase<PagedStorageLeafProcessor>;
 
-    struct StorageRootMerkleCompute : public StorageMerkleCompute
+    template <typename Base>
+    struct StorageRootMerkleComputeImpl : public Base
     {
         virtual unsigned
         compute(unsigned char *const buffer, Node const &node) override
@@ -394,6 +159,11 @@ namespace
                 true);
         }
     };
+
+    using StorageRootMerkleCompute =
+        StorageRootMerkleComputeImpl<StorageMerkleCompute>;
+    using PagedStorageRootMerkleCompute =
+        StorageRootMerkleComputeImpl<PagedStorageMerkleCompute>;
 
     struct AccountRootMerkleCompute : public AccountMerkleCompute
     {
@@ -434,8 +204,6 @@ mpt::Compute &MachineBase::get_compute() const
 
     static AccountMerkleCompute account_compute;
     static AccountRootMerkleCompute account_root_compute;
-    static StorageMerkleCompute storage_compute;
-    static StorageRootMerkleCompute storage_root_compute;
 
     static VarLenMerkleCompute generic_merkle_compute;
     static RootVarLenMerkleCompute generic_root_merkle_compute;
@@ -456,10 +224,10 @@ mpt::Compute &MachineBase::get_compute() const
             return account_compute;
         }
         else if (depth == prefix_length + 2 * sizeof(bytes32_t)) {
-            return storage_root_compute;
+            return storage_root_compute();
         }
         else {
-            return storage_compute;
+            return storage_compute();
         }
     }
     else if (table == TableType::Receipt) {
@@ -513,6 +281,34 @@ void MachineBase::down(unsigned char const nibble)
     }
 }
 
+// Equivalent to down() on each nibble: only the trie-section and table nibbles
+// change state other than depth.
+void MachineBase::down(mpt::NibblesView const path)
+{
+    auto const n = static_cast<unsigned>(path.nibble_size());
+    unsigned i = 0;
+    if (MONAD_UNLIKELY(depth < TOP_NIBBLE_PREFIX_LEN) && i < n) {
+        MachineBase::down(path.get(i++));
+    }
+    if (i == n) {
+        return;
+    }
+    MONAD_ASSERT(trie_section != TrieType::Undefined);
+    auto const prefix_length = prefix_len();
+    if (MONAD_UNLIKELY(depth < prefix_length)) {
+        auto const table_nibble =
+            i + static_cast<unsigned>(prefix_length - depth) - 1;
+        if (table_nibble < n) {
+            depth = static_cast<uint8_t>(depth + (table_nibble - i));
+            i = table_nibble;
+            MachineBase::down(path.get(i++));
+        }
+    }
+    auto const new_depth = depth + (n - i);
+    MONAD_ASSERT(new_depth <= max_depth(prefix_length));
+    depth = static_cast<uint8_t>(new_depth);
+}
+
 void MachineBase::up(size_t const n)
 {
     MONAD_ASSERT(n <= depth);
@@ -523,6 +319,23 @@ void MachineBase::up(size_t const n)
     if (MONAD_UNLIKELY(depth < TOP_NIBBLE_PREFIX_LEN)) {
         trie_section = TrieType::Undefined;
     }
+}
+
+mpt::Compute &MachineBase::storage_compute() const
+{
+    static StorageMerkleCompute compute;
+    return compute;
+}
+
+mpt::Compute &MachineBase::storage_root_compute() const
+{
+    static StorageRootMerkleCompute compute;
+    return compute;
+}
+
+mpt::state_machine_kind InMemoryMachine::kind() const
+{
+    return mpt::state_machine_kind::ethereum;
 }
 
 bool InMemoryMachine::cache() const
@@ -538,6 +351,33 @@ bool InMemoryMachine::compact() const
 std::unique_ptr<StateMachine> InMemoryMachine::clone() const
 {
     return std::make_unique<InMemoryMachine>(*this);
+}
+
+mpt::state_machine_kind MonadInMemoryMachine::kind() const
+{
+    return mpt::state_machine_kind::monad;
+}
+
+std::unique_ptr<StateMachine> MonadInMemoryMachine::clone() const
+{
+    return std::make_unique<MonadInMemoryMachine>(*this);
+}
+
+mpt::Compute &MonadInMemoryMachine::storage_compute() const
+{
+    static PagedStorageMerkleCompute compute;
+    return compute;
+}
+
+mpt::Compute &MonadInMemoryMachine::storage_root_compute() const
+{
+    static PagedStorageRootMerkleCompute compute;
+    return compute;
+}
+
+mpt::state_machine_kind OnDiskMachine::kind() const
+{
+    return mpt::state_machine_kind::ethereum;
 }
 
 bool OnDiskMachine::cache() const
@@ -562,6 +402,28 @@ bool OnDiskMachine::auto_expire() const
 std::unique_ptr<StateMachine> OnDiskMachine::clone() const
 {
     return std::make_unique<OnDiskMachine>(*this);
+}
+
+mpt::state_machine_kind MonadOnDiskMachine::kind() const
+{
+    return mpt::state_machine_kind::monad;
+}
+
+std::unique_ptr<StateMachine> MonadOnDiskMachine::clone() const
+{
+    return std::make_unique<MonadOnDiskMachine>(*this);
+}
+
+mpt::Compute &MonadOnDiskMachine::storage_compute() const
+{
+    static PagedStorageMerkleCompute compute;
+    return compute;
+}
+
+mpt::Compute &MonadOnDiskMachine::storage_root_compute() const
+{
+    static PagedStorageRootMerkleCompute compute;
+    return compute;
 }
 
 Result<std::pair<Receipt, size_t>> decode_receipt_db(byte_string_view &enc)
@@ -637,32 +499,79 @@ byte_string encode_storage_db(bytes32_t const &key, bytes32_t const &val)
     return rlp::encode_list2(encoded_storage);
 }
 
+byte_string
+encode_storage_page_db(bytes32_t const &key, storage_page_t const &page)
+{
+    return rlp::encode_list2(
+        rlp::encode_bytes32_compact(key),
+        rlp::encode_string2(encode_storage_page(page)));
+}
+
 Result<std::pair<byte_string_view, byte_string_view>>
 decode_storage_db_raw(byte_string_view &enc)
 {
     BOOST_OUTCOME_TRY(auto payload, rlp::parse_list_metadata(enc));
     BOOST_OUTCOME_TRY(byte_string_view const slot, rlp::decode_string(payload));
+    if (MONAD_UNLIKELY(slot.size() > sizeof(bytes32_t))) {
+        return rlp::DecodeError::InputTooLong;
+    }
+    // The value is left unbounded: it is a bytes32 on the slot-encoded path but
+    // a whole encoded page on the page-encoded one, so only the caller knows
+    // its bound.
     BOOST_OUTCOME_TRY(byte_string_view const val, rlp::decode_string(payload));
     return {slot, val};
 }
 
 Result<std::pair<bytes32_t, bytes32_t>> decode_storage_db(byte_string_view &enc)
 {
-    BOOST_OUTCOME_TRY(auto res, decode_storage_db_raw(enc));
+    BOOST_OUTCOME_TRY(auto const res, decode_storage_db_raw(enc));
     if (!enc.empty()) {
+        return rlp::DecodeError::InputTooLong;
+    }
+    if (MONAD_UNLIKELY(res.second.size() > sizeof(bytes32_t))) {
         return rlp::DecodeError::InputTooLong;
     }
     return {to_bytes(res.first), to_bytes(res.second)};
 }
 
-Result<byte_string_view> decode_storage_db_ignore_slot(byte_string_view &enc)
+Result<byte_string_view> decode_storage_db_ignore_key(byte_string_view &enc)
 {
     BOOST_OUTCOME_TRY(auto const res, decode_storage_db_raw(enc));
     if (!enc.empty()) {
         return rlp::DecodeError::InputTooLong;
     }
     return res.second;
-};
+}
+
+storage_page_t
+decode_storage_leaf_to_page(byte_string_view encoded, bool const page_encoded)
+{
+    auto const value = decode_storage_db_ignore_key(encoded);
+    MONAD_ASSERT(!value.has_error());
+    if (!page_encoded) {
+        return storage_page_t{to_bytes(value.value())};
+    }
+    auto const page = decode_storage_page(value.value());
+    MONAD_ASSERT(!page.has_error());
+    return page.value();
+}
+
+Result<DecodedStoragePage> decode_storage_page_leaf(byte_string_view leaf)
+{
+    BOOST_OUTCOME_TRY(auto const raw, decode_storage_db_raw(leaf));
+    if (!leaf.empty()) {
+        return rlp::DecodeError::InputTooLong;
+    }
+    auto const page_key = to_bytes(raw.first);
+    // compute_slot_key shifts out the key's top PAGE_KEY_SHIFT bits, so a key
+    // with any of them set yields slots that belong to a different page.
+    if (MONAD_UNLIKELY(
+            compute_page_key(compute_slot_key(page_key, 0)) != page_key)) {
+        return rlp::DecodeError::NonCanonical;
+    }
+    BOOST_OUTCOME_TRY(auto page, decode_storage_page(raw.second));
+    return DecodedStoragePage{page_key, std::move(page)};
+}
 
 byte_string AccountLeafProcessor::process(mpt::Node const &node)
 {
@@ -689,7 +598,7 @@ byte_string StorageLeafProcessor::process(mpt::Node const &node)
 {
     MONAD_ASSERT(node.has_value());
     auto encoded_storage = node.value();
-    auto const storage = decode_storage_db_ignore_slot(encoded_storage);
+    auto const storage = decode_storage_db_ignore_key(encoded_storage);
     MONAD_ASSERT(!storage.has_error());
     return rlp::encode_string2(storage.value());
 }
@@ -714,15 +623,6 @@ void write_to_file(
         block_number,
         std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now() - start_time));
-}
-
-Node::SharedPtr load_from_binary(
-    mpt::Db &db, std::istream &accounts, std::istream &code,
-    uint64_t const init_block_number, size_t const buf_size)
-{
-    BinaryDbLoader loader{
-        db, buf_size, db.is_on_disk() ? init_block_number : 0};
-    return loader.load(accounts, code);
 }
 
 Node::SharedPtr
@@ -838,11 +738,8 @@ get_proposal_block_ids(mpt::Db &db, uint64_t const block_number)
     return block_ids;
 }
 
-template <typename DBType>
-    requires std::is_same_v<mpt::Db, DBType> ||
-             std::is_same_v<mpt::RODb, DBType>
 Result<std::vector<Transaction>> get_transactions(
-    DBType &db, uint64_t const block_number, bytes32_t const &block_id)
+    mpt::Db &db, uint64_t const block_number, bytes32_t const &block_id)
 {
     Nibbles const prefix =
         block_id == bytes32_t{} ? finalized_nibbles : proposal_prefix(block_id);
@@ -876,11 +773,35 @@ Result<std::vector<Transaction>> get_transactions(
     return txs;
 }
 
-template Result<std::vector<Transaction>>
-get_transactions<mpt::Db>(mpt::Db &, uint64_t, bytes32_t const &);
-
-template Result<std::vector<Transaction>>
-get_transactions<mpt::RODb>(mpt::RODb &, uint64_t, bytes32_t const &);
+Result<std::vector<Receipt>> get_receipts(
+    mpt::Db &db, uint64_t const block_number, bytes32_t const &block_id)
+{
+    Nibbles const prefix =
+        block_id == bytes32_t{} ? finalized_nibbles : proposal_prefix(block_id);
+    BOOST_OUTCOME_TRY(
+        auto const cursor,
+        db.find(concat(NibblesView{prefix}, RECEIPT_NIBBLE), block_number));
+    std::vector<Receipt> receipts;
+    GetAllMachine machine{
+        [&receipts](NibblesView const path, byte_string_view value) {
+            // Keyed by the rlp of the receipt's index.
+            MONAD_ASSERT(path.nibble_size() == path.data_size() * 2);
+            byte_string_view raw{path.data(), path.data_size()};
+            auto const index = rlp::decode_unsigned<uint32_t>(raw);
+            MONAD_ASSERT(index.has_value());
+            auto receipt = decode_receipt_db(value);
+            MONAD_ASSERT(receipt.has_value());
+            if (index.value() >= receipts.size()) {
+                receipts.resize(index.value() + 1);
+            }
+            receipts[index.value()] = std::move(receipt.value().first);
+        }};
+    if (db.traverse(cursor, machine, block_number) == false) {
+        MONAD_ASSERT(db.find({}, block_number).has_error());
+        return DbError::version_no_longer_exist;
+    }
+    return receipts;
+}
 
 bool for_each_code(
     mpt::Db &db, uint64_t const block,

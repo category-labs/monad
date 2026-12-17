@@ -17,7 +17,7 @@
 #include <category/core/cases.hpp>
 #include <category/core/runtime/uint256.hpp>
 #include <category/vm/evm/opcodes.hpp>
-#include <category/vm/evm/revision.h>
+#include <category/vm/evm/revision.hpp>
 #include <category/vm/evm/traits.hpp>
 #include <category/vm/utils/evm-as.hpp>
 #include <category/vm/utils/evm-as/builder.hpp>
@@ -175,7 +175,7 @@ namespace monad::vm::utils
     std::optional<uint8_t> find_opcode(std::string_view const op)
     {
         auto const &tbl = monad::vm::compiler::make_opcode_table<
-            EvmTraits<MONAD_ETH_LATEST_STABLE_REVISION>>();
+            EvmTraits<EvmRevision::LatestStable>>();
         size_t i;
         for (i = 0; i < tbl.size(); ++i) {
             if (tbl[i].name == op) {
@@ -188,18 +188,42 @@ namespace monad::vm::utils
         return std::nullopt;
     }
 
+    using disasm_traits = EvmTraits<EvmRevision::Max>;
+
     std::string show_opcodes(std::vector<uint8_t> const &opcodes)
     {
         std::stringstream ss;
-        auto const &tbl = monad::vm::compiler::make_opcode_table<
-            EvmTraits<MONAD_ETH_LATEST_STABLE_REVISION>>();
+        auto const &tbl =
+            monad::vm::compiler::make_opcode_table<disasm_traits>();
         for (size_t i = 0; i < opcodes.size(); ++i) {
             auto c = opcodes[i];
             ss << std::format("[{:#x}] {:#x} {}\n", i, c, tbl[opcodes[i]].name);
-            if (c >= PUSH1 && c <= PUSH32) {
-                for (auto j = 0; j < c - PUSH0; ++j) {
+            if (is_push_opcode(c)) {
+                // A trailing push may have a truncated immediate region.
+                size_t const n = get_push_opcode_index(c);
+                size_t const avail = std::min(n, opcodes.size() - i - 1);
+                for (size_t j = 0; j < avail; ++j) {
                     i++;
                     ss << std::format("[{:#x}] {:#x}\n", i, opcodes[i]);
+                }
+                if (avail < n) {
+                    ss << std::format(
+                        "// truncated PUSH{}: {} of {} immediate bytes "
+                        "missing (zero-padded when executed)\n",
+                        n,
+                        n - avail,
+                        n);
+                }
+            }
+            else if (is_eip8024_opcode(c) && i + 1 < opcodes.size()) {
+                auto const imm = opcodes[i + 1];
+                if (eip8024_immediate_valid(c, imm)) {
+                    i++;
+                    ss << std::format("[{:#x}] {:#x}\n", i, opcodes[i]);
+                }
+                else {
+                    ss << std::format(
+                        "// invalid {} immediate ({:#x})\n", tbl[c].name, imm);
                 }
             }
         }
@@ -208,8 +232,7 @@ namespace monad::vm::utils
 
     std::vector<uint8_t> compile_tokens(
         parser_config const &config,
-        evm_as::EvmBuilder<EvmTraits<MONAD_ETH_LATEST_STABLE_REVISION>> const
-            &eb)
+        evm_as::EvmBuilder<EvmTraits<EvmRevision::LatestStable>> const &eb)
     {
         std::vector<uint8_t> opcodes{};
         std::vector<evm_as::ValidationError> errors{};
@@ -228,7 +251,7 @@ namespace monad::vm::utils
 
         if (config.verbose) {
             std::cerr << "// done\n";
-            show_opcodes(opcodes);
+            std::cerr << show_opcodes(opcodes);
         }
 
         return opcodes;
@@ -291,7 +314,7 @@ namespace monad::vm::utils
                                 MONAD_ASSERT(d >= 0);
                                 size_t const n = static_cast<size_t>(d);
                                 if (n == 0) {
-                                    eb.push0();
+                                    eb.push(imm);
                                 }
                                 else {
                                     eb.push(n, imm);

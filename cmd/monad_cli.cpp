@@ -14,20 +14,19 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #include <category/core/assert.h>
-#include <category/core/basic_formatter.hpp> // NOLINT
 #include <category/core/byte_string.hpp>
 #include <category/core/bytes.hpp>
 #include <category/core/cli/help_formatter.hpp>
 #include <category/core/config.hpp>
 #include <category/core/hex.hpp>
-#include <category/core/keccak.h>
 #include <category/core/keccak.hpp>
 #include <category/core/log.hpp>
 #include <category/core/result.hpp>
+#include <category/crypto/keccak.h>
 #include <category/execution/ethereum/core/account.hpp>
-#include <category/execution/ethereum/core/fmt/account_fmt.hpp> // NOLINT
-#include <category/execution/ethereum/core/fmt/bytes_fmt.hpp> // NOLINT
-#include <category/execution/ethereum/core/fmt/receipt_fmt.hpp> // NOLINT
+#include <category/execution/ethereum/core/fmt/account_fmt.hpp>
+#include <category/execution/ethereum/core/fmt/bytes_fmt.hpp>
+#include <category/execution/ethereum/core/fmt/receipt_fmt.hpp>
 #include <category/execution/ethereum/core/log_level_map.hpp>
 #include <category/execution/ethereum/core/receipt.hpp>
 #include <category/execution/ethereum/core/rlp/int_rlp.hpp>
@@ -37,17 +36,21 @@
 #include <category/execution/ethereum/db/util.hpp>
 #include <category/mpt/db.hpp>
 #include <category/mpt/nibbles_view.hpp>
-#include <category/mpt/nibbles_view_fmt.hpp> // NOLINT
+#include <category/mpt/nibbles_view_fmt.hpp>
 #include <category/mpt/node_cursor.hpp>
 #include <category/mpt/ondisk_db_config.hpp>
 #include <category/mpt/traverse.hpp>
 #include <category/mpt/util.hpp>
 
 #include <CLI/CLI.hpp>
-#include <evmc/evmc.hpp>
+
+#include <quill/std/Chrono.h>
+#include <quill/std/FilesystemPath.h>
+#include <quill/std/Vector.h>
 
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
 #include <charconv>
 #include <chrono>
 #include <cmath>
@@ -55,8 +58,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
+#include <format>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <numeric>
 #include <ranges>
@@ -73,6 +79,7 @@
 #include <vector>
 
 #include <stdio.h>
+#include <sys/resource.h>
 #include <unistd.h>
 
 using namespace monad;
@@ -126,7 +133,7 @@ template <class T>
              std::same_as<T, std::string_view>
 auto to_triedb_key(T input, bool already_hashed = false)
 {
-    using res = std::invoke_result_t<hash256 (*)(T), T>;
+    using res = std::invoke_result_t<monad_hash256 (*)(T), T>;
     return already_hashed ? byte_string{input.data(), input.size()}
                           : byte_string{keccak256(input).bytes, sizeof(res)};
 }
@@ -421,7 +428,7 @@ void do_version(DbStateMachine &sm, std::string_view const version)
 
 void do_proposal(DbStateMachine &sm, std::string_view const input)
 {
-    bytes32_t const block_id = evmc::literals::parse<bytes32_t>(input);
+    bytes32_t const block_id = from_hex<bytes32_t>(input).value_or(bytes32_t{});
     if (block_id == bytes32_t{}) {
         fmt::println(
             "Invalid block_id input: please input a 32-byte hex string.");
@@ -786,29 +793,65 @@ int interactive_impl(Db &db)
     return 0;
 }
 
+// Resolve a --version spec to a concrete block version. The spec is either a
+// decimal block number or the literal "latest_finalized". Returns nullopt on a
+// malformed spec.
+std::optional<uint64_t> resolve_snapshot_version(
+    std::string const &spec, uint64_t const latest_finalized)
+{
+    if (spec == "latest_finalized") {
+        return latest_finalized;
+    }
+    uint64_t value;
+    auto const [ptr, ec] =
+        std::from_chars(spec.data(), spec.data() + spec.size(), value);
+    if (ec != std::errc{} || ptr != spec.data() + spec.size()) {
+        return std::nullopt;
+    }
+    return value;
+}
+
+char const *snapshot_format_name(monad_snapshot_format const format)
+{
+    switch (format) {
+    case MONAD_SNAPSHOT_FORMAT_V0:
+        return "v0";
+    case MONAD_SNAPSHOT_FORMAT_V1:
+        return "v1";
+    case MONAD_SNAPSHOT_FORMAT_V2:
+        return "v2";
+    }
+    MONAD_ABORT("unhandled monad_snapshot_format");
+}
+
 MONAD_ANONYMOUS_NAMESPACE_END
 
 int main(int const argc, char *argv[])
 {
-    std::vector<std::filesystem::path> dbname_paths;
+    std::filesystem::path dbname_path;
     std::optional<unsigned> sq_thread_cpu = std::nullopt;
     auto log_level = quill::LogLevel::Info;
     bool interactive = false;
     std::optional<std::filesystem::path> dump_binary_snapshot;
     std::optional<std::filesystem::path> load_binary_snapshot;
-    uint64_t version;
+    uint64_t load_buffer_size = MONAD_SNAPSHOT_DEFAULT_FLUSH_BYTES;
+    std::string version;
     unsigned dump_concurrency_limit = 2048;
+    bool use_secondary = false;
     uint64_t total_shards = 1;
     uint64_t shard_number = 0;
+    monad_snapshot_format snapshot_format = MONAD_SNAPSHOT_FORMAT_V1;
+    std::unordered_map<std::string, monad_snapshot_format> const
+        snapshot_format_map{
+            {"v0", MONAD_SNAPSHOT_FORMAT_V0},
+            {"v1", MONAD_SNAPSHOT_FORMAT_V1},
+            {"v2", MONAD_SNAPSHOT_FORMAT_V2}};
 
     CLI::App cli{
         "Inspection and snapshot tooling for a Monad execution database.",
         "monad-cli"};
     monad::cli::HelpFormatter{GIT_COMMIT_HASH}.install(cli);
-    cli.add_option(
-           "--db",
-           dbname_paths,
-           "A comma-separated list of previously created database paths")
+    cli.add_option("--db", dbname_path, "A previously created database path")
         ->required();
     cli.add_option(
         "--sq-thread-cpu,--sq_thread_cpu",
@@ -824,7 +867,14 @@ int main(int const argc, char *argv[])
         "--it,--interactive", interactive, "set to run in interactive mode");
     auto *const cli_group =
         mode_group->add_option_group("cli", "options for non-interactive mode");
-    cli_group->add_option("--version", version)->required();
+    cli_group
+        ->add_option(
+            "--version",
+            version,
+            "Block version to operate on: a block number, or "
+            "\"latest_finalized\" to use the database's latest finalized "
+            "version")
+        ->required();
     auto *const dump_binary_snapshot_option = cli_group->add_option(
         "--dump-binary-snapshot,--dump_binary_snapshot",
         dump_binary_snapshot,
@@ -851,19 +901,56 @@ int main(int const argc, char *argv[])
         ->needs(dump_binary_snapshot_option);
     cli_group
         ->add_option(
-            "--load-binary-snapshot,--load_binary_snapshot",
-            load_binary_snapshot,
-            "Load a binary snapshot to db")
-        ->check(CLI::ExistingDirectory)
-        ->excludes(dump_binary_snapshot_option);
+            "--snapshot-format,--snapshot_format",
+            snapshot_format,
+            "Stream layout to write: v0 omits the per-stream header, so the "
+            "dump also restores on binaries that predate it; v1 (default) "
+            "writes a versioned header per stream and restores only on "
+            "binaries that know it; v2 also groups a storage stream by source "
+            "leaf, which lets a page-encoded target restore it without "
+            "holding a whole shard, and restores only on binaries that know "
+            "grouping; a slot-encoded db has nothing to group and writes v1 "
+            "instead. A load detects the layout on disk, so this applies to "
+            "dumps only.")
+        ->transform(
+            CLI::CheckedTransformer(snapshot_format_map, CLI::ignore_case))
+        ->needs(dump_binary_snapshot_option);
+    auto *const load_binary_snapshot_option =
+        cli_group
+            ->add_option(
+                "--load-binary-snapshot,--load_binary_snapshot",
+                load_binary_snapshot,
+                "Load a binary snapshot to db")
+            ->check(CLI::ExistingDirectory)
+            ->excludes(dump_binary_snapshot_option);
+    cli_group
+        ->add_option(
+            "--load-buffer-size,--load_buffer_size",
+            load_buffer_size,
+            std::format(
+                "Snapshot bytes --load-binary-snapshot reads between "
+                "intermediate writes, with an optional unit such as 2GiB "
+                "(default {}GiB). Lowering it lowers the load's peak memory "
+                "at the cost of extra writes, except for the storage of a v0 "
+                "or v1 snapshot loaded into a page-encoded db, which is held "
+                "a whole shard at a time.",
+                MONAD_SNAPSHOT_DEFAULT_FLUSH_BYTES >> 30))
+        ->transform(CLI::AsSizeValue{false})
+        ->check(CLI::Range(uint64_t{1}, std::numeric_limits<uint64_t>::max()))
+        ->needs(load_binary_snapshot_option);
+    cli.add_flag(
+        "--secondary",
+        use_secondary,
+        "Operate on the secondary timeline instead of the primary: --it opens "
+        "it read-only, --dump-binary-snapshot dumps from it, and "
+        "--load-binary-snapshot loads into it. The secondary must already be "
+        "active with its state_machine_kind stamped (via monad-mpt "
+        "--activate-secondary --state-machine).");
     mode_group->require_option(0, 1);
     try {
         cli.parse(argc, argv);
     }
-    catch (CLI::CallForHelp const &e) {
-        return cli.exit(e);
-    }
-    catch (CLI::RequiredError const &e) {
+    catch (CLI::ParseError const &e) {
         return cli.exit(e);
     }
 
@@ -871,12 +958,79 @@ int main(int const argc, char *argv[])
     LOG_INFO("running with commit '{}'", GIT_COMMIT_HASH);
     flush_logger();
 
+    // Validate snapshot-dump preconditions before opening the database or
+    // starting any work, so a misconfigured environment fails immediately with
+    // a non-zero exit code rather than part-way through (which would leave a
+    // partial snapshot behind).
+    if (dump_binary_snapshot.has_value()) {
+        if (shard_number >= total_shards) {
+            LOG_ERROR(
+                "shard_number ({}) must be < total_shards ({})",
+                shard_number,
+                total_shards);
+            return 1;
+        }
+        // The dumper processes the shard indices s in [0,
+        // MONAD_SNAPSHOT_SHARDS) with s % total_shards == shard_number (see
+        // db_snapshot.cpp), so this run handles ceil((SHARDS - shard_number) /
+        // total_shards) shards. The ternary guards the unsigned subtraction
+        // against shard_number >= SHARDS (no shards match, count is 0).
+        uint64_t const shards_this_run =
+            shard_number < MONAD_SNAPSHOT_SHARDS
+                ? (MONAD_SNAPSHOT_SHARDS - shard_number + total_shards - 1) /
+                      total_shards
+                : 0;
+        // The dumper holds one fd open per (shard, data file) for the whole
+        // run; add headroom for the triedb device(s), io_uring rings, logger,
+        // and std streams.
+        constexpr uint64_t fd_headroom = 256;
+        uint64_t const required_fds =
+            shards_this_run * MONAD_SNAPSHOT_FILES_PER_SHARD + fd_headroom;
+        struct rlimit limit{};
+        if (getrlimit(RLIMIT_NOFILE, &limit) != 0) {
+            // getrlimit essentially never fails for RLIMIT_NOFILE; if it
+            // somehow does we cannot verify the limit, so warn and proceed
+            // rather than block a dump that may well succeed. The dumper's
+            // open() asserts remain the backstop.
+            LOG_WARNING(
+                "could not read the open file descriptor limit (getrlimit "
+                "failed: {}); proceeding without the snapshot fd pre-flight "
+                "check",
+                std::strerror(errno));
+        }
+        else if (limit.rlim_cur < required_fds) {
+            // The soft limit was already raised toward the hard limit at
+            // startup (AsyncIO_rlimit_raiser in category/async/io.cpp), so
+            // reaching here means the hard limit itself is too low and must be
+            // raised (limits.conf / systemd LimitNOFILE).
+            auto const hard_limit = limit.rlim_max == RLIM_INFINITY
+                                        ? std::string{"unlimited"}
+                                        : std::to_string(limit.rlim_max);
+            LOG_ERROR(
+                "open file descriptor limit (soft {}, hard {}) is too low to "
+                "dump this snapshot, which needs about {} descriptors ({} "
+                "shards x {} files plus headroom). Raise the hard limit for "
+                "this user (e.g. add '<user> hard nofile 16384' to "
+                "/etc/security/limits.conf, or set LimitNOFILE in the systemd "
+                "unit) and retry.",
+                limit.rlim_cur,
+                hard_limit,
+                required_fds,
+                shards_this_run,
+                MONAD_SNAPSHOT_FILES_PER_SHARD);
+            return 1;
+        }
+    }
+
+    uint64_t resolved_version = 0;
     {
-        fmt::println("Opening read only database {}.", dbname_paths);
+        fmt::println("Opening read only database {}.", dbname_path);
         ReadOnlyOnDiskDbConfig const ro_config{
-            .sq_thread_cpu = sq_thread_cpu, .dbname_paths = dbname_paths};
+            .sq_thread_cpu = sq_thread_cpu, .dbname_path = dbname_path};
         AsyncIOContext io_ctx{ro_config};
-        Db ro_db{io_ctx};
+        Db ro_db{
+            io_ctx,
+            use_secondary ? timeline_id::secondary : timeline_id::primary};
         fmt::println(
             "db summary: earliest_block_id={} latest_block_id={} "
             "latest_finalized_block_id={} last_verified_block_id={} "
@@ -889,59 +1043,74 @@ int main(int const argc, char *argv[])
         if (interactive) {
             return interactive_impl(ro_db);
         }
+        if (dump_binary_snapshot.has_value() ||
+            load_binary_snapshot.has_value()) {
+            auto const v = resolve_snapshot_version(
+                version, ro_db.get_latest_finalized_version());
+            if (!v.has_value()) {
+                LOG_ERROR(
+                    "invalid --version \"{}\": expected a block number or "
+                    "\"latest_finalized\"",
+                    version);
+                return 1;
+            }
+            if (*v == INVALID_BLOCK_NUM) {
+                LOG_ERROR(
+                    "no finalized version available to snapshot (the database "
+                    "has no finalized blocks)");
+                return 1;
+            }
+            resolved_version = *v;
+        }
     }
     if (dump_binary_snapshot.has_value()) {
-        if (shard_number >= total_shards) {
-            LOG_ERROR(
-                "shard_number ({}) must be < total_shards ({})",
-                shard_number,
-                total_shards);
-            return 1;
-        }
-
         auto *const context =
             monad_db_snapshot_filesystem_write_user_context_create(
-                dump_binary_snapshot.value().c_str(), version);
-        std::vector<char const *> c_dbname_paths;
-        for (auto const &path : dbname_paths) {
-            c_dbname_paths.emplace_back(path.c_str());
-        }
+                dump_binary_snapshot.value().c_str(), resolved_version);
         [[maybe_unused]] auto const begin = std::chrono::steady_clock::now();
         bool const success = monad_db_dump_snapshot(
-            c_dbname_paths.data(),
-            c_dbname_paths.size(),
+            dbname_path.c_str(),
             sq_thread_cpu.value_or(std::numeric_limits<unsigned>::max()),
-            version,
+            resolved_version,
             monad_db_snapshot_write_filesystem,
             context,
             dump_concurrency_limit,
             total_shards,
-            shard_number);
-        LOG_INFO(
-            "snapshot dump success={} version={} directory={} elapsed={}",
-            success,
-            version,
-            dump_binary_snapshot.value(),
-            std::chrono::steady_clock::now() - begin);
+            shard_number,
+            use_secondary,
+            snapshot_format);
+        // Finalize (flush/close the data files and write the checksums) before
+        // logging success: destroy asserts on a write/checksum failure, so
+        // doing it first keeps a late failure from being preceded by a
+        // success=true log line.
         monad_db_snapshot_filesystem_write_user_context_destroy(context);
+        LOG_INFO(
+            "snapshot dump success={} version={} directory={} "
+            "dump_from_secondary={} format={} elapsed={}",
+            success,
+            resolved_version,
+            dump_binary_snapshot.value(),
+            use_secondary,
+            snapshot_format_name(snapshot_format),
+            std::chrono::steady_clock::now() - begin);
         return success == false;
     }
     else if (load_binary_snapshot.has_value()) {
-        std::vector<char const *> c_dbname_paths;
-        for (auto const &path : dbname_paths) {
-            c_dbname_paths.emplace_back(path.c_str());
-        }
         [[maybe_unused]] auto const begin = std::chrono::steady_clock::now();
         monad_db_snapshot_load_filesystem(
-            c_dbname_paths.data(),
-            c_dbname_paths.size(),
+            dbname_path.c_str(),
             sq_thread_cpu.value_or(std::numeric_limits<unsigned>::max()),
             load_binary_snapshot.value().c_str(),
-            version);
+            resolved_version,
+            use_secondary,
+            load_buffer_size);
         LOG_INFO(
-            "snapshot version={} load_binary_snapshot={} elapsed={}",
-            version,
+            "snapshot version={} load_binary_snapshot={} load_to_secondary={} "
+            "load_buffer_size={} elapsed={}",
+            resolved_version,
             load_binary_snapshot.value(),
+            use_secondary,
+            load_buffer_size,
             std::chrono::steady_clock::now() - begin);
     }
     return 0;

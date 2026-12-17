@@ -18,19 +18,25 @@
 #include <category/core/address.hpp>
 #include <category/core/byte_string.hpp>
 #include <category/core/config.hpp>
-#include <category/execution/ethereum/state3/state.hpp>
-#include <category/execution/ethereum/trace/call_tracer.hpp>
+#include <category/core/int.hpp>
+#include <category/vm/evm/call_status.hpp>
+#include <category/vm/evm/message.hpp>
+#include <category/vm/evm/result.hpp>
 #include <category/vm/evm/traits.hpp>
-
-#include <evmc/evmc.h>
-#include <evmc/evmc.hpp>
 
 #include <bit>
 #include <cstring>
 #include <optional>
+#include <span>
 
 MONAD_NAMESPACE_BEGIN
 
+class State;
+struct CallTracerBase;
+
+// Loads the embedded KZG trusted setup on first call and returns whether it
+// loaded. Idempotent and safe to call from multiple threads; the outcome of
+// the first load is cached, so a failed load is not retried.
 bool init_trusted_setup();
 
 inline constexpr Address ripemd_address{3};
@@ -42,11 +48,11 @@ template <Traits traits>
 bool is_precompile(Address const &);
 
 template <Traits traits>
-std::optional<evmc::Result> check_call_eth_precompile(evmc_message const &);
+std::optional<vm::Result> check_call_eth_precompile(vm::Message const &);
 
 template <Traits traits>
-std::optional<evmc::Result>
-check_call_precompile(State &, CallTracerBase &, evmc_message const &);
+std::optional<vm::Result> check_call_precompile(
+    State &, CallTracerBase &, vm::Message const &, bool log_native_transfers);
 
 using precompiled_gas_cost_fn = std::optional<uint64_t>(byte_string_view);
 
@@ -68,17 +74,14 @@ uint64_t ecadd_gas_cost(byte_string_view);
 template <Traits traits>
 uint64_t ecmul_gas_cost(byte_string_view);
 
-template <monad_eth_revision Rev>
+template <EvmRevision Rev>
 [[gnu::always_inline]] inline uint64_t
 snarkv_gas_cost_ethereum(byte_string_view const input)
 {
+    static_assert(Rev >= EvmRevision::Istanbul);
+
     uint64_t const k{input.size() / 192};
-    if constexpr (Rev >= MONAD_ETH_ISTANBUL) {
-        return 34'000 * k + 45'000; // EIP-1108
-    }
-    else {
-        return 80'000 * k + 100'000; // EIP-197
-    }
+    return 34'000 * k + 45'000; // EIP-1108
 }
 
 template <Traits traits>
@@ -95,7 +98,7 @@ blake2bf_gas_cost_ethereum(byte_string_view const input)
     static_assert(
         std::endian::native == std::endian::little,
         "blake2bf_gas_cost_ethereum only works on little-endian platforms");
-    return std::byteswap(rounds);
+    return bswap(rounds);
 }
 
 template <Traits traits>
@@ -123,14 +126,14 @@ uint64_t p256_verify_gas_cost(byte_string_view);
 
 struct PrecompileResult
 {
-    evmc_status_code status_code;
+    CallStatus status_code;
     uint8_t *obuf;
     size_t output_size;
 
     static constexpr PrecompileResult failure() noexcept
     {
         return {
-            .status_code = EVMC_PRECOMPILE_FAILURE,
+            .status_code = CallStatus::PrecompileFailure,
             .obuf = nullptr,
             .output_size = 0,
         };
@@ -142,7 +145,6 @@ using precompiled_execute_fn = PrecompileResult(byte_string_view);
 PrecompileResult ecrecover_execute(byte_string_view);
 PrecompileResult sha256_execute(byte_string_view);
 PrecompileResult ripemd160_execute(byte_string_view);
-PrecompileResult identity_execute(byte_string_view);
 PrecompileResult expmod_execute(byte_string_view);
 PrecompileResult ecadd_execute(byte_string_view);
 PrecompileResult ecmul_execute(byte_string_view);
@@ -156,8 +158,73 @@ PrecompileResult bls12_g2_msm_execute(byte_string_view);
 PrecompileResult bls12_pairing_check_execute(byte_string_view);
 PrecompileResult bls12_map_fp_to_g1_execute(byte_string_view);
 PrecompileResult bls12_map_fp2_to_g2_execute(byte_string_view);
-
-// Rollup precompiles
 PrecompileResult p256_verify_execute(byte_string_view);
+PrecompileResult identity_execute(byte_string_view);
+
+struct PrecompileImplResult
+{
+    uint8_t *data;
+    size_t size;
+
+    static constexpr PrecompileImplResult failure() noexcept
+    {
+        return {
+            .data = nullptr,
+            .size = 0,
+        };
+    }
+};
+
+PrecompileImplResult
+sha256_impl(byte_string_view input, std::span<uint8_t, 32> const out);
+
+PrecompileImplResult
+ripemd160_impl(byte_string_view input, std::span<uint8_t, 32> const out);
+
+PrecompileImplResult expmod_impl(
+    std::span<uint8_t> const base, std::span<uint8_t> const exp,
+    std::span<uint8_t> const modulus, std::span<uint8_t> out);
+
+PrecompileImplResult
+ecadd_impl(byte_string_view input, std::span<uint8_t, 64> const out);
+
+PrecompileImplResult
+ecmul_impl(byte_string_view input, std::span<uint8_t, 64> const out);
+
+PrecompileImplResult
+snarkv_impl(byte_string_view input, std::span<uint8_t, 32> const out);
+
+PrecompileImplResult
+blake2bf_impl(byte_string_view input, std::span<uint8_t, 64> const out);
+
+PrecompileImplResult
+point_evaluation_impl(byte_string_view input, std::span<uint8_t, 64> const out);
+
+PrecompileImplResult
+bls12_g1_add_impl(byte_string_view input, std::span<uint8_t, 128> const out);
+
+PrecompileImplResult
+bls12_g1_msm_impl(byte_string_view input, std::span<uint8_t, 128> const out);
+
+PrecompileImplResult
+bls12_g2_add_impl(byte_string_view input, std::span<uint8_t, 256> const out);
+
+PrecompileImplResult
+bls12_g2_msm_impl(byte_string_view input, std::span<uint8_t, 256> const out);
+
+PrecompileImplResult bls12_pairing_check_impl(
+    byte_string_view input, std::span<uint8_t, 32> const out);
+
+PrecompileImplResult bls12_map_fp_to_g1_impl(
+    byte_string_view input, std::span<uint8_t, 128> const out);
+
+PrecompileImplResult bls12_map_fp2_to_g2_impl(
+    byte_string_view input, std::span<uint8_t, 256> const out);
+
+PrecompileImplResult
+p256_verify_impl(byte_string_view input, std::span<uint8_t, 32> const out);
+
+PrecompileImplResult
+identity_impl(byte_string_view input, std::span<uint8_t> const out);
 
 MONAD_NAMESPACE_END

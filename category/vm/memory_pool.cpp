@@ -13,6 +13,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+#include <category/core/asan.h>
 #include <category/core/assert.h>
 #include <category/core/runtime/non_temporal_memory.hpp>
 #include <category/vm/memory_pool.hpp>
@@ -38,6 +39,7 @@ namespace monad::vm
         Node *n = head_;
         while (n != &empty_head_) {
             auto *const t = n;
+            MONAD_ASAN_UNPOISON(t, sizeof(Node));
             n = n->next;
             std::free(t);
         }
@@ -49,17 +51,20 @@ namespace monad::vm
         {
             std::lock_guard const lock{mutex_};
             old_head = head_;
+            MONAD_ASAN_UNPOISON(old_head, sizeof(Node));
             head_ = old_head->next;
         }
 
         if (old_head == &empty_head_) {
             void *const p = std::aligned_alloc(32, alloc_capacity_);
             MONAD_ASSERT(p);
-            runtime::non_temporal_bzero(p, alloc_capacity_);
+            // Recycled buffers are cleared by Memory::clear on release.
+            runtime::non_temporal_bzero_fresh(p, alloc_capacity_);
             return reinterpret_cast<uint8_t *>(p);
         }
 
-        // This clears the memory buffer:
+        MONAD_ASAN_UNPOISON(old_head, alloc_capacity_);
+        // Clear the free-list link written by dealloc.
         std::memset(static_cast<void *>(&old_head->next), 0, sizeof(Node *));
         return reinterpret_cast<uint8_t *>(old_head);
     }
@@ -67,12 +72,16 @@ namespace monad::vm
     void MemoryPool::dealloc(uint8_t *const p)
     {
         MONAD_DEBUG_ASSERT((reinterpret_cast<uintptr_t>(p) & 31) == 0);
+        MONAD_DEBUG_ASSERT(
+            p[0] == 0 && std::memcmp(p, p + 1, alloc_capacity_ - 1) == 0);
         static_assert(alignof(Node) <= 32);
+        MONAD_ASAN_POISON(p + sizeof(Node), alloc_capacity_ - sizeof(Node));
         Node *const new_head = reinterpret_cast<Node *>(p);
         {
             std::lock_guard const lock{mutex_};
             new_head->next = head_;
             head_ = new_head;
+            MONAD_ASAN_POISON(new_head, sizeof(Node));
         }
     }
 
@@ -84,7 +93,10 @@ namespace monad::vm
             if (!nodes.insert(n).second) {
                 return false;
             }
-            n = n->next;
+            MONAD_ASAN_UNPOISON(n, sizeof(Node));
+            Node *const next = n->next;
+            MONAD_ASAN_POISON(n, sizeof(Node));
+            n = next;
         }
         return true;
     }
@@ -95,7 +107,10 @@ namespace monad::vm
         Node *n = head_;
         while (n != &empty_head_) {
             ++x;
-            n = n->next;
+            MONAD_ASAN_UNPOISON(n, sizeof(Node));
+            Node *const next = n->next;
+            MONAD_ASAN_POISON(n, sizeof(Node));
+            n = next;
         }
         return x;
     }

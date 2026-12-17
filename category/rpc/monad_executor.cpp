@@ -30,48 +30,66 @@
 #include <category/core/log.hpp>
 #include <category/core/monad_exception.hpp>
 #include <category/core/result.hpp>
+#include <category/core/rlp/decode_error.hpp>
 #include <category/core/runtime/uint256.hpp>
+#include <category/core/seeded_fast_hash.hpp>
 #include <category/execution/ethereum/block_hash_buffer.hpp>
 #include <category/execution/ethereum/chain/chain.hpp>
 #include <category/execution/ethereum/chain/chain_config.h>
 #include <category/execution/ethereum/chain/ethereum_mainnet.hpp>
-#include <category/execution/ethereum/chain/hive_net.hpp>
 #include <category/execution/ethereum/core/block.hpp>
+#include <category/execution/ethereum/core/receipt.hpp>
 #include <category/execution/ethereum/core/rlp/address_rlp.hpp>
 #include <category/execution/ethereum/core/rlp/block_rlp.hpp>
 #include <category/execution/ethereum/core/rlp/bytes_rlp.hpp>
+#include <category/execution/ethereum/core/rlp/receipt_rlp.hpp>
 #include <category/execution/ethereum/core/rlp/transaction_rlp.hpp>
+#include <category/execution/ethereum/core/rlp/withdrawal_rlp.hpp>
 #include <category/execution/ethereum/core/transaction.hpp>
 #include <category/execution/ethereum/core/withdrawal.hpp>
+#include <category/execution/ethereum/db/db.hpp>
+#include <category/execution/ethereum/db/ordered_trie.hpp>
 #include <category/execution/ethereum/db/trie_rodb.hpp>
 #include <category/execution/ethereum/db/util.hpp>
-#include <category/execution/ethereum/evmc_host.hpp>
+#include <category/execution/ethereum/event/exec_event_ctypes.h>
+#include <category/execution/ethereum/event/exec_event_recorder.hpp>
+#include <category/execution/ethereum/event/record_block_events.hpp>
+#include <category/execution/ethereum/event/record_consensus_events.hpp>
 #include <category/execution/ethereum/execute_block.hpp>
+#include <category/execution/ethereum/execute_block_header.hpp>
 #include <category/execution/ethereum/execute_transaction.hpp>
+#include <category/execution/ethereum/execution_modalities.hpp>
+#include <category/execution/ethereum/precompiles.hpp>
 #include <category/execution/ethereum/rlp/decode.hpp>
 #include <category/execution/ethereum/state2/block_state.hpp>
 #include <category/execution/ethereum/state3/state.hpp>
+#include <category/execution/ethereum/state_host.hpp>
 #include <category/execution/ethereum/trace/call_frame.hpp>
 #include <category/execution/ethereum/trace/call_tracer.hpp>
 #include <category/execution/ethereum/trace/rlp/call_frame_rlp.hpp>
 #include <category/execution/ethereum/trace/state_tracer.hpp>
 #include <category/execution/ethereum/trace/tracer_config.h>
+#include <category/execution/ethereum/transaction_gas.hpp>
 #include <category/execution/ethereum/tx_context.hpp>
 #include <category/execution/ethereum/types/incarnation.hpp>
 #include <category/execution/ethereum/validate_block.hpp>
 #include <category/execution/ethereum/validate_transaction.hpp>
 #include <category/execution/ethereum/validate_transaction_error.hpp>
+#include <category/execution/monad/chain/chain_factory.hpp>
 #include <category/execution/monad/chain/monad_chain.hpp>
-#include <category/execution/monad/chain/monad_devnet.hpp>
-#include <category/execution/monad/chain/monad_mainnet.hpp>
-#include <category/execution/monad/chain/monad_testnet.hpp>
 #include <category/execution/monad/reserve_balance.hpp>
 #include <category/mpt/db.hpp>
 #include <category/mpt/ondisk_db_config.hpp>
 #include <category/rpc/chain_context_buffer.hpp>
 #include <category/rpc/eth_simulate_block_hash_buffer.hpp>
 #include <category/rpc/lazy_block_hash.hpp>
-#include <category/vm/evm/revision.h>
+#include <category/rpc/null_db.hpp>
+#include <category/rpc/simulate_chain.hpp>
+#include <category/rpc/simulation_error.hpp>
+#include <category/rpc/utils/response_size.hpp>
+#include <category/vm/evm/call_status.hpp>
+#include <category/vm/evm/result.hpp>
+#include <category/vm/evm/revision.hpp>
 #include <category/vm/evm/switch_traits.hpp>
 #include <category/vm/evm/traits.hpp>
 #include <category/vm/vm.hpp>
@@ -80,6 +98,7 @@
 #include <boost/outcome/try.hpp>
 #include <boost/scope_exit.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -93,6 +112,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -100,12 +120,9 @@
 #include <string.h>
 
 #include <ankerl/unordered_dense.h>
-#include <evmc/evmc.h>
-#include <evmc/evmc.hpp>
-#include <nlohmann/json_fwd.hpp>
+#include <nlohmann/json.hpp>
 
 using namespace monad;
-using namespace monad::vm;
 
 namespace
 {
@@ -121,6 +138,8 @@ namespace
         "tracer are supported";
     char const *const CANNOT_TRACE_GENESIS_ERR_MSG =
         "cannot trace genesis block";
+    char const *const CANNOT_TRACE_WITHOUT_DB_ERR_MSG =
+        "cannot trace without a database";
     char const *const RECOVER_SENDER_ERR_MSG = "failed to recover sender";
     char const *const TRANSACTIONS_CONTEXT_ERR_MSG =
         "failed to recover the transactions context";
@@ -130,8 +149,27 @@ namespace
         "failed to recover the grandparent transactions context";
     char const *const TRANSACTION_OUT_OF_BOUNDS_ERR_MSG =
         "transaction out of bounds";
+    namespace eth_simulate_json = monad::rpc::eth_simulateV1::json_fields;
     static ankerl::unordered_dense::segmented_set<Address>
         empty_senders_and_authorities{};
+
+    class StateDb
+    {
+        std::variant<NullDb, TrieRODb> db_;
+
+    public:
+        explicit StateDb(mpt::Db *const db)
+        {
+            if (db != nullptr) {
+                db_.emplace<TrieRODb>(*db);
+            }
+        }
+
+        Db &get()
+        {
+            return std::visit([](Db &db) -> Db & { return db; }, db_);
+        }
+    };
 
     void apply_state_overrides(
         BlockState &block_state, Incarnation const incarnation,
@@ -186,66 +224,56 @@ namespace
             }
 
             // Remove all override
-            if (!state_delta.state.empty()) {
+            if (auto const &state_object = state_delta.state;
+                state_object.has_value()) {
                 state.set_to_state_incarnation(address);
-                update_state(state_delta.state);
+                update_state(*state_object);
             }
         }
-        MONAD_ASSERT(block_state.can_merge(state));
+        MONAD_ASSERT_THROW(
+            block_state.can_merge(state), "failed to apply state override");
         block_state.merge(state);
     }
 
     template <Traits traits>
-    Result<evmc::Result> eth_call_impl(
+    Result<vm::Result> eth_call_impl(
         Chain const &chain, Transaction const &txn, BlockHeader const &header,
         uint64_t const block_number, bytes32_t const &block_id,
-        Address const &sender,
-        std::vector<std::optional<Address>> const &authorities, TrieRODb &tdb,
-        vm::VM &vm, BlockHashBuffer const &buffer,
+        Address const &sender, Db &db, vm::VM &vm,
+        BlockHashBuffer const &buffer,
         monad_state_override const &state_overrides,
-        CallTracerBase &call_tracer, trace::StateTracer &state_tracer)
+        CallTracerBase &call_tracer, trace::StateTracer &state_tracer,
+        Simulation const &execution_mode)
     {
-        Transaction enriched_txn{txn};
-
-        // static_validate_transaction checks sender's signature and chain_id.
-        // However, eth_call doesn't have signature (it can be simulated from
-        // any account). Solving this issue by setting chain_id and signature to
-        // complied values
-        enriched_txn.sc.chain_id = chain.get_chain_id();
-        enriched_txn.sc.r = 1;
-        enriched_txn.sc.s = 1;
-
         BOOST_OUTCOME_TRY(static_validate_transaction<traits>(
-            enriched_txn,
+            txn,
             header.base_fee_per_gas,
             header.excess_blob_gas,
-            chain.get_chain_id()));
+            chain.get_chain_id(),
+            chain.get_blob_schedule(header.timestamp),
+            execution_mode));
 
-        tdb.set_block_and_prefix(block_number, block_id);
-        BlockState block_state{tdb, vm};
+        // Recover the authorities only after static validation, which bounds
+        // the length of the authorization list by the gas limit.
+        std::vector<std::optional<Address>> authorities;
+        authorities.reserve(txn.authorization_list.size());
+        for (auto const &auth : txn.authorization_list) {
+            authorities.emplace_back(recover_authority(auth));
+        }
+        trace::exclude_authorities(state_tracer, authorities);
+
+        db.set_block_and_prefix(block_number, block_id);
+        BlockState block_state{db, vm};
         // avoid conflict with block reward txn
         Incarnation const incarnation{block_number, Incarnation::LAST_TX - 1u};
         apply_state_overrides(block_state, incarnation, state_overrides);
 
         State state{block_state, incarnation};
 
-        // validate_transaction expects nonce to match.
-        // However, eth_call doesn't take a nonce parameter.
-        // Solving the issue by manually setting nonce to match with the
-        // expected nonce
-        enriched_txn.nonce = state.get_nonce(sender);
-
-        // Safe to pass empty code to validation here because the above override
-        // will always mark this transaction as coming from an EOA.
         {
             State state{block_state, incarnation};
-            // validate_transaction expects the sender of a transaction is EOA,
-            // not CA. However, eth_call allows the sender to be CA to simulate
-            // a subroutine. Solving this issue by manually setting account to
-            // be EOA for validation
-            state.set_code(sender, {});
             BOOST_OUTCOME_TRY(validate_ethereum_transaction<traits>(
-                enriched_txn, sender, state, state_tracer));
+                txn, sender, state, state_tracer, execution_mode));
         }
 
         auto const senders = std::vector{sender};
@@ -268,6 +296,7 @@ namespace
                     .senders_and_authorities = senders_and_authorities,
                     .senders = senders,
                     .authorities = authorities_vec,
+                    .mode = execution_mode,
                 };
             }
             else {
@@ -276,21 +305,25 @@ namespace
         }();
 
         auto const tx_context = get_tx_context<traits>(
-            enriched_txn, sender, header, chain.get_chain_id());
+            txn,
+            sender,
+            header,
+            chain.get_chain_id(),
+            chain.get_blob_schedule(header.timestamp));
 
-        EvmcHost<traits> host{
+        StateHost<traits> host{
             call_tracer,
             state_tracer,
             tx_context,
             buffer,
             state,
-            enriched_txn,
+            txn,
             header.base_fee_per_gas,
             0,
             chain_context};
         auto execution_result = ExecuteTransactionNoValidation<traits>{
             chain,
-            enriched_txn,
+            txn,
             sender,
             authorities,
             header,
@@ -298,10 +331,10 @@ namespace
 
         // compute gas_refund and gas_used
         auto const gas_refund = compute_gas_refund<traits>(
-            enriched_txn,
+            txn,
             static_cast<uint64_t>(execution_result.gas_left),
             static_cast<uint64_t>(execution_result.gas_refund));
-        auto const gas_used = enriched_txn.gas_limit - gas_refund;
+        auto const gas_used = txn.gas_limit - gas_refund;
         call_tracer.on_finish(gas_used);
 
         execution_result.gas_refund = static_cast<int64_t>(gas_refund);
@@ -354,14 +387,19 @@ namespace
         BlockState &block_state, LazyBlockHash const &buffer,
         fiber::FiberGroup &tx_exec_pool, enum monad_tracer_config tracer_config)
     {
-        MONAD_ASSERT(transactions.size() == senders.size());
-        MONAD_ASSERT(transactions.size() == authorities.size());
+        MONAD_ASSERT_THROW(
+            transactions.size() == senders.size(),
+            "transactions and senders size mismatch");
+        MONAD_ASSERT_THROW(
+            transactions.size() == authorities.size(),
+            "transactions and authorities size mismatch");
 
         size_t const transactions_size = [&]() {
             if (trace_transaction) {
-                MONAD_ASSERT(
+                MONAD_ASSERT_THROW(
                     transaction_index <
-                    static_cast<uint64_t>(transactions.size()));
+                        static_cast<uint64_t>(transactions.size()),
+                    TRANSACTION_OUT_OF_BOUNDS_ERR_MSG);
                 return transaction_index + 1;
             }
             return transactions.size();
@@ -375,7 +413,8 @@ namespace
             authorities_view{authorities.data(), transactions_size};
 
         // Execute block header
-        execute_block_header<traits>(block_state, header);
+        execute_block_header<traits>(
+            block_state, header, /*exec_recorder=*/nullptr);
         BlockMetrics metrics{};
 
         std::vector<std::unique_ptr<trace::StateTracer>> state_tracers{};
@@ -440,7 +479,8 @@ namespace
                 metrics,
                 noop_call_tracers_view,
                 state_tracers_view,
-                chain_context));
+                chain_context,
+                /*exec_recorder=*/nullptr));
             return Result<nlohmann::json>{std::move(trace)};
         }
         else {
@@ -490,113 +530,36 @@ namespace
                 metrics,
                 noop_call_tracers_view,
                 state_tracers_view,
-                chain_context));
+                chain_context,
+                /*exec_recorder=*/nullptr));
 
             // Compose state traces
             return Result<nlohmann::json>{std::move(traces)};
         }
     }
 
-    void store_output_header(
-        Block const &block, std::vector<Receipt> const &receipts,
-        bytes32_t const &block_hash, std::vector<bytes32_t> const &txn_hashes,
-        nlohmann::json &output)
-    {
-        auto const format_hex = [](auto const &b) {
-            return std::format("0x{}", evmc::hex(b));
-        };
-
-        BlockHeader const &header = block.header;
-
-        // TODO(dhil): Computing the correct information for some of these
-        // fields currently requires a roundtrip to the db. However, in
-        // simulation mode we only have readonly access to the db.
-
-        output["hash"] = format_hex(block_hash);
-        output["parentHash"] = format_hex(header.parent_hash);
-        output["sha3Uncles"] = format_hex(header.ommers_hash);
-        output["miner"] = format_hex(header.beneficiary);
-        {
-            auto const encoded = rlp::encode_block(block);
-            output["size"] = std::format("0x{:x}", encoded.size());
-        }
-        // TODO(dhil): We currently do not have a way to compute roots
-        // information in simulation mode.
-        output["stateRoot"] = format_hex(header.state_root);
-        output["transactionsRoot"] = format_hex(header.transactions_root);
-        output["receiptsRoot"] = format_hex(header.receipts_root);
-        // In the absence of withdrawals we default to `NULL_HASH`.
-        output["withdrawalsRoot"] =
-            format_hex(header.withdrawals_root.value_or(NULL_HASH));
-        {
-            Receipt::Bloom bloom = compute_bloom(receipts);
-            output["logsBloom"] =
-                format_hex(byte_string_view{bloom.data(), bloom.size()});
-        }
-        output["difficulty"] =
-            std::format("0x{}", to_string(header.difficulty, 16));
-        output["number"] = std::format("0x{:x}", header.number);
-        output["gasLimit"] = std::format("0x{:x}", header.gas_limit);
-        output["gasUsed"] = std::format("0x{:x}", header.gas_used);
-        output["timestamp"] = std::format("0x{:x}", header.timestamp);
-        output["extraData"] = format_hex(header.extra_data);
-        output["mixHash"] = format_hex(header.prev_randao);
-        output["nonce"] = std::format("0x0000000000000000");
-        output["baseFeePerGas"] = std::format(
-            "0x{}", to_string(header.base_fee_per_gas.value_or(0), 16));
-        {
-            output["uncles"] = nlohmann::json::array();
-            for (auto const &uncle : block.ommers) {
-                output["uncles"].emplace_back(format_hex(
-                    to_bytes(keccak256(rlp::encode_block_header(uncle)))));
-            }
-        }
-        {
-            output["transactions"] = nlohmann::json::array();
-            for (auto const &txn_hash : txn_hashes) {
-                output["transactions"].emplace_back(format_hex(txn_hash));
-            }
-        }
-        {
-            output["withdrawals"] = nlohmann::json::array();
-            for (auto const &withdrawal :
-                 block.withdrawals.value_or(std::vector<Withdrawal>{})) {
-                output["withdrawals"].emplace_back(nlohmann::json{
-                    {"index", std::format("0x{:x}", withdrawal.index)},
-                    {"validatorIndex",
-                     std::format("0x{:x}", withdrawal.validator_index)},
-                    {"amount", std::format("0x{:x}", withdrawal.amount)},
-                    {"recipient",
-                     std::format("0x{}", evmc::hex(withdrawal.recipient))},
-                });
-            }
-        }
-    }
-
-    void eth_simulate_validate_inputs(
+    Result<void> eth_simulate_validate_inputs(
         size_t max_simulate_blocks, uint64_t default_timestamp_increment,
         std::vector<std::vector<Transaction>> const &calls,
         struct monad_block_override_vec const &block_overrides,
         struct monad_state_override_vec const &state_overrides,
-        BlockHeader const &header, bool const instance_is_monad)
+        BlockHeader const &base_header, bool const instance_is_monad)
     {
-        MONAD_ASSERT_THROW(calls.size() > 0, "empty input");
-        MONAD_ASSERT_THROW(
-            calls.size() <= max_simulate_blocks, "too many blocks");
-        MONAD_ASSERT_THROW(
-            block_overrides.overrides != nullptr,
-            "block overrides pointer is null");
-        MONAD_ASSERT_THROW(
-            state_overrides.overrides != nullptr,
-            "state overrides pointer is null");
+        if (MONAD_UNLIKELY(
+                calls.empty() || calls.size() > max_simulate_blocks ||
+                block_overrides.overrides == nullptr ||
+                state_overrides.overrides == nullptr)) {
+            return SimulationError::InvalidInput;
+        }
         if (instance_is_monad &&
             block_overrides.overrides->withdrawals.has_value()) {
-            MONAD_ASSERT_THROW(
-                block_overrides.overrides->withdrawals->size() == 0,
-                "Withdrawals are not supported on Monad");
+            if (MONAD_UNLIKELY(
+                    !block_overrides.overrides->withdrawals->empty())) {
+                return SimulationError::WithdrawalsNotSupported;
+            }
         }
 
-        BlockHeader previous_header = header;
+        BlockHeader header = base_header;
         for (size_t i = 0; i < block_overrides.size; ++i) {
             auto const &bo = block_overrides.overrides[i];
             // From the specification
@@ -604,194 +567,627 @@ namespace
             // > When overriding multiple blocks, block numbers must
             // > increment. Skipping numbers is allowed and skipped
             // > blocks are included in the response.
-            uint64_t const block_number =
-                bo.number.value_or(previous_header.number + 1);
-            MONAD_ASSERT_THROW(
-                block_number > previous_header.number,
-                "block numbers must be strictly increasing");
-            uint64_t const gap = block_number - previous_header.number;
+            uint64_t const block_number = bo.number.value_or(header.number + 1);
+            if (MONAD_UNLIKELY(block_number <= header.number)) {
+                return SimulationError::BlockNumbersNotIncreasing;
+            }
+            if (MONAD_UNLIKELY(
+                    block_number - base_header.number > max_simulate_blocks)) {
+                return SimulationError::InvalidInput;
+            }
+            uint64_t const gap = block_number - header.number;
             // Possible block number override has been validated; we can
             // partially update our loop carried header.
-            previous_header.number = block_number;
+            header.number = block_number;
 
-            if (bo.time.has_value()) {
-                // > Time must either increase or remain constant
-                // > relative to the previous block. If time is not
-                // > specified, it's incremented by one for each block.
+            // > Time must either increase or remain constant
+            // > relative to the previous block. If time is not
+            // > specified, it's incremented by one for each block.
 
-                // If a gap is wide, then we need to count the synthetic
-                // timestamps before validating the possible block timestamp
-                // override.
-                if (gap > 1) {
-                    // There are `(gap - 1)` synthetic blocks between
-                    // `block_number` and `previous_header.number`.
-                    previous_header.timestamp +=
-                        (gap - 1) * default_timestamp_increment;
-                }
-
-                MONAD_ASSERT_THROW(
-                    previous_header.timestamp <= *bo.time,
-                    "block timestamps must be monotonically increasing");
-                previous_header.timestamp = *bo.time;
+            // Each of the gap - 1 skipped numbers gets a synthetic block.
+            uint64_t const steps = bo.time.has_value() ? gap - 1 : gap;
+            uint64_t advance;
+            if (MONAD_UNLIKELY(
+                    __builtin_mul_overflow(
+                        steps, default_timestamp_increment, &advance) ||
+                    __builtin_add_overflow(
+                        header.timestamp, advance, &header.timestamp))) {
+                return SimulationError::BlockTimestampsNotMonotonic;
             }
-            else {
-                previous_header.timestamp += gap * default_timestamp_increment;
+            if (bo.time.has_value()) {
+                if (MONAD_UNLIKELY(header.timestamp > *bo.time)) {
+                    return SimulationError::BlockTimestampsNotMonotonic;
+                }
+                header.timestamp = *bo.time;
             }
         }
-        MONAD_ASSERT(previous_header.number > header.number);
-        size_t const num_blocks = previous_header.number - header.number;
-        MONAD_ASSERT(num_blocks > 0);
-        MONAD_ASSERT_THROW(
-            num_blocks <= max_simulate_blocks, "too many blocks");
+        if (MONAD_UNLIKELY(header.number <= base_header.number)) {
+            return SimulationError::SimulationHeaderNotAfterBase;
+        }
+        return outcome::success();
     }
 
-    void save_eth_simulate_log_entry(
+    Result<size_t> save_eth_simulate_log_entry(
         Block const &block, std::vector<Receipt> const &receipts,
         std::vector<std::vector<CallFrame>> const &call_frames,
         bytes32_t const &block_hash, std::vector<bytes32_t> const &txn_hashes,
-        nlohmann::json &result)
+        size_t carried_size, size_t const soft_max_size, nlohmann::json &result)
     {
-        MONAD_ASSERT(call_frames.size() == block.transactions.size());
-        MONAD_ASSERT(receipts.size() == block.transactions.size());
-        MONAD_ASSERT(txn_hashes.size() == block.transactions.size());
+        if (MONAD_UNLIKELY(
+                call_frames.size() != block.transactions.size() ||
+                receipts.size() != block.transactions.size() ||
+                txn_hashes.size() != block.transactions.size())) {
+            return SimulationError::InvalidData;
+        }
+
+        // NOTE(dhil): We may slightly over-estimate the size of the output
+        // JSON/CBOR here, because we are basing our estimate on the size of the
+        // in-memory representation.
+        carried_size += rpc::eth_simulateV1::log_entry_size(
+            block, receipts, call_frames, block_hash, txn_hashes);
+
+        MONAD_ASSERT_THROW(
+            carried_size <= soft_max_size,
+            "output size exceeds maximum allowed size");
 
         auto const format_hex = [](auto const &b) {
-            return std::format("0x{}", evmc::hex(b));
+            return std::format("0x{}", to_hex(b));
         };
 
         auto entry = nlohmann::json::object();
 
-        entry["calls"] = nlohmann::json::array();
-        auto &txns = entry["calls"];
+        entry[eth_simulate_json::calls] = nlohmann::json::array();
+        auto &txns = entry[eth_simulate_json::calls];
 
         for (size_t tx_idx = 0; tx_idx < block.transactions.size(); ++tx_idx) {
-            MONAD_ASSERT(call_frames[tx_idx].size() > 0);
+            if (MONAD_UNLIKELY(call_frames[tx_idx].empty())) {
+                return SimulationError::InvalidData;
+            }
             auto call_result = nlohmann::json::object();
 
-            call_result["status"] = std::format(
+            call_result[eth_simulate_json::status] = std::format(
                 "0x{:x}",
-                call_frames[tx_idx][0].status == EVMC_SUCCESS ? 1 : 0);
-            call_result["returnData"] =
+                call_frames[tx_idx][0].status == CallStatus::Success ? 1 : 0);
+            call_result[eth_simulate_json::return_data] =
                 format_hex(call_frames[tx_idx][0].output);
-            call_result["gasUsed"] =
+            call_result[eth_simulate_json::gas_used] =
                 std::format("0x{:x}", call_frames[tx_idx][0].gas_used);
 
-            size_t log_index = 0;
-            if (call_frames[tx_idx][0].status == EVMC_SUCCESS) {
-                call_result["logs"] = nlohmann::json::array();
+            size_t log_index_value = 0;
+            if (call_frames[tx_idx][0].status == CallStatus::Success) {
+                call_result[eth_simulate_json::logs] = nlohmann::json::array();
                 for (auto const &log : receipts[tx_idx].logs) {
-                    call_result["logs"].emplace_back(nlohmann::json{
-                        {"address", format_hex(log.address)},
-                        {"topics", nlohmann::json::array()},
-                        {"data", format_hex(log.data)},
-                        {"blockNumber",
-                         std::format("0x{:x}", block.header.number)},
-                        {
-                            "transactionHash",
-                            format_hex(txn_hashes[tx_idx]),
-                        },
-                        {"transactionIndex", std::format("0x{:x}", tx_idx)},
-                        {"blockHash", format_hex(block_hash)},
-                        {"logIndex", std::format("0x{:x}", log_index++)},
-                        // NOTE(dhil): Geth always emits logs with "removed"
-                        // fixed to `false`.
-                        {"removed", false},
-                    });
+                    call_result[eth_simulate_json::logs].emplace_back(
+                        nlohmann::json{
+                            {eth_simulate_json::address,
+                             format_hex(log.address)},
+                            {eth_simulate_json::topics,
+                             nlohmann::json::array()},
+                            {eth_simulate_json::data, format_hex(log.data)},
+                            {eth_simulate_json::block_number,
+                             std::format("0x{:x}", block.header.number)},
+                            {
+                                eth_simulate_json::transaction_hash,
+                                format_hex(txn_hashes[tx_idx]),
+                            },
+                            {
+                                eth_simulate_json::transaction_index,
+                                std::format("0x{:x}", tx_idx),
+                            },
+                            {eth_simulate_json::block_hash,
+                             format_hex(block_hash)},
+                            {
+                                eth_simulate_json::log_index,
+                                std::format("0x{:x}", log_index_value++),
+                            },
+                            // NOTE(dhil): Geth always emits logs with "removed"
+                            // fixed to `false`.
+                            {eth_simulate_json::removed, false},
+                        });
                     for (auto const &topic : log.topics) {
-                        call_result["logs"].back()["topics"].emplace_back(
-                            format_hex(topic));
+                        call_result[eth_simulate_json::logs]
+                            .back()[eth_simulate_json::topics]
+                            .emplace_back(format_hex(topic));
                     }
                 }
             }
             else {
-                call_result["error"] = {{"message", "execution reverted"}};
+                call_result[eth_simulate_json::error] = {
+                    {eth_simulate_json::message,
+                     eth_simulate_json::execution_reverted}};
             }
 
             txns.emplace_back(std::move(call_result));
         }
-        store_output_header(block, receipts, block_hash, txn_hashes, entry);
+
+        // Add the output header.
+        // TODO(dhil): Computing the correct information for some of these
+        // fields currently requires a roundtrip to the db. However, in
+        // simulation mode we only have readonly access to the db.
+
+        entry[eth_simulate_json::hash] = format_hex(block_hash);
+        entry[eth_simulate_json::parent_hash] =
+            format_hex(block.header.parent_hash);
+        entry[eth_simulate_json::sha3_uncles] =
+            format_hex(block.header.ommers_hash);
+        entry[eth_simulate_json::miner] = format_hex(block.header.beneficiary);
+        {
+            auto const encoded = rlp::encode_block(block);
+            entry[eth_simulate_json::size] =
+                std::format("0x{:x}", encoded.size());
+        }
+        // TODO(dhil): We currently do not have the means to compute the state
+        // root.
+        entry[eth_simulate_json::state_root] =
+            format_hex(block.header.state_root);
+        entry[eth_simulate_json::transactions_root] =
+            format_hex(block.header.transactions_root);
+        entry[eth_simulate_json::receipts_root] =
+            format_hex(block.header.receipts_root);
+        entry[eth_simulate_json::logs_bloom] = format_hex(byte_string_view{
+            block.header.logs_bloom.data(), block.header.logs_bloom.size()});
+        entry[eth_simulate_json::difficulty] =
+            std::format("0x{}", to_string(block.header.difficulty, 16));
+        entry[eth_simulate_json::number] =
+            std::format("0x{:x}", block.header.number);
+        entry[eth_simulate_json::gas_limit] =
+            std::format("0x{:x}", block.header.gas_limit);
+        entry[eth_simulate_json::gas_used] =
+            std::format("0x{:x}", block.header.gas_used);
+        entry[eth_simulate_json::timestamp] =
+            std::format("0x{:x}", block.header.timestamp);
+        entry[eth_simulate_json::extra_data] =
+            format_hex(block.header.extra_data);
+        entry[eth_simulate_json::mix_hash] =
+            format_hex(block.header.prev_randao);
+        entry[eth_simulate_json::nonce] = format_hex(byte_string_view{
+            block.header.nonce.data(), block.header.nonce.size()});
+        // Like geth, report exactly the optional fields the fork puts in the
+        // header, so that the reported fields hash to the reported hash.
+        if (block.header.base_fee_per_gas.has_value()) {
+            entry[eth_simulate_json::base_fee_per_gas] = std::format(
+                "0x{}", to_string(*block.header.base_fee_per_gas, 16));
+        }
+        if (block.header.withdrawals_root.has_value()) {
+            entry[eth_simulate_json::withdrawals_root] =
+                format_hex(*block.header.withdrawals_root);
+        }
+        if (block.header.blob_gas_used.has_value()) {
+            entry[eth_simulate_json::blob_gas_used] =
+                std::format("0x{:x}", *block.header.blob_gas_used);
+        }
+        if (block.header.excess_blob_gas.has_value()) {
+            entry[eth_simulate_json::excess_blob_gas] =
+                std::format("0x{:x}", *block.header.excess_blob_gas);
+        }
+        if (block.header.parent_beacon_block_root.has_value()) {
+            entry[eth_simulate_json::parent_beacon_block_root] =
+                format_hex(*block.header.parent_beacon_block_root);
+        }
+        if (block.header.requests_hash.has_value()) {
+            entry[eth_simulate_json::requests_hash] =
+                format_hex(*block.header.requests_hash);
+        }
+        if (block.header.block_access_list_hash.has_value()) {
+            entry[eth_simulate_json::block_access_list_hash] =
+                format_hex(*block.header.block_access_list_hash);
+        }
+        if (block.header.slot_number.has_value()) {
+            entry[eth_simulate_json::slot_number] =
+                std::format("0x{:x}", *block.header.slot_number);
+        }
+        {
+            entry[eth_simulate_json::uncles] = nlohmann::json::array();
+            for (auto const &uncle : block.ommers) {
+                entry[eth_simulate_json::uncles].emplace_back(format_hex(
+                    to_bytes(keccak256(rlp::encode_block_header(uncle)))));
+            }
+        }
+        {
+            entry[eth_simulate_json::transactions] = nlohmann::json::array();
+            for (auto const &txn_hash : txn_hashes) {
+                entry[eth_simulate_json::transactions].emplace_back(
+                    format_hex(txn_hash));
+            }
+        }
+        {
+            entry[eth_simulate_json::withdrawals] = nlohmann::json::array();
+            for (auto const &withdrawal :
+                 block.withdrawals.value_or(std::vector<Withdrawal>{})) {
+                entry[eth_simulate_json::withdrawals].emplace_back(
+                    nlohmann::json{
+                        {eth_simulate_json::index,
+                         std::format("0x{:x}", withdrawal.index)},
+                        {eth_simulate_json::validator_index,
+                         std::format("0x{:x}", withdrawal.validator_index)},
+                        {eth_simulate_json::amount,
+                         std::format("0x{:x}", withdrawal.amount)},
+                        {eth_simulate_json::address,
+                         std::format("0x{}", to_hex(withdrawal.recipient))},
+                    });
+            }
+        }
+
         result.emplace_back(std::move(entry));
+        return carried_size;
+    }
+
+    // Returns the base fee of a simulated block whose parent is `parent`.
+    std::optional<uint256_t> simulated_base_fee(
+        std::optional<uint256_t> const &base_fee_override,
+        BlockHeader const &parent, Simulation const &execution_mode)
+    {
+        if (base_fee_override.has_value()) {
+            return base_fee_override;
+        }
+        if (inherit_base_fee(execution_mode)) {
+            // On Ethereum configuration we ought to compute the base fee using
+            // the EIP-1559 formula for computing the base fee for the next
+            // block -- however, the code base does not implement this part of
+            // EIP-1559, so we use the Monad rule of inheriting the parent's
+            // base fee instead.
+            return parent.base_fee_per_gas;
+        }
+        return std::nullopt;
+    }
+
+    // Fills the fork-dependent fields of a simulated block header that
+    // do not depend on its execution, following geth's eth_simulateV1.
+    template <Traits traits>
+    Result<void> prepare_block_header(
+        Chain const &chain, BlockHeader const &parent, Block &block)
+    {
+        BlockHeader &header = block.header;
+
+        if constexpr (!traits::eip_3675_active()) {
+            header.difficulty = parent.difficulty;
+        }
+
+        if constexpr (traits::eip_1559_header_active()) {
+            if (!header.base_fee_per_gas.has_value()) {
+                header.base_fee_per_gas = uint256_t{0};
+            }
+        }
+        else {
+            header.base_fee_per_gas = std::nullopt;
+        }
+
+        // Monad does not support withdrawals, but like a real Monad block a
+        // simulated one carries an empty withdrawal list, whose root is
+        // `NULL_ROOT`. Withdrawal overrides are rejected or dropped on Monad
+        // before the block is built.
+        if constexpr (traits::eip_4895_active()) {
+            if constexpr (is_monad_trait_v<traits>) {
+                MONAD_ASSERT_THROW(
+                    !block.withdrawals.has_value() ||
+                        block.withdrawals->empty(),
+                    "simulated Monad block carries withdrawals");
+            }
+            if (!block.withdrawals.has_value()) {
+                block.withdrawals.emplace();
+            }
+            std::vector<byte_string> encoded_withdrawals;
+            encoded_withdrawals.reserve(block.withdrawals->size());
+            for (Withdrawal const &withdrawal : *block.withdrawals) {
+                encoded_withdrawals.emplace_back(
+                    rlp::encode_withdrawal(withdrawal));
+            }
+            header.withdrawals_root = ordered_trie_root(encoded_withdrawals);
+        }
+        else {
+            block.withdrawals = std::nullopt;
+            header.withdrawals_root = std::nullopt;
+        }
+
+        if constexpr (traits::eip_4844_header_active()) {
+            header.excess_blob_gas =
+                parent.excess_blob_gas.has_value()
+                    ? calc_excess_blob_gas<traits>(
+                          parent, chain.get_blob_schedule(header.timestamp))
+                    : 0;
+            uint64_t blob_gas_used = 0;
+            for (Transaction const &tx : block.transactions) {
+                blob_gas_used += get_total_blob_gas(tx);
+            }
+            header.blob_gas_used = blob_gas_used;
+        }
+
+        if constexpr (!traits::eip_4788_active()) {
+            header.parent_beacon_block_root = std::nullopt;
+        }
+
+        // The `execute_block` requires an Ethereum block to carry a requests
+        // hash. Simulation does not validate it (see
+        // `skip_requests_hash_validation`), so this placeholder is replaced by
+        // the computed hash after execution (see `complete_header`).
+        if constexpr (traits::eip_7685_header_active()) {
+            header.requests_hash = bytes32_t{};
+        }
+
+        if constexpr (traits::eip_7843_active()) {
+            // TODO(dhil): Compute block access list.
+            header.block_access_list_hash = bytes32_t{};
+            header.slot_number = parent.slot_number.has_value()
+                                     ? parent.slot_number.value() + 1
+                                     : 0;
+        }
+
+        if constexpr (traits::eip_4844_active()) {
+            if (MONAD_UNLIKELY(
+                    block.header.blob_gas_used.value() >
+                    max_blob_gas_per_block(
+                        chain.get_blob_schedule(block.header.timestamp)))) {
+                return BlockError::GasAboveLimit;
+            }
+        }
+
+        if constexpr (is_evm_trait_v<traits>) {
+            std::vector<byte_string> encoded_transactions;
+            encoded_transactions.reserve(block.transactions.size());
+            for (Transaction const &tx : block.transactions) {
+                encoded_transactions.emplace_back(rlp::encode_transaction(tx));
+            }
+            header.transactions_root = ordered_trie_root(encoded_transactions);
+        }
+
+        return outcome::success();
+    }
+
+    // Finish the header by filling in the receipts root, logs bloom, and
+    // requests hash if available.
+    void complete_header(
+        BlockHeader &header, std::vector<Receipt> const &receipts,
+        std::optional<bytes32_t> const &requests_hash)
+    {
+        if (requests_hash.has_value()) {
+            header.requests_hash = requests_hash;
+        }
+        std::vector<byte_string> encoded_receipts;
+        encoded_receipts.reserve(receipts.size());
+        for (Receipt const &receipt : receipts) {
+            encoded_receipts.emplace_back(rlp::encode_receipt(receipt));
+        }
+        header.receipts_root = ordered_trie_root(encoded_receipts);
+        header.logs_bloom = compute_bloom(receipts);
+    }
+
+    // Executes one simulated block under the fork rules active at its
+    // header.
+    template <Traits traits>
+    Result<std::vector<Receipt>> eth_simulate_execute_block(
+        Chain const &chain, BlockHeader const &parent, Block &block,
+        std::vector<Address> const &senders,
+        std::vector<std::vector<std::optional<Address>>> const &authorities,
+        BlockState &block_state, BlockHashBuffer const &block_hash_buffer,
+        fiber::FiberGroup &tx_exec_pool,
+        std::vector<std::unique_ptr<CallTracerBase>> &call_tracers,
+        std::vector<std::unique_ptr<trace::StateTracer>> &state_tracers,
+        ChainContextBuffer &context_buffer,
+        bool const emit_native_transfer_logs,
+        ExecutionEventRecorder *const exec_recorder,
+        Simulation const &execution_mode)
+    {
+        // Populate fork-dependent header fields.
+        BOOST_OUTCOME_TRY(prepare_block_header<traits>(chain, parent, block));
+
+        auto block_metrics = BlockMetrics{};
+        trace::StateTracer system_call_state_tracer{std::monostate{}};
+        auto chain_context =
+            context_buffer.advance<traits>(senders, authorities);
+        chain_context.mode = execution_mode;
+
+        record_block_start(
+            exec_recorder,
+            bytes32_t{block.header.number},
+            chain.get_chain_id(),
+            block.header,
+            block.header.parent_hash,
+            block.header.number,
+            0,
+            uint128_t{block.header.timestamp} * 1'000'000'000UL,
+            block.transactions.size(),
+            std::nullopt,
+            std::nullopt);
+        record_block_marker_event(
+            exec_recorder, MONAD_EXEC_BLOCK_PERF_EVM_ENTER);
+        std::optional<bytes32_t> requests_hash;
+        BOOST_OUTCOME_TRY(
+            auto receipts,
+            execute_block<traits>(
+                chain,
+                block,
+                senders,
+                authorities,
+                block_state,
+                block_hash_buffer,
+                tx_exec_pool,
+                block_metrics,
+                call_tracers,
+                state_tracers,
+                system_call_state_tracer,
+                chain_context,
+                exec_recorder,
+                emit_native_transfer_logs,
+                &requests_hash));
+        record_block_marker_event(
+            exec_recorder, MONAD_EXEC_BLOCK_PERF_EVM_EXIT);
+
+        complete_header(block.header, receipts, requests_hash);
+        return receipts;
+    }
+
+    template <Traits base_traits>
+    Result<std::vector<Receipt>> eth_simulate_dispatch_block(
+        Chain const &chain, BlockHeader const &parent, Block &block,
+        std::vector<Address> const &senders,
+        std::vector<std::vector<std::optional<Address>>> const &authorities,
+        BlockState &block_state, BlockHashBuffer const &block_hash_buffer,
+        fiber::FiberGroup &tx_exec_pool,
+        std::vector<std::unique_ptr<CallTracerBase>> &call_tracers,
+        std::vector<std::unique_ptr<trace::StateTracer>> &state_tracers,
+        ChainContextBuffer &context_buffer,
+        bool const emit_native_transfer_logs,
+        ExecutionEventRecorder *const exec_recorder,
+        Simulation const &execution_mode)
+    {
+        if constexpr (is_monad_trait_v<base_traits>) {
+            auto const *const monad_chain =
+                dynamic_cast<MonadChain const *>(&chain);
+            MONAD_ASSERT_THROW(
+                monad_chain, "Failed to cast chain to MonadChain");
+            auto const rev =
+                monad_chain->get_monad_revision(block.header.timestamp);
+            SWITCH_MONAD_TRAITS(
+                eth_simulate_execute_block,
+                chain,
+                parent,
+                block,
+                senders,
+                authorities,
+                block_state,
+                block_hash_buffer,
+                tx_exec_pool,
+                call_tracers,
+                state_tracers,
+                context_buffer,
+                emit_native_transfer_logs,
+                exec_recorder,
+                execution_mode);
+        }
+        else {
+            auto const rev =
+                chain.get_revision(block.header.number, block.header.timestamp);
+            SWITCH_EVM_TRAITS(
+                eth_simulate_execute_block,
+                chain,
+                parent,
+                block,
+                senders,
+                authorities,
+                block_state,
+                block_hash_buffer,
+                tx_exec_pool,
+                call_tracers,
+                state_tracers,
+                context_buffer,
+                emit_native_transfer_logs,
+                exec_recorder,
+                execution_mode);
+        }
+        MONAD_ASSERT_THROW(
+            false, "Unreachable code reached in eth_simulate_dispatch_block");
     }
 
     template <Traits traits>
     Result<nlohmann::json> eth_simulate_impl(
         Chain const &chain, std::vector<std::vector<Transaction>> calls,
-        BlockHeader const &header, uint64_t const base_block_number,
+        BlockHeader const &base_header, uint64_t const base_block_number,
         bytes32_t const &block_id, bytes32_t const &grandparent_id,
         std::vector<std::vector<Address>> senders,
         std::vector<std::vector<std::vector<std::optional<Address>>>>
             authorities,
-        mpt::RODb &db, vm::VM &vm, fiber::FiberGroup &tx_exec_pool,
+        mpt::Db *const db, vm::VM &vm, fiber::FiberGroup &tx_exec_pool,
         struct monad_state_override_vec const &state_overrides,
         struct monad_block_override_vec const &block_overrides,
-        uint64_t const gas_limit, size_t const max_calls,
-        bool emit_native_transfer_logs)
+        monad_eth_simulate_config const &config,
+        Simulation const execution_mode,
+        ExecutionEventRecorder *const exec_recorder)
     {
         // TODO(dhil): Decide on the default timestamp increment.
         static constexpr uint64_t DEFAULT_TIMESTAMP_INCREMENT = 1;
 
-        MONAD_ASSERT(calls.size() == senders.size());
-        MONAD_ASSERT(calls.size() == authorities.size());
-        MONAD_ASSERT(calls.size() == state_overrides.size);
-        MONAD_ASSERT(calls.size() == block_overrides.size);
+        // TODO(dhil): Once we have endowed the C API with error codes, then
+        // this error should be returned at startup time rather than request
+        // submission time.
+        if (MONAD_UNLIKELY(config.max_blocks > EthSimulateBlockHashBuffer::N)) {
+            return Result<nlohmann::json>::error_type{
+                SimulationError::UnsupportedMaxBlocksValue};
+        }
+
+        if (MONAD_UNLIKELY(
+                calls.size() != senders.size() ||
+                calls.size() != authorities.size() ||
+                calls.size() != state_overrides.size ||
+                calls.size() != block_overrides.size)) {
+            return Result<nlohmann::json>::error_type{
+                SimulationError::InvalidInput};
+        }
 
         for (size_t i = 0; i < calls.size(); ++i) {
-            MONAD_ASSERT(calls[i].size() == senders[i].size());
-            MONAD_ASSERT(calls[i].size() == authorities[i].size());
+            if (MONAD_UNLIKELY(
+                    calls[i].size() != senders[i].size() ||
+                    calls[i].size() != authorities[i].size())) {
+                return Result<nlohmann::json>::error_type{
+                    SimulationError::InvalidInput};
+            }
         }
 
         // Validate the inputs before constructing the simulation objects. This
-        // validation procedure throws on bad input.
-        eth_simulate_validate_inputs(
-            max_calls,
+        // validation procedure returns an error on bad input.
+        BOOST_OUTCOME_TRY(eth_simulate_validate_inputs(
+            config.max_blocks,
             DEFAULT_TIMESTAMP_INCREMENT,
             calls,
             block_overrides,
             state_overrides,
-            header,
-            is_monad_trait_v<traits>);
+            base_header,
+            is_monad_trait_v<traits>));
 
-        TrieRODb tdb{db};
-        tdb.set_block_and_prefix(base_block_number, block_id);
+        // Calculate the maximum size of the in-memory structures that we are
+        // willing to materialize this simulation.
+        size_t const soft_max_size = padded_max_size(config.max_output_size);
 
-        // Initialize the chain context buffer.
-        auto context_buffer = ChainContextBuffer<traits>{};
+        StateDb state_db{db};
+        state_db.get().set_block_and_prefix(base_block_number, block_id);
+
+        // Initialize the chain context buffer. Without a database the
+        // transactions of the parent and grandparent blocks are unavailable,
+        // so their contexts are left empty.
+        auto context_buffer = ChainContextBuffer{};
         // Load grandparent context if available.
-        if (MONAD_LIKELY(base_block_number > 0)) {
+        if (MONAD_LIKELY(db != nullptr && base_block_number > 0)) {
             auto const grandparent_transactions = monad::get_transactions(
-                db, base_block_number - 1, grandparent_id);
-            MONAD_ASSERT_THROW(
-                grandparent_transactions.has_value(),
-                GRANDPARENT_TRANSACTIONS_CONTEXT_ERR_MSG);
+                *db, base_block_number - 1, grandparent_id);
+            if (MONAD_UNLIKELY(!grandparent_transactions.has_value())) {
+                return Result<nlohmann::json>::error_type{
+                    SimulationError::TransactionsContextUnavailable};
+            }
             auto const &[grandparent_senders, grandparent_authorities] =
                 recover_senders_and_authorities(
                     grandparent_transactions.assume_value());
-            context_buffer.advance(
+            context_buffer.advance<traits>(
                 grandparent_senders, grandparent_authorities);
         }
         // Load parent context.
         std::optional<bytes32_t> base_block_hash = std::nullopt;
-        {
+        if (MONAD_LIKELY(db != nullptr)) {
             auto const parent_transactions =
-                monad::get_transactions(db, base_block_number, block_id);
-            MONAD_ASSERT_THROW(
-                parent_transactions.has_value(),
-                PARENT_TRANSACTIONS_CONTEXT_ERR_MSG);
+                monad::get_transactions(*db, base_block_number, block_id);
+            if (MONAD_UNLIKELY(!parent_transactions.has_value())) {
+                return Result<nlohmann::json>::error_type{
+                    SimulationError::TransactionsContextUnavailable};
+            }
             auto const &[parent_senders, parent_authorities] =
                 recover_senders_and_authorities(
                     parent_transactions.assume_value());
-            context_buffer.advance(parent_senders, parent_authorities);
+            context_buffer.advance<traits>(parent_senders, parent_authorities);
 
             // If the base block is in-flight then we compute a mock block hash
             // using the header and the loaded transactions.
             if (block_id != bytes32_t{}) {
                 Block const base_block{
-                    .header = header,
+                    .header = base_header,
                     .transactions = parent_transactions.assume_value(),
                 };
                 base_block_hash =
                     to_bytes(keccak256(rlp::encode_block(base_block)));
             }
+        }
+        else {
+            // The base block hash cannot be read from a database, so derive
+            // it from the base header.
+            base_block_hash =
+                to_bytes(keccak256(rlp::encode_block_header(base_header)));
         }
 
         // Instantiate the block hash buffer. We simulate on top of the base
@@ -801,70 +1197,70 @@ namespace
 
         // Simulate blocks including possibly synthetic blocks.
         auto result = nlohmann::json::array();
-        BlockHeader previous_header = header;
+        BlockHeader header = base_header;
         std::vector<std::vector<CallFrame>> const empty_call_frames{};
         uint64_t gas_consumed_so_far = 0;
+        size_t carried_size = sizeof(nlohmann::json::array_t);
 
-        auto block_state = BlockState{tdb, vm};
+        auto block_state = BlockState{state_db.get(), vm};
         for (size_t block_idx = 0; block_idx < calls.size(); ++block_idx) {
             auto const &bo = block_overrides.overrides[block_idx];
 
             // First we have to check whether we need to insert synthetic blocks
             // to fill in the gap between the previous block and block induced
             // by `block_idx`.
-            size_t const gap = bo.number.value_or(previous_header.number + 1) -
-                               previous_header.number;
+            size_t const gap =
+                bo.number.value_or(header.number + 1) - header.number;
             // No-op for gap == 1.
             for (size_t i = 1; i < gap; ++i) {
-                BlockHeader const synthetic_header{
-                    .parent_hash =
-                        block_hash_buffer.get(previous_header.number),
-                    .number = previous_header.number + 1,
-                    // NOTE(dhil): Synthetic blocks carry forward the previous
-                    // gas limit.
-                    .gas_limit = previous_header.gas_limit,
-                    // TODO(dhil): Better Monad timestamp simulation (e.g. pack
-                    // multiple blocks into the same timestamp).
-                    .timestamp =
-                        previous_header.timestamp + DEFAULT_TIMESTAMP_INCREMENT,
-                    // NOTE(dhil): Synthetic blocks carry forward the block
-                    // beneficiary.
-                    .beneficiary = previous_header.beneficiary,
-                };
-                Block const synthetic_block{
-                    .header = synthetic_header,
+                Block synthetic_block{
+                    .header =
+                        BlockHeader{
+                            .parent_hash = block_hash_buffer.get(header.number),
+                            .number = header.number + 1,
+                            // NOTE(dhil): Synthetic blocks carry forward the
+                            // previous gas limit.
+                            .gas_limit = header.gas_limit,
+                            // TODO(dhil): Better Monad timestamp simulation
+                            // (e.g. pack multiple blocks into the same
+                            // timestamp).
+                            .timestamp =
+                                header.timestamp + DEFAULT_TIMESTAMP_INCREMENT,
+                            // NOTE(dhil): Synthetic blocks carry forward the
+                            // block beneficiary.
+                            .beneficiary = header.beneficiary,
+                            .base_fee_per_gas = simulated_base_fee(
+                                std::nullopt, header, execution_mode),
+                            .parent_beacon_block_root = bytes32_t{},
+                        },
                 };
 
-                auto block_metrics = BlockMetrics{};
                 auto call_tracers =
                     std::vector<std::unique_ptr<CallTracerBase>>{};
                 auto state_tracers =
                     std::vector<std::unique_ptr<trace::StateTracer>>{};
-                trace::StateTracer system_call_state_tracer{std::monostate{}};
 
-                static std::vector<Address> empty_senders{};
-                static std::vector<std::vector<std::optional<Address>>>
+                static std::vector<Address> const empty_senders{};
+                static std::vector<std::vector<std::optional<Address>>> const
                     empty_authorities{};
-
-                auto const chain_context =
-                    context_buffer.advance(empty_senders, empty_authorities);
 
                 BOOST_OUTCOME_TRY(
                     auto const receipts,
-                    execute_block<traits>(
+                    eth_simulate_dispatch_block<traits>(
                         chain,
+                        header,
                         synthetic_block,
                         empty_senders,
                         empty_authorities,
                         block_state,
                         block_hash_buffer,
                         tx_exec_pool,
-                        block_metrics,
                         call_tracers,
                         state_tracers,
-                        system_call_state_tracer,
-                        chain_context,
-                        emit_native_transfer_logs));
+                        context_buffer,
+                        config.emit_native_transfer_logs,
+                        exec_recorder,
+                        execution_mode));
 
                 // NOTE(dhil): Synthetic blocks are free, so we don't update
                 // `gas_consumed_so_far`.
@@ -873,47 +1269,69 @@ namespace
                     rlp::encode_block_header(synthetic_block.header)));
                 block_hash_buffer.advance(synthetic_block_hash);
 
-                save_eth_simulate_log_entry(
-                    synthetic_block,
-                    receipts,
-                    empty_call_frames,
-                    synthetic_block_hash,
-                    {},
-                    result);
+                (void)record_block_result(
+                    exec_recorder,
+                    BlockExecOutput{
+                        .eth_header = synthetic_block.header,
+                        .eth_block_hash = synthetic_block_hash});
+                if (config.event_record_opts.emit_mock_consensus_events) {
+                    record_mock_consensus_events(
+                        exec_recorder,
+                        bytes32_t{synthetic_block.header.number},
+                        synthetic_block.header.number);
+                }
 
-                previous_header = synthetic_block.header;
+                BOOST_OUTCOME_TRY(
+                    carried_size,
+                    save_eth_simulate_log_entry(
+                        synthetic_block,
+                        receipts,
+                        empty_call_frames,
+                        synthetic_block_hash,
+                        {},
+                        carried_size,
+                        soft_max_size,
+                        result));
+
+                header = synthetic_block.header;
             }
             // By this point it must be the case that the distance between the
             // previous block and the block we are about to construct is
             // exactly 1.
-            MONAD_ASSERT(
-                bo.number.value_or(previous_header.number + 1) -
-                    previous_header.number ==
-                1);
+            if (MONAD_UNLIKELY(
+                    bo.number.value_or(header.number + 1) - header.number !=
+                    1)) {
+                return Result<nlohmann::json>::error_type{
+                    SimulationError::InvalidBlockGap};
+            }
 
             // Construct the block header.
             BlockHeader const current_header{
-                .parent_hash = block_hash_buffer.get(previous_header.number),
+                .parent_hash = block_hash_buffer.get(header.number),
                 .prev_randao = bo.prev_randao.value_or(bytes32_t{}),
                 // NOTE(dhil): The possible increment by one is correct by
                 // construction of the synthetic blocks.
-                .number = bo.number.value_or(previous_header.number + 1),
+                .number = bo.number.value_or(header.number + 1),
                 // NOTE(dhil): The default is to inherit the **previous**
                 // header's gas limit irrespective of whether it is a real
                 // block, a synthetic block, or a user-defined block.
-                .gas_limit = bo.gas_limit.value_or(previous_header.gas_limit),
+                .gas_limit = bo.gas_limit.value_or(header.gas_limit),
                 // TODO(dhil): Better Monad timestamp simulation (e.g. pack
                 // multiple blocks into the same timestamp).
                 .timestamp = bo.time.value_or(
-                    previous_header.timestamp + DEFAULT_TIMESTAMP_INCREMENT),
-                .beneficiary =
-                    bo.fee_recipient.value_or(previous_header.beneficiary),
-                .base_fee_per_gas = bo.base_fee_per_gas,
+                    header.timestamp + DEFAULT_TIMESTAMP_INCREMENT),
+                .beneficiary = bo.fee_recipient.value_or(header.beneficiary),
+                .base_fee_per_gas = simulated_base_fee(
+                    bo.base_fee_per_gas, header, execution_mode),
+                .parent_beacon_block_root = bytes32_t{},
             };
 
             // Construct state
             // State overrides are applied with an incarnation in the *previous*
             // block, rather than with the current header's block number.
+            // TODO(ken): state overrides are not recorded by execution events,
+            //   but eventually should be. This will wait until the release of
+            //   the execution events V2 schema
             auto const override_incarnation = Incarnation{
                 base_block_number + block_idx, Incarnation::LAST_TX - 1u};
             apply_state_overrides(
@@ -921,8 +1339,9 @@ namespace
                 override_incarnation,
                 state_overrides.overrides[block_idx]);
 
-            // Patch up transactions with valid chain_id, signature, and nonce
-            // so that they can pass validation in execute_block.
+            // Assign each transaction the sender's next nonce. The transactions
+            // keep the zero signature they arrive with: simulation skips the
+            // signature check, so their hashes cover the zero signature.
             {
                 State state{block_state, override_incarnation};
 
@@ -930,18 +1349,11 @@ namespace
                      ++tx_idx) {
                     Transaction &tx = calls[block_idx][tx_idx];
 
-                    tx.sc.chain_id = chain.get_chain_id();
-                    tx.sc.r = 1;
-                    tx.sc.s = 1;
-
-                    // Update tx.nonce to match the expected nonce in the
-                    // current block state.
                     tx.nonce = state.get_nonce(senders[block_idx][tx_idx]);
                     state.set_nonce(senders[block_idx][tx_idx], tx.nonce + 1);
                 }
             }
 
-            auto block_metrics = BlockMetrics{};
             auto call_frames = std::vector<std::vector<CallFrame>>{};
             call_frames.reserve(calls[block_idx].size());
             auto call_tracers = std::vector<std::unique_ptr<CallTracerBase>>{};
@@ -949,18 +1361,23 @@ namespace
             auto state_tracers =
                 std::vector<std::unique_ptr<trace::StateTracer>>{};
             state_tracers.reserve(calls[block_idx].size());
-            trace::StateTracer system_call_state_tracer{std::monostate{}};
+
+            size_t const remaining_size =
+                config.max_output_size > carried_size
+                    ? config.max_output_size - carried_size
+                    : 0;
+            size_t const call_tracer_max_size = std::max<size_t>(
+                1UL, // 1 byte minimum.
+                remaining_size /
+                    std::max<size_t>(1UL, calls[block_idx].size()));
 
             for (Transaction const &tx : calls[block_idx]) {
                 call_frames.emplace_back();
-                call_tracers.emplace_back(
-                    std::make_unique<CallTracer>(tx, call_frames.back()));
+                call_tracers.emplace_back(std::make_unique<CallTracer>(
+                    tx, call_frames.back(), call_tracer_max_size));
                 state_tracers.emplace_back(
                     std::make_unique<trace::StateTracer>());
             }
-
-            auto const chain_context = context_buffer.advance(
-                senders[block_idx], authorities[block_idx]);
 
             auto block = Block{
                 .header = current_header,
@@ -971,20 +1388,29 @@ namespace
 
             BOOST_OUTCOME_TRY(
                 auto const receipts,
-                execute_block<traits>(
+                eth_simulate_dispatch_block<traits>(
                     chain,
+                    header,
                     block,
                     senders[block_idx],
                     authorities[block_idx],
                     block_state,
                     block_hash_buffer,
                     tx_exec_pool,
-                    block_metrics,
                     call_tracers,
                     state_tracers,
-                    system_call_state_tracer,
-                    chain_context,
-                    emit_native_transfer_logs));
+                    context_buffer,
+                    config.emit_native_transfer_logs,
+                    exec_recorder,
+                    execution_mode));
+
+            for (auto const &call_tracer : call_tracers) {
+                static_cast<CallTracer const &>(*call_tracer)
+                    .check_size_limit();
+            }
+
+            // The next block derives its defaults from the executed header.
+            BlockHeader const executed_header = block.header;
 
             // Receipts have cumulative gas_used (YP eq. 22), so
             // the last receipt's value is the total for the block.
@@ -993,21 +1419,24 @@ namespace
 
             // Check whether the gas limit has been exceeded.
             // Gas accumulator overflow check.
-            MONAD_ASSERT_THROW(
-                !(gas_used > 0 &&
-                  gas_consumed_so_far >
-                      std::numeric_limits<uint64_t>::max() - gas_used),
-                "gas limit exceeded");
+            if (MONAD_UNLIKELY(
+                    gas_used > 0 &&
+                    gas_consumed_so_far >
+                        std::numeric_limits<uint64_t>::max() - gas_used)) {
+                return Result<nlohmann::json>::error_type{
+                    SimulationError::GasLimitExceeded};
+            }
             // No overflow. Add the consumed gas.
             gas_consumed_so_far += gas_used;
             // We may have exceeded the gas limit.
-            MONAD_ASSERT_THROW(
-                gas_consumed_so_far <= gas_limit, "gas limit exceeded");
+            if (MONAD_UNLIKELY(gas_consumed_so_far > config.gas_limit)) {
+                return Result<nlohmann::json>::error_type{
+                    SimulationError::GasLimitExceeded};
+            }
 
             // Patch up the block header for results reporting.
             block.header.gas_used = gas_used;
             if constexpr (is_monad_trait_v<traits>) {
-                block.header.withdrawals_root = NULL_HASH;
                 if (!bo.gas_limit.has_value() && header.gas_limit == 0) {
                     block.header.gas_limit = gas_used;
                 }
@@ -1017,6 +1446,17 @@ namespace
                 to_bytes(keccak256(rlp::encode_block_header(block.header)));
             block_hash_buffer.advance(block_hash);
 
+            (void)record_block_result(
+                exec_recorder,
+                BlockExecOutput{
+                    .eth_header = block.header, .eth_block_hash = block_hash});
+            if (config.event_record_opts.emit_mock_consensus_events) {
+                record_mock_consensus_events(
+                    exec_recorder,
+                    bytes32_t{block.header.number},
+                    block.header.number);
+            }
+
             std::vector<bytes32_t> txn_hashes{};
             txn_hashes.reserve(block.transactions.size());
             for (Transaction const &txn : block.transactions) {
@@ -1024,13 +1464,72 @@ namespace
                     to_bytes(keccak256(rlp::encode_transaction(txn))));
             }
 
-            save_eth_simulate_log_entry(
-                block, receipts, call_frames, block_hash, txn_hashes, result);
+            BOOST_OUTCOME_TRY(
+                carried_size,
+                save_eth_simulate_log_entry(
+                    block,
+                    receipts,
+                    call_frames,
+                    block_hash,
+                    txn_hashes,
+                    carried_size,
+                    soft_max_size,
+                    result));
 
-            previous_header = current_header;
+            header = executed_header;
         }
 
         return result;
+    }
+
+    void
+    record_eth_simulate_exception(ExecutionEventRecorder *const exec_recorder)
+    {
+        // If we have an active recorder and an open block, record
+        // termination-by-exception as the POSIX domain error code ECANCELED
+        if (exec_recorder != nullptr &&
+            exec_recorder->get_block_start_seqno() != 0) {
+            (void)record_block_result(
+                exec_recorder,
+                BOOST_OUTCOME_SYSTEM_ERROR2_NAMESPACE::errc::
+                    operation_canceled);
+        }
+    }
+
+    // Constructs the chain for an eth_simulateV1 request. A non-negative
+    // `config.revision` fixes the fork of every simulated block.
+    Result<std::unique_ptr<Chain>> make_eth_simulate_chain(
+        monad_eth_simulate_config const &config, BlockHeader const &base_header)
+    {
+        auto chain = make_chain(config.chain_config);
+        if (config.revision < 0) {
+            // EthereumMainnet::get_revision asserts on blocks before the
+            // earliest supported fork. Simulated blocks only move forward from
+            // the base block,  so checking the base block suffices.
+            if (MONAD_UNLIKELY(
+                    config.chain_config == CHAIN_CONFIG_ETHEREUM_MAINNET &&
+                    base_header.timestamp <
+                        eth_forks::SHANGHAI_ACTIVATION_TIMESTAMP &&
+                    base_header.number <
+                        constants::EARLIEST_SUPPORTED_ETH_BLOCK_NUMBER)) {
+                return SimulationError::UnsupportedBaseRevision;
+            }
+            return chain;
+        }
+        if (MONAD_UNLIKELY(
+                config.chain_config != CHAIN_CONFIG_ETHEREUM_MAINNET &&
+                config.chain_config != CHAIN_CONFIG_HIVE_NET)) {
+            return SimulationError::RevisionPinningNotSupported;
+        }
+        // Range-check before the cast: out-of-range enum values are undefined.
+        if (MONAD_UNLIKELY(
+                config.revision > static_cast<int32_t>(EvmRevision::Max) ||
+                !SimulateEvmChain::is_supported_revision(
+                    static_cast<EvmRevision>(config.revision)))) {
+            return SimulationError::UnsupportedPinnedRevision;
+        }
+        return std::unique_ptr<Chain>{std::make_unique<SimulateEvmChain>(
+            std::move(chain), static_cast<EvmRevision>(config.revision))};
     }
 }
 
@@ -1180,64 +1679,95 @@ namespace
 
 struct monad_executor
 {
-    Pool low_gas_pool_;
-    Pool high_gas_pool_;
+    // IMPORTANT: members are destroyed in reverse declaration order. Pools and
+    // fiber groups drain queued requests on destruction, so each is declared
+    // after every member those requests use (including other pools).
 
-    // Shared thread pool for trace operations (reduces thread count)
-    fiber::FiberThreadPool trace_thread_pool_;
+    // Null when the executor runs without a database, in which case requests
+    // execute against an empty world (see `NullDb`).
+    std::unique_ptr<mpt::Db> db_;
 
-    // Fiber groups sharing the trace thread pool
-    Group trace_block_group_; // Limits concurrent trace requests
-    Group trace_tx_exec_group_; // Executes transactions within trace blocks
-
-    // Sequence number for each call. This is used as a priority of the request,
-    // requests started earlier have higher priority.
-    std::atomic<uint64_t> call_seq_no_{0};
-
-    mpt::RODb db_;
+    // Secondary timeline, opened when active; shares db_'s service thread
+    // and node cache. On archive nodes after the offline promote this is the
+    // frozen slot-encoded history that serves pre-cutoff versions the
+    // page-encoded primary does not have.
+    std::optional<mpt::Db> secondary_db_;
 
     // The VM for executing eth calls needs to unconditionally use the
     // interpreter rather than the compiler. If it uses the compiler, then
     // out-of-gas errors can be misreported as generic failures.
     vm::VM vm_{vm::VM::InterpreterOnly};
 
+    Pool high_gas_pool_;
+    Pool low_gas_pool_;
+
+    // Shared thread pool for trace operations (reduces thread count)
+    fiber::FiberThreadPool trace_thread_pool_;
+
+    // Fiber groups sharing the trace thread pool
+    Group trace_tx_exec_group_; // Executes transactions within trace blocks
+    Group trace_block_group_; // Limits concurrent trace requests
+
+    // Sequence number for each call. This is used as a priority of the request,
+    // requests started earlier have higher priority.
+    std::atomic<uint64_t> call_seq_no_{0};
+
+    static mpt::ReadOnlyOnDiskDbConfig make_db_config(
+        std::string const &triedb_path, uint64_t const node_lru_max_mem)
+    {
+        std::error_code ec;
+        MONAD_ASSERT_PRINTF(
+            !std::filesystem::is_directory(triedb_path, ec),
+            "%s is a directory, but a database is the single storage device it "
+            "lives on; name that device.",
+            triedb_path.c_str());
+        return mpt::ReadOnlyOnDiskDbConfig{
+            .dbname_path = triedb_path, .node_lru_max_mem = node_lru_max_mem};
+    }
+
+    // The primary owns everything from its earliest version upward; only
+    // versions below that floor fall through to the secondary (the strictly
+    // older history). Availability is re-validated inside the read path, so
+    // a version trimmed between here and the read fails the same way it
+    // always has. Returns null when the executor runs without a database.
+    mpt::Db *select_db(uint64_t const block_number)
+    {
+        if (db_ == nullptr) {
+            return nullptr;
+        }
+        if (block_number >= db_->get_earliest_version() ||
+            !secondary_db_.has_value()) {
+            return db_.get();
+        }
+        return &*secondary_db_;
+    }
+
     monad_executor(
         monad_executor_pool_config const &low_pool_config,
         monad_executor_pool_config const &high_pool_config,
         monad_executor_pool_config const &block_pool_config,
-        unsigned const tx_exec_num_fibers,
-        uint64_t const node_lru_max_mem, std::string const &triedb_path)
-        : low_gas_pool_{Pool::Type::low, low_pool_config}
+        unsigned const tx_exec_num_fibers, uint64_t const node_lru_max_mem,
+        std::optional<std::string> const &triedb_path)
+        : db_{
+              triedb_path.has_value()
+                  ? std::make_unique<mpt::Db>(
+                        make_db_config(*triedb_path, node_lru_max_mem))
+                  : nullptr}
+        , secondary_db_{db_ ? db_->open_secondary_timeline() : std::nullopt}
         , high_gas_pool_{Pool::Type::high, high_pool_config}
+        , low_gas_pool_{Pool::Type::low, low_pool_config}
         , trace_thread_pool_{block_pool_config.num_threads, true}
-        , trace_block_group_{
-              block_pool_config.queue_limit,
-              std::chrono::seconds(block_pool_config.timeout_sec),
-              trace_thread_pool_.create_fiber_group(block_pool_config.num_fibers)}
         , trace_tx_exec_group_{
               block_pool_config.queue_limit,
               std::chrono::seconds(block_pool_config.timeout_sec),
               trace_thread_pool_.create_fiber_group(tx_exec_num_fibers)}
-        , db_{[&] {
-            std::vector<std::filesystem::path> paths;
-            if (std::filesystem::is_directory(triedb_path)) {
-                for (auto const &file :
-                     std::filesystem::directory_iterator(triedb_path)) {
-                    paths.emplace_back(file.path());
-                }
-            }
-            else {
-                paths.emplace_back(triedb_path);
-            }
-
-            // create the db instances on the PriorityPool thread so all the
-            // thread local storage gets instantiated on the one thread its
-            // used
-            auto const config = mpt::ReadOnlyOnDiskDbConfig{
-                .dbname_paths = paths, .node_lru_max_mem = node_lru_max_mem};
-            return mpt::RODb{config};
-        }()}
+        , trace_block_group_{
+              block_pool_config.queue_limit,
+              std::chrono::seconds(block_pool_config.timeout_sec),
+              trace_thread_pool_.create_fiber_group(block_pool_config.num_fibers)}
     {
+        MONAD_ASSERT(!db_ || db_->is_read_only());
+        MONAD_ASSERT(!secondary_db_ || secondary_db_->is_read_only());
     }
 
     monad_executor(monad_executor const &) = delete;
@@ -1249,7 +1779,8 @@ struct monad_executor
         uint64_t const block_number, bytes32_t const &block_id,
         monad_state_override const *const overrides,
         void (*complete)(monad_executor_result *, void *user), void *const user,
-        monad_tracer_config const tracer_config, bool const gas_specified)
+        monad_tracer_config const tracer_config,
+        size_t const call_tracer_max_size, bool const gas_specified)
     {
         monad_executor_result *const result = new monad_executor_result();
 
@@ -1269,6 +1800,7 @@ struct monad_executor
             complete,
             user,
             tracer_config,
+            call_tracer_max_size,
             gas_specified,
             std::chrono::steady_clock::now(),
             call_seq_no_.fetch_add(1, std::memory_order_relaxed),
@@ -1282,13 +1814,14 @@ struct monad_executor
         uint64_t const block_number, bytes32_t const &block_id,
         monad_state_override const *const overrides,
         void (*complete)(monad_executor_result *, void *user), void *const user,
-        monad_tracer_config const tracer_config, bool const gas_specified,
+        monad_tracer_config const tracer_config,
+        size_t const call_tracer_max_size, bool const gas_specified,
         std::chrono::steady_clock::time_point const call_begin,
         uint64_t const eth_call_seq_no, monad_executor_result *const result,
         Pool &active_pool)
     {
         if (!active_pool.try_enqueue()) {
-            result->status_code = EVMC_REJECTED;
+            result->status_code = std::to_underlying(CallStatus::Rejected);
             result->message = strdup(EXCEED_QUEUE_SIZE_ERR_MSG);
             MONAD_ASSERT(result->message);
             complete(result, user);
@@ -1305,14 +1838,16 @@ struct monad_executor
              block_header = block_header,
              block_number = block_number,
              block_id = block_id,
-             &db = db_,
+             db = select_db(block_number),
              sender = sender,
              result = result,
              complete = complete,
              user = user,
              state_overrides = overrides,
+             call_tracer_max_size = call_tracer_max_size,
              tracer_config = tracer_config,
              gas_specified = gas_specified,
+             execution_mode = Simulation{false},
              active_pool = &active_pool] {
                 active_pool->queued_count.fetch_sub(
                     1, std::memory_order_relaxed);
@@ -1327,19 +1862,12 @@ struct monad_executor
                     // check for timeout
                     if (std::chrono::steady_clock::now() - call_begin >
                         active_pool->timeout) {
-                        result->status_code = EVMC_REJECTED;
+                        result->status_code =
+                            std::to_underlying(CallStatus::Rejected);
                         result->message = strdup(TIMEOUT_ERR_MSG);
                         MONAD_ASSERT(result->message);
                         complete(result, user);
                         return;
-                    }
-
-                    std::vector<std::optional<Address>> authorities(
-                        orig_txn.authorization_list.size());
-                    for (auto j = 0u; j < orig_txn.authorization_list.size();
-                         ++j) {
-                        authorities[j] =
-                            recover_authority(orig_txn.authorization_list[j]);
                     }
 
                     auto transaction = orig_txn;
@@ -1354,31 +1882,19 @@ struct monad_executor
                         transaction.gas_limit = MONAD_ETH_CALL_LOW_GAS_LIMIT;
                     }
 
-                    auto const chain =
-                        [chain_config] -> std::unique_ptr<Chain> {
-                        switch (chain_config) {
-                        case CHAIN_CONFIG_ETHEREUM_MAINNET:
-                            return std::make_unique<EthereumMainnet>();
-                        case CHAIN_CONFIG_MONAD_DEVNET:
-                            return std::make_unique<MonadDevnet>();
-                        case CHAIN_CONFIG_MONAD_TESTNET:
-                            return std::make_unique<MonadTestnet>();
-                        case CHAIN_CONFIG_MONAD_MAINNET:
-                            return std::make_unique<MonadMainnet>();
-                        case CHAIN_CONFIG_HIVE_NET:
-                            return std::make_unique<HiveNet>();
-                        }
-                        MONAD_ASSERT(false);
-                    }();
+                    auto const chain = make_chain(chain_config);
 
                     LazyBlockHash block_hash_buffer{db, block_number};
-                    TrieRODb tdb{db};
+                    StateDb state_db{db};
                     std::vector<CallFrame> call_frames;
                     nlohmann::json state_trace;
                     std::unique_ptr<CallTracerBase> call_tracer =
                         tracer_config == CALL_TRACER
-                            ? std::unique_ptr<CallTracerBase>{std::make_unique<
-                                  CallTracer>(transaction, call_frames)}
+                            ? std::unique_ptr<
+                                  CallTracerBase>{std::make_unique<CallTracer>(
+                                  transaction,
+                                  call_frames,
+                                  call_tracer_max_size)}
                             : std::unique_ptr<CallTracerBase>{
                                   std::make_unique<NoopCallTracer>()};
                     auto state_tracer = [&]() -> trace::StateTracer {
@@ -1396,16 +1912,15 @@ struct monad_executor
                                 state_trace,
                                 sender,
                                 block_header.beneficiary,
-                                transaction.to,
-                                authorities};
+                                transaction.to};
                         }
                         MONAD_ASSERT(false);
                     }();
 
-                    auto const res = [&]() -> Result<evmc::Result> {
+                    auto const res = [&]() -> Result<vm::Result> {
                         if (chain_config == CHAIN_CONFIG_ETHEREUM_MAINNET ||
                             chain_config == CHAIN_CONFIG_HIVE_NET) {
-                            monad_eth_revision const rev = chain->get_revision(
+                            EvmRevision const rev = chain->get_revision(
                                 block_header.number, block_header.timestamp);
                             SWITCH_EVM_TRAITS(
                                 eth_call_impl,
@@ -1415,13 +1930,13 @@ struct monad_executor
                                 block_number,
                                 block_id,
                                 sender,
-                                authorities,
-                                tdb,
+                                state_db.get(),
                                 vm_,
                                 block_hash_buffer,
                                 *state_overrides,
                                 *call_tracer,
-                                state_tracer);
+                                state_tracer,
+                                execution_mode);
                             MONAD_ASSERT(false);
                         }
                         else {
@@ -1437,21 +1952,21 @@ struct monad_executor
                                 block_number,
                                 block_id,
                                 sender,
-                                authorities,
-                                tdb,
+                                state_db.get(),
                                 vm_,
                                 block_hash_buffer,
                                 *state_overrides,
                                 *call_tracer,
-                                state_tracer);
+                                state_tracer,
+                                execution_mode);
                             MONAD_ASSERT(false);
                         }
                     }();
 
                     if (override_with_low_gas_retry_if_oog &&
                         ((res.has_value() &&
-                          (res.value().status_code == EVMC_OUT_OF_GAS ||
-                           res.value().status_code == EVMC_REVERT)) ||
+                          (res.value().status_code == CallStatus::OutOfGas ||
+                           res.value().status_code == CallStatus::Revert)) ||
                          (res.has_error() &&
                           res.error() == TransactionError::
                                              IntrinsicGasGreaterThanLimit))) {
@@ -1466,17 +1981,23 @@ struct monad_executor
                             complete,
                             user,
                             tracer_config,
+                            call_tracer_max_size,
                             call_begin,
                             eth_call_seq_no,
                             result);
                         return;
                     }
                     if (MONAD_UNLIKELY(res.has_error())) {
-                        result->status_code = EVMC_REJECTED;
+                        result->status_code =
+                            std::to_underlying(CallStatus::Rejected);
                         result->message = strdup(res.error().message().c_str());
                         MONAD_ASSERT(result->message);
                         complete(result, user);
                         return;
+                    }
+                    if (tracer_config == CALL_TRACER) {
+                        static_cast<CallTracer const &>(*call_tracer)
+                            .check_size_limit();
                     }
                     call_complete(
                         transaction,
@@ -1488,13 +2009,15 @@ struct monad_executor
                         state_trace);
                 }
                 catch (MonadException const &e) {
-                    result->status_code = EVMC_INTERNAL_ERROR;
+                    result->status_code =
+                        std::to_underlying(CallStatus::InternalError);
                     result->message = strdup(e.message());
                     MONAD_ASSERT(result->message);
                     complete(result, user);
                 }
                 catch (...) {
-                    result->status_code = EVMC_INTERNAL_ERROR;
+                    result->status_code =
+                        std::to_underlying(CallStatus::InternalError);
                     result->message = strdup(UNEXPECTED_EXCEPTION_ERR_MSG);
                     MONAD_ASSERT(result->message);
                     complete(result, user);
@@ -1503,23 +2026,23 @@ struct monad_executor
     }
 
     void call_complete(
-        Transaction const &transaction, evmc::Result const &evmc_result,
+        Transaction const &transaction, vm::Result const &res,
         monad_executor_result *const result,
         void (*complete)(monad_executor_result *, void *user), void *const user,
         std::vector<CallFrame> const &call_frames,
         nlohmann::json const &state_trace)
     {
-        result->status_code = evmc_result.status_code;
+        result->status_code = std::to_underlying(res.status_code);
         result->gas_used =
-            static_cast<int64_t>(transaction.gas_limit) - evmc_result.gas_left;
-        result->gas_refund = evmc_result.gas_refund;
-        if (evmc_result.output_size > 0) {
-            result->output_data = new uint8_t[evmc_result.output_size];
-            result->output_data_len = evmc_result.output_size;
+            static_cast<int64_t>(transaction.gas_limit) - res.gas_left;
+        result->gas_refund = res.gas_refund;
+        if (res.output_size > 0) {
+            result->output_data = new uint8_t[res.output_size];
+            result->output_data_len = res.output_size;
             memcpy(
                 (uint8_t *)result->output_data,
-                evmc_result.output_data,
-                evmc_result.output_size);
+                res.output_data,
+                res.output_size);
         }
         else {
             result->output_data = nullptr;
@@ -1560,11 +2083,14 @@ struct monad_executor
         monad_state_override const *const overrides,
         void (*complete)(monad_executor_result *, void *user), void *const user,
         monad_tracer_config const tracer_config,
+        size_t const call_tracer_max_size,
         std::chrono::steady_clock::time_point const call_begin,
         auto const eth_call_seq_no, monad_executor_result *const result)
     {
         // retry in high gas limit pool
-        MONAD_ASSERT(orig_txn.gas_limit > MONAD_ETH_CALL_LOW_GAS_LIMIT);
+        MONAD_ASSERT_THROW(
+            orig_txn.gas_limit > MONAD_ETH_CALL_LOW_GAS_LIMIT,
+            "retry_in_high_pool called with low gas limit");
 
         submit_eth_call_to_pool(
             chain_config,
@@ -1577,6 +2103,7 @@ struct monad_executor
             complete,
             user,
             tracer_config,
+            call_tracer_max_size,
             false /* gas_specified */,
             call_begin,
             eth_call_seq_no,
@@ -1596,7 +2123,7 @@ struct monad_executor
 
         if (tracer_config != PRESTATE_TRACER &&
             tracer_config != STATEDIFF_TRACER) {
-            result->status_code = EVMC_REJECTED;
+            result->status_code = std::to_underlying(CallStatus::Rejected);
             result->message = strdup(PRESTATE_TRACER_SUPPORT_ERR_MSG);
             MONAD_ASSERT(result->message);
             complete(result, user);
@@ -1604,15 +2131,23 @@ struct monad_executor
         }
 
         if (block_number == 0) {
-            result->status_code = EVMC_REJECTED;
+            result->status_code = std::to_underlying(CallStatus::Rejected);
             result->message = strdup(CANNOT_TRACE_GENESIS_ERR_MSG);
             MONAD_ASSERT(result->message);
             complete(result, user);
             return;
         }
 
+        if (db_ == nullptr) {
+            result->status_code = std::to_underlying(CallStatus::Rejected);
+            result->message = strdup(CANNOT_TRACE_WITHOUT_DB_ERR_MSG);
+            MONAD_ASSERT(result->message);
+            complete(result, user);
+            return;
+        }
+
         if (!trace_block_group_.try_enqueue()) {
-            result->status_code = EVMC_REJECTED;
+            result->status_code = std::to_underlying(CallStatus::Rejected);
             result->message = strdup(EXCEED_QUEUE_SIZE_ERR_MSG);
             MONAD_ASSERT(result->message);
             complete(result, user);
@@ -1629,7 +2164,7 @@ struct monad_executor
              block_number = block_number,
              chain_config = chain_config,
              complete = complete,
-             &db = db_,
+             &db = *select_db(block_number),
              fiber_group = &trace_block_group_,
              tx_exec_group = &trace_tx_exec_group_,
              grandparent_id = grandparent_id,
@@ -1649,22 +2184,7 @@ struct monad_executor
                         1, std::memory_order_relaxed);
                 };
                 try {
-                    auto const chain =
-                        [chain_config] -> std::unique_ptr<Chain> {
-                        switch (chain_config) {
-                        case CHAIN_CONFIG_ETHEREUM_MAINNET:
-                            return std::make_unique<EthereumMainnet>();
-                        case CHAIN_CONFIG_MONAD_DEVNET:
-                            return std::make_unique<MonadDevnet>();
-                        case CHAIN_CONFIG_MONAD_TESTNET:
-                            return std::make_unique<MonadTestnet>();
-                        case CHAIN_CONFIG_MONAD_MAINNET:
-                            return std::make_unique<MonadMainnet>();
-                        case CHAIN_CONFIG_HIVE_NET:
-                            return std::make_unique<HiveNet>();
-                        }
-                        MONAD_ASSERT(false);
-                    }();
+                    auto const chain = make_chain(chain_config);
 
                     // Load transactions, senders, and authorities for
                     // `block_number`.
@@ -1730,12 +2250,12 @@ struct monad_executor
                     TrieRODb tdb{db};
                     tdb.set_block_and_prefix(block_number - 1, parent_id);
                     BlockState block_state{tdb, vm_};
-                    LazyBlockHash block_hash_buffer{db, block_number};
+                    LazyBlockHash block_hash_buffer{&db, block_number};
 
                     auto const res = [&]() -> Result<nlohmann::json> {
                         if (chain_config == CHAIN_CONFIG_ETHEREUM_MAINNET ||
                             chain_config == CHAIN_CONFIG_HIVE_NET) {
-                            monad_eth_revision const rev = chain->get_revision(
+                            EvmRevision const rev = chain->get_revision(
                                 block_header.number, block_header.timestamp);
                             SWITCH_EVM_TRAITS(
                                 eth_trace_block_or_transaction_impl,
@@ -1791,7 +2311,8 @@ struct monad_executor
                     }();
 
                     if (MONAD_UNLIKELY(res.has_error())) {
-                        result->status_code = EVMC_REJECTED;
+                        result->status_code =
+                            std::to_underlying(CallStatus::Rejected);
                         result->message = strdup(res.error().message().c_str());
                         MONAD_ASSERT(result->message);
                         complete(result, user);
@@ -1818,13 +2339,15 @@ struct monad_executor
                     complete(result, user);
                 }
                 catch (MonadException const &e) {
-                    result->status_code = EVMC_INTERNAL_ERROR;
+                    result->status_code =
+                        std::to_underlying(CallStatus::InternalError);
                     result->message = strdup(e.message());
                     MONAD_ASSERT(result->message);
                     complete(result, user);
                 }
                 catch (...) {
-                    result->status_code = EVMC_INTERNAL_ERROR;
+                    result->status_code =
+                        std::to_underlying(CallStatus::InternalError);
                     result->message = strdup(UNEXPECTED_EXCEPTION_ERR_MSG);
                     MONAD_ASSERT(result->message);
                     complete(result, user);
@@ -1833,21 +2356,19 @@ struct monad_executor
     }
 
     void submit_eth_simulate_to_pool(
-        monad_chain_config const chain_config,
+        monad_eth_simulate_config const *const config,
         std::vector<std::vector<Transaction>> calls,
         std::vector<std::vector<Address>> senders,
         struct monad_state_override_vec const *const state_overrides,
         struct monad_block_override_vec const *const block_overrides,
         BlockHeader const &block_header, uint64_t const block_number,
         bytes32_t const &block_id, bytes32_t const &grandparent_id,
-        uint64_t const gas_limit, size_t const max_calls,
-        bool emit_native_transfer_logs,
         void (*complete)(monad_executor_result *, void *user), void *const user)
     {
         monad_executor_result *const result = new monad_executor_result();
 
         if (!trace_block_group_.try_enqueue()) {
-            result->status_code = EVMC_REJECTED;
+            result->status_code = std::to_underlying(CallStatus::Rejected);
             result->message = strdup(ETH_SIMULATE_EXCEED_QUEUE_SIZE_ERR_MSG);
             MONAD_ASSERT(result->message);
             complete(result, user);
@@ -1866,28 +2387,52 @@ struct monad_executor
              base_block_number = block_number,
              block_id = block_id,
              grandparent_id = grandparent_id,
-             chain_config = chain_config,
-             &db = db_,
-             gas_limit = gas_limit,
-             max_calls = max_calls,
-             emit_native_transfer_logs = emit_native_transfer_logs,
+             config = *config,
+             db = select_db(block_number),
+             execution_mode = Simulation{config->validation},
              fiber_group = &trace_block_group_,
              tx_exec_group = &trace_tx_exec_group_,
              &vm = vm_,
              complete = complete,
              result = result,
              user = user]() {
-                try {
-                    fiber_group->queued_count.fetch_sub(
+                // Do the fiber accounting immediately, so we are free to exit
+                // along any path
+                fiber_group->queued_count.fetch_sub(
+                    1, std::memory_order_relaxed);
+                fiber_group->executing_count.fetch_add(
+                    1, std::memory_order_relaxed);
+                BOOST_SCOPE_EXIT_ALL(&fiber_group)
+                {
+                    fiber_group->executing_count.fetch_sub(
                         1, std::memory_order_relaxed);
-                    fiber_group->executing_count.fetch_add(
-                        1, std::memory_order_relaxed);
-                    BOOST_SCOPE_EXIT_ALL(&fiber_group)
-                    {
-                        fiber_group->executing_count.fetch_sub(
-                            1, std::memory_order_relaxed);
-                    };
+                };
 
+                // Create the execution event recorder, if we have an event
+                // ring to record to
+                std::optional<ExecutionEventRecorder> opt_event_recorder;
+                if (config.event_record_opts.exec_event_ring != nullptr) {
+                    auto ex_recorder = ExecutionEventRecorder::from_event_ring(
+                        config.event_record_opts.exec_event_ring);
+                    if (!ex_recorder) {
+                        result->status_code =
+                            std::to_underlying(CallStatus::InternalError);
+                        std::string const error = std::format(
+                            "error constructing event recorder: {}",
+                            std::error_condition{ex_recorder.error()}
+                                .message());
+                        result->message = strdup(error.c_str());
+                        MONAD_ASSERT(result->message);
+                        complete(result, user);
+                        return;
+                    }
+                    opt_event_recorder = std::move(*ex_recorder);
+                }
+                ExecutionEventRecorder *const exec_recorder =
+                    opt_event_recorder ? std::addressof(*opt_event_recorder)
+                                       : nullptr;
+
+                try {
                     auto const res = [&]() -> Result<nlohmann::json> {
                         auto authorities = std::vector<
                             std::vector<std::vector<std::optional<Address>>>>(
@@ -1916,26 +2461,14 @@ struct monad_executor
                             }
                         }
 
-                        auto const chain =
-                            [chain_config] -> std::unique_ptr<Chain> {
-                            switch (chain_config) {
-                            case CHAIN_CONFIG_ETHEREUM_MAINNET:
-                                return std::make_unique<EthereumMainnet>();
-                            case CHAIN_CONFIG_MONAD_DEVNET:
-                                return std::make_unique<MonadDevnet>();
-                            case CHAIN_CONFIG_MONAD_TESTNET:
-                                return std::make_unique<MonadTestnet>();
-                            case CHAIN_CONFIG_MONAD_MAINNET:
-                                return std::make_unique<MonadMainnet>();
-                            case CHAIN_CONFIG_HIVE_NET:
-                                return std::make_unique<HiveNet>();
-                            }
-                            MONAD_ASSERT(false);
-                        }();
+                        BOOST_OUTCOME_TRY(
+                            auto const chain,
+                            make_eth_simulate_chain(config, block_header));
 
-                        if (chain_config == CHAIN_CONFIG_ETHEREUM_MAINNET ||
-                            chain_config == CHAIN_CONFIG_HIVE_NET) {
-                            monad_eth_revision const rev = chain->get_revision(
+                        if (config.chain_config ==
+                                CHAIN_CONFIG_ETHEREUM_MAINNET ||
+                            config.chain_config == CHAIN_CONFIG_HIVE_NET) {
+                            auto const rev = chain->get_revision(
                                 block_header.number, block_header.timestamp);
                             SWITCH_EVM_TRAITS(
                                 eth_simulate_impl,
@@ -1952,9 +2485,9 @@ struct monad_executor
                                 *tx_exec_group->group,
                                 *state_overrides,
                                 *block_overrides,
-                                gas_limit,
-                                max_calls,
-                                emit_native_transfer_logs);
+                                config,
+                                execution_mode,
+                                exec_recorder);
                             MONAD_ASSERT(false);
                         }
                         else {
@@ -1977,16 +2510,23 @@ struct monad_executor
                                 *tx_exec_group->group,
                                 *state_overrides,
                                 *block_overrides,
-                                gas_limit,
-                                max_calls,
-                                emit_native_transfer_logs);
+                                config,
+                                execution_mode,
+                                exec_recorder);
                             MONAD_ASSERT(false);
                         }
                     }();
 
                     if (MONAD_UNLIKELY(res.has_error())) {
-                        result->status_code = EVMC_REJECTED;
-                        result->message = strdup(res.error().message().c_str());
+                        if (exec_recorder != nullptr &&
+                            exec_recorder->get_block_start_seqno() != 0) {
+                            (void)record_block_result(
+                                exec_recorder, res.error().clone());
+                        }
+                        auto const error = simulation_error_info(res.error());
+                        result->status_code =
+                            std::to_underlying(error.status_code);
+                        result->message = strdup(error.message.c_str());
                         MONAD_ASSERT(result->message);
                         complete(result, user);
                         return;
@@ -2004,15 +2544,19 @@ struct monad_executor
                     complete(result, user);
                 }
                 catch (MonadException const &e) {
-                    result->status_code = EVMC_INTERNAL_ERROR;
+                    result->status_code =
+                        std::to_underlying(CallStatus::InternalError);
                     result->message = strdup(e.message());
                     MONAD_ASSERT(result->message);
+                    record_eth_simulate_exception(exec_recorder);
                     complete(result, user);
                 }
                 catch (...) {
-                    result->status_code = EVMC_INTERNAL_ERROR;
+                    result->status_code =
+                        std::to_underlying(CallStatus::InternalError);
                     result->message = strdup(UNEXPECTED_EXCEPTION_ERR_MSG);
                     MONAD_ASSERT(result->message);
+                    record_eth_simulate_exception(exec_recorder);
                     complete(result, user);
                 }
             });
@@ -2026,8 +2570,18 @@ monad_executor *monad_executor_create(
     unsigned const tx_exec_num_fibers, uint64_t const node_lru_max_mem,
     char const *const dbpath)
 {
-    MONAD_ASSERT(dbpath);
-    std::string const triedb_path{dbpath};
+    uint64_t const hash_seed = set_hash_seed();
+    LOG_INFO("rpc: hashtable seed: {}", hash_seed);
+
+    std::optional<std::string> triedb_path;
+    if (dbpath != nullptr) {
+        triedb_path.emplace(dbpath);
+    }
+    else {
+        LOG_INFO("rpc: no database path given, executing against empty state");
+    }
+
+    MONAD_ASSERT(init_trusted_setup());
 
     monad_executor *const e = new monad_executor(
         low_pool_conf,
@@ -2049,21 +2603,20 @@ void monad_executor_destroy(monad_executor *const e)
 
 void monad_executor_eth_call_submit(
     monad_executor *const executor, monad_chain_config const chain_config,
-    uint8_t const *const rlp_txn, size_t const rlp_txn_len,
-    uint8_t const *const rlp_header, size_t const rlp_header_len,
-    uint8_t const *const rlp_sender, size_t const rlp_sender_len,
-    uint64_t const block_number, uint8_t const *const rlp_block_id,
-    size_t const rlp_block_id_len, monad_state_override const *const overrides,
+    monad_byte_view const rlp_txn, monad_byte_view const rlp_header,
+    monad_byte_view const rlp_sender, uint64_t const block_number,
+    monad_byte_view const rlp_block_id,
+    monad_state_override const *const overrides,
     void (*complete)(monad_executor_result *result, void *user),
     void *const user, monad_tracer_config const tracer_config,
-    bool const gas_specified)
+    size_t const call_tracer_max_size, bool const gas_specified)
 {
     MONAD_ASSERT(executor);
 
-    byte_string_view rlp_tx_view({rlp_txn, rlp_txn_len});
-    byte_string_view rlp_header_view({rlp_header, rlp_header_len});
-    byte_string_view rlp_sender_view({rlp_sender, rlp_sender_len});
-    byte_string_view block_id_view({rlp_block_id, rlp_block_id_len});
+    byte_string_view rlp_tx_view{rlp_txn.data, rlp_txn.size};
+    byte_string_view rlp_header_view{rlp_header.data, rlp_header.size};
+    byte_string_view rlp_sender_view{rlp_sender.data, rlp_sender.size};
+    byte_string_view block_id_view{rlp_block_id.data, rlp_block_id.size};
 
     auto const tx_result = rlp::decode_transaction(rlp_tx_view);
     MONAD_ASSERT(!tx_result.has_error());
@@ -2098,6 +2651,7 @@ void monad_executor_eth_call_submit(
         complete,
         user,
         tracer_config,
+        call_tracer_max_size,
         gas_specified);
 }
 
@@ -2113,24 +2667,23 @@ struct monad_executor_state monad_executor_get_state(monad_executor *const e)
 
 void monad_executor_run_transactions(
     struct monad_executor *const executor,
-    enum monad_chain_config const chain_config, uint8_t const *const rlp_header,
-    size_t const rlp_header_len, uint64_t const block_number,
-    uint8_t const *const rlp_block_id, size_t const rlp_block_id_len,
-    uint8_t const *const rlp_parent_block_id,
-    size_t const rlp_parent_block_id_len,
-    uint8_t const *const rlp_grandparent_block_id,
-    size_t const rlp_grandparent_block_id_len, int64_t const transaction_index,
+    enum monad_chain_config const chain_config,
+    struct monad_byte_view const rlp_header, uint64_t const block_number,
+    struct monad_byte_view const rlp_block_id,
+    struct monad_byte_view const rlp_parent_block_id,
+    struct monad_byte_view const rlp_grandparent_block_id,
+    int64_t const transaction_index,
     void (*complete)(monad_executor_result *, void *user), void *const user,
     enum monad_tracer_config const tracer_config)
 {
     MONAD_ASSERT(executor);
 
-    byte_string_view rlp_header_view({rlp_header, rlp_header_len});
-    byte_string_view block_id_view({rlp_block_id, rlp_block_id_len});
-    byte_string_view parent_id_view(
-        {rlp_parent_block_id, rlp_parent_block_id_len});
-    byte_string_view grandparent_id_view(
-        {rlp_grandparent_block_id, rlp_grandparent_block_id_len});
+    byte_string_view rlp_header_view{rlp_header.data, rlp_header.size};
+    byte_string_view block_id_view{rlp_block_id.data, rlp_block_id.size};
+    byte_string_view parent_id_view{
+        rlp_parent_block_id.data, rlp_parent_block_id.size};
+    byte_string_view grandparent_id_view{
+        rlp_grandparent_block_id.data, rlp_grandparent_block_id.size};
 
     auto const block_header_result = rlp::decode_block_header(rlp_header_view);
     MONAD_ASSERT(!block_header_result.has_error());
@@ -2178,7 +2731,30 @@ namespace
     using decoder_value_t = typename decltype(Decoder(
         std::declval<byte_string_view &>()))::value_type;
 
-    template <auto Decoder, bool explicit_parse_string>
+    Result<Transaction> decode_eth_simulate_transaction(byte_string_view &input)
+    {
+        if (MONAD_UNLIKELY(input.empty())) {
+            return rlp::DecodeError::InputTooShort;
+        }
+
+        // Legacy transactions may be encoded directly as an RLP list item.
+        if (input[0] >= 0xc0) {
+            return rlp::decode_transaction(input);
+        }
+
+        // Typed transactions are RLP strings that wrap the raw envelope. We
+        // also accept legacy envelopes wrapped as RLP strings for compatibility
+        // with existing callers.
+        BOOST_OUTCOME_TRY(auto tx_payload, rlp::parse_string_metadata(input));
+        BOOST_OUTCOME_TRY(auto tx, rlp::decode_transaction(tx_payload));
+        if (MONAD_UNLIKELY(!tx_payload.empty())) {
+            return rlp::DecodeError::InputTooLong;
+        }
+
+        return tx;
+    }
+
+    template <auto Decoder>
     auto decode_nested_items(byte_string_view &input)
         -> Result<std::vector<std::vector<decoder_value_t<Decoder>>>>
     {
@@ -2192,20 +2768,9 @@ namespace
             BOOST_OUTCOME_TRY(
                 auto inner_payload, rlp::parse_list_metadata(outer_payload));
 
-            if constexpr (explicit_parse_string) {
-                while (!inner_payload.empty()) {
-                    BOOST_OUTCOME_TRY(
-                        auto item_payload,
-                        rlp::parse_string_metadata(inner_payload));
-                    BOOST_OUTCOME_TRY(Item const item, Decoder(item_payload));
-                    ret.back().emplace_back(std::move(item));
-                }
-            }
-            else {
-                while (!inner_payload.empty()) {
-                    BOOST_OUTCOME_TRY(Item const item, Decoder(inner_payload));
-                    ret.back().emplace_back(std::move(item));
-                }
+            while (!inner_payload.empty()) {
+                BOOST_OUTCOME_TRY(Item item, Decoder(inner_payload)); // NOLINT
+                ret.back().emplace_back(std::move(item));
             }
         }
 
@@ -2214,38 +2779,37 @@ namespace
 }
 
 void monad_executor_eth_simulate_submit(
-    struct monad_executor *executor, enum monad_chain_config chain_config,
-    uint8_t const *const rlp_senders, size_t rlp_senders_len,
-    uint8_t const *const rlp_calls, size_t rlp_calls_len, uint64_t block_number,
-    uint8_t const *const rlp_header, size_t rlp_header_len,
-    uint8_t const *const rlp_block_id, size_t rlp_block_id_len,
-    uint8_t const *const rlp_grandparent_block_id,
-    size_t const rlp_grandparent_block_id_len, uint64_t gas_limit,
-    size_t max_calls,
+    struct monad_executor *executor,
+    struct monad_eth_simulate_config const *const config,
+    struct monad_byte_view const rlp_senders,
+    struct monad_byte_view const rlp_calls, uint64_t block_number,
+    struct monad_byte_view const rlp_header,
+    struct monad_byte_view const rlp_block_id,
+    struct monad_byte_view const rlp_grandparent_block_id,
     struct monad_state_override_vec const *const state_overrides,
     struct monad_block_override_vec const *const block_overrides,
-    bool emit_native_transfer_logs,
     void (*complete)(monad_executor_result *, void *user), void *user)
 {
 
     MONAD_ASSERT(executor);
-    MONAD_ASSERT(rlp_senders);
-    MONAD_ASSERT(rlp_calls);
-    MONAD_ASSERT(rlp_header);
-    MONAD_ASSERT(rlp_block_id);
-    MONAD_ASSERT(rlp_grandparent_block_id);
+    MONAD_ASSERT(config);
+    MONAD_ASSERT(rlp_senders.data);
+    MONAD_ASSERT(rlp_calls.data);
+    MONAD_ASSERT(rlp_header.data);
+    MONAD_ASSERT(rlp_block_id.data);
+    MONAD_ASSERT(rlp_grandparent_block_id.data);
     MONAD_ASSERT(state_overrides);
     MONAD_ASSERT(block_overrides);
 
-    byte_string_view rlp_senders_view{rlp_senders, rlp_senders_len};
+    byte_string_view rlp_senders_view{rlp_senders.data, rlp_senders.size};
     auto const maybe_senders =
-        decode_nested_items<rlp::decode_address, false>(rlp_senders_view);
+        decode_nested_items<rlp::decode_address>(rlp_senders_view);
     MONAD_ASSERT(maybe_senders.has_value());
     auto const &senders = maybe_senders.assume_value();
 
-    byte_string_view rlp_calls_view{rlp_calls, rlp_calls_len};
+    byte_string_view rlp_calls_view{rlp_calls.data, rlp_calls.size};
     auto const maybe_txns =
-        decode_nested_items<rlp::decode_transaction, true>(rlp_calls_view);
+        decode_nested_items<decode_eth_simulate_transaction>(rlp_calls_view);
     MONAD_ASSERT(maybe_txns.has_value());
     auto const &txns = maybe_txns.assume_value();
 
@@ -2253,20 +2817,20 @@ void monad_executor_eth_simulate_submit(
     MONAD_ASSERT(state_overrides->size == txns.size());
     MONAD_ASSERT(block_overrides->size == txns.size());
 
-    byte_string_view rlp_header_view({rlp_header, rlp_header_len});
+    byte_string_view rlp_header_view{rlp_header.data, rlp_header.size};
     auto const block_header_result = rlp::decode_block_header(rlp_header_view);
     MONAD_ASSERT(!block_header_result.has_error());
     MONAD_ASSERT(rlp_header_view.empty());
     auto const &block_header = block_header_result.value();
 
-    byte_string_view block_id_view({rlp_block_id, rlp_block_id_len});
+    byte_string_view block_id_view{rlp_block_id.data, rlp_block_id.size};
     auto const block_id_result = rlp::decode_bytes32(block_id_view);
     MONAD_ASSERT(!block_id_result.has_error());
     MONAD_ASSERT(block_id_view.empty());
     auto const block_id = block_id_result.value();
 
-    byte_string_view grandparent_block_id_view(
-        {rlp_grandparent_block_id, rlp_grandparent_block_id_len});
+    byte_string_view grandparent_block_id_view{
+        rlp_grandparent_block_id.data, rlp_grandparent_block_id.size};
     auto const grandparent_block_id_result =
         rlp::decode_bytes32(grandparent_block_id_view);
     MONAD_ASSERT(!grandparent_block_id_result.has_error());
@@ -2274,7 +2838,7 @@ void monad_executor_eth_simulate_submit(
     auto const grandparent_block_id = grandparent_block_id_result.value();
 
     executor->submit_eth_simulate_to_pool(
-        chain_config,
+        config,
         txns,
         senders,
         state_overrides,
@@ -2283,9 +2847,6 @@ void monad_executor_eth_simulate_submit(
         block_number,
         block_id,
         grandparent_block_id,
-        gas_limit,
-        max_calls,
-        emit_native_transfer_logs,
         complete,
         user);
 }

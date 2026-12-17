@@ -13,15 +13,14 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+#include <category/core/address.hpp>
 #include <category/core/byte_string.hpp>
+#include <category/core/bytes.hpp>
 #include <category/core/int.hpp>
 #include <category/execution/ethereum/core/transaction.hpp>
 #include <category/execution/ethereum/transaction_gas.hpp>
-#include <category/vm/evm/traits.hpp>
+#include <category/vm/evm/revision.hpp>
 #include <monad/test/traits_test.hpp>
-
-#include <evmc/evmc.h>
-#include <evmc/evmc.hpp>
 
 #include <gtest/gtest.h>
 
@@ -29,28 +28,12 @@
 
 using namespace monad;
 
-namespace
-{
-    template <monad_eth_revision r>
-    using rev = std::integral_constant<monad_eth_revision, r>;
-}
-
 TYPED_TEST(TraitsTest, intrinsic_gas)
 {
-    static_assert(TestFixture::Trait::evm_rev() > MONAD_ETH_HOMESTEAD);
-
-    auto non_zero_since =
-        []<monad_eth_revision r>(rev<r>, uint64_t val) consteval {
-            if constexpr (TestFixture::Trait::evm_rev() >= r) {
-                return val;
-            }
-            else {
-                return 0;
-            }
-        };
+    static_assert(TestFixture::Trait::evm_rev() >= EvmRevision::Berlin);
 
     {
-        Transaction t{};
+        Transaction const t{};
         EXPECT_EQ(
             intrinsic_gas<typename TestFixture::Trait>(t), 21'000 + 32'000);
     }
@@ -62,20 +45,12 @@ TYPED_TEST(TraitsTest, intrinsic_gas)
     }
 
     static constexpr auto zero_token_cost = 4;
-    static constexpr auto non_zero_token_cost = [] {
-        if constexpr (TestFixture::Trait::evm_rev() < MONAD_ETH_ISTANBUL) {
-            // EIP-2028
-            return 68;
-        }
-        else {
-            return 16;
-        }
-    }();
+    // EIP-2028
+    static constexpr auto non_zero_token_cost = 16;
 
-    // EIP-3860
     // only charged when tx.to is not set
-    static constexpr auto extra_cost_per_evm_word =
-        non_zero_since(rev<MONAD_ETH_SHANGHAI>{}, 2);
+    static constexpr uint64_t extra_cost_per_evm_word =
+        TestFixture::Trait::eip_3860_active() ? 2 : 0;
 
     {
         Transaction t{};
@@ -123,10 +98,14 @@ TYPED_TEST(TraitsTest, intrinsic_gas)
     }
 
     // EIP-2930
-    static constexpr auto cost_per_access_list_address =
-        non_zero_since(rev<MONAD_ETH_BERLIN>{}, 2'400);
-    static constexpr auto cost_per_access_list_key =
-        non_zero_since(rev<MONAD_ETH_BERLIN>{}, 1'900);
+    static constexpr auto cost_per_access_list_address = 2'400;
+    static constexpr auto cost_per_access_list_key = 1'900;
+
+    // EIP-7981
+    static constexpr uint64_t cost_per_access_list_data_address =
+        TestFixture::Trait::eip_7981_active() ? 20u * 40u : 0u;
+    static constexpr uint64_t cost_per_access_list_data_key =
+        TestFixture::Trait::eip_7981_active() ? 32u * 40u : 0u;
 
     {
         Transaction t{};
@@ -140,15 +119,61 @@ TYPED_TEST(TraitsTest, intrinsic_gas)
         EXPECT_EQ(
             intrinsic_gas<typename TestFixture::Trait>(t),
             21'000 + cost_per_access_list_address +
-                2 * cost_per_access_list_key);
+                2 * cost_per_access_list_key +
+                cost_per_access_list_data_address +
+                2 * cost_per_access_list_data_key);
 
         t.data.push_back(0x00);
         t.data.push_back(0xff);
         EXPECT_EQ(
             intrinsic_gas<typename TestFixture::Trait>(t),
             21'000 + cost_per_access_list_address +
-                2 * cost_per_access_list_key + zero_token_cost +
+                2 * cost_per_access_list_key +
+                cost_per_access_list_data_address +
+                2 * cost_per_access_list_data_key + zero_token_cost +
                 non_zero_token_cost);
+    }
+}
+
+TYPED_TEST(TraitsTest, floor_data_gas)
+{
+    static_assert(TestFixture::Trait::evm_rev() >= EvmRevision::Berlin);
+
+    // EIP-7623
+    static constexpr uint64_t zero_floor_token_cost = 10u;
+    static constexpr uint64_t non_zero_floor_token_cost = 40u;
+
+    // EIP-7981
+    static constexpr uint64_t cost_per_access_list_data_address =
+        TestFixture::Trait::eip_7981_active() ? 20u * 40u : 0u;
+    static constexpr uint64_t cost_per_access_list_data_key =
+        TestFixture::Trait::eip_7981_active() ? 32u * 40u : 0u;
+
+    {
+        Transaction t{};
+        t.data.push_back(0x00);
+        t.data.push_back(0xff);
+        EXPECT_EQ(
+            floor_data_gas<typename TestFixture::Trait>(t),
+            21'000 + zero_floor_token_cost + non_zero_floor_token_cost);
+    }
+
+    {
+        Transaction t{};
+        t.to = 0xf8636377b7a998b51a3cf2bd711b870b3ab0ad56_address;
+
+        static constexpr auto key1{
+            0x0000000000000000000000000000000000000000000000000000000000000007_bytes32};
+        static constexpr auto key2{
+            0x0000000000000000000000000000000000000000000000000000000000000003_bytes32};
+        t.access_list.push_back({*t.to, {key1, key2}});
+        t.data.push_back(0x00);
+        t.data.push_back(0xff);
+        EXPECT_EQ(
+            floor_data_gas<typename TestFixture::Trait>(t),
+            21'000 + zero_floor_token_cost + non_zero_floor_token_cost +
+                cost_per_access_list_data_address +
+                2 * cost_per_access_list_data_key);
     }
 }
 
@@ -176,7 +201,7 @@ TYPED_TEST(TraitsTest, txn_award)
     EXPECT_EQ(gas_price<typename TestFixture::Trait>(t0, 0u), 1'000);
     EXPECT_EQ(gas_price<typename TestFixture::Trait>(t1, 2'000u), 3'000);
     EXPECT_EQ(gas_price<typename TestFixture::Trait>(t2, 2'000u), 3'000);
-    if constexpr (TestFixture::Trait::evm_rev() < MONAD_ETH_LONDON) {
+    if constexpr (!TestFixture::Trait::eip_1559_header_active()) {
         EXPECT_EQ(gas_price<typename TestFixture::Trait>(t3, 2'000u), 5'000);
         EXPECT_EQ(gas_price<typename TestFixture::Trait>(t4, 2'000u), 5'000);
     }
@@ -195,16 +220,15 @@ TYPED_TEST(TraitsTest, txn_award)
 
 TYPED_TEST(TraitsTest, blob_schedule)
 {
+    constexpr auto blob_schedule =
+        default_blob_schedule<typename TestFixture::Trait>();
+
     if constexpr (TestFixture::Trait::eip_7691_active()) {
-        EXPECT_EQ(max_blobs_per_block<typename TestFixture::Trait>(), 9);
-        EXPECT_EQ(
-            blob_base_fee_update_fraction<typename TestFixture::Trait>(),
-            5'007'716);
+        EXPECT_EQ(blob_schedule.max_blobs_per_block, 9);
+        EXPECT_EQ(blob_schedule.blob_base_fee_update_fraction, 5'007'716);
     }
     else {
-        EXPECT_EQ(max_blobs_per_block<typename TestFixture::Trait>(), 6);
-        EXPECT_EQ(
-            blob_base_fee_update_fraction<typename TestFixture::Trait>(),
-            3'338'477);
+        EXPECT_EQ(blob_schedule.max_blobs_per_block, 6);
+        EXPECT_EQ(blob_schedule.blob_base_fee_update_fraction, 3'338'477);
     }
 }

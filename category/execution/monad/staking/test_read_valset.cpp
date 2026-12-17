@@ -38,7 +38,10 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <memory>
 #include <optional>
+#include <string>
+#include <utility>
 
 using namespace monad;
 using namespace monad::staking;
@@ -91,7 +94,8 @@ protected:
             vm::VM vm;
             mpt::Db db{
                 std::make_unique<OnDiskMachine>(),
-                mpt::OnDiskDbConfig{.dbname_paths = {db_file.path}}};
+                mpt::OnDiskDbConfig{
+                    .dbname_path = db_file.path, .chunk_capacity = 24}};
             TrieDb tdb{db};
             BlockState bs{tdb, vm};
             State state{bs, Incarnation{0, 0}};
@@ -122,14 +126,14 @@ protected:
             auto [state_deltas, code, _] = std::move(bs).release();
             test::commit_simple(
                 tdb,
-                std::move(state_deltas),
+                *state_deltas,
                 code,
                 NULL_HASH_BLAKE3,
                 BlockHeader{.number = TEST_BLOCK_NUM});
             tdb.finalize(TEST_BLOCK_NUM, NULL_HASH_BLAKE3);
         }
         io_ctx.emplace(
-            mpt::ReadOnlyOnDiskDbConfig{.dbname_paths = {db_file.path}});
+            mpt::ReadOnlyOnDiskDbConfig{.dbname_path = db_file.path});
         ro.emplace(*io_ctx);
     }
 
@@ -150,7 +154,7 @@ TEST_F(ReadValsetBeforeBoundary, get_this_epoch_valset)
     ASSERT_TRUE(set.has_value());
     EXPECT_EQ(set.value().size(), CONSENSUS_VALSET_LENGTH);
     for (auto const &validator : set.value()) {
-        EXPECT_EQ(uint256_t::load_be(validator.stake.bytes), CONSENSUS_STAKE);
+        EXPECT_EQ(load_be<uint256_t>(validator.stake), CONSENSUS_STAKE);
     }
 }
 
@@ -188,7 +192,7 @@ TEST_F(ReadValsetAfterBoundary, get_this_epoch_valset)
     ASSERT_TRUE(set.has_value());
     EXPECT_EQ(set.value().size(), SNAPSHOT_VALSET_LENGTH);
     for (auto const &validator : set.value()) {
-        EXPECT_EQ(uint256_t::load_be(validator.stake.bytes), SNAPSHOT_STAKE);
+        EXPECT_EQ(load_be<uint256_t>(validator.stake), SNAPSHOT_STAKE);
     }
 }
 
@@ -200,7 +204,7 @@ TEST_F(ReadValsetAfterBoundary, get_next_epoch_valset)
     ASSERT_TRUE(set.has_value());
     EXPECT_EQ(set.value().size(), CONSENSUS_VALSET_LENGTH);
     for (auto const &validator : set.value()) {
-        EXPECT_EQ(uint256_t::load_be(validator.stake.bytes), CONSENSUS_STAKE);
+        EXPECT_EQ(load_be<uint256_t>(validator.stake), CONSENSUS_STAKE);
     }
 }
 

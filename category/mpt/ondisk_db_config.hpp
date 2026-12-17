@@ -19,7 +19,6 @@
 
 #include <filesystem>
 #include <optional>
-#include <vector>
 
 MONAD_MPT_NAMESPACE_BEGIN
 
@@ -36,16 +35,27 @@ struct OnDiskDbConfig
     unsigned wr_buffers{4};
     unsigned uring_entries{512};
     std::optional<unsigned> sq_thread_cpu{0};
-    std::vector<std::filesystem::path> dbname_paths{};
+    std::filesystem::path dbname_path{};
     int64_t file_size_db{512}; // truncate files to this size
     unsigned concurrent_read_io_limit{1024};
     // fixed history length if contains value, otherwise rely on db to adjust
     // history length upon disk usage
     std::optional<uint64_t> fixed_history_length{std::nullopt};
-    // Number of chunks to allocate for root offsets when initializing the disk.
-    // Each chunk can hold 1 << 24 = 16777216 historical entries.
-    // This field must be power of 2.
+    // Number of cnv chunks allocated for root-offset ring storage. All are
+    // assigned to the primary ring at pool init (secondary ring starts
+    // empty). On activating the secondary timeline, the primary ring shrinks
+    // in half and the freed chunk(s) are handed to the secondary. On
+    // deactivation the chunks are returned to the primary. Must be a power
+    // of 2. Each chunk can hold 1 << 24 = 16777216 historical entries.
     uint32_t root_offsets_chunk_count{2};
+    // Storage chunk capacity as a power of two (1 << n bytes). Only applied
+    // when the pool is created. Smaller chunks give tests finer disk-usage
+    // granularity on small db files.
+    uint32_t chunk_capacity{28};
+    // When set, the db maps this path shared and writes the trie update
+    // counters into it after every upsert, for an out-of-process scraper to
+    // read. See category/mpt/db_stats_shm.hpp.
+    std::optional<std::filesystem::path> stats_file_path{std::nullopt};
 };
 
 struct ReadOnlyOnDiskDbConfig
@@ -59,7 +69,7 @@ struct ReadOnlyOnDiskDbConfig
     // default to disable sqpoll kernel thread since now ReadOnlyDb uses
     // blocking read
     std::optional<unsigned> sq_thread_cpu{std::nullopt};
-    std::vector<std::filesystem::path> dbname_paths;
+    std::filesystem::path dbname_path;
     unsigned concurrent_read_io_limit{600};
     uint64_t node_lru_max_mem{100ul << 20}; // 100MB
 };

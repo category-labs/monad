@@ -43,7 +43,7 @@
 #include <category/core/path_util.h>
 #include <category/core/srcloc.h>
 
-#if !MONAD_EVENT_DISABLE_LIBHUGETLBFS
+#ifdef __linux__
     #include <category/core/mem/hugetlb_path.h>
 #endif
 
@@ -250,7 +250,8 @@ static int decompress_snap_fd_to_temp_file(
 
 int monad_event_ring_init_simple(
     struct monad_event_ring_simple_config const *const ring_config,
-    int const ring_fd, off_t const ring_offset, char const *const error_name)
+    unsigned const init_flags, int const ring_fd, off_t const ring_offset,
+    char const *const error_name)
 {
     struct monad_event_ring_size ring_size;
     int rc = monad_event_ring_init_size(
@@ -274,9 +275,78 @@ int monad_event_ring_init_simple(
         &ring_size,
         ring_config->content_type,
         ring_config->schema_hash,
+        init_flags,
         ring_fd,
         ring_offset,
         error_name);
+}
+
+int monad_event_ring_create_ephemeral(
+    struct monad_event_ring_simple_config const *const ring_config,
+    char const *const error_name, unsigned const memfd_create_flags,
+    int const mmap_extra_flags, int *const ring_fd,
+    struct monad_event_ring *const ring)
+{
+    struct monad_event_ring_size ring_size;
+    *ring_fd = -1;
+    int rc = monad_event_ring_init_size(
+        ring_config->descriptors_shift,
+        ring_config->payload_buf_shift,
+        ring_config->context_large_pages,
+        &ring_size);
+    if (rc != 0) {
+        return rc;
+    }
+    size_t const ring_bytes = monad_event_ring_calc_storage(&ring_size);
+    *ring_fd = memfd_create(error_name, memfd_create_flags);
+    if (*ring_fd == -1) {
+        return FORMAT_ERRC(
+            errno,
+            "memfd_create failed for ephemeral event ring `%s`, size %lu",
+            error_name,
+            ring_bytes);
+    }
+    // We want to prevent the system from faulting in all the unused pages, so
+    // we get the demand-paging behavior we want. The normal path (in
+    // monad_event_ring_init_simple) calls posix_fallocate(2), which commits
+    // all the zero'ed-out pages upon allocation. The Linux-specific syscall
+    // fallocate(2) does this also. ftruncate(2) does not, so we use that and
+    // perform the rest of the setup ourselves.
+    rc = ftruncate(*ring_fd, (off_t)ring_bytes);
+    if (rc != 0) {
+        rc = FORMAT_ERRC(
+            errno,
+            "ftruncate failed for event ring file `%s`, size %lu",
+            error_name,
+            ring_bytes);
+        goto Error;
+    }
+    rc = monad_event_ring_init_file(
+        &ring_size,
+        ring_config->content_type,
+        ring_config->schema_hash,
+        MONAD_EVENT_INIT_NO_ZERO_FILL,
+        *ring_fd,
+        0,
+        error_name);
+    if (rc != 0) {
+        goto Error;
+    }
+    rc = monad_event_ring_mmap(
+        ring,
+        PROT_READ | PROT_WRITE,
+        mmap_extra_flags,
+        *ring_fd,
+        0,
+        error_name);
+    if (rc != 0) {
+        goto Error;
+    }
+    return 0;
+Error:
+    (void)close(*ring_fd);
+    *ring_fd = -1;
+    return rc;
 }
 
 int monad_event_ring_check_content_type(
@@ -321,16 +391,7 @@ int monad_event_ring_query_excl_writer_pid(int const ring_fd, pid_t *const pid)
     return 0;
 }
 
-// libhugetlbfs is always present for Category Labs, but when this is compiled
-// by third parties using the SDK, it is optional
-#if MONAD_EVENT_DISABLE_LIBHUGETLBFS
-
-int monad_event_open_hugetlbfs_dir_fd(int *, char *, size_t)
-{
-    return FORMAT_ERRC(ENOSYS, "compiled without libhugetlbfs support");
-}
-
-#else
+#ifdef __linux__
 
 int monad_event_open_hugetlbfs_dir_fd(
     int *const dirfd, char *const pathbuf, size_t const pathbuf_size)
@@ -352,6 +413,32 @@ int monad_event_open_hugetlbfs_dir_fd(
     return rc;
 }
 
+int monad_check_path_supports_map_hugetlb(
+    char const *const path, bool *const supported)
+{
+    int const rc = monad_hugetlbfs_check_path(path, supported);
+    if (rc != 0) {
+        strlcpy(
+            _g_monad_event_ring_error_buf,
+            monad_hugetlbfs_get_last_error(),
+            sizeof _g_monad_event_ring_error_buf);
+    }
+    return rc;
+}
+
+#else
+
+int monad_event_open_hugetlbfs_dir_fd(int *, char *, size_t)
+{
+    return FORMAT_ERRC(ENOSYS, "system does not support hugetlbfs");
+}
+
+int monad_check_path_supports_map_hugetlb(char const *, bool *const supported)
+{
+    *supported = false;
+    return 0;
+}
+
 #endif
 
 int monad_event_resolve_ring_file(
@@ -371,7 +458,7 @@ int monad_event_resolve_ring_file(
         // relative to the current working directory
         if (strlcpy(pathbuf, file, pathbuf_size) >= pathbuf_size) {
             return FORMAT_ERRC(
-                ENAMETOOLONG,
+                ERANGE,
                 "file %s overflows %zu size pathbuf",
                 file,
                 pathbuf_size);

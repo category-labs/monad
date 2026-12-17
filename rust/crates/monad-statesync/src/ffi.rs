@@ -20,7 +20,7 @@ pub use self::bindings::{
     monad_sync_type_SYNC_TYPE_TARGET, monad_sync_type_SYNC_TYPE_UPSERT_ACCOUNT,
     monad_sync_type_SYNC_TYPE_UPSERT_ACCOUNT_DELETE, monad_sync_type_SYNC_TYPE_UPSERT_CODE,
     monad_sync_type_SYNC_TYPE_UPSERT_HEADER, monad_sync_type_SYNC_TYPE_UPSERT_STORAGE,
-    monad_sync_type_SYNC_TYPE_UPSERT_STORAGE_DELETE,
+    monad_sync_type_SYNC_TYPE_UPSERT_STORAGE_DELETE, monad_sync_type_SYNC_TYPE_UPSERT_STORAGE_PAGE,
 };
 
 #[allow(dead_code, non_camel_case_types, non_upper_case_globals)]
@@ -57,8 +57,7 @@ fn add_client_prefixes_as_new_peers(ctx: *mut monad_statesync_client_context, cl
 /// Thin unsafe wrapper around statesync_client_context that handles destruction and finalization
 /// checking
 pub struct StateSyncCtx {
-    dbname_paths: *const *const ::std::os::raw::c_char,
-    len: usize,
+    dbname_path: *const ::std::os::raw::c_char,
     sq_thread_cpu: Option<::std::os::raw::c_uint>,
     request_ctx: StateSyncContext,
     statesync_send_request: ::std::option::Option<
@@ -72,8 +71,7 @@ pub struct StateSyncCtx {
 impl StateSyncCtx {
     /// Initialize StateSyncCtx. There should only ever be *one* StateSyncCtx at any given time.
     pub fn new(
-        dbname_paths: *const *const ::std::os::raw::c_char,
-        len: usize,
+        dbname_path: *const ::std::os::raw::c_char,
         sq_thread_cpu: Option<::std::os::raw::c_uint>,
         request_ctx: StateSyncContext,
         statesync_send_request: ::std::option::Option<
@@ -84,13 +82,11 @@ impl StateSyncCtx {
         assert!(unsafe { bindings::monad_statesync_client_compatible(client_version) });
 
         Self {
-            dbname_paths,
-            len,
+            dbname_path,
             sq_thread_cpu,
             request_ctx,
             statesync_send_request,
             client_version,
-
             ctx: None,
         }
     }
@@ -102,8 +98,7 @@ impl StateSyncCtx {
     pub fn get_or_create_ctx(&mut self) -> *mut monad_statesync_client_context {
         *self.ctx.get_or_insert_with(|| unsafe {
             self::bindings::monad_statesync_client_context_create(
-                self.dbname_paths,
-                self.len,
+                self.dbname_path,
                 self.sq_thread_cpu
                     .unwrap_or(self::bindings::MONAD_SQPOLL_DISABLED),
                 (&mut self.request_ctx as *mut StateSyncContext).cast(),
@@ -117,8 +112,7 @@ impl StateSyncCtx {
     ) -> *mut monad_statesync_client_context {
         *self.ctx.get_or_insert_with(|| unsafe {
             let ctx = self::bindings::monad_statesync_client_context_create(
-                self.dbname_paths,
-                self.len,
+                self.dbname_path,
                 self.sq_thread_cpu
                     .unwrap_or(self::bindings::MONAD_SQPOLL_DISABLED),
                 (&mut self.request_ctx as *mut StateSyncContext).cast(),

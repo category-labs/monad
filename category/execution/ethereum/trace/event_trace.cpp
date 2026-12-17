@@ -16,7 +16,7 @@
 #include <category/core/assert.h>
 #include <category/core/config.hpp>
 #include <category/core/log.hpp>
-#include <category/execution/ethereum/fmt/event_trace_fmt.hpp> // NOLINT
+#include <category/execution/ethereum/fmt/event_trace_fmt.hpp>
 #include <category/execution/ethereum/trace/event_trace.hpp>
 
 #include <chrono>
@@ -33,6 +33,7 @@ TraceTimer::TraceTimer(TraceEvent const &event)
     QUILL_LOG_INFO(event_tracer, "{}", event);
 }
 
+// NOLINTNEXTLINE(bugprone-exception-escape): a logging failure here is fatal
 TraceTimer::~TraceTimer()
 {
     QUILL_LOG_INFO(

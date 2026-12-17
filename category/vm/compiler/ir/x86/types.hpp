@@ -15,14 +15,19 @@
 
 #pragma once
 
+#include <category/core/assert.h>
+#include <category/core/runtime/uint256.hpp>
 #include <category/vm/interpreter/intercode.hpp>
 #include <category/vm/runtime/bin.hpp>
-#include <category/vm/runtime/runtime.hpp>
+#include <category/vm/runtime/types.hpp>
 
-#include <asmjit/x86.h>
+#include <asmjit/core/jit_runtime.h>
 
+#include <cstddef>
+#include <cstdint>
 #include <functional>
-#include <optional>
+#include <memory>
+#include <utility>
 #include <variant>
 
 namespace monad::vm::compiler::native
@@ -30,7 +35,7 @@ namespace monad::vm::compiler::native
     /// Native code size should be smaller than 2GB to avoid overflowing
     /// relative offsets of type `int32_t`.
     using native_code_size_t = runtime::Bin<26>;
-    using entrypoint_t = void (*)(runtime::Context *, uint8_t *);
+    using entrypoint_t = void (*)(runtime::Context *, uint256_t *);
 
     class Nativecode
     {
@@ -52,9 +57,10 @@ namespace monad::vm::compiler::native
 
         /// If compilation failed, then `entrypoint` is `nullptr`.
         Nativecode(
-            asmjit::JitRuntime &asmjit_rt, uint64_t const chain_id,
-            entrypoint_t entry, CodeSizeEstimate const code_size_estimate)
-            : asmjit_rt_{asmjit_rt}
+            std::shared_ptr<asmjit::JitRuntime> asmjit_rt,
+            uint64_t const chain_id, entrypoint_t entry,
+            CodeSizeEstimate const code_size_estimate)
+            : asmjit_rt_{std::move(asmjit_rt)}
             , chain_id_{chain_id}
             , entrypoint_{entry}
             , code_size_estimate_{code_size_estimate}
@@ -116,12 +122,12 @@ namespace monad::vm::compiler::native
         ~Nativecode()
         {
             if (entrypoint_) {
-                asmjit_rt_.release(entrypoint_);
+                asmjit_rt_->release(entrypoint_);
             }
         }
 
     private:
-        asmjit::JitRuntime &asmjit_rt_;
+        std::shared_ptr<asmjit::JitRuntime> asmjit_rt_;
         uint64_t chain_id_;
         entrypoint_t entrypoint_;
         CodeSizeEstimate code_size_estimate_;

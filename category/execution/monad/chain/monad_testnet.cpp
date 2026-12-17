@@ -13,19 +13,27 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+#include <category/core/bytes.hpp>
 #include <category/core/config.hpp>
 #include <category/core/hex.hpp>
 #include <category/core/int.hpp>
 #include <category/core/likely.h>
+#include <category/execution/ethereum/chain/genesis_state.hpp>
+#include <category/execution/ethereum/core/block.hpp>
 #include <category/execution/monad/chain/monad_testnet.hpp>
 #include <category/execution/monad/chain/monad_testnet_alloc.hpp>
 #include <category/vm/evm/monad/revision.h>
+
+#include <cstdint>
 
 MONAD_NAMESPACE_BEGIN
 
 monad_revision MonadTestnet::get_monad_revision(uint64_t const timestamp) const
 {
-    if (MONAD_LIKELY(timestamp >= 1773153000)) { // 2026-03-10T14:30:00.000Z
+    if (MONAD_LIKELY(timestamp >= 1786545000)) { // 2026-08-12T14:30:00.000Z
+        return MONAD_TEN;
+    }
+    else if (timestamp >= 1773153000) { // 2026-03-10T14:30:00.000Z
         return MONAD_NINE;
     }
     else if (timestamp >= 1763562600) { // 2025-11-19T14:30:00.000Z

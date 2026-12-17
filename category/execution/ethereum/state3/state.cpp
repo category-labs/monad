@@ -14,6 +14,10 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #include <category/execution/ethereum/state3/state.hpp>
+#include <category/execution/ethereum/state3/state_interface.hpp>
+#include <category/vm/evm/access_status.hpp>
+#include <category/vm/evm/page_storage_status.hpp>
+#include <category/vm/evm/storage_status.hpp>
 
 #include <category/core/address.hpp>
 #include <category/core/assert.h>
@@ -31,15 +35,11 @@
 #include <category/execution/ethereum/state3/version_stack.hpp>
 #include <category/execution/ethereum/types/incarnation.hpp>
 #include <category/vm/code.hpp>
-#include <category/vm/evm/explicit_traits.hpp>
-#include <category/vm/evm/traits.hpp>
 #include <category/vm/vm.hpp>
 
-#include <evmc/evmc.h>
-
+#include <immer/map_transient.hpp>
 #include <immer/vector.hpp>
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -138,7 +138,7 @@ void State::pop_accept()
     MONAD_ASSERT(version_);
     MONAD_ASSERT(dirty_.size() == version_);
 
-    auto accounts = std::move(dirty_.back());
+    auto const accounts = std::move(dirty_.back());
     dirty_.pop_back();
     for (auto const &dirty_address : accounts) {
         auto const it = current_.find(dirty_address);
@@ -160,7 +160,7 @@ void State::pop_reject()
     MONAD_ASSERT(dirty_.size() == version_);
 
     std::vector<Address> removals;
-    auto accounts = std::move(dirty_.back());
+    auto const accounts = std::move(dirty_.back());
     dirty_.pop_back();
     for (auto const &dirty_address : accounts) {
         auto const it = current_.find(dirty_address);
@@ -202,23 +202,9 @@ void State::set_original_nonce(Address const &address, uint64_t const nonce)
     account->nonce = nonce;
 }
 
-bool State::account_exists(Address const &address)
+void State::set_validate_exact_balance(Address const &address)
 {
-    return recent_account(address).has_value();
-}
-
-bool State::account_is_dead(Address const &address)
-{
-    return is_dead(recent_account(address));
-}
-
-uint64_t State::get_nonce(Address const &address)
-{
-    auto const &account = recent_account(address);
-    if (MONAD_LIKELY(account.has_value())) {
-        return account.value().nonce;
-    }
-    return 0;
+    original_account_state(address).set_validate_exact_balance();
 }
 
 uint256_t State::get_balance(Address const &address)
@@ -236,13 +222,9 @@ uint256_t State::get_original_balance(Address const &address)
     return original_account_state(address).get_balance_pessimistic();
 }
 
-bytes32_t State::get_code_hash(Address const &address)
+bytes32_t State::get_original_code_hash(Address const &address)
 {
-    auto const &account = recent_account(address);
-    if (MONAD_LIKELY(account.has_value())) {
-        return account.value().code_hash;
-    }
-    return NULL_HASH;
+    return original_account_state(address).get_code_hash();
 }
 
 bool State::is_destructed(Address const &address)
@@ -365,7 +347,7 @@ void State::subtract_from_balance(
     rb_.on_debit(address);
 }
 
-evmc_storage_status State::set_storage(
+StorageStatus State::set_storage(
     Address const &address, bytes32_t const &key, bytes32_t const &value)
 {
     bytes32_t original_value;
@@ -406,37 +388,54 @@ void State::touch(Address const &address)
     account_state.touch();
 }
 
-evmc_access_status State::access_account(Address const &address)
+AccessStatus State::access_account(Address const &address)
 {
     auto &account_state = current_account_state(address);
     return account_state.access();
 }
 
-evmc_access_status
-State::access_storage(Address const &address, bytes32_t const &key)
+template <bool page>
+AccessStatus
+State::access_storage_impl(Address const &address, bytes32_t const &key)
 {
     auto &account_state = current_account_state(address);
-    return account_state.access_storage(key);
+    auto const slot_status = account_state.access_storage(key);
+    if constexpr (page) {
+        return account_state.page_tracker_.access_page(key);
+    }
+    else {
+        return slot_status;
+    }
 }
 
-template <Traits traits>
+template AccessStatus
+State::access_storage_impl<false>(Address const &, bytes32_t const &);
+template AccessStatus
+State::access_storage_impl<true>(Address const &, bytes32_t const &);
+
+PageStorageStatus State::update_page_impl(
+    Address const &address, bytes32_t const &key, StorageStatus const status)
+{
+    auto &account_state = current_account_state(address);
+    return account_state.page_tracker_.update_page(key, status);
+}
+
+template <SelfdestructRule rule>
 std::pair<bool, uint256_t>
-State::selfdestruct(Address const &address, Address const &beneficiary)
+State::selfdestruct_impl(Address const &address, Address const &beneficiary)
 {
     auto &account_state = current_account_state(address);
     uint256_t const balance = get_balance(address);
 
-    if constexpr (traits::evm_rev() < MONAD_ETH_CANCUN) {
-        if (address != beneficiary) {
-            add_to_balance(beneficiary, balance);
-        }
+    if (address != beneficiary) {
+        add_to_balance(beneficiary, balance);
         subtract_from_balance(address, balance);
     }
-    else {
-        if (address != beneficiary || is_current_incarnation(address)) {
-            if (address != beneficiary) {
-                add_to_balance(beneficiary, balance);
-            }
+    else if constexpr (rule == SelfdestructRule::DeleteAll) {
+        subtract_from_balance(address, balance);
+    }
+    else if constexpr (rule == SelfdestructRule::DeleteCreatedInTransaction) {
+        if (is_current_incarnation(address)) {
             subtract_from_balance(address, balance);
         }
     }
@@ -447,11 +446,36 @@ State::selfdestruct(Address const &address, Address const &beneficiary)
     return {inserted, balance};
 }
 
-EXPLICIT_TRAITS_MEMBER(State::selfdestruct);
+template std::pair<bool, uint256_t>
+State::selfdestruct_impl<SelfdestructRule::DeleteAll>(
+    Address const &, Address const &);
+template std::pair<bool, uint256_t>
+State::selfdestruct_impl<SelfdestructRule::DeleteCreatedInTransaction>(
+    Address const &, Address const &);
+template std::pair<bool, uint256_t>
+State::selfdestruct_impl<SelfdestructRule::ClearCreatedInTransaction>(
+    Address const &, Address const &);
+
+// Overwrite every slot this transaction touched with zero: a slot only read has
+// an entry in the original map, a slot written has one in both. Zero rather
+// than remove, since a missing entry reads through to the pre-destruct value.
+void State::zero_storage(Address const &address, AccountState &account_state)
+{
+    auto const orig = original_.find(address);
+    MONAD_ASSERT(orig != original_.end());
+    auto zeroed = AccountState::StorageMap{}.transient();
+    for (auto const &kv : orig->second.storage_) {
+        zeroed.set(kv.first, bytes32_t{});
+    }
+    for (auto const &kv : account_state.storage_) {
+        zeroed.set(kv.first, bytes32_t{});
+    }
+    account_state.storage_ = zeroed.persistent();
+}
 
 // YP (87)
-template <Traits traits>
-void State::destruct_suicides()
+template <SelfdestructRule rule>
+void State::destruct_suicides_impl()
 {
     MONAD_ASSERT(!version_);
 
@@ -460,21 +484,43 @@ void State::destruct_suicides()
         MONAD_ASSERT(stack.size() == 1);
         MONAD_ASSERT(stack.version() == 0);
         auto &account_state = stack.current(0);
-        if (account_state.is_destructed()) {
-            auto &account = account_state.account_;
-            if constexpr (traits::evm_rev() < MONAD_ETH_CANCUN) {
-                account.reset();
-            }
-            else {
-                if (account->incarnation == incarnation_) {
-                    account.reset();
-                }
-            }
+        if (MONAD_LIKELY(!account_state.is_destructed())) {
+            continue;
         }
+        auto &account = account_state.account_;
+
+        if constexpr (rule == SelfdestructRule::DeleteAll) {
+            account.reset();
+            continue;
+        }
+
+        // EIP-6780: only an account created in this transaction is destroyed.
+        if (account->incarnation != incarnation_) {
+            continue;
+        }
+
+        if constexpr (rule == SelfdestructRule::DeleteCreatedInTransaction) {
+            account.reset();
+            continue;
+        }
+
+        // EIP-8246: nonce reset, code and storage cleared, balance unchanged.
+        // Leaving the incarnation as is will clear the old storage.
+        account->nonce = 0;
+        account->code_hash = NULL_HASH;
+        if (is_empty(*account)) { // EIP-161
+            account.reset();
+            continue;
+        }
+        zero_storage(it.first, account_state);
     }
 }
 
-EXPLICIT_TRAITS_MEMBER(State::destruct_suicides);
+template void State::destruct_suicides_impl<SelfdestructRule::DeleteAll>();
+template void
+State::destruct_suicides_impl<SelfdestructRule::DeleteCreatedInTransaction>();
+template void
+State::destruct_suicides_impl<SelfdestructRule::ClearCreatedInTransaction>();
 
 // YP (88)
 void State::destruct_touched_dead()

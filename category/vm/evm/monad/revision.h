@@ -32,7 +32,16 @@ enum monad_revision
     MONAD_SEVEN = 7,
     MONAD_EIGHT = 8,
     MONAD_NINE = 9,
-    MONAD_NEXT = 10
+    MONAD_TEN = 10,
+    // MONAD_NEXT* revisions are unordered siblings; compare them only with ==.
+    MONAD_NEXT = 11,
+    MONAD_NEXT_AMSTERDAM = 12,
+
+    // The maximum Monad revision supported.
+    MONAD_MAX_REVISION = MONAD_NEXT_AMSTERDAM,
+
+    // The latest known Monad revision with finalized specification.
+    MONAD_LATEST_STABLE_REVISION = MONAD_TEN
 };
 
 inline char const *monad_revision_to_string(enum monad_revision const rev)
@@ -58,8 +67,12 @@ inline char const *monad_revision_to_string(enum monad_revision const rev)
         return "MONAD_EIGHT";
     case MONAD_NINE:
         return "MONAD_NINE";
+    case MONAD_TEN:
+        return "MONAD_TEN";
     case MONAD_NEXT:
         return "MONAD_NEXT";
+    case MONAD_NEXT_AMSTERDAM:
+        return "MONAD_NEXT_AMSTERDAM";
     }
     return ""; // unreachable
 }

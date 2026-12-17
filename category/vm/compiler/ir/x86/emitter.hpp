@@ -15,6 +15,7 @@
 
 #pragma once
 
+#include <category/core/likely.h>
 #include <category/vm/compiler/ir/basic_blocks.hpp>
 #include <category/vm/compiler/ir/x86/types.hpp>
 #include <category/vm/compiler/ir/x86/virtual_stack.hpp>
@@ -22,10 +23,15 @@
 #include <category/vm/evm/traits.hpp>
 #include <category/vm/interpreter/intercode.hpp>
 #include <category/vm/runtime/detail.hpp>
+#include <category/vm/runtime/runtime.hpp>
 #include <category/vm/runtime/types.hpp>
 
 #include <asmjit/x86.h>
-#include <asmjit/x86/x86assembler.h>
+#include <asmjit/x86/x86_assembler.h>
+
+#include <format>
+#include <memory>
+#include <string_view>
 
 namespace monad::vm::compiler::native
 {
@@ -40,15 +46,10 @@ namespace monad::vm::compiler::native
 
         struct EmitErrorHandler : asmjit::ErrorHandler
         {
-            void handleError(
+            void handle_error(
                 asmjit::Error, char const *message,
                 asmjit::BaseEmitter *) override;
         };
-
-        // Arbitrary work threshold for when to emit gas check.
-        // Needs to be big enough to make the gas check insignificant,
-        // and small enough to avoid exploitation of the optimization.
-        static constexpr int64_t STATIC_WORK_GAS_CHECK_THRESHOLD = 1000;
 
         enum class LocationType
         {
@@ -69,8 +70,7 @@ namespace monad::vm::compiler::native
         template <size_t N>
         struct RoSubdata
         {
-            static_assert(std::popcount(N) == 1);
-            static_assert(N <= 32);
+            static_assert(N == 2 || N == 4 || N % 8 == 0);
 
             using Data = std::array<uint8_t, N>;
 
@@ -93,10 +93,10 @@ namespace monad::vm::compiler::native
 
             asmjit::x86::Mem add_literal(Literal const &);
 
-            template <typename F>
-            asmjit::x86::Mem add_external_function(F);
-
             asmjit::x86::Mem add32(uint256_t const &);
+            asmjit::x86::Mem add96(
+                uint256_t const &, uint256_t const &, uint256_t const &,
+                int32_t line_offset);
             asmjit::x86::Mem add16(uint64_t, uint64_t);
             asmjit::x86::Mem add8(uint64_t);
             asmjit::x86::Mem add4(uint32_t);
@@ -115,14 +115,15 @@ namespace monad::vm::compiler::native
             RoSubdata<16> sub16_;
             RoSubdata<8> sub8_;
             RoSubdata<4> sub4_;
+            RoSubdata<96> sub96_;
         };
 
-        using Gpq256 = std::array<asmjit::x86::Gpq, 4>;
+        using Gpq256 = std::array<asmjit::x86::Gp, 4>;
         using Mem256 = std::array<asmjit::x86::Mem, 4>;
         using Imm256 = std::array<asmjit::Imm, 4>;
 
         using Operand =
-            std::variant<Gpq256, Imm256, asmjit::x86::Ymm, asmjit::x86::Mem>;
+            std::variant<Gpq256, Imm256, asmjit::x86::Vec, asmjit::x86::Mem>;
 
         template <typename L, typename R>
         using GeneralBinInstr = std::array<
@@ -166,10 +167,10 @@ namespace monad::vm::compiler::native
 
         protected:
             using RuntimeArg =
-                std::variant<asmjit::x86::Gpq, asmjit::Imm, asmjit::x86::Mem>;
+                std::variant<asmjit::x86::Gp, asmjit::Imm, asmjit::x86::Mem>;
 
             void mov_arg(size_t arg_index, RuntimeArg &&arg);
-            void mov_reg_arg(asmjit::x86::Gpq const &, RuntimeArg &&arg);
+            void mov_reg_arg(asmjit::x86::Gp const &, RuntimeArg &&arg);
             void mov_stack_arg(int32_t sp_offset, RuntimeArg &&arg);
 
             Emitter *em_;
@@ -230,7 +231,17 @@ namespace monad::vm::compiler::native
         void runtime_print_top2(std::string const &msg);
         void runtime_print_top1(std::string const &msg);
         void breakpoint();
-        void checked_debug_comment(std::string const &msg);
+
+        template <typename... Args>
+        void checked_debug_comment(
+            std::format_string<Args...> const fmt, Args const &...args)
+        {
+            if (MONAD_UNLIKELY(debug_logger_.file())) {
+                unchecked_debug_comment(
+                    fmt.get(), std::make_format_args(args...));
+            }
+        }
+
         void swap_general_regs(StackElem &, StackElem &);
         void swap_general_reg_indices(GeneralReg, uint8_t, uint8_t);
 
@@ -247,8 +258,7 @@ namespace monad::vm::compiler::native
         void add_jump_dest(byte_offset);
         [[nodiscard]]
         bool begin_new_block(basic_blocks::Block const &);
-        void gas_decrement_static_work(int64_t);
-        void gas_decrement_unbounded_work(int64_t);
+        void gas_decrement_and_check(int64_t);
         void spill_caller_save_regs(bool spill_avx);
         void spill_all_caller_save_general_regs();
         void spill_avx_reg_range(uint8_t start);
@@ -294,6 +304,7 @@ namespace monad::vm::compiler::native
         void pop();
         void dup(uint8_t dup_index);
         void swap(uint8_t swap_index);
+        void exchange(uint8_t n, uint8_t m);
 
         void lt();
         void gt();
@@ -335,6 +346,7 @@ namespace monad::vm::compiler::native
         void chainid();
         void basefee();
         void blobbasefee();
+        void slotnum();
 
         void calldataload();
 
@@ -355,8 +367,8 @@ namespace monad::vm::compiler::native
         bool mulmod_opt();
         void mulmod(int64_t remaining_base_gas);
 
-        template <typename T, size_t N>
-        void array_leading_zeros(std::array<T, N> const &);
+        template <typename T>
+        void array_leading_zeros(std::array<T, 4> const &, Gpq256 const &);
         template <typename T, size_t N>
         void array_byte_width(std::array<T, N> const &);
 
@@ -587,6 +599,7 @@ namespace monad::vm::compiler::native
         ////////// Private debug functionality //////////
 
         void unchecked_debug_comment(std::string const &msg);
+        void unchecked_debug_comment(std::string_view, std::format_args);
 
         ////////// Private core emit functionality //////////
 
@@ -610,9 +623,7 @@ namespace monad::vm::compiler::native
         bool is_live(GeneralReg, std::tuple<LiveSet...> const &);
 
         void gas_decrement_no_check(int64_t);
-        void gas_decrement_no_check(asmjit::x86::Gpq);
-
-        bool accumulate_static_work(int64_t work_cost);
+        void gas_decrement_no_check(asmjit::x86::Gp);
 
         bool block_prologue(basic_blocks::Block const &);
         template <bool preserve_eflags>
@@ -627,7 +638,7 @@ namespace monad::vm::compiler::native
         unsigned get_stack_elem_general_order_index(
             StackElemRef, std::tuple<LiveSet...> const &);
 
-        template <asmjit::x86::Gpq gpq>
+        template <asmjit::x86::Gp gpq>
         uint8_t volatile_gpq_index();
 
         ////////// Private move functionality //////////
@@ -651,9 +662,13 @@ namespace monad::vm::compiler::native
         template <bool remember_intermediate>
         void mov_stack_elem_to_gpq256(StackElemRef, Gpq256 const &);
 
-        void mov_stack_elem_low64_to_gpq(StackElemRef, asmjit::x86::Gpq);
+        void mov_stack_elem_low64_to_gpq(StackElemRef, asmjit::x86::Gp);
 
-        void mov_literal_to_ymm(Literal const &, asmjit::x86::Ymm const &);
+        void mov_literal_to_ymm(Literal const &, asmjit::x86::Vec const &);
+        template <typename Word>
+        void mov_words_to_ymm(
+            std::array<Word, 4> const &, asmjit::x86::Vec const &,
+            asmjit::x86::Vec const &);
 
         void mov_stack_elem_to_avx_reg(StackElemRef);
         void mov_stack_elem_to_general_reg(StackElemRef);
@@ -688,8 +703,8 @@ namespace monad::vm::compiler::native
         StackElem *revertible_mov_stack_offset_to_general_reg(StackElemRef);
 
         void bswap_to_ymm(
-            std::variant<asmjit::x86::Ymm, asmjit::x86::Mem> src,
-            asmjit::x86::Ymm dst);
+            std::variant<asmjit::x86::Vec, asmjit::x86::Mem> src,
+            asmjit::x86::Vec dst);
         void mov_mem_be_to_avx_reg(asmjit::x86::Mem, StackElemRef);
         void mov_mem_be_to_general_reg(asmjit::x86::Mem, StackElemRef);
         StackElemRef read_mem_be(asmjit::x86::Mem);
@@ -744,7 +759,7 @@ namespace monad::vm::compiler::native
         void test_high_bits192(StackElemRef, std::tuple<LiveSet...> const &);
 
         template <uint8_t bits, typename... LiveSet>
-        std::variant<std::monostate, asmjit::x86::Gpq, uint64_t>
+        std::variant<std::monostate, asmjit::x86::Gp, uint64_t>
         is_bounded_by_bits(
             StackElemRef, asmjit::Label const &skip_label,
             std::tuple<LiveSet...> const &);
@@ -773,19 +788,19 @@ namespace monad::vm::compiler::native
 
             MulEmitter(
                 size_t bit_size, Emitter &em, Operand const &left,
-                RightMulArg const &right, asmjit::x86::Gpq const *dst,
-                asmjit::x86::Gpq const *tmp);
+                RightMulArg const &right, asmjit::x86::Gp const *dst,
+                asmjit::x86::Gp const *tmp);
 
             void emit();
 
         private:
-            void init_mul_dst(size_t sub_size, asmjit::x86::Gpq *);
+            void init_mul_dst(size_t sub_size, asmjit::x86::Gp *);
             template <bool Has32Bit>
-            void mul_sequence(size_t sub_size, asmjit::x86::Gpq const *);
+            void mul_sequence(size_t sub_size, asmjit::x86::Gp const *);
             template <bool Has32Bit>
-            void update_dst(size_t sub_size, asmjit::x86::Gpq const *);
+            void update_dst(size_t sub_size, asmjit::x86::Gp const *);
             template <bool Has32Bit>
-            void compose(size_t sub_size, asmjit::x86::Gpq *);
+            void compose(size_t sub_size, asmjit::x86::Gp *);
             template <bool Has32Bit>
             void emit_loop();
 
@@ -793,8 +808,8 @@ namespace monad::vm::compiler::native
             Emitter &em_;
             Operand const &left_;
             RightMulArg const &right_;
-            asmjit::x86::Gpq const *dst_;
-            asmjit::x86::Gpq const *tmp_;
+            asmjit::x86::Gp const *dst_;
+            asmjit::x86::Gp const *tmp_;
             bool is_dst_initialized_;
         };
 
@@ -802,29 +817,29 @@ namespace monad::vm::compiler::native
 
         template <typename LeftOpType>
         void mulx(
-            asmjit::x86::Gpq dst1, asmjit::x86::Gpq dst2, LeftOpType left,
-            asmjit::x86::Gpq right);
+            asmjit::x86::Gp dst1, asmjit::x86::Gp dst2, LeftOpType left,
+            asmjit::x86::Gp right);
         template <bool Is32Bit, typename LeftOpType>
         void gpr_mul_by_gpq(
-            asmjit::x86::Gpq dst, LeftOpType left, asmjit::x86::Gpq right);
+            asmjit::x86::Gp dst, LeftOpType left, asmjit::x86::Gp right);
         template <bool Is32Bit, typename LeftOpType>
         void gpr_mul_by_uint64_via_shl(
-            asmjit::x86::Gpq dst, LeftOpType left, uint64_t right);
+            asmjit::x86::Gp dst, LeftOpType left, uint64_t right);
         template <bool Is32Bit, typename LeftOpType>
         void gpr_mul_by_int32_via_imul(
-            asmjit::x86::Gpq dst, LeftOpType left, int32_t right);
+            asmjit::x86::Gp dst, LeftOpType left, int32_t right);
         template <bool Is32Bit, typename LeftOpType>
-        void gpr_mul_by_uint64(
-            asmjit::x86::Gpq dst, LeftOpType left, uint64_t right);
+        void
+        gpr_mul_by_uint64(asmjit::x86::Gp dst, LeftOpType left, uint64_t right);
         template <bool Is32Bit, typename LeftOpType>
         void gpr_mul_by_rax_or_uint64(
-            asmjit::x86::Gpq dst, LeftOpType left, std::optional<uint64_t>);
+            asmjit::x86::Gp dst, LeftOpType left, std::optional<uint64_t>);
         void mul_with_bit_size_by_rax(
-            size_t bit_size, asmjit::x86::Gpq const *dst, Operand const &left,
+            size_t bit_size, asmjit::x86::Gp const *dst, Operand const &left,
             std::optional<uint64_t> value_of_rax);
         template <bool Has32Bit>
         void mul_with_bit_size_and_has_32_bit_by_rax(
-            size_t bit_size, asmjit::x86::Gpq const *dst, Operand const &left,
+            size_t bit_size, asmjit::x86::Gp const *dst, Operand const &left,
             std::optional<uint64_t> value_of_rax);
         template <typename... LiveSet>
         StackElemRef mul_with_bit_size(
@@ -867,11 +882,11 @@ namespace monad::vm::compiler::native
         void jumpi_keep_fallthrough_stack();
 
         void read_context_address(int32_t offset);
-        void read_evmc_tx_context_address(int32_t offset);
+        void read_tx_context_address(int32_t offset);
         void read_context_word(int32_t offset);
-        void read_evmc_tx_context_word(int32_t offset);
+        void read_tx_context_word(int32_t offset);
         void read_context_uint32_to_word(int32_t offset);
-        void read_evmc_tx_context_uint64_to_word(int32_t offset);
+        void read_tx_context_uint64_to_word(int32_t offset);
 
         void lt(StackElemRef dst, StackElemRef src);
         void slt(StackElemRef dst, StackElemRef src);
@@ -937,6 +952,11 @@ namespace monad::vm::compiler::native
         template <ShiftType shift_type, typename... LiveSet>
         StackElemRef shift_by_non_literal(
             StackElemRef shift, StackElemRef, std::tuple<LiveSet...> const &);
+
+        template <ShiftType shift_type, typename... LiveSet>
+        StackElemRef shift_literal_by_non_literal(
+            StackElemRef shift, uint256_t const &,
+            std::tuple<LiveSet...> const &);
 
         template <ShiftType shift_type, typename... LiveSet>
         StackElemRef shift_general_reg_by_non_literal(
@@ -1052,10 +1072,13 @@ namespace monad::vm::compiler::native
         interpreter::code_size_t bytecode_size_;
         std::unordered_map<byte_offset, asmjit::Label> jump_dests_;
         RoData rodata_;
-        std::vector<std::tuple<asmjit::Label, asmjit::x86::Mem, asmjit::Label>>
+        std::vector<std::tuple<asmjit::Label, asmjit::Imm, asmjit::Label>>
             load_bounded_le_handlers_;
         std::vector<std::pair<asmjit::Label, std::string>> debug_messages_;
         uint32_t exponential_constant_fold_counter_;
-        int64_t accumulated_static_work_;
+        // Largest memory end `touch_memory` has checked on every path to the
+        // current instruction.
+        int32_t touched_memory_end_;
+        std::unique_ptr<int32_t[]> final_stack_dep_counts_;
     };
 }

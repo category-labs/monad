@@ -23,8 +23,10 @@ struct HiveNet : Chain
 {
     virtual uint256_t get_chain_id() const override;
 
-    virtual monad_eth_revision
+    virtual EvmRevision
     get_revision(uint64_t block_number, uint64_t timestamp) const override;
+
+    virtual BlobSchedule get_blob_schedule(uint64_t timestamp) const override;
 
     virtual GenesisState get_genesis_state() const override;
 };

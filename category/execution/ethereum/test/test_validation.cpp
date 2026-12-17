@@ -16,42 +16,61 @@
 #include <category/core/address.hpp>
 #include <category/core/byte_string.hpp>
 #include <category/core/bytes.hpp>
+#include <category/core/hex.hpp>
 #include <category/core/int.hpp>
 #include <category/core/runtime/uint256.hpp>
+#include <category/execution/ethereum/chain/blob_schedule.hpp>
 #include <category/execution/ethereum/chain/ethereum_mainnet.hpp>
 #include <category/execution/ethereum/core/block.hpp>
 #include <category/execution/ethereum/core/transaction.hpp>
-#include <category/execution/ethereum/db/trie_db.hpp>
+#include <category/execution/ethereum/core/withdrawal.hpp>
 #include <category/execution/ethereum/db/util.hpp>
+#include <category/execution/ethereum/execution_modalities.hpp>
 #include <category/execution/ethereum/test/test_traits_state.hpp>
+#include <category/execution/ethereum/trace/state_tracer.hpp>
+#include <category/execution/ethereum/transaction_gas.hpp>
 #include <category/execution/ethereum/validate_block.hpp>
 #include <category/execution/ethereum/validate_transaction.hpp>
+#include <category/execution/ethereum/validate_transaction_error.hpp>
+#include <category/vm/evm/revision.hpp>
+#include <monad/test/config.hpp>
 #include <monad/test/traits_test.hpp>
-
-#include <evmc/evmc.h>
-#include <evmc/evmc.hpp>
 
 #include <gtest/gtest.h>
 
-#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <optional>
-#include <type_traits>
+#include <variant>
+#include <vector>
 
 using namespace monad;
+
+MONAD_TEST_NAMESPACE_BEGIN
+
+struct SimulationTestAccess
+{
+    static constexpr Simulation make(bool const strict_validation)
+    {
+        return Simulation{strict_validation};
+    }
+};
+
+MONAD_TEST_NAMESPACE_END
 
 namespace
 {
     using namespace ::monad::literals;
 
+    constexpr ExecutionMode live_execution{};
+    // Simulation skips the sender checks in both validation modes.
+    constexpr ExecutionMode simulation{
+        monad::test::SimulationTestAccess::make(false)};
+
     static constexpr auto r{
         0x5fd883bb01a10915ebc06621b925bd6d624cb6768976b73c0d468b31f657d15b_u256};
     static constexpr auto s{
         0x121d855c539a23aadf6f06ac21165db1ad5efd261842e82a719c9863ca4ac04c_u256};
-
-    template <monad_eth_revision r>
-    using rev = std::integral_constant<monad_eth_revision, r>;
 
     static constexpr auto sender =
         0x000000000000000000000000000000000000000a_address;
@@ -62,17 +81,22 @@ namespace
 
 TYPED_TEST(TraitsTest, validate_enough_gas)
 {
-    static_assert(TestFixture::Trait::evm_rev() > MONAD_ETH_FRONTIER);
+    static_assert(TestFixture::Trait::evm_rev() >= EvmRevision::Homestead);
 
     static Transaction const t{
-        .sc = {.r = r, .s = s},
+        .sc = {.signature = {.r = r, .s = s}},
         .max_fee_per_gas = 29'443'849'433,
         .gas_limit = 27'500, // no .to, under the creation amount
         .value = 1};
 
     auto const result =
         static_validate_transaction<typename TestFixture::Trait>(
-            t, 0, std::nullopt, 1);
+            t,
+            0,
+            std::nullopt,
+            1,
+            default_blob_schedule<typename TestFixture::Trait>(),
+            live_execution);
 
     ASSERT_TRUE(result.has_error());
     EXPECT_EQ(result.error(), TransactionError::IntrinsicGasGreaterThanLimit);
@@ -80,28 +104,25 @@ TYPED_TEST(TraitsTest, validate_enough_gas)
 
 TYPED_TEST(TraitsTest, validate_floor_gas)
 {
-    static constexpr auto gas_limit = [] {
-        // intrinsic gas requirement was much higher pre Istanbul due to 68 gas
-        // cost per non-zero data vs 16 gas post Istanbul
-        if constexpr (TestFixture::Trait::evm_rev() >= MONAD_ETH_ISTANBUL) {
-            return 300'000;
-        }
-        else {
-            return 800'000;
-        }
-    }();
+    static_assert(TestFixture::Trait::evm_rev() >= EvmRevision::Istanbul);
+
+    static constexpr auto gas_limit = 300'000;
     Transaction const t{
-        .sc = {.r = r, .s = s},
+        .sc = {.signature = {.r = r, .s = s}},
         .gas_limit = gas_limit,
-        .data = evmc::bytes(10000, 0x01),
+        .data = byte_string(10000, 0x01),
     };
 
     auto const result =
         static_validate_transaction<typename TestFixture::Trait>(
-            t, 0, std::nullopt, 1);
+            t,
+            0,
+            std::nullopt,
+            1,
+            default_blob_schedule<typename TestFixture::Trait>(),
+            live_execution);
 
-    if constexpr (TestFixture::Trait::evm_rev() >= MONAD_ETH_PRAGUE) {
-        // Floor gas only introduced since Prague
+    if constexpr (TestFixture::Trait::eip_7623_active()) {
         ASSERT_TRUE(result.has_error());
         EXPECT_EQ(
             result.error(), TransactionError::IntrinsicGasGreaterThanLimit);
@@ -121,9 +142,13 @@ TYPED_TEST(InMemoryStateTraitsTest, validate_deployed_code)
     trace::StateTracer noop_state_tracer = std::monostate{};
     auto const result =
         validate_ethereum_transaction<typename TestFixture::Trait>(
-            tx, sender, this->state, noop_state_tracer);
+            tx, sender, this->state, noop_state_tracer, live_execution);
     ASSERT_TRUE(result.has_error());
     EXPECT_EQ(result.error(), TransactionError::SenderNotEoa);
+
+    EXPECT_TRUE(validate_ethereum_transaction<typename TestFixture::Trait>(
+                    tx, sender, this->state, noop_state_tracer, simulation)
+                    .has_value());
 }
 
 // EIP-7702
@@ -137,8 +162,8 @@ TYPED_TEST(InMemoryStateTraitsTest, validate_deployed_code_delegated)
     trace::StateTracer noop_state_tracer = std::monostate{};
     auto const result =
         validate_ethereum_transaction<typename TestFixture::Trait>(
-            tx, sender, this->state, noop_state_tracer);
-    if constexpr (TestFixture::Trait::evm_rev() >= MONAD_ETH_PRAGUE) {
+            tx, sender, this->state, noop_state_tracer, live_execution);
+    if constexpr (TestFixture::Trait::eip_7702_active()) {
         EXPECT_TRUE(result.has_value());
     }
     else {
@@ -160,9 +185,64 @@ TYPED_TEST(InMemoryStateTraitsTest, validate_nonce)
     trace::StateTracer noop_state_tracer = std::monostate{};
     auto const result =
         validate_ethereum_transaction<typename TestFixture::Trait>(
-            tx, sender, this->state, noop_state_tracer);
+            tx, sender, this->state, noop_state_tracer, live_execution);
     ASSERT_TRUE(result.has_error());
     EXPECT_EQ(result.error(), TransactionError::BadNonce);
+}
+
+TYPED_TEST(InMemoryStateTraitsTest, validate_nonce_relaxed)
+{
+    this->state.add_to_balance(sender, 1);
+    this->state.set_nonce(sender, 24);
+    Transaction const tx{.nonce = 23, .gas_limit = 60'500};
+
+    trace::StateTracer noop_state_tracer = std::monostate{};
+    auto const result =
+        validate_ethereum_transaction<typename TestFixture::Trait>(
+            tx, sender, this->state, noop_state_tracer, live_execution);
+    ASSERT_TRUE(result.has_error());
+    EXPECT_EQ(result.error(), TransactionError::BadNonce);
+    EXPECT_TRUE(validate_ethereum_transaction<typename TestFixture::Trait>(
+                    tx, sender, this->state, noop_state_tracer, simulation)
+                    .has_value());
+    EXPECT_TRUE(
+        validate_simulation_sender_nonce(sender, this->state).has_value());
+    EXPECT_EQ(this->state.get_nonce(sender), 24);
+
+    this->state.set_nonce(sender, std::numeric_limits<uint64_t>::max());
+    auto const overflow_result =
+        validate_ethereum_transaction<typename TestFixture::Trait>(
+            tx, sender, this->state, noop_state_tracer, simulation);
+    ASSERT_TRUE(overflow_result.has_value());
+    auto const bound_result =
+        validate_simulation_sender_nonce(sender, this->state);
+    ASSERT_TRUE(bound_result.has_error());
+    EXPECT_EQ(bound_result.error(), TransactionError::NonceExceedsMax);
+}
+
+TYPED_TEST(InMemoryStateTraitsTest, validate_nonce_relaxed_nonexistent_sender)
+{
+    ASSERT_FALSE(this->state.account_exists(sender));
+    Transaction const tx{.nonce = 23, .gas_limit = 60'500};
+
+    trace::StateTracer noop_state_tracer = std::monostate{};
+    auto const result =
+        validate_ethereum_transaction<typename TestFixture::Trait>(
+            tx, sender, this->state, noop_state_tracer, live_execution);
+    ASSERT_TRUE(result.has_error());
+    EXPECT_EQ(result.error(), TransactionError::BadNonce);
+    EXPECT_TRUE(validate_ethereum_transaction<typename TestFixture::Trait>(
+                    tx, sender, this->state, noop_state_tracer, simulation)
+                    .has_value());
+
+    // Without the nonce check, a nonexistent sender must still afford the
+    // transaction.
+    Transaction const value_tx{.nonce = 23, .gas_limit = 60'500, .value = 1};
+    auto const relaxed_result =
+        validate_ethereum_transaction<typename TestFixture::Trait>(
+            value_tx, sender, this->state, noop_state_tracer, simulation);
+    ASSERT_TRUE(relaxed_result.has_error());
+    EXPECT_EQ(relaxed_result.error(), TransactionError::InsufficientBalance);
 }
 
 TYPED_TEST(InMemoryStateTraitsTest, validate_nonce_optimistically)
@@ -178,7 +258,7 @@ TYPED_TEST(InMemoryStateTraitsTest, validate_nonce_optimistically)
     trace::StateTracer noop_state_tracer = std::monostate{};
     auto const result =
         validate_ethereum_transaction<typename TestFixture::Trait>(
-            tx, sender, this->state, noop_state_tracer);
+            tx, sender, this->state, noop_state_tracer, live_execution);
     ASSERT_TRUE(result.has_error());
     EXPECT_EQ(result.error(), TransactionError::BadNonce);
 }
@@ -197,9 +277,15 @@ TYPED_TEST(InMemoryStateTraitsTest, validate_enough_balance)
     trace::StateTracer noop_state_tracer = std::monostate{};
     auto const result =
         validate_ethereum_transaction<typename TestFixture::Trait>(
-            tx, sender, this->state, noop_state_tracer);
+            tx, sender, this->state, noop_state_tracer, live_execution);
     ASSERT_TRUE(result.has_error());
     EXPECT_EQ(result.error(), TransactionError::InsufficientBalance);
+
+    auto const relaxed_result =
+        validate_ethereum_transaction<typename TestFixture::Trait>(
+            tx, sender, this->state, noop_state_tracer, simulation);
+    ASSERT_TRUE(relaxed_result.has_error());
+    EXPECT_EQ(relaxed_result.error(), TransactionError::InsufficientBalance);
 }
 
 TYPED_TEST(InMemoryStateTraitsTest, successful_validation)
@@ -207,7 +293,7 @@ TYPED_TEST(InMemoryStateTraitsTest, successful_validation)
     this->state.add_to_balance(sender, 56'939'568'773'815'811);
     this->state.set_nonce(sender, 25);
     Transaction const tx{
-        .sc = {.r = r, .s = s},
+        .sc = {.signature = {.r = r, .s = s}},
         .nonce = 25,
         .max_fee_per_gas = 29'443'849'433,
         .gas_limit = 27'500,
@@ -216,13 +302,18 @@ TYPED_TEST(InMemoryStateTraitsTest, successful_validation)
 
     auto const result1 =
         static_validate_transaction<typename TestFixture::Trait>(
-            tx, 0, std::nullopt, 1);
+            tx,
+            0,
+            std::nullopt,
+            1,
+            default_blob_schedule<typename TestFixture::Trait>(),
+            live_execution);
     EXPECT_TRUE(result1.has_value());
 
     trace::StateTracer noop_state_tracer = std::monostate{};
     auto const result2 =
         validate_ethereum_transaction<typename TestFixture::Trait>(
-            tx, sender, this->state, noop_state_tracer);
+            tx, sender, this->state, noop_state_tracer, live_execution);
     EXPECT_TRUE(result2.has_value());
 }
 
@@ -231,7 +322,7 @@ TYPED_TEST(TraitsTest, invalid_signature)
     // A transaction that passes every earlier static check but carries a bad
     // r/s must be rejected with InvalidSignature (EIP-2).
     static Transaction const t{
-        .sc = {.r = 0, .s = s},
+        .sc = {.signature = {.r = 0, .s = s}},
         .nonce = 25,
         .max_fee_per_gas = 29'443'849'433,
         .gas_limit = 27'500,
@@ -240,9 +331,73 @@ TYPED_TEST(TraitsTest, invalid_signature)
 
     auto const result =
         static_validate_transaction<typename TestFixture::Trait>(
-            t, 0, std::nullopt, 1);
+            t,
+            0,
+            std::nullopt,
+            1,
+            default_blob_schedule<typename TestFixture::Trait>(),
+            live_execution);
     ASSERT_TRUE(result.has_error());
     EXPECT_EQ(result.error(), TransactionError::InvalidSignature);
+}
+
+TYPED_TEST(TraitsTest, simulation_skips_signature_check)
+{
+    // Simulated transactions are unsigned, so they carry the zero signature.
+    static Transaction const t{
+        .sc = {.chain_id = 1},
+        .nonce = 25,
+        .max_fee_per_gas = 29'443'849'433,
+        .gas_limit = 27'500,
+        .value = 1,
+        .to = to};
+    ASSERT_FALSE(t.sc.signature.is_valid());
+
+    auto const validate = [](ExecutionMode const &mode) {
+        return static_validate_transaction<typename TestFixture::Trait>(
+            t,
+            0,
+            std::nullopt,
+            1,
+            default_blob_schedule<typename TestFixture::Trait>(),
+            mode);
+    };
+
+    auto const live = validate(live_execution);
+    ASSERT_TRUE(live.has_error());
+    EXPECT_EQ(live.error(), TransactionError::InvalidSignature);
+
+    for (bool const strict : {false, true}) {
+        EXPECT_TRUE(validate(monad::test::SimulationTestAccess::make(strict))
+                        .has_value())
+            << "strict_validation=" << strict;
+    }
+}
+
+TYPED_TEST(TraitsTest, simulation_checks_chain_id)
+{
+    // Skipping the signature check must not skip the EIP-155 chain id check.
+    static Transaction const t{
+        .sc = {.chain_id = 2},
+        .nonce = 25,
+        .max_fee_per_gas = 29'443'849'433,
+        .gas_limit = 27'500,
+        .value = 1,
+        .to = to};
+
+    for (bool const strict : {false, true}) {
+        auto const result =
+            static_validate_transaction<typename TestFixture::Trait>(
+                t,
+                0,
+                std::nullopt,
+                1,
+                default_blob_schedule<typename TestFixture::Trait>(),
+                monad::test::SimulationTestAccess::make(strict));
+        ASSERT_TRUE(result.has_error()) << "strict_validation=" << strict;
+        EXPECT_EQ(result.error(), TransactionError::WrongChainId)
+            << "strict_validation=" << strict;
+    }
 }
 
 TYPED_TEST(TraitsTest, max_fee_less_than_base)
@@ -257,7 +412,12 @@ TYPED_TEST(TraitsTest, max_fee_less_than_base)
 
     auto const result =
         static_validate_transaction<typename TestFixture::Trait>(
-            t, 37'000'000'000, std::nullopt, 1);
+            t,
+            37'000'000'000,
+            std::nullopt,
+            1,
+            default_blob_schedule<typename TestFixture::Trait>(),
+            live_execution);
     ASSERT_TRUE(result.has_error());
     EXPECT_EQ(result.error(), TransactionError::MaxFeeLessThanBase);
 }
@@ -274,7 +434,12 @@ TYPED_TEST(TraitsTest, priority_fee_greater_than_max)
 
     auto const result =
         static_validate_transaction<typename TestFixture::Trait>(
-            t, 29'000'000'000, std::nullopt, 1);
+            t,
+            29'000'000'000,
+            std::nullopt,
+            1,
+            default_blob_schedule<typename TestFixture::Trait>(),
+            live_execution);
     ASSERT_TRUE(result.has_error());
     EXPECT_EQ(result.error(), TransactionError::PriorityFeeGreaterThanMax);
 }
@@ -291,7 +456,7 @@ TYPED_TEST(InMemoryStateTraitsTest, insufficent_balance_overflow)
     trace::StateTracer noop_state_tracer = std::monostate{};
     auto const result =
         validate_ethereum_transaction<typename TestFixture::Trait>(
-            tx, sender, this->state, noop_state_tracer);
+            tx, sender, this->state, noop_state_tracer, live_execution);
     ASSERT_TRUE(result.has_error());
     EXPECT_EQ(result.error(), TransactionError::InsufficientBalance);
 }
@@ -299,7 +464,7 @@ TYPED_TEST(InMemoryStateTraitsTest, insufficent_balance_overflow)
 // EIP-3860
 TYPED_TEST(TraitsTest, init_code_exceed_limit)
 {
-    static_assert(TestFixture::Trait::evm_rev() > MONAD_ETH_TANGERINE_WHISTLE);
+    static_assert(TestFixture::Trait::evm_rev() >= EvmRevision::SpuriousDragon);
 
     byte_string long_data;
     for (auto i = 0u; i <= 2 * TestFixture::Trait::max_code_size(); ++i) {
@@ -308,7 +473,7 @@ TYPED_TEST(TraitsTest, init_code_exceed_limit)
     // exceed EIP-3860 limit
 
     static Transaction const t{
-        .sc = {.r = r, .s = s},
+        .sc = {.signature = {.r = r, .s = s}},
         .max_fee_per_gas = 0,
         .gas_limit = 20'000'000,
         .value = 0,
@@ -316,9 +481,13 @@ TYPED_TEST(TraitsTest, init_code_exceed_limit)
 
     auto const result =
         static_validate_transaction<typename TestFixture::Trait>(
-            t, 0, std::nullopt, 1);
-    // init codesize validation since EIP-3860
-    if constexpr (TestFixture::Trait::evm_rev() >= MONAD_ETH_SHANGHAI) {
+            t,
+            0,
+            std::nullopt,
+            1,
+            default_blob_schedule<typename TestFixture::Trait>(),
+            live_execution);
+    if constexpr (TestFixture::Trait::eip_3860_active()) {
         ASSERT_TRUE(result.has_error());
         EXPECT_EQ(result.error(), TransactionError::InitCodeLimitExceeded);
     }
@@ -337,9 +506,9 @@ TYPED_TEST(TraitsTest, invalid_gas_limit)
     EXPECT_EQ(result.error(), BlockError::InvalidGasLimit);
 }
 
-#define TEST_OPTIONAL_FIELD(f, default_val, REV)                               \
+#define TEST_OPTIONAL_FIELD(f, default_val, ACTIVE)                            \
     {                                                                          \
-        if constexpr (TestFixture::Trait::evm_rev() >= REV) {                  \
+        if constexpr (ACTIVE) {                                                \
             static_assert(!!valid_header.f);                                   \
             BlockHeader invalid_header = valid_header;                         \
             invalid_header.f = std::nullopt;                                   \
@@ -363,29 +532,26 @@ TYPED_TEST(TraitsTest, invalid_gas_limit)
 
 TYPED_TEST(TraitsTest, optional_fields_existence)
 {
-    auto value_since = []<monad_eth_revision rev, typename T>(
-                           std::integral_constant<monad_eth_revision, rev>,
-                           T val) consteval {
-        if constexpr (TestFixture::Trait::evm_rev() >= rev) {
-            return std::optional<T>{val};
-        }
-        else {
-            return std::nullopt;
-        }
+    auto value_if = []<typename T>(bool const active, T const val) consteval {
+        return active ? std::optional<T>{val} : std::nullopt;
     };
 
     static constexpr auto base_fee_per_gas =
-        value_since(rev<MONAD_ETH_LONDON>{}, uint256_t{});
+        value_if(TestFixture::Trait::eip_1559_header_active(), uint256_t{});
     static constexpr auto withdrawals_root =
-        value_since(rev<MONAD_ETH_SHANGHAI>{}, bytes32_t{});
+        value_if(TestFixture::Trait::eip_4895_active(), bytes32_t{});
     static constexpr auto blob_gas_used =
-        value_since(rev<MONAD_ETH_CANCUN>{}, uint64_t{});
+        value_if(TestFixture::Trait::eip_4844_header_active(), uint64_t{});
     static constexpr auto excess_blob_gas =
-        value_since(rev<MONAD_ETH_CANCUN>{}, uint64_t{});
+        value_if(TestFixture::Trait::eip_4844_header_active(), uint64_t{});
     static constexpr auto parent_beacon_block_root =
-        value_since(rev<MONAD_ETH_CANCUN>{}, bytes32_t{});
+        value_if(TestFixture::Trait::eip_4788_active(), bytes32_t{});
     static constexpr auto requests_hash =
-        value_since(rev<MONAD_ETH_PRAGUE>{}, bytes32_t{});
+        value_if(TestFixture::Trait::eip_7685_header_active(), bytes32_t{});
+    static constexpr auto block_access_list_hash =
+        value_if(TestFixture::Trait::eip_7843_active(), bytes32_t{});
+    static constexpr auto slot_number =
+        value_if(TestFixture::Trait::eip_7843_active(), uint64_t{});
 
     static constexpr BlockHeader valid_header{
         .gas_limit = 10000,
@@ -395,50 +561,172 @@ TYPED_TEST(TraitsTest, optional_fields_existence)
         .blob_gas_used = blob_gas_used,
         .excess_blob_gas = excess_blob_gas,
         .parent_beacon_block_root = parent_beacon_block_root,
-        .requests_hash = requests_hash};
+        .requests_hash = requests_hash,
+        .block_access_list_hash = block_access_list_hash,
+        .slot_number = slot_number};
 
     EXPECT_TRUE(
         static_validate_header<typename TestFixture::Trait>(valid_header)
             .has_value());
 
-    TEST_OPTIONAL_FIELD(base_fee_per_gas, uint256_t{}, MONAD_ETH_LONDON)
-    TEST_OPTIONAL_FIELD(withdrawals_root, bytes32_t{}, MONAD_ETH_SHANGHAI)
-    TEST_OPTIONAL_FIELD(blob_gas_used, uint64_t{}, MONAD_ETH_CANCUN)
-    TEST_OPTIONAL_FIELD(excess_blob_gas, uint64_t{}, MONAD_ETH_CANCUN)
-    TEST_OPTIONAL_FIELD(parent_beacon_block_root, bytes32_t{}, MONAD_ETH_CANCUN)
-    TEST_OPTIONAL_FIELD(requests_hash, bytes32_t{}, MONAD_ETH_PRAGUE)
+    TEST_OPTIONAL_FIELD(
+        base_fee_per_gas,
+        uint256_t{},
+        TestFixture::Trait::eip_1559_header_active())
+    TEST_OPTIONAL_FIELD(
+        withdrawals_root, bytes32_t{}, TestFixture::Trait::eip_4895_active())
+    TEST_OPTIONAL_FIELD(
+        blob_gas_used, uint64_t{}, TestFixture::Trait::eip_4844_header_active())
+    TEST_OPTIONAL_FIELD(
+        excess_blob_gas,
+        uint64_t{},
+        TestFixture::Trait::eip_4844_header_active())
+    TEST_OPTIONAL_FIELD(
+        parent_beacon_block_root,
+        bytes32_t{},
+        TestFixture::Trait::eip_4788_active())
+    TEST_OPTIONAL_FIELD(
+        requests_hash,
+        bytes32_t{},
+        TestFixture::Trait::eip_7685_header_active())
+    TEST_OPTIONAL_FIELD(
+        block_access_list_hash,
+        bytes32_t{},
+        TestFixture::Trait::eip_7843_active())
+    TEST_OPTIONAL_FIELD(
+        slot_number, uint64_t{}, TestFixture::Trait::eip_7843_active())
 }
 
 #undef TEST_OPTIONAL_FIELD
 
-TYPED_TEST(TraitsTest, invalid_nonce)
+TYPED_TEST(TraitsTest, calc_excess_blob_gas)
 {
-    auto value_since = []<monad_eth_revision rev, typename T>(
-                           std::integral_constant<monad_eth_revision, rev>,
-                           T val) consteval {
-        if constexpr (TestFixture::Trait::evm_rev() >= rev) {
-            return std::optional<T>{val};
+    auto const target_blob_gas =
+        target_blob_gas_per_block(CANCUN_BLOB_SCHEDULE);
+
+    BlockHeader parent{
+        .blob_gas_used = target_blob_gas + GAS_PER_BLOB,
+        .excess_blob_gas = target_blob_gas};
+
+    EXPECT_EQ(
+        calc_excess_blob_gas<typename TestFixture::Trait>(
+            parent, CANCUN_BLOB_SCHEDULE),
+        target_blob_gas + GAS_PER_BLOB);
+
+    parent.blob_gas_used = 0;
+    parent.excess_blob_gas = target_blob_gas - 1;
+    EXPECT_EQ(
+        calc_excess_blob_gas<typename TestFixture::Trait>(
+            parent, CANCUN_BLOB_SCHEDULE),
+        0);
+}
+
+TYPED_TEST(TraitsTest, calc_excess_blob_gas_uses_reserve_price_when_active)
+{
+    BlobSchedule const blob_schedule = PRAGUE_BLOB_SCHEDULE;
+    auto const target_blob_gas = target_blob_gas_per_block(blob_schedule);
+
+    BlockHeader parent{
+        .base_fee_per_gas = uint256_t{1'000'000},
+        .blob_gas_used = target_blob_gas,
+        .excess_blob_gas = target_blob_gas};
+
+    uint64_t const expected_excess_blob_gas = [&] {
+        if constexpr (TestFixture::Trait::eip_7918_active()) {
+            return target_blob_gas +
+                   target_blob_gas *
+                       (blob_schedule.max_blobs_per_block -
+                        blob_schedule.target_blobs_per_block) /
+                       blob_schedule.max_blobs_per_block;
         }
         else {
-            return std::nullopt;
+            return target_blob_gas;
         }
+    }();
+
+    EXPECT_EQ(
+        calc_excess_blob_gas<typename TestFixture::Trait>(
+            parent, blob_schedule),
+        expected_excess_blob_gas);
+}
+
+TYPED_TEST(TraitsTest, validate_excess_blob_gas_against_parent)
+{
+    if constexpr (!TestFixture::Trait::eip_4844_active()) {
+        GTEST_SKIP() << "EIP-4844 is not active";
+    }
+    else {
+        static constexpr uint64_t timestamp =
+            TestFixture::Trait::eip_7691_active() ? uint64_t{1746612311}
+                                                  : uint64_t{1710338135};
+
+        EthereumMainnet const chain;
+        auto const blob_schedule = chain.get_blob_schedule(timestamp);
+        auto const target_blob_gas = target_blob_gas_per_block(blob_schedule);
+
+        BlockHeader const parent{
+            .blob_gas_used = target_blob_gas + GAS_PER_BLOB,
+            .excess_blob_gas = target_blob_gas};
+        uint64_t const expected_excess_blob_gas =
+            calc_excess_blob_gas<typename TestFixture::Trait>(
+                parent, blob_schedule);
+
+        BlockHeader header{
+            .number = 1,
+            .gas_limit = 10000,
+            .timestamp = timestamp,
+            .base_fee_per_gas = uint256_t{},
+            .withdrawals_root = bytes32_t{},
+            .blob_gas_used = uint64_t{0},
+            .excess_blob_gas = expected_excess_blob_gas,
+            .parent_beacon_block_root = bytes32_t{}};
+        if constexpr (TestFixture::Trait::eip_7685_header_active()) {
+            header.requests_hash = bytes32_t{};
+        }
+        if constexpr (TestFixture::Trait::eip_7843_active()) {
+            header.block_access_list_hash = bytes32_t{};
+            header.slot_number = uint64_t{};
+        }
+        Block block{.header = header, .withdrawals = std::vector<Withdrawal>{}};
+
+        auto result =
+            static_validate_block_with_parent<typename TestFixture::Trait>(
+                chain, block, parent);
+        EXPECT_TRUE(result.has_value());
+
+        block.header.excess_blob_gas = expected_excess_blob_gas + 1;
+        result = static_validate_block_with_parent<typename TestFixture::Trait>(
+            chain, block, parent);
+        ASSERT_TRUE(result.has_error());
+        EXPECT_EQ(result.error(), BlockError::InvalidExcessBlobGas);
+    }
+}
+
+TYPED_TEST(TraitsTest, invalid_nonce)
+{
+    auto value_if = []<typename T>(bool const active, T const val) consteval {
+        return active ? std::optional<T>{val} : std::nullopt;
     };
 
     static constexpr byte_string_fixed<8> nonce{
         0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08};
 
     static constexpr auto base_fee_per_gas =
-        value_since(rev<MONAD_ETH_LONDON>{}, uint256_t{});
+        value_if(TestFixture::Trait::eip_1559_header_active(), uint256_t{});
     static constexpr auto withdrawals_root =
-        value_since(rev<MONAD_ETH_SHANGHAI>{}, bytes32_t{});
+        value_if(TestFixture::Trait::eip_4895_active(), bytes32_t{});
     static constexpr auto blob_gas_used =
-        value_since(rev<MONAD_ETH_CANCUN>{}, uint64_t{});
+        value_if(TestFixture::Trait::eip_4844_header_active(), uint64_t{});
     static constexpr auto excess_blob_gas =
-        value_since(rev<MONAD_ETH_CANCUN>{}, uint64_t{});
+        value_if(TestFixture::Trait::eip_4844_header_active(), uint64_t{});
     static constexpr auto parent_beacon_block_root =
-        value_since(rev<MONAD_ETH_CANCUN>{}, bytes32_t{});
+        value_if(TestFixture::Trait::eip_4788_active(), bytes32_t{});
     static constexpr auto requests_hash =
-        value_since(rev<MONAD_ETH_PRAGUE>{}, bytes32_t{});
+        value_if(TestFixture::Trait::eip_7685_header_active(), bytes32_t{});
+    static constexpr auto block_access_list_hash =
+        value_if(TestFixture::Trait::eip_7843_active(), bytes32_t{});
+    static constexpr auto slot_number =
+        value_if(TestFixture::Trait::eip_7843_active(), uint64_t{});
 
     static constexpr BlockHeader header{
         .gas_limit = 10000,
@@ -449,11 +737,13 @@ TYPED_TEST(TraitsTest, invalid_nonce)
         .blob_gas_used = blob_gas_used,
         .excess_blob_gas = excess_blob_gas,
         .parent_beacon_block_root = parent_beacon_block_root,
-        .requests_hash = requests_hash};
+        .requests_hash = requests_hash,
+        .block_access_list_hash = block_access_list_hash,
+        .slot_number = slot_number};
 
     auto const result =
         static_validate_header<typename TestFixture::Trait>(header);
-    if constexpr (TestFixture::Trait::evm_rev() >= MONAD_ETH_PARIS) {
+    if constexpr (TestFixture::Trait::eip_3675_active()) {
         ASSERT_TRUE(result.has_error());
         EXPECT_EQ(result.error(), BlockError::InvalidNonce);
     }

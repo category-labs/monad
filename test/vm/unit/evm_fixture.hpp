@@ -16,31 +16,37 @@
 #pragma once
 
 #include <category/core/address.hpp>
-#include <category/vm/evm/revision.h>
+#include <category/core/bytes.hpp>
+#include <category/core/int.hpp>
+#include <category/vm/evm/message.hpp>
+#include <category/vm/evm/monad/revision.h>
+#include <category/vm/evm/result.hpp>
+#include <category/vm/evm/revision.hpp>
 #include <category/vm/evm/switch_traits.hpp>
+#include <category/vm/evm/traits.hpp>
 #include <category/vm/runtime/allocator.hpp>
 #include <category/vm/runtime/types.hpp>
 #include <category/vm/vm.hpp>
 #include <monad/test/traits_test.hpp>
+#include <test/vm/utils/evmc_host_adapter.hpp>
+#include <test/vm/utils/evmc_result.hpp>
+#include <test/vm/utils/mocked_host.hpp>
 #include <test/vm/utils/test_message.hpp>
 
-#include <evmc/evmc.hpp>
-#include <evmc/mocked_host.hpp>
+#include <monadml_evm/monadml_evm.hpp>
 
-#include <evmone/baseline.hpp>
-#include <evmone/constants.hpp>
-#include <evmone/evmone.h>
-#include <evmone/vm.hpp>
+#include <evmc/evmc.hpp>
 
 #include <gtest/gtest.h>
 
+#include <bit>
 #include <cstdint>
 #include <filesystem>
 #include <span>
 
 namespace fs = std::filesystem;
 
-namespace monad::vm::compiler::test
+namespace monad::vm::test
 {
     template <typename T>
     class VMTraitsTestBase
@@ -53,8 +59,13 @@ namespace monad::vm::compiler::test
         {
             Compiler,
             Interpreter,
-            Evmone,
+            Spec,
         };
+
+        // The OCaml spec VM ignores the evmc_revision it is handed and is
+        // pinned to this Monad revision; execute_and_compare skips for any
+        // other trait.
+        static constexpr monad_revision spec_revision = MONAD_EIGHT;
 
         static constexpr auto get_trait()
         {
@@ -87,12 +98,12 @@ namespace monad::vm::compiler::test
 
         monad::vm::VM vm_{};
 
-        monad::vm::test::TestMessage test_msg_;
-        evmc_message &msg_{*test_msg_};
+        TestMessage test_msg_;
+        Message &msg_{*test_msg_};
 
-        evmc::MockedHost host_;
+        MockedHost host_;
 
-        evmc::Result result_;
+        vm::Result result_;
 
         std::span<uint8_t const> output_data_{};
 
@@ -100,21 +111,22 @@ namespace monad::vm::compiler::test
             std::int64_t gas_limit,
             std::span<std::uint8_t const> calldata) noexcept
         {
-            result_ = evmc::Result();
+            static_assert(
+                TraitsTest<T>::Trait::evm_rev() >= EvmRevision::Berlin);
+
+            result_ = vm::Result();
             output_data_ = {};
 
             host_.accounts[msg_.sender].balance =
-                std::numeric_limits<uint256_t>::max()
-                    .template store_be<bytes32_t>();
+                store_be_as<bytes32_t>(std::numeric_limits<uint256_t>::max());
 
             msg_.gas = gas_limit;
             msg_.input_data = calldata.data();
             msg_.input_size = calldata.size();
 
-            if (TraitsTest<T>::Trait::evm_rev() >= MONAD_ETH_BERLIN) {
-                host_.access_account(msg_.sender);
-                host_.access_account(msg_.recipient);
-            }
+            // EIP-2929: sender and recipient start warm (active since Berlin)
+            host_.access_account(msg_.sender);
+            host_.access_account(msg_.recipient);
         }
 
         void execute(
@@ -126,15 +138,14 @@ namespace monad::vm::compiler::test
 
             auto icode = make_shared_intercode(code);
 
-            auto rt_ctx = runtime::Context::from(
-                &host_.get_interface(), host_.to_context(), &msg_, code);
+            auto rt_ctx = runtime::Context::from(host_, &msg_, code);
             if (impl == Compiler) {
                 auto ncode =
                     vm_.compiler().compile<typename TraitsTest<T>::Trait>(
                         icode);
 
                 ASSERT_TRUE(ncode->entrypoint() != nullptr);
-                result_ = evmc::Result{vm_.execute_native_entrypoint_raw<
+                result_ = vm::Result{vm_.execute_native_entrypoint_raw<
                     typename TraitsTest<T>::Trait>(
                     rt_ctx, ncode->entrypoint())};
             }
@@ -144,16 +155,17 @@ namespace monad::vm::compiler::test
                         rt_ctx, icode);
             }
             else {
-                MONAD_ASSERT(impl == Evmone);
-                evmc::VM const evmone_vm{evmc_create_evmone()};
+                MONAD_ASSERT(impl == Spec);
+                evmc::VM spec_vm{evmc_create_monadml_evm()};
+                EvmcHostAdapter host{host_};
 
-                result_ = evmc::Result{::evmone::baseline::execute(
-                    *static_cast<::evmone::VM *>(evmone_vm.get_raw_pointer()),
-                    host_.get_interface(),
-                    host_.to_context(),
+                result_ = from_evmc_result(spec_vm.execute(
+                    host.get_interface(),
+                    host.to_context(),
                     to_evmc_revision(TraitsTest<T>::Trait::evm_rev()),
-                    msg_,
-                    evmone::baseline::analyze(evmc::bytes_view(code)))};
+                    to_evmc(msg_),
+                    code.data(),
+                    code.size()));
             }
         }
 
@@ -162,7 +174,8 @@ namespace monad::vm::compiler::test
             std::span<std::uint8_t const> calldata = {},
             Implementation impl = Compiler) noexcept
         {
-            execute(gas_limit, std::span{code}, calldata, impl);
+            execute(
+                gas_limit, std::span<std::uint8_t const>{code}, calldata, impl);
         }
 
         void execute(
@@ -179,7 +192,7 @@ namespace monad::vm::compiler::test
             std::span<std::uint8_t const> calldata = {},
             Implementation impl = Compiler) noexcept
         {
-            execute(std::span{code}, calldata, impl);
+            execute(std::span<std::uint8_t const>{code}, calldata, impl);
         }
 
         bool has_empty_state() const noexcept
@@ -197,6 +210,11 @@ namespace monad::vm::compiler::test
             std::int64_t gas_limit, std::span<std::uint8_t const> code,
             std::span<std::uint8_t const> calldata = {}) noexcept
         {
+            if constexpr (!std::same_as<Trait, MonadTraits<spec_revision>>) {
+                GTEST_SKIP() << "spec oracle is pinned to "
+                             << monad_revision_to_string(spec_revision);
+            }
+
             // This comparison shouldn't be called multiple times in one test;
             // if any state has been recorded on this host before we begin a
             // test, the test should fail and stop us from trying to make
@@ -212,17 +230,17 @@ namespace monad::vm::compiler::test
             // second one).
             host_ = {};
 
-            execute(gas_limit, code, calldata, Evmone);
+            execute(gas_limit, code, calldata, Spec);
             auto expected = std::move(result_);
 
             switch (expected.status_code) {
-            case EVMC_SUCCESS:
-            case EVMC_REVERT:
+            case CallStatus::Success:
+            case CallStatus::Revert:
                 ASSERT_EQ(actual.status_code, expected.status_code);
                 break;
             default:
-                ASSERT_NE(actual.status_code, EVMC_SUCCESS);
-                ASSERT_NE(actual.status_code, EVMC_REVERT);
+                ASSERT_NE(actual.status_code, CallStatus::Success);
+                ASSERT_NE(actual.status_code, CallStatus::Revert);
                 break;
             }
 
@@ -261,8 +279,7 @@ namespace monad::vm::compiler::test
     class VMFileTest
         : public testing::Test
         , public testing::WithParamInterface<std::tuple<
-              fs::directory_entry,
-              std::variant<monad_eth_revision, monad_revision>>>
+              fs::directory_entry, std::variant<EvmRevision, monad_revision>>>
     {
     protected:
         template <Traits traits>
@@ -286,10 +303,10 @@ namespace monad::vm::compiler::test
 
         void execute_and_compare(
             std::int64_t gas_limit, std::span<std::uint8_t const> code,
-            std::variant<monad_eth_revision, monad_revision> rev_) noexcept
+            std::variant<EvmRevision, monad_revision> rev_) noexcept
         {
-            if (std::holds_alternative<monad_eth_revision>(rev_)) {
-                auto rev = std::get<monad_eth_revision>(rev_);
+            if (std::holds_alternative<EvmRevision>(rev_)) {
+                auto rev = std::get<EvmRevision>(rev_);
                 SWITCH_EVM_TRAITS(
                     VMFileTest::execute_and_compare_evm_rev, gas_limit, code);
             }

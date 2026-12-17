@@ -16,6 +16,7 @@
 #include "fixture.hpp"
 
 #include <category/core/runtime/uint256.hpp>
+#include <category/vm/evm/message.hpp>
 #include <category/vm/evm/traits.hpp>
 #include <category/vm/runtime/allocator.hpp>
 #include <category/vm/runtime/memory.hpp>
@@ -27,7 +28,7 @@
 
 using namespace monad;
 using namespace monad::vm::runtime;
-using namespace monad::vm::compiler::test;
+using namespace monad::vm::test;
 
 namespace
 {
@@ -36,10 +37,10 @@ namespace
     {
         vm::test::TestMemory init_memory_;
         Context *prev_rt_ctx_;
-        evmc::MockedHost &host_;
+        monad::vm::test::MockedHost &host_;
 
     public:
-        MemoryTestMachine(evmc::MockedHost &host)
+        MemoryTestMachine(monad::vm::test::MockedHost &host)
             : prev_rt_ctx_{}
             , host_{host}
         {
@@ -47,7 +48,7 @@ namespace
 
         void call(std::function<void(Context &)> const continuation)
         {
-            evmc_message msg{};
+            vm::Message msg{};
             if (prev_rt_ctx_) {
                 auto const &m = prev_rt_ctx_->memory;
                 msg.memory = m.data + m.size;
@@ -62,8 +63,7 @@ namespace
                 msg.memory_capacity = init_memory_.capacity;
             }
 
-            Context rt_ctx = Context::from(
-                &host_.get_interface(), host_.to_context(), &msg, {});
+            Context rt_ctx = Context::from(host_, &msg, {});
             rt_ctx.gas_remaining = 100'000'000;
 
             auto const tmp_rt_ctx = prev_rt_ctx_;
@@ -175,7 +175,7 @@ namespace
 
     template <Traits traits>
     void run_memory_test_machine(
-        evmc::MockedHost &host, MemoryTestMachineConfig config)
+        monad::vm::test::MockedHost &host, MemoryTestMachineConfig config)
     {
         MemoryTestMachine<traits> machine{host};
         machine.call([&](auto &ctx) {

@@ -23,8 +23,6 @@
 #include <category/vm/evm/traits.hpp>
 #include <category/vm/interpreter/intercode.hpp>
 
-#include <evmc/evmc.h>
-
 #include <limits>
 #include <unordered_map>
 #include <utility>
@@ -87,6 +85,11 @@ namespace monad::vm::compiler::basic_blocks
         return OpCode(op);
     }
 
+    constexpr OpCode extension_op_to_opcode(uint8_t const selector)
+    {
+        return OpCode(extension_opcode_value(selector));
+    }
+
     /**
      * Return true if this terminator can implicitly fall through to the next
      * block in sequence.
@@ -99,7 +102,7 @@ namespace monad::vm::compiler::basic_blocks
     /**
      * Base gas usage for a given terminator.
      */
-    inline constexpr uint16_t terminator_static_gas(Terminator const t)
+    constexpr uint16_t terminator_static_gas(Terminator const t)
     {
         using enum Terminator;
         switch (t) {
@@ -214,12 +217,12 @@ namespace monad::vm::compiler::basic_blocks
         /**
          * Construct basic blocks from a bytecode program.
          */
-        template <Traits traits = EvmTraits<MONAD_ETH_LATEST_STABLE_REVISION>>
+        template <Traits traits = EvmTraits<EvmRevision::LatestStable>>
         BasicBlocksIR(
             uint8_t const *, interpreter::code_size_t,
             ChainMarker<traits> = {});
 
-        template <Traits traits = EvmTraits<MONAD_ETH_LATEST_STABLE_REVISION>>
+        template <Traits traits = EvmTraits<EvmRevision::LatestStable>>
         [[gnu::always_inline]]
         static constexpr BasicBlocksIR unsafe_from(
             std::initializer_list<uint8_t const> bytes,
@@ -233,7 +236,7 @@ namespace monad::vm::compiler::basic_blocks
                 rm);
         }
 
-        template <Traits traits = EvmTraits<MONAD_ETH_LATEST_STABLE_REVISION>>
+        template <Traits traits = EvmTraits<EvmRevision::LatestStable>>
         [[gnu::always_inline]]
         static constexpr BasicBlocksIR
         unsafe_from(std::span<uint8_t const> bytes, ChainMarker<traits> rm = {})
@@ -354,6 +357,74 @@ namespace monad::vm::compiler::basic_blocks
     template <Traits traits, typename... Args>
     BasicBlocksIR unsafe_make_ir(Args &&...);
 
+    // A disallowed immediate makes the opcode INVALID and is not consumed, so
+    // a 0x5B there is still a JUMPDEST.
+    inline std::variant<Instruction, Terminator, JumpDest> decode_eip8024(
+        uint8_t const opcode, uint32_t const opcode_offset,
+        OpCodeInfo const &info, std::span<uint8_t const> const bytes,
+        uint32_t &current_offset)
+    {
+        uint8_t const imm =
+            current_offset < bytes.size() ? bytes[current_offset] : uint8_t{0};
+
+        if (!eip8024_immediate_valid(opcode, imm)) {
+            return Terminator::InvalidInstruction;
+        }
+
+        current_offset++;
+
+        auto const operands = eip8024_operands(opcode, imm);
+        auto const [min_stack, stack_increase] =
+            eip8024_stack_effect(opcode, operands);
+
+        if (opcode == EXCHANGE) {
+            return Instruction(
+                opcode_offset,
+                evm_op_to_opcode(opcode),
+                info.min_gas,
+                min_stack,
+                operands,
+                stack_increase,
+                info.dynamic_gas);
+        }
+        return Instruction(
+            opcode_offset,
+            evm_op_to_opcode(opcode),
+            info.min_gas,
+            min_stack,
+            operands.first,
+            stack_increase,
+            info.dynamic_gas);
+    }
+
+    template <Traits traits>
+    std::variant<Instruction, Terminator, JumpDest> decode_extension(
+        uint32_t const opcode_offset, std::span<uint8_t const> const bytes,
+        uint32_t &current_offset)
+    {
+        if (current_offset >= bytes.size()) {
+            return Terminator::InvalidInstruction;
+        }
+
+        auto const selector = bytes[current_offset];
+        auto const &info = extension_opcode_table<traits>[selector];
+
+        if (is_unknown_opcode_info<traits>(info)) {
+            return Terminator::InvalidInstruction;
+        }
+
+        current_offset++;
+
+        return Instruction(
+            opcode_offset,
+            extension_op_to_opcode(selector),
+            info.min_gas,
+            info.min_stack,
+            info.index,
+            info.stack_increase,
+            info.dynamic_gas);
+    }
+
     template <Traits traits>
     std::variant<Instruction, Terminator, JumpDest> BasicBlocksIR::scan_from(
         std::span<uint8_t const> bytes, uint32_t &current_offset)
@@ -385,8 +456,18 @@ namespace monad::vm::compiler::basic_blocks
             return Terminator::SelfDestruct;
         case JUMPDEST:
             return JumpDest{opcode_offset};
+        case EXTENSION:
+            return decode_extension<traits>(
+                opcode_offset, bytes, current_offset);
         default:
             break;
+        }
+
+        if constexpr (traits::eip_8024_active()) {
+            if (is_eip8024_opcode(opcode)) {
+                return decode_eip8024(
+                    opcode, opcode_offset, info, bytes, current_offset);
+            }
         }
 
         auto const imm_size = info.num_args;

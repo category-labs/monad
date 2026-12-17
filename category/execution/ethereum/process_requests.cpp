@@ -13,7 +13,13 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+#include <category/core/address.hpp>
 #include <category/core/byte_string.hpp>
+#include <category/core/bytes.hpp>
+#include <category/core/config.hpp>
+#include <category/core/int.hpp>
+#include <category/core/likely.h>
+#include <category/core/result.hpp>
 #include <category/execution/ethereum/block_hash_buffer.hpp>
 #include <category/execution/ethereum/chain/chain.hpp>
 #include <category/execution/ethereum/core/block.hpp>
@@ -21,23 +27,29 @@
 #include <category/execution/ethereum/core/contract/big_endian.hpp>
 #include <category/execution/ethereum/core/receipt.hpp>
 #include <category/execution/ethereum/core/transaction.hpp>
-#include <category/execution/ethereum/evmc_host.hpp>
+#include <category/execution/ethereum/native_transfer_log.hpp>
 #include <category/execution/ethereum/process_requests.hpp>
 #include <category/execution/ethereum/state3/state.hpp>
+#include <category/execution/ethereum/state_host.hpp>
 #include <category/execution/ethereum/trace/call_tracer.hpp>
+#include <category/execution/ethereum/trace/state_tracer.hpp>
 #include <category/execution/ethereum/transaction_gas.hpp>
 #include <category/execution/ethereum/validate_block.hpp>
+#include <category/vm/evm/call_status.hpp>
 #include <category/vm/evm/explicit_traits.hpp>
+#include <category/vm/evm/message.hpp>
 #include <category/vm/evm/traits.hpp>
+#include <category/vm/evm/tx_context.hpp>
 
-#include <silkpre/sha256.h>
+#include <category/crypto/silkpre_vendor/sha256.h>
 
 #include <boost/outcome/success_failure.hpp>
 #include <boost/outcome/try.hpp>
-#include <intx/intx.hpp>
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -55,9 +67,6 @@ Result<byte_string> system_call(
     BlockHeader const &header, Address const &contract_address,
     trace::StateTracer &state_tracer, ChainContext<traits> const &chain_ctx)
 {
-    constexpr auto SYSTEM_ADDRESS =
-        0xfffffffffffffffffffffffffffffffffffffffe_address;
-
     // Per EIP-7002/EIP-7251: if there is no code at the predeploy address,
     // the block MUST be marked invalid.
     auto const hash = state.get_code_hash(contract_address);
@@ -66,37 +75,36 @@ Result<byte_string> system_call(
     }
     auto const code = state.read_code(hash);
     trace::on_read_code(state_tracer, hash, code->intercode());
+    auto const blob_schedule = chain.get_blob_schedule(header.timestamp);
 
-    evmc_tx_context const tx_context = {
+    vm::TxContext const tx_context = {
         .tx_gas_price = {},
-        .tx_origin = SYSTEM_ADDRESS,
+        .tx_origin = ETH_SYSTEM_ADDRESS,
         .block_coinbase = header.beneficiary,
         .block_number = static_cast<int64_t>(header.number),
         .block_timestamp = static_cast<int64_t>(header.timestamp),
         .block_gas_limit = static_cast<int64_t>(header.gas_limit),
         .block_prev_randao = header.difficulty
-                                 ? to_bytes(to_big_endian(header.difficulty))
+                                 ? store_be_as<bytes32_t>(header.difficulty)
                                  : header.prev_randao,
-        .chain_id = to_bytes(to_big_endian(chain.get_chain_id())),
+        .chain_id = store_be_as<bytes32_t>(chain.get_chain_id()),
         .block_base_fee =
-            to_bytes(to_big_endian(header.base_fee_per_gas.value_or(0))),
-        .blob_base_fee =
-            to_bytes(to_big_endian(get_base_fee_per_blob_gas<traits>(
-                header.excess_blob_gas.value_or(0)))),
+            store_be_as<bytes32_t>(header.base_fee_per_gas.value_or(0)),
+        .blob_base_fee = store_be_as<bytes32_t>(get_base_fee_per_blob_gas(
+            header.excess_blob_gas.value_or(0), blob_schedule)),
         .blob_hashes = nullptr,
         .blob_hashes_count = 0,
-        .initcodes = nullptr,
-        .initcodes_count = 0,
+        .block_round = header.slot_number.value_or(0),
     };
 
     auto msg_memory = state.vm().message_memory_ref();
-    evmc_message const msg = {
-        .kind = EVMC_CALL,
+    vm::Message const msg = {
+        .kind = vm::CallKind::Call,
         .flags = 0,
         .depth = 0,
         .gas = 30'000'000, // as per eip-7002, eip-7251
         .recipient = contract_address,
-        .sender = SYSTEM_ADDRESS,
+        .sender = ETH_SYSTEM_ADDRESS,
         .input_data = nullptr,
         .input_size = 0,
         .value = {},
@@ -111,7 +119,7 @@ Result<byte_string> system_call(
 
     NoopCallTracer noop_tracer;
     Transaction const empty_tx{};
-    EvmcHost<traits> host{
+    StateHost<traits> host{
         noop_tracer,
         state_tracer,
         tx_context,
@@ -131,7 +139,7 @@ Result<byte_string> system_call(
         state.vm().template execute<traits>(host, &msg, hash, code);
 
     // "if the call fails or returns an error, the block MUST be invalidated"
-    if (MONAD_UNLIKELY(result.status_code != EVMC_SUCCESS)) {
+    if (MONAD_UNLIKELY(result.status_code != CallStatus::Success)) {
         return BlockError::SystemCallFailed;
     }
 
@@ -238,15 +246,13 @@ bytes32_t compute_requests_hash(std::span<BlockRequest const> const requests)
         buf.reserve(1 + req.data.size());
         buf.push_back(req.type);
         buf.append_range(req.data);
-        silkpre_sha256(inner.bytes, buf.data(), buf.size(), true);
+        monad_sha256(inner.bytes, buf.data(), buf.size(), true);
         inner_hashes.append_range(inner.bytes);
     }
 
-    static constexpr uint8_t EMPTY_SHA256_INPUT = 0;
     bytes32_t outer_hash;
-    uint8_t const *outer_input =
-        inner_hashes.empty() ? &EMPTY_SHA256_INPUT : inner_hashes.data();
-    silkpre_sha256(outer_hash.bytes, outer_input, inner_hashes.size(), true);
+    monad_sha256(
+        outer_hash.bytes, inner_hashes.data(), inner_hashes.size(), true);
     return outer_hash;
 }
 

@@ -21,14 +21,21 @@
 #include <category/core/result.hpp>
 #include <category/execution/ethereum/core/account.hpp>
 #include <category/execution/ethereum/core/receipt.hpp>
-#include <category/mpt/db.hpp>
+#include <category/execution/monad/db/storage_page.hpp>
+#include <category/mpt/node.hpp>
 #include <category/mpt/state_machine.hpp>
 
-#include <nlohmann/json.hpp>
+#include <nlohmann/json_fwd.hpp>
 
 #include <filesystem>
 #include <functional>
-#include <istream>
+
+MONAD_MPT_NAMESPACE_BEGIN
+
+struct Compute;
+class Db;
+
+MONAD_MPT_NAMESPACE_END
 
 MONAD_NAMESPACE_BEGIN
 
@@ -74,6 +81,7 @@ struct MachineBase : public mpt::StateMachine
 
     virtual mpt::Compute &get_compute() const override;
     virtual void down(unsigned char nibble) override;
+    virtual void down(mpt::NibblesView path) override;
     virtual void up(size_t n) override;
     virtual bool is_variable_length() const override;
     constexpr uint8_t prefix_len() const;
@@ -82,13 +90,20 @@ struct MachineBase : public mpt::StateMachine
     {
         return prefix_length + sizeof(bytes32_t) * 2 + sizeof(bytes32_t) * 2;
     }
+
+protected:
+    // Per-subclass hooks that select the compute used for storage leaves and
+    // the storage root. The default returns the slot-based computes.
+    virtual mpt::Compute &storage_compute() const;
+    virtual mpt::Compute &storage_root_compute() const;
 };
 
 static_assert(sizeof(MachineBase) == 16);
 static_assert(alignof(MachineBase) == 8);
 
-struct InMemoryMachine final : public MachineBase
+struct InMemoryMachine : public MachineBase
 {
+    virtual mpt::state_machine_kind kind() const override;
     virtual bool cache() const override;
     virtual bool compact() const override;
     virtual std::unique_ptr<StateMachine> clone() const override;
@@ -96,10 +111,35 @@ struct InMemoryMachine final : public MachineBase
 
 struct OnDiskMachine : public MachineBase
 {
+    virtual mpt::state_machine_kind kind() const override;
     virtual bool cache() const override;
     virtual bool compact() const override;
     virtual bool auto_expire() const override;
     virtual std::unique_ptr<StateMachine> clone() const override;
+};
+
+// In-memory machine that hashes storage at page granularity. Used once the
+// chain is at a revision that persists storage as pages instead of slots.
+struct MonadInMemoryMachine final : public InMemoryMachine
+{
+    virtual mpt::state_machine_kind kind() const override;
+    virtual std::unique_ptr<StateMachine> clone() const override;
+
+protected:
+    virtual mpt::Compute &storage_compute() const override;
+    virtual mpt::Compute &storage_root_compute() const override;
+};
+
+// On-disk machine that hashes storage at page granularity. Used once the
+// chain is at a revision that persists storage as pages instead of slots.
+struct MonadOnDiskMachine final : public OnDiskMachine
+{
+    virtual mpt::state_machine_kind kind() const override;
+    virtual std::unique_ptr<StateMachine> clone() const override;
+
+protected:
+    virtual mpt::Compute &storage_compute() const override;
+    virtual mpt::Compute &storage_root_compute() const override;
 };
 
 //////////////////////////////////////////////////////////
@@ -139,6 +179,15 @@ inline mpt::Nibbles const finalized_nibbles = mpt::concat(FINALIZED_NIBBLE);
 byte_string encode_account_db(Address const &, Account const &);
 byte_string encode_storage_db(bytes32_t const &, bytes32_t const &);
 
+// ── Monad Page Storage ──────────────────────────────
+//
+// DB format: RLP([compact(key), string(encode_storage_page(page))])
+//
+// encode_storage_page / decode_storage_page live in storage_page.hpp.
+
+byte_string
+encode_storage_page_db(bytes32_t const &key, storage_page_t const &page);
+
 Result<std::pair<byte_string_view, byte_string_view>>
 decode_account_db_raw(byte_string_view &);
 Result<std::pair<Address, Account>> decode_account_db(byte_string_view &);
@@ -147,7 +196,18 @@ Result<Account> decode_account_db_ignore_address(byte_string_view &);
 Result<std::pair<byte_string_view, byte_string_view>>
 decode_storage_db_raw(byte_string_view &);
 Result<std::pair<bytes32_t, bytes32_t>> decode_storage_db(byte_string_view &);
-Result<byte_string_view> decode_storage_db_ignore_slot(byte_string_view &);
+Result<byte_string_view> decode_storage_db_ignore_key(byte_string_view &);
+
+// Decode a storage leaf value into a page: the full page for page encoding, a
+// single-slot page holding the value at offset 0 for slot encoding. Aborts on
+// a malformed leaf.
+storage_page_t
+decode_storage_leaf_to_page(byte_string_view encoded, bool page_encoded);
+
+// Decode a page-encoded storage leaf (an encode_storage_page_db value) into its
+// page key and page; fails on a malformed leaf (including trailing bytes) and
+// on a page key that compute_page_key cannot produce.
+Result<DecodedStoragePage> decode_storage_page_leaf(byte_string_view leaf);
 
 struct AccountLeafProcessor
 {
@@ -167,11 +227,6 @@ void write_to_file(
     nlohmann::json const &, std::filesystem::path const &,
     uint64_t block_number);
 
-mpt::Node::SharedPtr load_from_binary(
-    mpt::Db &, std::istream &accounts, std::istream &code,
-    uint64_t init_block_number = 0,
-    size_t buf_size = 1ul << 32); // TODO: dynamic loading
-
 mpt::Node::SharedPtr
 load_header(mpt::Node::SharedPtr, mpt::Db &, BlockHeader const &);
 
@@ -179,11 +234,11 @@ mpt::Nibbles proposal_prefix(bytes32_t const &);
 
 std::vector<bytes32_t> get_proposal_block_ids(mpt::Db &, uint64_t block_number);
 
-template <typename DBType>
-    requires std::is_same_v<mpt::Db, DBType> ||
-             std::is_same_v<mpt::RODb, DBType>
 Result<std::vector<Transaction>> get_transactions(
-    DBType &, uint64_t block_number, bytes32_t const &block_id = {});
+    mpt::Db &, uint64_t block_number, bytes32_t const &block_id = {});
+
+Result<std::vector<Receipt>>
+get_receipts(mpt::Db &, uint64_t block_number, bytes32_t const &block_id = {});
 
 bool for_each_code(
     mpt::Db &, uint64_t block,

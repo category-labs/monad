@@ -13,38 +13,78 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+#include <category/async/config.hpp>
 #include <category/async/util.hpp>
+#include <category/core/address.hpp>
 #include <category/core/assert.h>
-#include <category/core/basic_formatter.hpp>
 #include <category/core/byte_string.hpp>
 #include <category/core/bytes.hpp>
 #include <category/core/hex.hpp>
+#include <category/core/keccak.hpp>
 #include <category/execution/ethereum/chain/ethereum_mainnet.hpp>
 #include <category/execution/ethereum/chain/genesis_state.hpp>
-#include <category/execution/ethereum/core/fmt/bytes_fmt.hpp>
+#include <category/execution/ethereum/core/account.hpp>
 #include <category/execution/ethereum/core/rlp/block_rlp.hpp>
+#include <category/execution/ethereum/core/rlp/bytes_rlp.hpp>
+#include <category/execution/ethereum/db/state_machine_init.hpp>
+#include <category/execution/ethereum/db/test/commit_simple.hpp>
 #include <category/execution/ethereum/db/trie_db.hpp>
 #include <category/execution/ethereum/db/util.hpp>
 #include <category/execution/ethereum/rlp/encode2.hpp>
+#include <category/execution/ethereum/state2/state_deltas.hpp>
+#include <category/execution/ethereum/types/incarnation.hpp>
+#include <category/execution/monad/db/state_machine_init.hpp>
+#include <category/execution/monad/db/storage_page.hpp>
+#include <category/mpt/db.hpp>
+#include <category/mpt/db_metadata_context.hpp>
+#include <category/mpt/detail/timeline.hpp>
+#include <category/mpt/nibbles_view.hpp>
 #include <category/mpt/ondisk_db_config.hpp>
+#include <category/mpt/state_machine_kind.hpp>
+#include <category/mpt/trie.hpp>
+#include <category/mpt/util.hpp>
 #include <category/statesync/statesync_client.h>
 #include <category/statesync/statesync_client_context.hpp>
+#include <category/statesync/statesync_messages.h>
+#include <category/statesync/statesync_protocol.hpp>
 #include <category/statesync/statesync_server.h>
 #include <category/statesync/statesync_server_context.hpp>
 #include <category/statesync/statesync_version.h>
+#include <category/vm/code.hpp>
 #include <test_resource_data.h>
 
-#include <ethash/keccak.hpp>
 #include <gtest/gtest.h>
 
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <deque>
 #include <filesystem>
-#include <fstream>
+#include <memory>
+#include <optional>
+#include <stdlib.h>
 #include <sys/sysinfo.h>
+#include <unistd.h>
+#include <utility>
+#include <vector>
 
 using namespace monad;
 using namespace monad::mpt;
 using namespace monad::test;
+
+namespace monad::mpt::test
+{
+    // Friend-of-Db accessor: lets the temp-db helper stamp the persisted
+    // state_machine_kind on a fresh pool, simulating what monad-mpt --create
+    // --state-machine monad does in production.
+    struct DbAccessor
+    {
+        static UpdateAux &aux(Db &db)
+        {
+            return const_cast<UpdateAux &>(db.aux());
+        }
+    };
+}
 
 struct monad_statesync_client
 {
@@ -75,15 +115,23 @@ namespace
             ::ftruncate(fd, static_cast<off_t>(8ULL * 1024 * 1024 * 1024)));
         ::close(fd);
         char const *const path = dbname.c_str();
-        mpt::Db const db{
-            std::make_unique<OnDiskMachine>(),
-            mpt::OnDiskDbConfig{.append = false, .dbname_paths = {path}}};
+        // Stamp the kind so a later open via Db(OnDiskDbConfig const&), which
+        // monad_statesync_client_context uses internally, finds a valid kind.
+        mpt::Db db{
+            std::make_unique<MonadOnDiskMachine>(),
+            mpt::OnDiskDbConfig{
+                .append = false, .dbname_path = path, .chunk_capacity = 24}};
+        monad::mpt::test::DbAccessor::aux(db)
+            .metadata_ctx()
+            .set_state_machine_kind(
+                timeline_id::primary, state_machine_kind::monad);
         return dbname;
     }
 
     void statesync_send_request(
         monad_statesync_client *const client, monad_sync_request const rq)
     {
+        EXPECT_EQ(rq.until, rq.target);
         client->rqs.push_back(rq);
     }
 
@@ -137,6 +185,7 @@ namespace
         }
     }
 
+    // Page-encoded server and client, each a single timeline.
     struct StateSyncFixture : public ::testing::Test
     {
         std::filesystem::path cdbname;
@@ -155,18 +204,27 @@ namespace
             : cdbname{tmp_dbname()}
             , cctx{nullptr}
             , sdbname{tmp_dbname()}
-            , sdb{std::make_unique<OnDiskMachine>(),
-                  OnDiskDbConfig{.append = true, .dbname_paths = {sdbname}}}
+            , sdb{std::make_unique<MonadOnDiskMachine>(),
+                  OnDiskDbConfig{
+                      .append = true,
+                      .dbname_path = sdbname,
+                      .chunk_capacity = 24}}
             , stdb{sdb}
             , sctx{stdb}
-            , io_ctx{mpt::ReadOnlyOnDiskDbConfig{.dbname_paths = {sdbname}}}
+            , io_ctx{mpt::ReadOnlyOnDiskDbConfig{.dbname_path = sdbname}}
             , ro{io_ctx}
         {
+            MONAD_ASSERT(stdb.is_page_encoded());
             sctx.ro = &ro;
         }
 
-        void init()
+        void init(uint32_t const peer_version = monad_statesync_version())
         {
+            // Production C ABI (monad_statesync_client_context_create) does
+            // this; tests that bypass the C ABI and call the C++ ctor
+            // directly must populate the registry themselves.
+            monad::register_ethereum_state_machines();
+            monad::register_monad_state_machines();
             cctx = new monad_statesync_client_context{
                 {cdbname},
                 std::make_optional(static_cast<unsigned>(get_nprocs() - 1)),
@@ -175,8 +233,7 @@ namespace
                 &statesync_send_request};
             net = {.client = &client, .cctx = cctx};
             for (size_t i = 0; i < monad_statesync_client_prefixes(); ++i) {
-                monad_statesync_client_handle_new_peer(
-                    cctx, i, monad_statesync_version());
+                monad_statesync_client_handle_new_peer(cctx, i, peer_version);
             }
             server = monad_statesync_server_create(
                 &sctx,
@@ -209,8 +266,11 @@ TEST_F(StateSyncFixture, sync_from_latest)
     bytes32_t parent_hash{NULL_HASH};
     {
         mpt::Db db{
-            std::make_unique<OnDiskMachine>(),
-            OnDiskDbConfig{.append = true, .dbname_paths = {cdbname}}};
+            std::make_unique<MonadOnDiskMachine>(),
+            OnDiskDbConfig{
+                .append = true,
+                .dbname_path = this->cdbname,
+                .chunk_capacity = 24}};
         TrieDb tdb{db};
         uint64_t const block_number = N - 257;
         load_header(
@@ -220,15 +280,18 @@ TEST_F(StateSyncFixture, sync_from_latest)
         for (size_t i = N - 256; i < N; ++i) {
             BlockHeader const hdr{.parent_hash = parent_hash, .number = i};
             tdb.set_block_and_prefix(i - 1);
-            commit_sequential(tdb, sd({}), {}, hdr);
+            commit_sequential(tdb, StateDeltas({}), {}, hdr);
             parent_hash = to_bytes(
                 keccak256(rlp::encode_block_header(tdb.read_eth_header())));
         }
         load_db(tdb, N);
-        // commit some proposal to client db
-        tdb.set_block_and_prefix(N);
+        // a pending proposal at N+1 (not finalized)
         commit_simple(
-            tdb, sd({}), {}, bytes32_t{N + 1}, BlockHeader{.number = N + 1});
+            tdb,
+            StateDeltas({}),
+            {},
+            bytes32_t{N + 1},
+            BlockHeader{.number = N + 1});
         init();
     }
     handle_target(
@@ -236,10 +299,30 @@ TEST_F(StateSyncFixture, sync_from_latest)
         BlockHeader{
             .parent_hash = parent_hash,
             .state_root =
-                0xb9eda41f4a719d9f2ae332e3954de18bceeeba2248a44110878949384b184888_bytes32,
+                0x3438aff12a8d7d87cfae57d462e250c2dd03b5b06a5fa50a2eb3c8d397877e79_bytes32,
             .number = N});
     EXPECT_TRUE(monad_statesync_client_has_reached_target(cctx));
     EXPECT_TRUE(monad_statesync_client_finalize(cctx));
+}
+
+// V2 is the version deployed peers run, so it is the one the old-stream gate
+// has to be tested against.
+TEST_F(StateSyncFixture, deployed_peer_selects_v1_protocol)
+{
+    init(MONAD_STATESYNC_VERSION_1_2);
+    handle_target(
+        cctx, BlockHeader{.state_root = stdb.state_root(), .number = 1});
+    ASSERT_FALSE(client.rqs.empty());
+    EXPECT_EQ(client.rqs.front().version, MONAD_STATESYNC_VERSION_1_2);
+}
+
+TEST_F(StateSyncFixture, request_carries_requester_version)
+{
+    init();
+    handle_target(
+        cctx, BlockHeader{.state_root = stdb.state_root(), .number = 1});
+    ASSERT_FALSE(client.rqs.empty());
+    EXPECT_EQ(client.rqs.front().version, MONAD_STATESYNC_VERSION_1_3);
 }
 
 TEST_F(StateSyncFixture, sync_from_empty)
@@ -256,7 +339,7 @@ TEST_F(StateSyncFixture, sync_from_empty)
             stdb.set_block_and_prefix(i - 1);
             commit_sequential(
                 stdb,
-                sd({}),
+                StateDeltas({}),
                 {},
                 BlockHeader{.parent_hash = parent_hash, .number = i});
             parent_hash = to_bytes(
@@ -268,7 +351,7 @@ TEST_F(StateSyncFixture, sync_from_empty)
     BlockHeader const tgrt{
         .parent_hash = parent_hash,
         .state_root =
-            0xb9eda41f4a719d9f2ae332e3954de18bceeeba2248a44110878949384b184888_bytes32,
+            0x3438aff12a8d7d87cfae57d462e250c2dd03b5b06a5fa50a2eb3c8d397877e79_bytes32,
         .number = N};
     handle_target(cctx, tgrt);
     run();
@@ -276,8 +359,9 @@ TEST_F(StateSyncFixture, sync_from_empty)
     EXPECT_TRUE(monad_statesync_client_finalize(cctx));
 
     mpt::Db cdb{
-        std::make_unique<OnDiskMachine>(),
-        mpt::OnDiskDbConfig{.append = true, .dbname_paths = {cdbname}}};
+        std::make_unique<MonadOnDiskMachine>(),
+        mpt::OnDiskDbConfig{
+            .append = true, .dbname_path = cdbname, .chunk_capacity = 24}};
     TrieDb ctdb{cdb};
     ctdb.set_block_and_prefix(cdb.get_latest_finalized_version());
     EXPECT_EQ(ctdb.get_block_number(), 1'000'000);
@@ -310,164 +394,128 @@ TEST_F(StateSyncFixture, sync_from_some)
 {
     {
         mpt::Db db{
-            std::make_unique<OnDiskMachine>(),
-            OnDiskDbConfig{.append = true, .dbname_paths = {cdbname}}};
+            std::make_unique<MonadOnDiskMachine>(),
+            OnDiskDbConfig{
+                .append = true,
+                .dbname_path = this->cdbname,
+                .chunk_capacity = 24}};
         TrieDb tdb{db};
         load_genesis_state(GENESIS_STATE, tdb);
         // commit some proposal to client db
         commit_simple(
-            tdb, sd({}), {}, NULL_HASH_BLAKE3, BlockHeader{.number = 1});
+            tdb,
+            StateDeltas({}),
+            {},
+            NULL_HASH_BLAKE3,
+            BlockHeader{.number = 1});
         load_genesis_state(GENESIS_STATE, stdb);
         init();
     }
+
     ASSERT_TRUE(stdb.get_root() != nullptr);
     auto const res = sdb.find(
         stdb.get_root(), concat(FINALIZED_NIBBLE, BLOCKHEADER_NIBBLE), 0);
     ASSERT_TRUE(res.has_value() && res.value().is_valid());
-    BlockHeader const hdr1{
-        .parent_hash = to_bytes(keccak256(res.value().node->value())),
-        .state_root =
-            0x5d651a344741e37c613b580048934ae0deb58b72b542b61416cf7d1fb81d5a79_bytes32,
-        .number = 1};
-    // delete existing account
-    {
-        constexpr auto ADDR1 =
-            0x000d836201318ec6899a67540690382780743280_address;
-        auto const acct = stdb.read_account(ADDR1);
-        MONAD_ASSERT(acct.has_value());
-        commit_sequential(
-            sctx,
-            sd({{ADDR1, {.account = {acct, std::nullopt}}}}),
-            Code{},
-            hdr1);
-        EXPECT_EQ(stdb.read_eth_header(), hdr1);
-    }
-    BlockHeader const hdr2{
-        .parent_hash = to_bytes(keccak256(rlp::encode_block_header(hdr1))),
-        .state_root =
-            0xd1afa4d8e4546cd3ca0314f2ea5ed7c2de22162b2d72b0ca3f56bcfa551e9e5f_bytes32,
-        .number = 2};
-    // new storage to existing account
-    {
-        constexpr auto ADDR1 =
-            0x02d4a30968a39e2b3498c3a6a4ed45c1c6646822_address;
-        auto const acct = stdb.read_account(ADDR1);
-        commit_sequential(
-            sctx,
-            sd(
-                {{ADDR1,
-                  {.account = {acct, acct},
-                   .storage =
-                       {{0x00000000000000000000000000000000000000000000000000000000cafebabe_bytes32,
-                         {{},
-                          0x0000000000000013370000000000000000000000000000000000000000000003_bytes32}}}}}}),
-            Code{},
-            hdr2);
-        EXPECT_EQ(stdb.read_eth_header(), hdr2);
-    }
-    BlockHeader const hdr3{
-        .parent_hash = to_bytes(keccak256(rlp::encode_block_header(hdr2))),
-        .state_root =
-            0x1922e617443693307d169df71f44688795793a91c4bf40742765c096e00413d7_bytes32,
-        .number = 3};
-    // add new smart contract
-    {
-        constexpr auto ADDR1 =
-            0x5353535353535353535353535353535353535353_address;
-        auto const code =
-            from_hex("7ffffffffffffffffffffffffffffffffffffffffffffffffffffff"
-                     "fffffffffff7fffffffffffffffffffffffffffffffffffffffffff"
-                     "ffffffffffffffffffffff0160005500")
-                .value();
-        auto const code_hash = to_bytes(keccak256(code));
-        auto const icode = vm::make_shared_intercode(code);
-        commit_sequential(
-            sctx,
-            sd(
-                {{ADDR1,
-                  {.account =
-                       {std::nullopt,
-                        Account{
-                            .balance = 1337,
-                            .code_hash = code_hash,
-                            .nonce = 1,
-                            .incarnation = Incarnation{3, 0}}},
-                   .storage =
-                       {{0x00000000000000000000000000000000000000000000000000000000cafebabe_bytes32,
-                         {{},
-                          0x0000000000000013370000000000000000000000000000000000000000000003_bytes32}}}}}
+    // Commit a server block, then capture its committed header.
+    bytes32_t parent_hash = to_bytes(keccak256(res.value().node->value()));
+    auto const commit_server_block_update_parent_hash =
+        [&](StateDeltas const &deltas,
+            Code const &code,
+            uint64_t const number) {
+            commit_sequential(
+                sctx,
+                deltas,
+                code,
+                BlockHeader{.parent_hash = parent_hash, .number = number});
+            BlockHeader const committed = stdb.read_eth_header();
+            parent_hash =
+                to_bytes(keccak256(rlp::encode_block_header(committed)));
+            return committed;
+        };
 
-                }),
-            Code{{code_hash, icode}},
-            hdr3);
-        EXPECT_EQ(stdb.read_eth_header(), hdr3);
-    }
-    BlockHeader const hdr4{
-        .parent_hash = to_bytes(keccak256(rlp::encode_block_header(hdr3))),
-        .state_root =
-            0x589b5012c41144a33447c07b0cc1f3108181774b7f1eec1fa0f466ffa9bc74b3_bytes32,
-        .number = 4};
-    // delete storage
-    {
-        constexpr auto ADDR1 =
-            0x02d4a30968a39e2b3498c3a6a4ed45c1c6646822_address;
-        auto const acct = stdb.read_account(ADDR1);
-        commit_sequential(
-            sctx,
-            sd(
-                {{ADDR1,
-                  {.account = {acct, acct},
-                   .storage =
-                       {{0x00000000000000000000000000000000000000000000000000000000cafebabe_bytes32,
-                         {0x0000000000000013370000000000000000000000000000000000000000000003_bytes32,
-                          {}}}}}}}),
-            Code{},
-            hdr4);
-        EXPECT_EQ(stdb.read_eth_header(), hdr4);
-    }
-    BlockHeader const hdr5{
-        .parent_hash = to_bytes(keccak256(rlp::encode_block_header(hdr4))),
-        .state_root =
-            0x1922e617443693307d169df71f44688795793a91c4bf40742765c096e00413d7_bytes32,
-        .number = 5};
-    // account incarnation
-    {
-        constexpr auto ADDR1 =
-            0x02d4a30968a39e2b3498c3a6a4ed45c1c6646822_address;
-        auto const old = stdb.read_account(ADDR1);
-        auto acct = old;
-        acct->incarnation = Incarnation{5, 0};
-        commit_sequential(
-            sctx,
-            sd(
-                {{ADDR1,
-                  {.account = {old, acct},
-                   .storage =
-                       {{0x00000000000000000000000000000000000000000000000000000000cafebabe_bytes32,
-                         {{},
-                          0x0000000000000013370000000000000000000000000000000000000000000003_bytes32}}}}}}),
-            Code{},
-            hdr5);
-        EXPECT_EQ(stdb.read_eth_header(), hdr5);
-    }
-    BlockHeader const hdr6{
-        .parent_hash = to_bytes(keccak256(rlp::encode_block_header(hdr5))),
-        .state_root =
-            0xd1afa4d8e4546cd3ca0314f2ea5ed7c2de22162b2d72b0ca3f56bcfa551e9e5f_bytes32,
-        .number = 6};
-    // delete smart contract
-    {
-        constexpr auto ADDR1 =
-            0x5353535353535353535353535353535353535353_address;
-        auto const acct = stdb.read_account(ADDR1);
-        MONAD_ASSERT(acct.has_value());
-        commit_sequential(
-            sctx,
-            sd({{ADDR1, {.account = {acct, std::nullopt}}}}),
-            Code{},
-            hdr6);
-        EXPECT_EQ(stdb.read_eth_header(), hdr6);
-    }
+    // existing accounts in genesis
+    constexpr auto ADDR1 = 0x000d836201318ec6899a67540690382780743280_address;
+    constexpr auto ADDR2 = 0x02d4a30968a39e2b3498c3a6a4ed45c1c6646822_address;
+    // new account address
+    constexpr auto ADDR3 = 0x5353535353535353535353535353535353535353_address;
+
+    // delete existing account ADDR1
+    auto const acct1 = stdb.read_account(ADDR1);
+    MONAD_ASSERT(acct1.has_value());
+    auto const hdr1 = commit_server_block_update_parent_hash(
+        StateDeltas({{ADDR1, {.account = {acct1, std::nullopt}}}}), Code{}, 1);
+
+    // new storage to existing account ADDR2
+    auto acct2 = stdb.read_account(ADDR2);
+    auto const hdr2 = commit_server_block_update_parent_hash(
+        StateDeltas(
+            {{ADDR2,
+              {.account = {acct2, acct2},
+               .storage =
+                   {{0x00000000000000000000000000000000000000000000000000000000cafebabe_bytes32,
+                     {{},
+                      0x0000000000000013370000000000000000000000000000000000000000000003_bytes32}}}}}}),
+        Code{},
+        2);
+
+    // add new smart contract ADDR3
+    auto const code =
+        from_hex("7ffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+                 "fffffffffff7fffffffffffffffffffffffffffffffffffffffffff"
+                 "ffffffffffffffffffffff0160005500")
+            .value();
+    auto const code_hash = to_bytes(keccak256(code));
+    auto const icode = vm::make_shared_intercode(code);
+    auto const hdr3 = commit_server_block_update_parent_hash(
+        StateDeltas(
+            {{ADDR3,
+              {.account =
+                   {std::nullopt,
+                    Account{
+                        .balance = 1337,
+                        .code_hash = code_hash,
+                        .nonce = 1,
+                        .incarnation = Incarnation{3, 0}}},
+               .storage =
+                   {{0x00000000000000000000000000000000000000000000000000000000cafebabe_bytes32,
+                     {{},
+                      0x0000000000000013370000000000000000000000000000000000000000000003_bytes32}}}}}}),
+        Code{{code_hash, icode}},
+        3);
+
+    // delete storage in account ADDR2
+    acct2 = stdb.read_account(ADDR2);
+    auto const hdr4 = commit_server_block_update_parent_hash(
+        StateDeltas(
+            {{ADDR2,
+              {.account = {acct2, acct2},
+               .storage =
+                   {{0x00000000000000000000000000000000000000000000000000000000cafebabe_bytes32,
+                     {0x0000000000000013370000000000000000000000000000000000000000000003_bytes32,
+                      {}}}}}}}),
+        Code{},
+        4);
+
+    // account incarnation for ADDR2
+    auto const old = stdb.read_account(ADDR2);
+    acct2 = old;
+    acct2->incarnation = Incarnation{5, 0};
+    auto const hdr5 = commit_server_block_update_parent_hash(
+        StateDeltas(
+            {{ADDR2,
+              {.account = {old, acct2},
+               .storage =
+                   {{0x00000000000000000000000000000000000000000000000000000000cafebabe_bytes32,
+                     {{},
+                      0x0000000000000013370000000000000000000000000000000000000000000003_bytes32}}}}}}),
+        Code{},
+        5);
+
+    // delete smart contract at ADDR3
+    auto const acct3 = stdb.read_account(ADDR3);
+    MONAD_ASSERT(acct3.has_value());
+    auto const hdr6 = commit_server_block_update_parent_hash(
+        StateDeltas({{ADDR3, {.account = {acct3, std::nullopt}}}}), Code{}, 6);
 
     handle_target(cctx, hdr1);
     run();
@@ -490,7 +538,7 @@ TEST_F(StateSyncFixture, sync_from_some)
     EXPECT_TRUE(monad_statesync_client_finalize(cctx));
 
     // find transaction trie
-    mpt::RODb cdb{ReadOnlyOnDiskDbConfig{.dbname_paths = {cdbname}}};
+    mpt::Db const cdb{ReadOnlyOnDiskDbConfig{.dbname_path = this->cdbname}};
     for (auto const nibble :
          {RECEIPT_NIBBLE,
           TRANSACTION_NIBBLE,
@@ -508,10 +556,14 @@ TEST_F(StateSyncFixture, deletion_proposal)
 {
     {
         mpt::Db db{
-            std::make_unique<OnDiskMachine>(),
-            OnDiskDbConfig{.append = true, .dbname_paths = {cdbname}}};
+            std::make_unique<MonadOnDiskMachine>(),
+            OnDiskDbConfig{
+                .append = true,
+                .dbname_path = this->cdbname,
+                .chunk_capacity = 24}};
         TrieDb tdb{db};
         load_genesis_state(GENESIS_STATE, tdb);
+
         load_genesis_state(GENESIS_STATE, stdb);
         init();
     }
@@ -529,7 +581,7 @@ TEST_F(StateSyncFixture, deletion_proposal)
         sctx.set_block_and_prefix(0);
         commit_simple(
             sctx,
-            sd(std::move(deltas)),
+            StateDeltas(std::move(deltas)),
             Code{},
             bytes32_t{1},
             BlockHeader{.number = 1});
@@ -544,7 +596,7 @@ TEST_F(StateSyncFixture, deletion_proposal)
         sctx.set_block_and_prefix(0);
         commit_simple(
             sctx,
-            sd(std::move(deltas)),
+            StateDeltas(std::move(deltas)),
             Code{},
             bytes32_t{2},
             BlockHeader{.number = 1});
@@ -576,7 +628,7 @@ TEST_F(StateSyncFixture, sync_one_account)
         stdb.set_block_and_prefix(i - 1);
         commit_sequential(
             stdb,
-            sd({}),
+            StateDeltas({}),
             {},
             BlockHeader{.parent_hash = parent_hash, .number = i});
         parent_hash = to_bytes(
@@ -584,7 +636,7 @@ TEST_F(StateSyncFixture, sync_one_account)
     }
     commit_sequential(
         stdb,
-        sd(
+        StateDeltas(
             {{ADDR_A,
               StateDelta{
                   .account = {std::nullopt, Account{.balance = 100}},
@@ -602,6 +654,382 @@ TEST_F(StateSyncFixture, sync_one_account)
     EXPECT_TRUE(monad_statesync_client_finalize(cctx));
 }
 
+TEST_F(StateSyncFixture, retry_after_failed_root_validation)
+{
+    constexpr auto N = 1'000'000;
+    bytes32_t parent_hash{NULL_HASH};
+    load_header(
+        sdb.load_root_for_version(N - 257),
+        sdb,
+        BlockHeader{.number = N - 257});
+    for (size_t i = N - 256; i < N; ++i) {
+        stdb.set_block_and_prefix(i - 1);
+        commit_sequential(
+            stdb,
+            StateDeltas({}),
+            {},
+            BlockHeader{.parent_hash = parent_hash, .number = i});
+        parent_hash = to_bytes(
+            keccak256(rlp::encode_block_header(stdb.read_eth_header())));
+    }
+    commit_sequential(
+        stdb,
+        StateDeltas(
+            {{ADDR_A,
+              StateDelta{
+                  .account = {std::nullopt, Account{.balance = 100}},
+                  .storage = {}}}}),
+        Code{},
+        BlockHeader{.number = N});
+    init();
+    BlockHeader const tgrt{
+        .parent_hash = parent_hash,
+        .state_root = stdb.state_root(),
+        .number = N};
+    handle_target(cctx, tgrt);
+    // A syntactically valid account the server never sent corrupts the synced
+    // state: the sync completes normally but the root comparison in finalize
+    // must fail against the honest target.
+    auto const corrupt = encode_account_db(
+        0x00000000000000000000000000000000cafebabe_address,
+        Account{.balance = 42});
+    EXPECT_TRUE(monad_statesync_client_handle_upsert(
+        cctx, 0, SYNC_TYPE_UPSERT_ACCOUNT, corrupt.data(), corrupt.size()));
+    run();
+    EXPECT_TRUE(monad_statesync_client_has_reached_target(cctx));
+    EXPECT_FALSE(monad_statesync_client_finalize(cctx));
+
+    monad_statesync_client_context_destroy(cctx);
+    cctx = nullptr;
+    monad_statesync_server_destroy(server);
+    server = nullptr;
+
+    // The failed validation must not have recorded the corrupt target as
+    // finalized: that is the baseline a restarted client rewinds to.
+    {
+        mpt::Db const cdb{
+            std::make_unique<MonadOnDiskMachine>(),
+            mpt::OnDiskDbConfig{
+                .append = true, .dbname_path = cdbname, .chunk_capacity = 24}};
+        EXPECT_EQ(cdb.get_latest_finalized_version(), INVALID_BLOCK_NUM);
+    }
+
+    // A restarted client syncing the same honest target must succeed rather
+    // than inherit the corrupt state as its sync baseline.
+    init();
+    handle_target(cctx, tgrt);
+    run();
+    EXPECT_TRUE(monad_statesync_client_finalize(cctx));
+}
+
+// Multi-slot pages: several slots share each server page leaf, and the client
+// must rebuild the same pages.
+TEST_F(StateSyncFixture, sync_multi_slot_pages)
+{
+    init();
+
+    // ADDR_A holds five slots: 0x00/0x01/0x7f share one page, 0x80/0x81 a
+    // second page, so the server holds genuine multi-slot pages to expand.
+    constexpr auto slot_a = bytes32_t{uint64_t{0x00}};
+    constexpr auto slot_b = bytes32_t{uint64_t{0x01}};
+    constexpr auto slot_c = bytes32_t{uint64_t{0x7f}};
+    constexpr auto slot_d = bytes32_t{uint64_t{0x80}};
+    constexpr auto slot_e = bytes32_t{uint64_t{0x81}};
+    constexpr auto val_a =
+        0x00000000000000000000000000000000000000000000000000000000000000aa_bytes32;
+    constexpr auto val_b =
+        0x00000000000000000000000000000000000000000000000000000000000000bb_bytes32;
+    constexpr auto val_c =
+        0x00000000000000000000000000000000000000000000000000000000000000cc_bytes32;
+    constexpr auto val_d =
+        0x00000000000000000000000000000000000000000000000000000000000000dd_bytes32;
+    constexpr auto val_e =
+        0x00000000000000000000000000000000000000000000000000000000000000ee_bytes32;
+
+    ASSERT_EQ(compute_page_key(slot_a), compute_page_key(slot_b));
+    ASSERT_EQ(compute_page_key(slot_a), compute_page_key(slot_c));
+    ASSERT_EQ(compute_page_key(slot_d), compute_page_key(slot_e));
+    ASSERT_NE(compute_page_key(slot_a), compute_page_key(slot_d));
+
+    constexpr auto N = 1'000'000;
+    bytes32_t parent_hash{NULL_HASH};
+    load_header(
+        sdb.load_root_for_version(N - 257),
+        sdb,
+        BlockHeader{.number = N - 257});
+    for (size_t i = N - 256; i < N; ++i) {
+        stdb.set_block_and_prefix(i - 1);
+        commit_sequential(
+            stdb,
+            StateDeltas({}),
+            Code{},
+            BlockHeader{.parent_hash = parent_hash, .number = i});
+        parent_hash = to_bytes(
+            keccak256(rlp::encode_block_header(stdb.read_eth_header())));
+    }
+
+    StateDeltas const storage_deltas{
+        {ADDR_A,
+         StateDelta{
+             .account = {std::nullopt, Account{.balance = 100}},
+             .storage = {
+                 {slot_a, {bytes32_t{}, val_a}},
+                 {slot_b, {bytes32_t{}, val_b}},
+                 {slot_c, {bytes32_t{}, val_c}},
+                 {slot_d, {bytes32_t{}, val_d}},
+                 {slot_e, {bytes32_t{}, val_e}}}}}};
+
+    commit_sequential(stdb, storage_deltas, Code{}, BlockHeader{.number = N});
+
+    handle_target(
+        cctx,
+        BlockHeader{
+            .parent_hash = parent_hash,
+            .state_root = stdb.state_root(),
+            .number = N});
+    run();
+
+    EXPECT_TRUE(monad_statesync_client_finalize(cctx));
+
+    // The client's page trie must match the server's.
+    stdb.set_block_and_prefix(N);
+    cctx->tdb.set_block_and_prefix(N);
+    EXPECT_EQ(stdb.state_root(), cctx->tdb.state_root());
+}
+
+// A page-encoded server sends each page leaf verbatim, so the client builds
+// the page from the record instead of reading it back to merge into.
+TEST_F(StateSyncFixture, page_records_skip_page_reads)
+{
+    init();
+
+    // 0x00/0x01/0x7f share one page, 0x80/0x81 a second.
+    constexpr auto slot_a = bytes32_t{uint64_t{0x00}};
+    constexpr auto slot_b = bytes32_t{uint64_t{0x01}};
+    constexpr auto slot_c = bytes32_t{uint64_t{0x7f}};
+    constexpr auto slot_d = bytes32_t{uint64_t{0x80}};
+    constexpr auto slot_e = bytes32_t{uint64_t{0x81}};
+    constexpr auto val_a =
+        0x00000000000000000000000000000000000000000000000000000000000000aa_bytes32;
+    constexpr auto val_b =
+        0x00000000000000000000000000000000000000000000000000000000000000bb_bytes32;
+    constexpr auto val_c =
+        0x00000000000000000000000000000000000000000000000000000000000000cc_bytes32;
+    constexpr auto val_d =
+        0x00000000000000000000000000000000000000000000000000000000000000dd_bytes32;
+    constexpr auto val_e =
+        0x00000000000000000000000000000000000000000000000000000000000000ee_bytes32;
+
+    ASSERT_EQ(compute_page_key(slot_a), compute_page_key(slot_c));
+    ASSERT_NE(compute_page_key(slot_a), compute_page_key(slot_d));
+
+    constexpr auto N = 1'000'000;
+    bytes32_t parent_hash{NULL_HASH};
+    load_header(
+        sdb.load_root_for_version(N - 257),
+        sdb,
+        BlockHeader{.number = N - 257});
+    for (size_t i = N - 256; i < N; ++i) {
+        stdb.set_block_and_prefix(i - 1);
+        commit_sequential(
+            stdb,
+            StateDeltas({}),
+            Code{},
+            BlockHeader{.parent_hash = parent_hash, .number = i});
+        parent_hash = to_bytes(
+            keccak256(rlp::encode_block_header(stdb.read_eth_header())));
+    }
+
+    StateDeltas const storage_deltas{
+        {ADDR_A,
+         StateDelta{
+             .account = {std::nullopt, Account{.balance = 100}},
+             .storage = {
+                 {slot_a, {bytes32_t{}, val_a}},
+                 {slot_b, {bytes32_t{}, val_b}},
+                 {slot_c, {bytes32_t{}, val_c}},
+                 {slot_d, {bytes32_t{}, val_d}},
+                 {slot_e, {bytes32_t{}, val_e}}}}}};
+
+    commit_sequential(stdb, storage_deltas, Code{}, BlockHeader{.number = N});
+
+    handle_target(
+        cctx,
+        BlockHeader{
+            .parent_hash = parent_hash,
+            .state_root = stdb.state_root(),
+            .number = N});
+    run();
+
+    uint64_t const page_reads = cctx->tdb.storage_read_count();
+
+    EXPECT_TRUE(monad_statesync_client_finalize(cctx));
+
+    stdb.set_block_and_prefix(N);
+    cctx->tdb.set_block_and_prefix(N);
+    EXPECT_EQ(stdb.state_root(), cctx->tdb.state_root());
+
+    // Both of ADDR_A's pages arrived whole, so neither was read back.
+    EXPECT_EQ(page_reads, 0);
+}
+
+// The mirror of page_records_skip_page_reads: a peer at V2, the version
+// deployed peers run, must get the old stream. A page record on that stream
+// would be an unknown record the client rejects, aborting the syncing node, so
+// the gate being stuck on is the direction that breaks deployed peers.
+TEST_F(StateSyncFixture, deployed_peer_falls_back_to_page_reads)
+{
+    init(MONAD_STATESYNC_VERSION_1_2);
+
+    constexpr auto slot_a = bytes32_t{uint64_t{0x00}};
+    constexpr auto slot_b = bytes32_t{uint64_t{0x01}};
+    constexpr auto slot_c = bytes32_t{uint64_t{0x7f}};
+    constexpr auto slot_d = bytes32_t{uint64_t{0x80}};
+    constexpr auto slot_e = bytes32_t{uint64_t{0x81}};
+    constexpr auto val_a =
+        0x00000000000000000000000000000000000000000000000000000000000000aa_bytes32;
+    constexpr auto val_b =
+        0x00000000000000000000000000000000000000000000000000000000000000bb_bytes32;
+    constexpr auto val_c =
+        0x00000000000000000000000000000000000000000000000000000000000000cc_bytes32;
+    constexpr auto val_d =
+        0x00000000000000000000000000000000000000000000000000000000000000dd_bytes32;
+    constexpr auto val_e =
+        0x00000000000000000000000000000000000000000000000000000000000000ee_bytes32;
+
+    constexpr auto N = 1'000'000;
+    bytes32_t parent_hash{NULL_HASH};
+    load_header(
+        sdb.load_root_for_version(N - 257),
+        sdb,
+        BlockHeader{.number = N - 257});
+    for (size_t i = N - 256; i < N; ++i) {
+        stdb.set_block_and_prefix(i - 1);
+        commit_sequential(
+            stdb,
+            StateDeltas({}),
+            Code{},
+            BlockHeader{.parent_hash = parent_hash, .number = i});
+        parent_hash = to_bytes(
+            keccak256(rlp::encode_block_header(stdb.read_eth_header())));
+    }
+
+    StateDeltas const storage_deltas{
+        {ADDR_A,
+         StateDelta{
+             .account = {std::nullopt, Account{.balance = 100}},
+             .storage = {
+                 {slot_a, {bytes32_t{}, val_a}},
+                 {slot_b, {bytes32_t{}, val_b}},
+                 {slot_c, {bytes32_t{}, val_c}},
+                 {slot_d, {bytes32_t{}, val_d}},
+                 {slot_e, {bytes32_t{}, val_e}}}}}};
+
+    commit_sequential(stdb, storage_deltas, Code{}, BlockHeader{.number = N});
+
+    handle_target(
+        cctx,
+        BlockHeader{
+            .parent_hash = parent_hash,
+            .state_root = stdb.state_root(),
+            .number = N});
+    ASSERT_FALSE(client.rqs.empty());
+    EXPECT_EQ(client.rqs.front().version, MONAD_STATESYNC_VERSION_1_2);
+    run();
+
+    uint64_t const page_reads = cctx->tdb.storage_read_count();
+
+    EXPECT_TRUE(monad_statesync_client_finalize(cctx));
+
+    stdb.set_block_and_prefix(N);
+    cctx->tdb.set_block_and_prefix(N);
+    EXPECT_EQ(stdb.state_root(), cctx->tdb.state_root());
+
+    // No coverage without page records: each of ADDR_A's two pages is read
+    // back once to merge into.
+    EXPECT_EQ(page_reads, 2);
+}
+
+// The commit window is the one thing that can interleave with page coverage:
+// with upserts_per_commit lowered, a commit lands between the two page records
+// of one account, so the first page is already on disk when the second is built
+// from an empty page. Nothing else in the tree sets upserts_per_commit, so this
+// interleaving is otherwise unexercised.
+TEST_F(StateSyncFixture, mid_stream_commits_preserve_pages)
+{
+    init();
+    // Low enough that a commit lands after every page record.
+    cctx->upserts_per_commit = 2;
+
+    constexpr auto N = 1'000'000;
+    bytes32_t parent_hash{NULL_HASH};
+    load_header(
+        sdb.load_root_for_version(N - 257),
+        sdb,
+        BlockHeader{.number = N - 257});
+    for (size_t i = N - 256; i < N; ++i) {
+        stdb.set_block_and_prefix(i - 1);
+        commit_sequential(
+            stdb,
+            StateDeltas({}),
+            Code{},
+            BlockHeader{.parent_hash = parent_hash, .number = i});
+        parent_hash = to_bytes(
+            keccak256(rlp::encode_block_header(stdb.read_eth_header())));
+    }
+
+    // Two pages per account: 0x00/0x01 on one, 0x80/0x81/0x82 on the next.
+    auto const two_page_storage = [](uint8_t const seed) {
+        return StateDelta{
+            .account = {std::nullopt, Account{.balance = 100}},
+            .storage = {
+                {bytes32_t{uint64_t{0x00}},
+                 {bytes32_t{}, bytes32_t{uint64_t{seed + 0u}}}},
+                {bytes32_t{uint64_t{0x01}},
+                 {bytes32_t{}, bytes32_t{uint64_t{seed + 1u}}}},
+                {bytes32_t{uint64_t{0x80}},
+                 {bytes32_t{}, bytes32_t{uint64_t{seed + 2u}}}},
+                {bytes32_t{uint64_t{0x81}},
+                 {bytes32_t{}, bytes32_t{uint64_t{seed + 3u}}}},
+                {bytes32_t{uint64_t{0x82}},
+                 {bytes32_t{}, bytes32_t{uint64_t{seed + 4u}}}}}};
+    };
+
+    ASSERT_EQ(
+        compute_page_key(bytes32_t{uint64_t{0x00}}),
+        compute_page_key(bytes32_t{uint64_t{0x01}}));
+    ASSERT_NE(
+        compute_page_key(bytes32_t{uint64_t{0x01}}),
+        compute_page_key(bytes32_t{uint64_t{0x80}}));
+
+    StateDeltas const storage_deltas{
+        {ADDR_A, two_page_storage(0xa0)},
+        {ADDR_B, two_page_storage(0xb0)},
+        {ADDR_C, two_page_storage(0xc0)}};
+
+    commit_sequential(stdb, storage_deltas, Code{}, BlockHeader{.number = N});
+
+    handle_target(
+        cctx,
+        BlockHeader{
+            .parent_hash = parent_hash,
+            .state_root = stdb.state_root(),
+            .number = N});
+    run();
+
+    uint64_t const page_reads = cctx->tdb.storage_read_count();
+
+    EXPECT_TRUE(monad_statesync_client_finalize(cctx));
+
+    stdb.set_block_and_prefix(N);
+    cctx->tdb.set_block_and_prefix(N);
+    EXPECT_EQ(stdb.state_root(), cctx->tdb.state_root());
+
+    // Coverage is granted before the commit that consumes it, so no page is
+    // read back even though commits land between records.
+    EXPECT_EQ(page_reads, 0);
+}
+
 TEST_F(StateSyncFixture, sync_empty)
 {
     constexpr auto N = 1'000'000;
@@ -614,13 +1042,14 @@ TEST_F(StateSyncFixture, sync_empty)
         stdb.set_block_and_prefix(i - 1);
         commit_sequential(
             stdb,
-            sd({}),
+            StateDeltas({}),
             {},
             BlockHeader{.parent_hash = parent_hash, .number = i});
         parent_hash = to_bytes(
             keccak256(rlp::encode_block_header(stdb.read_eth_header())));
     }
-    commit_sequential(stdb, sd({}), Code{}, BlockHeader{.number = 1'000'000});
+    commit_sequential(
+        stdb, StateDeltas({}), Code{}, BlockHeader{.number = 1'000'000});
     init();
     handle_target(cctx, BlockHeader{.parent_hash = parent_hash, .number = N});
     run();
@@ -632,13 +1061,18 @@ TEST_F(StateSyncFixture, sync_client_has_proposals)
     {
         // init client DB
         mpt::Db db{
-            std::make_unique<OnDiskMachine>(),
-            OnDiskDbConfig{.append = true, .dbname_paths = {cdbname}}};
+            std::make_unique<MonadOnDiskMachine>(),
+            OnDiskDbConfig{
+                .append = true, .dbname_path = cdbname, .chunk_capacity = 24}};
         TrieDb tdb{db};
         tdb.reset_root(load_header({}, db, BlockHeader{.number = 0}), 0);
         for (uint64_t n = 1; n <= 249; ++n) {
             commit_simple(
-                tdb, sd({}), {}, bytes32_t{n}, BlockHeader{.number = n});
+                tdb,
+                StateDeltas({}),
+                {},
+                bytes32_t{n},
+                BlockHeader{.number = n});
         }
     }
 
@@ -653,7 +1087,7 @@ TEST_F(StateSyncFixture, sync_client_has_proposals)
         for (size_t i = N - 256; i < N; ++i) {
             BlockHeader const hdr{.parent_hash = parent_hash, .number = i};
             stdb.set_block_and_prefix(i - 1);
-            commit_sequential(stdb, sd({}), {}, hdr);
+            commit_sequential(stdb, StateDeltas({}), {}, hdr);
             parent_hash = to_bytes(
                 keccak256(rlp::encode_block_header(stdb.read_eth_header())));
         }
@@ -663,7 +1097,7 @@ TEST_F(StateSyncFixture, sync_client_has_proposals)
     BlockHeader const tgrt{
         .parent_hash = parent_hash,
         .state_root =
-            0xb9eda41f4a719d9f2ae332e3954de18bceeeba2248a44110878949384b184888_bytes32,
+            0x3438aff12a8d7d87cfae57d462e250c2dd03b5b06a5fa50a2eb3c8d397877e79_bytes32,
         .number = N};
     handle_target(cctx, tgrt);
     run();
@@ -676,14 +1110,14 @@ TEST_F(StateSyncFixture, account_updated_after_storage)
     bytes32_t parent_hash{NULL_HASH};
     for (size_t i = 0; i < 100; ++i) {
         BlockHeader const hdr{.parent_hash = parent_hash, .number = i};
-        commit_sequential(stdb, sd({}), {}, hdr);
+        commit_sequential(stdb, StateDeltas({}), {}, hdr);
         parent_hash = to_bytes(
             keccak256(rlp::encode_block_header(stdb.read_eth_header())));
     }
     BlockHeader hdr{.parent_hash = parent_hash, .number = 100};
     commit_sequential(
         sctx,
-        sd(
+        StateDeltas(
             {{ADDR_A,
               StateDelta{
                   .account = {std::nullopt, Account{.balance = 100}},
@@ -697,14 +1131,14 @@ TEST_F(StateSyncFixture, account_updated_after_storage)
         to_bytes(keccak256(rlp::encode_block_header(stdb.read_eth_header())));
 
     hdr = BlockHeader{.parent_hash = parent_hash, .number = 101};
-    commit_sequential(sctx, sd({}), {}, hdr);
+    commit_sequential(sctx, StateDeltas({}), {}, hdr);
     parent_hash =
         to_bytes(keccak256(rlp::encode_block_header(stdb.read_eth_header())));
 
     hdr = BlockHeader{.parent_hash = parent_hash, .number = 102};
     commit_sequential(
         sctx,
-        sd(
+        StateDeltas(
             {{ADDR_A,
               StateDelta{
                   .account = {Account{.balance = 100}, Account{.balance = 200}},
@@ -723,14 +1157,14 @@ TEST_F(StateSyncFixture, account_deleted_after_storage)
     bytes32_t parent_hash{NULL_HASH};
     for (size_t i = 0; i < 100; ++i) {
         BlockHeader const hdr{.parent_hash = parent_hash, .number = i};
-        commit_sequential(stdb, sd({}), {}, hdr);
+        commit_sequential(stdb, StateDeltas({}), {}, hdr);
         parent_hash = to_bytes(
             keccak256(rlp::encode_block_header(stdb.read_eth_header())));
     }
     BlockHeader hdr{.parent_hash = parent_hash, .number = 100};
     commit_sequential(
         sctx,
-        sd(
+        StateDeltas(
             {{ADDR_A,
               StateDelta{
                   .account = {std::nullopt, Account{.balance = 100}},
@@ -744,14 +1178,14 @@ TEST_F(StateSyncFixture, account_deleted_after_storage)
         to_bytes(keccak256(rlp::encode_block_header(stdb.read_eth_header())));
 
     hdr.number = 101;
-    commit_sequential(sctx, sd({}), {}, hdr);
+    commit_sequential(sctx, StateDeltas({}), {}, hdr);
     hdr.parent_hash =
         to_bytes(keccak256(rlp::encode_block_header(stdb.read_eth_header())));
 
     hdr.number = 102;
     commit_sequential(
         sctx,
-        sd(
+        StateDeltas(
             {{ADDR_A,
               StateDelta{
                   .account = {Account{.balance = 100}, std::nullopt},
@@ -768,7 +1202,7 @@ TEST_F(StateSyncFixture, account_deleted_and_prefix_skipped)
 {
     init();
     BlockHeader hdr{.parent_hash = NULL_HASH};
-    commit_sequential(sctx, sd({}), Code{}, hdr);
+    commit_sequential(sctx, StateDeltas({}), Code{}, hdr);
     hdr.parent_hash =
         to_bytes(keccak256(rlp::encode_block_header(stdb.read_eth_header())));
     hdr.number = 1;
@@ -776,7 +1210,7 @@ TEST_F(StateSyncFixture, account_deleted_and_prefix_skipped)
         0x7537c605448f37499129a14743eb442cd09e5b2ec50ef7e73a5e715ee82d0453_bytes32;
     commit_sequential(
         sctx,
-        sd(
+        StateDeltas(
             {{ADDR_A,
               StateDelta{
                   .account = {std::nullopt, Account{.balance = 100}},
@@ -793,7 +1227,7 @@ TEST_F(StateSyncFixture, account_deleted_and_prefix_skipped)
     hdr.state_root = NULL_ROOT;
     commit_sequential(
         sctx,
-        sd(
+        StateDeltas(
             {{ADDR_A,
               StateDelta{
                   .account = {Account{.balance = 100}, std::nullopt},
@@ -808,7 +1242,7 @@ TEST_F(StateSyncFixture, account_deleted_and_prefix_skipped)
         to_bytes(keccak256(rlp::encode_block_header(stdb.read_eth_header())));
     hdr.number = 3;
     hdr.state_root = NULL_ROOT;
-    commit_sequential(sctx, sd({}), Code{}, hdr);
+    commit_sequential(sctx, StateDeltas({}), Code{}, hdr);
     EXPECT_EQ(sctx.state_root(), hdr.state_root);
     handle_target(cctx, hdr);
     run();
@@ -819,7 +1253,7 @@ TEST_F(StateSyncFixture, delete_updated_account)
 {
     init();
     BlockHeader hdr{.parent_hash = NULL_HASH};
-    commit_sequential(sctx, sd({}), Code{}, hdr);
+    commit_sequential(sctx, StateDeltas({}), Code{}, hdr);
 
     Account const a{.balance = 100, .incarnation = Incarnation{1, 0}};
 
@@ -830,7 +1264,9 @@ TEST_F(StateSyncFixture, delete_updated_account)
     hdr.number = 1;
     commit_sequential(
         sctx,
-        sd({{ADDR_A, StateDelta{.account = {std::nullopt, a}, .storage = {}}}}),
+        StateDeltas(
+            {{ADDR_A,
+              StateDelta{.account = {std::nullopt, a}, .storage = {}}}}),
         Code{},
         hdr);
     handle_target(cctx, hdr);
@@ -843,7 +1279,7 @@ TEST_F(StateSyncFixture, delete_updated_account)
     hdr.number = 2;
     commit_sequential(
         sctx,
-        sd(
+        StateDeltas(
             {{ADDR_A,
               StateDelta{
                   .account = {a, a},
@@ -862,7 +1298,9 @@ TEST_F(StateSyncFixture, delete_updated_account)
     hdr.number = 3;
     commit_sequential(
         sctx,
-        sd({{ADDR_A, StateDelta{.account = {a, std::nullopt}, .storage = {}}}}),
+        StateDeltas(
+            {{ADDR_A,
+              StateDelta{.account = {a, std::nullopt}, .storage = {}}}}),
         Code{},
         hdr);
     handle_target(cctx, hdr);
@@ -886,7 +1324,7 @@ TEST_F(StateSyncFixture, delete_storage_after_account_deletion)
         stdb.set_block_and_prefix(i - 1);
         commit_sequential(
             stdb,
-            sd({}),
+            StateDeltas({}),
             {},
             BlockHeader{.parent_hash = parent_hash, .number = i});
         parent_hash = to_bytes(
@@ -896,11 +1334,11 @@ TEST_F(StateSyncFixture, delete_storage_after_account_deletion)
     BlockHeader hdr{
         .parent_hash = parent_hash,
         .state_root =
-            0x92c33474d175fb59002e90f3625f9850b8305519318701e61f3fd8341d63983d_bytes32,
+            0xe0e21f93c7b5e5f90cf3b93142153f9fdf312fd54ac8b898afc23b399f6881c0_bytes32,
         .number = 1'000'000};
     commit_sequential(
         sctx,
-        sd(
+        StateDeltas(
             {{ADDR_A,
               StateDelta{
                   .account = {std::nullopt, a},
@@ -918,7 +1356,9 @@ TEST_F(StateSyncFixture, delete_storage_after_account_deletion)
     hdr.number = 1'000'001;
     commit_sequential(
         sctx,
-        sd({{ADDR_A, StateDelta{.account = {a, std::nullopt}, .storage = {}}}}),
+        StateDeltas(
+            {{ADDR_A,
+              StateDelta{.account = {a, std::nullopt}, .storage = {}}}}),
         Code{},
         hdr);
     hdr.parent_hash =
@@ -926,7 +1366,7 @@ TEST_F(StateSyncFixture, delete_storage_after_account_deletion)
     hdr.number = 1'000'002;
     commit_sequential(
         sctx,
-        sd(
+        StateDeltas(
             {{ADDR_A,
               StateDelta{
                   .account = {std::nullopt, a},
@@ -940,7 +1380,7 @@ TEST_F(StateSyncFixture, delete_storage_after_account_deletion)
     hdr.number = 1'000'003;
     commit_sequential(
         sctx,
-        sd(
+        StateDeltas(
             {{ADDR_A,
               StateDelta{
                   .account = {a, a},
@@ -958,7 +1398,7 @@ TEST_F(StateSyncFixture, update_contract_twice)
     init();
 
     BlockHeader hdr{.parent_hash = NULL_HASH, .number = 0};
-    commit_sequential(sctx, sd({}), Code{}, hdr);
+    commit_sequential(sctx, StateDeltas({}), Code{}, hdr);
 
     constexpr auto ADDR1 = 0x5353535353535353535353535353535353535353_address;
     hdr.parent_hash =
@@ -979,11 +1419,11 @@ TEST_F(StateSyncFixture, update_contract_twice)
         .incarnation = Incarnation{1, 0}};
 
     hdr.state_root =
-        0x3dda8f21af5ec3d4caea2b3b2bddd988e3f1ff1fbfdbaa87a6477bbfce356d26_bytes32;
+        0x9b578b1731c41625e45949119ddcd5255e588ba02e17ff3d8a5a3e1b15a84cf8_bytes32;
     hdr.number = 1;
     commit_sequential(
         sctx,
-        sd(
+        StateDeltas(
             {{ADDR1,
               {.account = {std::nullopt, a},
                .storage =
@@ -1001,11 +1441,11 @@ TEST_F(StateSyncFixture, update_contract_twice)
     hdr.parent_hash =
         to_bytes(keccak256(rlp::encode_block_header(stdb.read_eth_header())));
     hdr.state_root =
-        0xca4adc8c322ed636a12f74b72d88536795f70e74c8c9b6448ad57058a57664af_bytes32;
+        0x9234ef997132f63682a40f6b4c74cf5f839c8346eec2759f88220f84b1f55361_bytes32;
     hdr.number = 2;
     commit_sequential(
         sctx,
-        sd(
+        StateDeltas(
             {{ADDR1,
               {.account = {a, a},
                .storage =
@@ -1056,7 +1496,7 @@ TEST_F(StateSyncFixture, benchmark)
         stdb.set_block_and_prefix(i - 1);
         commit_sequential(
             stdb,
-            sd({}),
+            StateDeltas({}),
             {},
             BlockHeader{.parent_hash = parent_hash, .number = i});
         parent_hash = to_bytes(
@@ -1069,7 +1509,7 @@ TEST_F(StateSyncFixture, benchmark)
             0x50510e4f9ecc40a8cc5819bdc589a0e09c172ed268490d5f755dba939f7e8997_bytes32,
         .number = N};
     StateDeltas deltas{v.begin(), v.end()};
-    commit_sequential(stdb, sd(std::move(deltas)), Code{}, hdr);
+    commit_sequential(stdb, StateDeltas(std::move(deltas)), Code{}, hdr);
     init();
     handle_target(cctx, hdr);
     run();
@@ -1083,17 +1523,11 @@ TEST(Deletions, history_length)
     for (uint64_t i = 1; i <= MAX_ENTRIES + 1; ++i) {
         Deletion const deletion{.address = Address{i}};
         deletions->write(i, {deletion});
-        std::vector<Deletion> result;
-        auto const fn = [&result](auto const &deletion) {
-            result.push_back(deletion);
-        };
-        bool const success = deletions->for_each(i, fn);
-        EXPECT_TRUE(success);
-        ASSERT_EQ(result.size(), 1);
-        EXPECT_EQ(result[0], deletion);
+        auto const entry = deletions->find(i);
+        ASSERT_NE(entry, nullptr);
+        EXPECT_EQ(*entry, std::vector{deletion});
     }
-    bool const success = deletions->for_each(1, {});
-    EXPECT_FALSE(success);
+    EXPECT_EQ(deletions->find(1), nullptr);
 }
 
 TEST(Deletions, max_deletions)
@@ -1111,26 +1545,19 @@ TEST(Deletions, max_deletions)
     deletions->write(102, to);
 
     // Check that everything fits
-    std::vector<Deletion> result;
-    auto const fn = [&result](auto const &deletion) {
-        result.push_back(deletion);
-    };
-    bool success = deletions->for_each(1, fn);
-    EXPECT_TRUE(success);
-    EXPECT_TRUE(result.empty());
+    auto entry = deletions->find(1);
+    ASSERT_NE(entry, nullptr);
+    EXPECT_TRUE(entry->empty());
 
     for (uint64_t i = 2; i <= 101; ++i) {
-        result.clear();
-        success = deletions->for_each(i, fn);
-        EXPECT_TRUE(success);
-        ASSERT_EQ(result.size(), 1);
-        EXPECT_EQ(result[0], Deletion{.address = Address{i}});
+        entry = deletions->find(i);
+        ASSERT_NE(entry, nullptr);
+        EXPECT_EQ(*entry, std::vector{Deletion{.address = Address{i}}});
     }
 
-    result.clear();
-    success = deletions->for_each(102, fn);
-    EXPECT_TRUE(success);
-    EXPECT_EQ(result, to);
+    entry = deletions->find(102);
+    ASSERT_NE(entry, nullptr);
+    EXPECT_EQ(*entry, to);
 
     // now exceed the max and check that history is pruned
     std::vector<Deletion> to_103{10};
@@ -1140,27 +1567,22 @@ TEST(Deletions, max_deletions)
     deletions->write(103, to_103);
 
     for (uint64_t i = 1; i <= 11; ++i) {
-        success = deletions->for_each(i, fn);
-        EXPECT_FALSE(success);
+        EXPECT_EQ(deletions->find(i), nullptr);
     }
 
     for (uint64_t i = 12; i <= 101; ++i) {
-        result.clear();
-        success = deletions->for_each(i, fn);
-        EXPECT_TRUE(success);
-        ASSERT_EQ(result.size(), 1);
-        EXPECT_EQ(result[0], Deletion{.address = Address{i}});
+        entry = deletions->find(i);
+        ASSERT_NE(entry, nullptr);
+        EXPECT_EQ(*entry, std::vector{Deletion{.address = Address{i}}});
     }
 
-    result.clear();
-    success = deletions->for_each(102, fn);
-    EXPECT_TRUE(success);
-    EXPECT_EQ(result, to);
+    entry = deletions->find(102);
+    ASSERT_NE(entry, nullptr);
+    EXPECT_EQ(*entry, to);
 
-    result.clear();
-    success = deletions->for_each(103, fn);
-    EXPECT_TRUE(success);
-    EXPECT_EQ(result, to_103);
+    entry = deletions->find(103);
+    ASSERT_NE(entry, nullptr);
+    EXPECT_EQ(*entry, to_103);
 
     // now prune everything
     std::vector<Deletion> to_104{MAX_DELETIONS};
@@ -1169,13 +1591,11 @@ TEST(Deletions, max_deletions)
     }
     deletions->write(104, to_104);
     for (uint64_t i = 1; i <= 103; ++i) {
-        success = deletions->for_each(i, fn);
-        EXPECT_FALSE(success);
+        EXPECT_EQ(deletions->find(i), nullptr);
     }
-    result.clear();
-    success = deletions->for_each(104, fn);
-    EXPECT_TRUE(success);
-    EXPECT_EQ(result, to_104);
+    entry = deletions->find(104);
+    ASSERT_NE(entry, nullptr);
+    EXPECT_EQ(*entry, to_104);
 }
 
 TEST(Deletions, max_deletions_replenish)
@@ -1202,8 +1622,7 @@ TEST(Deletions, max_deletions_replenish)
     deletions->write(i, to);
 
     for (uint64_t j = i - MAX_ENTRIES + 1; j <= i; ++j) {
-        bool const success = deletions->for_each(j, [](auto const &) {});
-        EXPECT_TRUE(success);
+        EXPECT_NE(deletions->find(j), nullptr);
     }
 }
 
@@ -1219,16 +1638,34 @@ TEST(Deletions, exceed_max_deletions)
 
     // everything blown away
     for (uint64_t i = 1; i <= 11; ++i) {
-        bool const success = deletions->for_each(i, [](auto const &) {});
-        EXPECT_FALSE(success);
+        EXPECT_EQ(deletions->find(i), nullptr);
     }
 
     // write something
     std::vector<Deletion> const to2{MAX_DELETIONS};
     deletions->write(12, to2);
 
-    bool const success = deletions->for_each(12, [](auto const &) {});
-    EXPECT_TRUE(success);
+    EXPECT_NE(deletions->find(12), nullptr);
+}
+
+TEST(Deletions, found_entry_outlives_eviction)
+{
+    auto const deletions = std::make_unique<FinalizedDeletions>();
+    std::vector<Deletion> const to{
+        Deletion{.address = Address{1}},
+        Deletion{.address = Address{2}, .key = bytes32_t{3}}};
+    deletions->write(1, to);
+    auto const entry = deletions->find(1);
+    ASSERT_NE(entry, nullptr);
+
+    // Takes the whole MAX_DELETIONS budget, so block 1 is evicted.
+    deletions->write(
+        2,
+        std::vector<Deletion>(
+            MAX_DELETIONS, Deletion{.address = Address{0xff}}));
+
+    EXPECT_EQ(deletions->find(1), nullptr);
+    EXPECT_EQ(*entry, to);
 }
 
 // Unit tests for request validation logic
@@ -1242,7 +1679,7 @@ TEST_F(StateSyncFixture, validation_prefix_bytes_too_large)
         }
         commit_sequential(
             stdb,
-            sd({}),
+            StateDeltas({}),
             {},
             BlockHeader{.parent_hash = parent_hash, .number = i});
         parent_hash = to_bytes(
@@ -1250,7 +1687,7 @@ TEST_F(StateSyncFixture, validation_prefix_bytes_too_large)
     }
     init();
 
-    monad_sync_request rq{
+    monad_sync_request const rq{
         .prefix = 0,
         .prefix_bytes = 9, // exceeds maximum of 8 - INVALID
         .target = 99,
@@ -1273,7 +1710,7 @@ TEST_F(StateSyncFixture, validation_target_invalid)
         }
         commit_sequential(
             stdb,
-            sd({}),
+            StateDeltas({}),
             {},
             BlockHeader{.parent_hash = parent_hash, .number = i});
         parent_hash = to_bytes(
@@ -1281,7 +1718,7 @@ TEST_F(StateSyncFixture, validation_target_invalid)
     }
     init();
 
-    monad_sync_request rq{
+    monad_sync_request const rq{
         .prefix = 0,
         .prefix_bytes = 8,
         .target = INVALID_BLOCK_NUM, // invalid target
@@ -1303,7 +1740,7 @@ TEST_F(StateSyncFixture, validation_from_greater_than_until)
         }
         commit_sequential(
             stdb,
-            sd({}),
+            StateDeltas({}),
             {},
             BlockHeader{.parent_hash = parent_hash, .number = i});
         parent_hash = to_bytes(
@@ -1311,7 +1748,7 @@ TEST_F(StateSyncFixture, validation_from_greater_than_until)
     }
     init();
 
-    monad_sync_request rq{
+    monad_sync_request const rq{
         .prefix = 0,
         .prefix_bytes = 8,
         .target = 99,
@@ -1333,7 +1770,7 @@ TEST_F(StateSyncFixture, validation_until_greater_than_target)
         }
         commit_sequential(
             stdb,
-            sd({}),
+            StateDeltas({}),
             {},
             BlockHeader{.parent_hash = parent_hash, .number = i});
         parent_hash = to_bytes(
@@ -1341,7 +1778,7 @@ TEST_F(StateSyncFixture, validation_until_greater_than_target)
     }
     init();
 
-    monad_sync_request rq{
+    monad_sync_request const rq{
         .prefix = 0,
         .prefix_bytes = 8,
         .target = 99,
@@ -1363,7 +1800,7 @@ TEST_F(StateSyncFixture, validation_old_target_greater_than_target)
         }
         commit_sequential(
             stdb,
-            sd({}),
+            StateDeltas({}),
             {},
             BlockHeader{.parent_hash = parent_hash, .number = i});
         parent_hash = to_bytes(
@@ -1371,7 +1808,7 @@ TEST_F(StateSyncFixture, validation_old_target_greater_than_target)
     }
     init();
 
-    monad_sync_request rq{
+    monad_sync_request const rq{
         .prefix = 0,
         .prefix_bytes = 8,
         .target = 50,
@@ -1386,10 +1823,10 @@ TEST_F(StateSyncFixture, validation_old_target_greater_than_target)
 
 TEST(ProtocolValidation, storage_deletion_rejects_oversized_key)
 {
-    StatesyncProtocolV1 proto;
+    StatesyncProtocolV1_2 const proto{MONAD_STATESYNC_VERSION_1_2};
 
-    Address a{0xdeadbeef};
-    byte_string oversized_key(33, 0xff);
+    Address const a{0xdeadbeef};
+    byte_string const oversized_key(33, 0xff);
 
     byte_string buf{};
     buf += to_byte_string_view(a.bytes);
@@ -1397,4 +1834,387 @@ TEST(ProtocolValidation, storage_deletion_rejects_oversized_key)
 
     EXPECT_FALSE(proto.handle_upsert(
         nullptr, SYNC_TYPE_UPSERT_STORAGE_DELETE, buf.data(), buf.size()));
+}
+
+TEST(ProtocolValidation, upserts_reject_trailing_bytes)
+{
+    StatesyncProtocolV1_2 const proto{MONAD_STATESYNC_VERSION_1_2};
+
+    auto const dbname = tmp_dbname();
+    {
+        monad::register_monad_state_machines();
+        monad_statesync_client client;
+        monad_statesync_client_context ctx{
+            {dbname}, std::nullopt, 4, &client, &statesync_send_request};
+
+        Address const a{0xdeadbeef};
+        Account const acct{.balance = 1};
+        bytes32_t const key{1};
+        bytes32_t const val{2};
+
+        auto account_buf = encode_account_db(a, acct);
+        account_buf.push_back(0xff);
+        EXPECT_FALSE(proto.handle_upsert(
+            &ctx,
+            SYNC_TYPE_UPSERT_ACCOUNT,
+            account_buf.data(),
+            account_buf.size()));
+
+        byte_string storage_buf{};
+        storage_buf += to_byte_string_view(a.bytes);
+        storage_buf += encode_storage_db(key, val);
+        storage_buf.push_back(0xff);
+        EXPECT_FALSE(proto.handle_upsert(
+            &ctx,
+            SYNC_TYPE_UPSERT_STORAGE,
+            storage_buf.data(),
+            storage_buf.size()));
+
+        byte_string account_delete_buf{};
+        account_delete_buf += to_byte_string_view(a.bytes);
+        account_delete_buf.push_back(0xff);
+        EXPECT_FALSE(proto.handle_upsert(
+            &ctx,
+            SYNC_TYPE_UPSERT_ACCOUNT_DELETE,
+            account_delete_buf.data(),
+            account_delete_buf.size()));
+
+        byte_string storage_delete_buf{};
+        storage_delete_buf += to_byte_string_view(a.bytes);
+        storage_delete_buf += rlp::encode_bytes32_compact(key);
+        storage_delete_buf.push_back(0xff);
+        EXPECT_FALSE(proto.handle_upsert(
+            &ctx,
+            SYNC_TYPE_UPSERT_STORAGE_DELETE,
+            storage_delete_buf.data(),
+            storage_delete_buf.size()));
+
+        auto header_buf = rlp::encode_block_header(BlockHeader{.number = 1});
+        header_buf.push_back(0xff);
+        EXPECT_FALSE(proto.handle_upsert(
+            &ctx,
+            SYNC_TYPE_UPSERT_HEADER,
+            header_buf.data(),
+            header_buf.size()));
+    }
+    std::filesystem::remove(dbname);
+}
+
+namespace
+{
+    // addr followed by the page leaf, as SYNC_TYPE_UPSERT_STORAGE_PAGE carries
+    // it; slots are given as (slot_key, value) so callers name real keys.
+    byte_string page_record(
+        Address const &addr,
+        std::vector<std::pair<bytes32_t, bytes32_t>> const &slots)
+    {
+        MONAD_ASSERT(!slots.empty());
+        auto const page_key = compute_page_key(slots.front().first);
+        storage_page_t page;
+        for (auto const &[slot_key, val] : slots) {
+            MONAD_ASSERT(compute_page_key(slot_key) == page_key);
+            page.set(compute_slot_offset(slot_key), val);
+        }
+        byte_string record{addr.bytes, sizeof(addr.bytes)};
+        record.append(encode_storage_page_db(page_key, page));
+        return record;
+    }
+
+    struct BareClient
+    {
+        std::filesystem::path dbname;
+        monad_statesync_client client;
+        monad_statesync_client_context ctx;
+
+        explicit BareClient(uint32_t const peer_version)
+            : dbname{tmp_dbname()}
+            , client{}
+            , ctx{{dbname}, std::nullopt, 4, &client, &statesync_send_request}
+        {
+            monad_statesync_client_handle_new_peer(&ctx, 0, peer_version);
+        }
+
+        ~BareClient()
+        {
+            std::filesystem::remove(dbname);
+        }
+    };
+}
+
+// A peer at V2, the version deployed peers run, has no
+// SYNC_TYPE_UPSERT_STORAGE_PAGE in its vocabulary. A server that sends one
+// anyway -- by mistake, or a hostile/mismatched peer -- must fail the record
+// rather than reach an assert, since this is unauthenticated wire input.
+TEST(ProtocolValidation, page_record_rejected_by_deployed_peer)
+{
+    monad::register_monad_state_machines();
+    BareClient c{MONAD_STATESYNC_VERSION_1_2};
+
+    auto const record = page_record(
+        ADDR_A, {{bytes32_t{uint64_t{0x00}}, bytes32_t{uint64_t{0xaa}}}});
+    EXPECT_FALSE(monad_statesync_client_handle_upsert(
+        &c.ctx,
+        0,
+        SYNC_TYPE_UPSERT_STORAGE_PAGE,
+        record.data(),
+        record.size()));
+}
+
+// The page leaf comes off the wire, so every way it can fail to decode has to
+// fail the record rather than abort: no address, no leaf, a truncated leaf,
+// trailing bytes past a well-formed one, and a page key compute_page_key cannot
+// produce, whose coverage no applied slot would ever map back to.
+TEST(ProtocolValidation, malformed_page_record_rejected)
+{
+    monad::register_monad_state_machines();
+    BareClient c{monad_statesync_version()};
+
+    auto const send = [&c](byte_string const &record) {
+        return monad_statesync_client_handle_upsert(
+            &c.ctx,
+            0,
+            SYNC_TYPE_UPSERT_STORAGE_PAGE,
+            record.data(),
+            record.size());
+    };
+
+    auto const record = page_record(
+        ADDR_A,
+        {{bytes32_t{uint64_t{0x00}}, bytes32_t{uint64_t{0xaa}}},
+         {bytes32_t{uint64_t{0x01}}, bytes32_t{uint64_t{0xbb}}}});
+    ASSERT_GT(record.size(), sizeof(Address) + 1);
+
+    EXPECT_FALSE(send(byte_string{ADDR_A.bytes, sizeof(ADDR_A.bytes) - 1}));
+    EXPECT_FALSE(send(byte_string{ADDR_A.bytes, sizeof(ADDR_A.bytes)}));
+    EXPECT_FALSE(send(record.substr(0, record.size() - 1)));
+
+    byte_string trailing{record};
+    trailing.push_back(0xff);
+    EXPECT_FALSE(send(trailing));
+
+    storage_page_t page;
+    page.set(0, bytes32_t{uint64_t{0xaa}});
+    byte_string non_canonical{ADDR_A.bytes, sizeof(ADDR_A.bytes)};
+    non_canonical.append(encode_storage_page_db(
+        0x0200000000000000000000000000000000000000000000000000000000000000_bytes32,
+        page));
+    EXPECT_FALSE(send(non_canonical));
+
+    EXPECT_FALSE(c.ctx.covered_pages.contains(ADDR_A));
+    EXPECT_TRUE(send(record));
+    EXPECT_TRUE(c.ctx.covered_pages.contains(ADDR_A));
+}
+
+// Both storage record types name their key with an unbounded RLP string, and
+// the decoder converts it with to_bytes, which asserts on more than 32 bytes.
+// A record built by hand -- page_record() derives its key with
+// compute_page_key and so cannot express this -- must be rejected instead.
+TEST(ProtocolValidation, oversized_storage_key_rejected)
+{
+    monad::register_monad_state_machines();
+    BareClient c{monad_statesync_version()};
+
+    auto const send =
+        [&c](monad_sync_type const type, byte_string const &record) {
+            return monad_statesync_client_handle_upsert(
+                &c.ctx, 0, type, record.data(), record.size());
+        };
+
+    byte_string const oversized(sizeof(bytes32_t) + 1, 0xff);
+    auto const prefixed = [](byte_string const &leaf) {
+        byte_string record{ADDR_A.bytes, sizeof(ADDR_A.bytes)};
+        record.append(leaf);
+        return record;
+    };
+
+    storage_page_t page;
+    page.set(0, bytes32_t{uint64_t{0xaa}});
+    EXPECT_FALSE(send(
+        SYNC_TYPE_UPSERT_STORAGE_PAGE,
+        prefixed(rlp::encode_list2(
+            rlp::encode_string2(oversized),
+            rlp::encode_string2(encode_storage_page(page))))));
+
+    bytes32_t const val{uint64_t{0xaa}};
+    EXPECT_FALSE(send(
+        SYNC_TYPE_UPSERT_STORAGE,
+        prefixed(rlp::encode_list2(
+            rlp::encode_string2(oversized),
+            rlp::encode_bytes32_compact(val)))));
+    EXPECT_FALSE(send(
+        SYNC_TYPE_UPSERT_STORAGE,
+        prefixed(rlp::encode_list2(
+            rlp::encode_bytes32_compact(val),
+            rlp::encode_string2(oversized)))));
+
+    EXPECT_FALSE(c.ctx.covered_pages.contains(ADDR_A));
+    EXPECT_TRUE(c.ctx.deltas.empty());
+    EXPECT_TRUE(c.ctx.buffered.empty());
+}
+
+// An empty page decodes fine but carries no slot, so accepting it would grant
+// coverage that no slot backs. A slot-granular delete on that page in the same
+// commit window would then rebuild it from empty and delete the whole page
+// entry, dropping every slot held on disk for it.
+TEST(ProtocolValidation, empty_page_record_rejected)
+{
+    monad::register_monad_state_machines();
+    BareClient c{monad_statesync_version()};
+
+    byte_string record{ADDR_A.bytes, sizeof(ADDR_A.bytes)};
+    record.append(encode_storage_page_db(bytes32_t{}, storage_page_t{}));
+
+    EXPECT_FALSE(monad_statesync_client_handle_upsert(
+        &c.ctx,
+        0,
+        SYNC_TYPE_UPSERT_STORAGE_PAGE,
+        record.data(),
+        record.size()));
+    EXPECT_FALSE(c.ctx.covered_pages.contains(ADDR_A));
+}
+
+// The commit window bounds slot deltas held, not records seen: a page record
+// carrying n slots advances it by n, and the window closes on reaching the
+// threshold rather than on an exact multiple of it, which a record worth more
+// than one delta can step over.
+TEST(ProtocolValidation, commit_window_counts_page_slots)
+{
+    monad::register_monad_state_machines();
+    BareClient c{monad_statesync_version()};
+
+    c.ctx.upserts_per_commit = 3;
+
+    auto const send = [&c](byte_string const &record) {
+        return monad_statesync_client_handle_upsert(
+            &c.ctx,
+            0,
+            SYNC_TYPE_UPSERT_STORAGE_PAGE,
+            record.data(),
+            record.size());
+    };
+
+    ASSERT_TRUE(send(page_record(
+        ADDR_A,
+        {{bytes32_t{uint64_t{0x00}}, bytes32_t{uint64_t{0xaa}}},
+         {bytes32_t{uint64_t{0x01}}, bytes32_t{uint64_t{0xbb}}}})));
+    EXPECT_EQ(c.ctx.n_upserts, 2);
+    EXPECT_TRUE(c.ctx.covered_pages.contains(ADDR_A));
+
+    ASSERT_TRUE(send(page_record(
+        ADDR_A,
+        {{bytes32_t{uint64_t{0x80}}, bytes32_t{uint64_t{0xcc}}},
+         {bytes32_t{uint64_t{0x81}}, bytes32_t{uint64_t{0xdd}}}})));
+    EXPECT_EQ(c.ctx.n_upserts, 0);
+    EXPECT_FALSE(c.ctx.covered_pages.contains(ADDR_A));
+}
+
+// Coverage is only ever valid for the delta set it was granted against, so it
+// must not survive the commit that flushes those deltas. Without the clear, a
+// later storage delete on a covered page rebuilds it from scratch and drops
+// every slot the delete did not mention.
+TEST(ProtocolValidation, coverage_does_not_survive_commit)
+{
+    monad::register_monad_state_machines();
+    BareClient c{monad_statesync_version()};
+
+    auto const record = page_record(
+        ADDR_A, {{bytes32_t{uint64_t{0x00}}, bytes32_t{uint64_t{0xaa}}}});
+    ASSERT_TRUE(monad_statesync_client_handle_upsert(
+        &c.ctx,
+        0,
+        SYNC_TYPE_UPSERT_STORAGE_PAGE,
+        record.data(),
+        record.size()));
+    ASSERT_TRUE(c.ctx.covered_pages.contains(ADDR_A));
+
+    c.ctx.commit();
+    EXPECT_FALSE(c.ctx.covered_pages.contains(ADDR_A));
+}
+
+// Deleting an account voids its pending storage without committing, so the
+// coverage granted against those slots must go with them -- otherwise a later
+// partial page for the same account is built from scratch and loses the rest.
+TEST(ProtocolValidation, coverage_dropped_when_account_deleted)
+{
+    monad::register_monad_state_machines();
+    BareClient c{monad_statesync_version()};
+
+    auto const record = page_record(
+        ADDR_A, {{bytes32_t{uint64_t{0x00}}, bytes32_t{uint64_t{0xaa}}}});
+    ASSERT_TRUE(monad_statesync_client_handle_upsert(
+        &c.ctx,
+        0,
+        SYNC_TYPE_UPSERT_STORAGE_PAGE,
+        record.data(),
+        record.size()));
+    ASSERT_TRUE(c.ctx.covered_pages.contains(ADDR_A));
+
+    ASSERT_TRUE(monad_statesync_client_handle_upsert(
+        &c.ctx,
+        0,
+        SYNC_TYPE_UPSERT_ACCOUNT_DELETE,
+        ADDR_A.bytes,
+        sizeof(ADDR_A.bytes)));
+    EXPECT_FALSE(c.ctx.covered_pages.contains(ADDR_A));
+}
+
+// The one commit that can land inside a page record: storage_update commits on
+// an incarnation conflict, before any of this page's slots are recorded. Since
+// that commit clears covered_pages, coverage has to be granted after the slot
+// loop, not before it.
+TEST(ProtocolValidation, coverage_granted_after_incarnation_commit)
+{
+    monad::register_monad_state_machines();
+    BareClient c{monad_statesync_version()};
+
+    auto const account = encode_account_db(ADDR_A, Account{.balance = 100});
+    ASSERT_TRUE(monad_statesync_client_handle_upsert(
+        &c.ctx, 0, SYNC_TYPE_UPSERT_ACCOUNT, account.data(), account.size()));
+    c.ctx.commit();
+
+    // With the account on disk, the delete becomes a pending nullopt delta,
+    // which is what makes the next non-zero slot commit.
+    ASSERT_TRUE(monad_statesync_client_handle_upsert(
+        &c.ctx,
+        0,
+        SYNC_TYPE_UPSERT_ACCOUNT_DELETE,
+        ADDR_A.bytes,
+        sizeof(ADDR_A.bytes)));
+    ASSERT_TRUE(c.ctx.deltas.contains(ADDR_A));
+    ASSERT_FALSE(c.ctx.deltas.at(ADDR_A).has_value());
+
+    auto const record = page_record(
+        ADDR_A,
+        {{bytes32_t{uint64_t{0x00}}, bytes32_t{uint64_t{0xaa}}},
+         {bytes32_t{uint64_t{0x01}}, bytes32_t{uint64_t{0xbb}}}});
+    ASSERT_TRUE(monad_statesync_client_handle_upsert(
+        &c.ctx,
+        0,
+        SYNC_TYPE_UPSERT_STORAGE_PAGE,
+        record.data(),
+        record.size()));
+
+    // The commit happened while applying the first slot, so it cleared nothing
+    // this record contributed.
+    EXPECT_FALSE(c.ctx.deltas.contains(ADDR_A));
+    EXPECT_TRUE(c.ctx.covered_pages.contains(ADDR_A));
+}
+
+TEST(StatesyncVersion, wire_encoding)
+{
+    EXPECT_EQ(MONAD_STATESYNC_VERSION_1_2, 0x00010002u);
+    EXPECT_EQ(MONAD_STATESYNC_VERSION_1_3, 0x00010003u);
+}
+
+TEST(StatesyncVersion, compatibility_range)
+{
+    EXPECT_EQ(monad_statesync_version(), MONAD_STATESYNC_VERSION);
+    EXPECT_TRUE(monad_statesync_client_compatible(MONAD_STATESYNC_VERSION_MIN));
+    EXPECT_TRUE(monad_statesync_client_compatible(MONAD_STATESYNC_VERSION_1_2));
+    EXPECT_TRUE(monad_statesync_client_compatible(MONAD_STATESYNC_VERSION_1_3));
+    // 0x00010001 is v1, which peers no longer speak.
+    EXPECT_FALSE(
+        monad_statesync_client_compatible(MONAD_STATESYNC_VERSION_MIN - 1));
+    EXPECT_FALSE(
+        monad_statesync_client_compatible(MONAD_STATESYNC_VERSION + 1));
 }

@@ -16,6 +16,7 @@
 #pragma once
 
 #include <category/core/address.hpp>
+#include <category/core/bytes.hpp>
 #include <category/core/config.hpp>
 #include <category/core/fiber/priority_pool.hpp>
 #include <category/core/result.hpp>
@@ -24,8 +25,6 @@
 #include <category/execution/ethereum/metrics/block_metrics.hpp>
 #include <category/execution/ethereum/trace/call_tracer.hpp>
 #include <category/vm/evm/traits.hpp>
-
-#include <evmc/evmc.h>
 
 #include <memory>
 #include <optional>
@@ -36,6 +35,7 @@ MONAD_NAMESPACE_BEGIN
 
 class BlockHashBuffer;
 class BlockState;
+class ExecutionEventRecorder;
 class State;
 struct Block;
 struct Chain;
@@ -47,9 +47,6 @@ namespace fiber
 } // namespace fiber
 
 template <Traits traits>
-void execute_block_header(BlockState &, BlockHeader const &);
-
-template <Traits traits>
 Result<std::vector<Receipt>> execute_block_transactions(
     Chain const &, BlockHeader const &, std::span<Transaction const>,
     std::span<Address const> senders,
@@ -57,7 +54,8 @@ Result<std::vector<Receipt>> execute_block_transactions(
     BlockState &, BlockHashBuffer const &, fiber::FiberGroup &, BlockMetrics &,
     std::span<std::unique_ptr<CallTracerBase>>,
     std::span<std::unique_ptr<trace::StateTracer>> state_tracers,
-    ChainContext<traits> const &chain_ctx, bool trace_transfers = false);
+    ChainContext<traits> const &chain_ctx, ExecutionEventRecorder *,
+    bool trace_transfers = false);
 
 template <Traits traits>
 Result<std::vector<Receipt>> execute_block(
@@ -67,7 +65,11 @@ Result<std::vector<Receipt>> execute_block(
     std::span<std::unique_ptr<CallTracerBase>>,
     std::span<std::unique_ptr<trace::StateTracer>> state_tracers,
     trace::StateTracer &system_call_state_tracer,
-    ChainContext<traits> const &chain_ctx, bool trace_transfers = false);
+    ChainContext<traits> const &chain_ctx, ExecutionEventRecorder *,
+    bool trace_transfers = false,
+    // If non-null, receives the block's computed EIP-7685 requests hash once
+    // requests are processed.
+    std::optional<bytes32_t> *requests_hash_out = nullptr);
 
 std::vector<std::optional<Address>>
 recover_senders(std::span<Transaction const>, fiber::PriorityPool &);

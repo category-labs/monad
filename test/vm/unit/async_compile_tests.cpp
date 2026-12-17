@@ -13,6 +13,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+#include <category/core/int.hpp>
 #include <category/vm/code.hpp>
 #include <category/vm/compiler.hpp>
 #include <category/vm/compiler/types.hpp>
@@ -22,12 +23,10 @@
 
 #include <test/vm/utils/test_context.hpp>
 
-#include <evmc/evmc.h>
-#include <evmc/evmc.hpp>
-
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -65,7 +64,7 @@ namespace
 
 TEST(async_compile_test, stress)
 {
-    using traits = EvmTraits<MONAD_ETH_CANCUN>;
+    using traits = EvmTraits<EvmRevision::Cancun>;
 
     constexpr size_t P = 10;
     constexpr size_t L = 120;
@@ -114,8 +113,8 @@ TEST(async_compile_test, stress)
 
             auto const &ret = ctx->result;
             ASSERT_EQ(ret.status, runtime::StatusCode::Success);
-            ASSERT_EQ(uint256_t::load_le(ret.offset), index);
-            ASSERT_EQ(uint256_t::load_le(ret.size), 1);
+            ASSERT_EQ(load_le<uint256_t>(ret.offset), index);
+            ASSERT_EQ(load_le<uint256_t>(ret.size), 1);
         }
     };
 
@@ -137,8 +136,8 @@ TEST(async_compile_test, disable)
         auto const hash = test_hash(i);
         auto const icode = make_shared_intercode(std::move(code));
 
-        ASSERT_TRUE(
-            compiler.async_compile<EvmTraits<MONAD_ETH_PRAGUE>>(hash, icode));
+        ASSERT_TRUE(compiler.async_compile<EvmTraits<EvmRevision::Prague>>(
+            hash, icode));
     }
 
     compiler.debug_wait_for_empty_queue();
@@ -152,4 +151,48 @@ TEST(async_compile_test, disable)
         auto const entry = ncode->entrypoint();
         ASSERT_TRUE(entry == nullptr);
     }
+}
+
+// id() is the sole key distinguishing cached native code between revisions, so
+// the two trait families must never produce a colliding value across their
+// independent enums.
+TEST(async_compile_test, trait_ids_distinct)
+{
+    // One revision per line so the roster stays readable and diffs cleanly.
+    // clang-format off
+    std::array<uint64_t, 21> const ids{
+        EvmTraits<EvmRevision::Berlin>::id(),
+        EvmTraits<EvmRevision::London>::id(),
+        EvmTraits<EvmRevision::Paris>::id(),
+        EvmTraits<EvmRevision::Shanghai>::id(),
+        EvmTraits<EvmRevision::Cancun>::id(),
+        EvmTraits<EvmRevision::Prague>::id(),
+        EvmTraits<EvmRevision::Osaka>::id(),
+        EvmTraits<EvmRevision::Amsterdam>::id(),
+        MonadTraits<MONAD_ZERO>::id(),
+        MonadTraits<MONAD_ONE>::id(),
+        MonadTraits<MONAD_TWO>::id(),
+        MonadTraits<MONAD_THREE>::id(),
+        MonadTraits<MONAD_FOUR>::id(),
+        MonadTraits<MONAD_FIVE>::id(),
+        MonadTraits<MONAD_SIX>::id(),
+        MonadTraits<MONAD_SEVEN>::id(),
+        MonadTraits<MONAD_EIGHT>::id(),
+        MonadTraits<MONAD_NINE>::id(),
+        MonadTraits<MONAD_TEN>::id(),
+        MonadTraits<MONAD_NEXT>::id(),
+        MonadTraits<MONAD_NEXT_AMSTERDAM>::id()};
+    // clang-format on
+
+    // Trip-wire: adding a revision to either family shifts these sentinels,
+    // forcing the id list above to be extended so coverage stays exhaustive.
+    static_assert(
+        MONAD_MAX_REVISION == 12,
+        "a monad_revision was added; extend the list above");
+    static_assert(
+        std::to_underlying(EvmRevision::Experimental) == 16,
+        "an EvmRevision was added; extend the list above");
+
+    std::unordered_set<uint64_t> const unique(ids.begin(), ids.end());
+    EXPECT_EQ(unique.size(), ids.size());
 }

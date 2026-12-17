@@ -14,19 +14,21 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #include <category/core/assert.h>
+#include <category/core/checked_math.hpp>
 #include <category/core/config.hpp>
 #include <category/core/int.hpp>
+#include <category/execution/ethereum/chain/blob_schedule.hpp>
+#include <category/execution/ethereum/core/block.hpp>
 #include <category/execution/ethereum/core/transaction.hpp>
 #include <category/execution/ethereum/transaction_gas.hpp>
 #include <category/vm/evm/explicit_traits.hpp>
-#include <category/vm/evm/switch_traits.hpp>
+#include <category/vm/evm/revision.hpp>
 #include <category/vm/evm/traits.hpp>
-
-#include <evmc/evmc.h>
 
 #include <algorithm>
 #include <cstdint>
 #include <iterator>
+#include <utility>
 
 MONAD_NAMESPACE_BEGIN
 
@@ -49,7 +51,7 @@ namespace
 }
 
 // Intrinsic gas related functions
-inline constexpr auto g_txn_create(Transaction const &tx) noexcept
+constexpr auto g_txn_create(Transaction const &tx) noexcept
 {
     if (!tx.to.has_value()) {
         return 32'000u;
@@ -58,7 +60,7 @@ inline constexpr auto g_txn_create(Transaction const &tx) noexcept
 }
 
 // EIP-2930
-inline constexpr auto g_access_and_storage(Transaction const &tx) noexcept
+constexpr auto g_access_and_storage(Transaction const &tx) noexcept
 {
     uint64_t g = tx.access_list.size() * 2'400u;
     for (auto const &i : tx.access_list) {
@@ -67,14 +69,25 @@ inline constexpr auto g_access_and_storage(Transaction const &tx) noexcept
     return g;
 }
 
+// EIP-7981
+// Without EIP-7976, the 64 per-byte cost specified by EIP-7981 is 40 per-byte
+constexpr uint64_t g_access_list_data(Transaction const &tx) noexcept
+{
+    uint64_t g = tx.access_list.size() * 20u;
+    for (auto const &i : tx.access_list) {
+        g += i.keys.size() * 32u;
+    }
+    return g * 40u;
+}
+
 // EIP-7702
-inline constexpr auto g_authorization(Transaction const &tx) noexcept
+constexpr auto g_authorization(Transaction const &tx) noexcept
 {
     constexpr uint64_t per_empty_account_cost = 25'000u;
     return per_empty_account_cost * tx.authorization_list.size();
 }
 
-inline constexpr uint64_t g_extra_cost_init(Transaction const &tx) noexcept
+constexpr uint64_t g_extra_cost_init(Transaction const &tx) noexcept
 {
     if (!tx.to.has_value()) {
         return ((tx.data.length() + 31u) / 32u) * 2u;
@@ -96,12 +109,11 @@ std::pair<uint64_t, uint64_t> tokens_in_calldata(Transaction const &tx) noexcept
 template <Traits traits>
 uint64_t g_data(Transaction const &tx) noexcept
 {
+    static_assert(traits::evm_rev() >= EvmRevision::Istanbul);
+
     auto const [zeros, nonzeros] = tokens_in_calldata(tx);
 
-    if constexpr (traits::evm_rev() < MONAD_ETH_ISTANBUL) {
-        // EIP-2028
-        return zeros * 4u + nonzeros * 68u;
-    }
+    // EIP-2028
     return zeros * 4u + nonzeros * 16u;
 }
 
@@ -110,21 +122,23 @@ EXPLICIT_TRAITS(g_data);
 template <Traits traits>
 uint64_t intrinsic_gas(Transaction const &tx) noexcept
 {
-    static_assert(traits::evm_rev() > MONAD_ETH_HOMESTEAD);
+    static_assert(traits::evm_rev() >= EvmRevision::Berlin);
 
-    uint64_t gas = 21'000 + g_data<traits>(tx) + g_txn_create(tx);
+    // EIP-2930: access-list and storage-key cost (active since Berlin)
+    uint64_t gas = 21'000 + g_data<traits>(tx) + g_txn_create(tx) +
+                   g_access_and_storage(tx);
 
-    // EIP-2930: access-list and storage-key cost (Berlin)
-    if constexpr (traits::evm_rev() >= MONAD_ETH_BERLIN) {
-        gas += g_access_and_storage(tx);
-    }
-    // EIP-3860: per-word initcode cost (Shanghai)
-    if constexpr (traits::evm_rev() >= MONAD_ETH_SHANGHAI) {
+    // EIP-3860: per-word initcode cost
+    if constexpr (traits::eip_3860_active()) {
         gas += g_extra_cost_init(tx);
     }
-    // EIP-7702: authorization-list cost (Prague)
-    if constexpr (traits::evm_rev() >= MONAD_ETH_PRAGUE) {
+    // EIP-7702: authorization-list cost
+    if constexpr (traits::eip_7702_active()) {
         gas += g_authorization(tx);
+    }
+    // EIP-7981: increase access-list cost (Amsterdam)
+    if constexpr (traits::eip_7981_active()) {
+        gas += g_access_list_data(tx);
     }
 
     return gas;
@@ -132,13 +146,20 @@ uint64_t intrinsic_gas(Transaction const &tx) noexcept
 
 EXPLICIT_TRAITS(intrinsic_gas);
 
+template <Traits traits>
 uint64_t floor_data_gas(Transaction const &tx) noexcept
 {
     auto const [zeros, nonzeros] = tokens_in_calldata(tx);
-    return 21'000 + (zeros * 10u + nonzeros * 40u);
+    uint64_t gas = 21'000 + (zeros * 10u + nonzeros * 40u);
+    if constexpr (traits::eip_7981_active()) {
+        gas += g_access_list_data(tx);
+    }
+    return gas;
 }
 
-inline constexpr uint256_t priority_fee_per_gas(
+EXPLICIT_TRAITS(floor_data_gas);
+
+constexpr uint256_t priority_fee_per_gas(
     Transaction const &tx, uint256_t const &base_fee_per_gas) noexcept
 {
     MONAD_ASSERT(tx.max_fee_per_gas >= base_fee_per_gas);
@@ -162,10 +183,9 @@ template <Traits traits>
 uint256_t
 gas_price(Transaction const &tx, uint256_t const &base_fee_per_gas) noexcept
 {
-    if constexpr (traits::evm_rev() < MONAD_ETH_LONDON) {
+    if constexpr (!traits::eip_1559_header_active()) {
         return tx.max_fee_per_gas;
     }
-    // EIP-1559
     return priority_fee_per_gas(tx, base_fee_per_gas) + base_fee_per_gas;
 }
 
@@ -176,9 +196,7 @@ template <Traits traits>
 uint64_t g_star(
     Transaction const &tx, uint64_t const gas_remaining, uint64_t const refund)
 {
-    // EIP-3529
-    constexpr auto max_refund_quotient =
-        traits::evm_rev() >= MONAD_ETH_LONDON ? 5 : 2;
+    constexpr auto max_refund_quotient = traits::eip_3529_active() ? 5 : 2;
     auto const refund_allowance =
         (tx.gas_limit - gas_remaining) / max_refund_quotient;
     return gas_remaining + std::min(refund_allowance, refund);
@@ -200,7 +218,7 @@ uint256_t calculate_txn_award(
     Transaction const &tx, uint256_t const &base_fee_per_gas,
     uint64_t const gas_used) noexcept
 {
-    if constexpr (traits::evm_rev() < MONAD_ETH_LONDON) {
+    if constexpr (!traits::eip_1559_header_active()) {
         return gas_used * gas_price<traits>(tx, base_fee_per_gas);
     }
     return gas_used * priority_fee_per_gas(tx, base_fee_per_gas);
@@ -208,27 +226,63 @@ uint256_t calculate_txn_award(
 
 EXPLICIT_TRAITS(calculate_txn_award);
 
-template <Traits traits>
-uint256_t
-calc_blob_fee(Transaction const &tx, uint64_t const excess_blob_gas) noexcept
+uint256_t calc_blob_fee(
+    Transaction const &tx, uint64_t const excess_blob_gas,
+    BlobSchedule const &blob_schedule) noexcept
 {
-    return get_base_fee_per_blob_gas<traits>(excess_blob_gas) *
+    return get_base_fee_per_blob_gas(excess_blob_gas, blob_schedule) *
            get_total_blob_gas(tx);
 }
 
-EXPLICIT_TRAITS(calc_blob_fee);
-
-template <Traits traits>
-uint256_t get_base_fee_per_blob_gas(uint64_t const excess_blob_gas) noexcept
+uint256_t get_base_fee_per_blob_gas(
+    uint64_t const excess_blob_gas, BlobSchedule const &blob_schedule) noexcept
 {
     constexpr uint256_t MIN_BASE_FEE_PER_BLOB_GAS = 1;
     return fake_exponential(
         MIN_BASE_FEE_PER_BLOB_GAS,
         uint256_t{excess_blob_gas},
-        uint256_t{blob_base_fee_update_fraction<traits>()});
+        uint256_t{blob_schedule.blob_base_fee_update_fraction});
 }
 
-EXPLICIT_TRAITS(get_base_fee_per_blob_gas);
+template <Traits traits>
+uint64_t calc_excess_blob_gas(
+    BlockHeader const &parent_header,
+    BlobSchedule const &current_blob_schedule) noexcept
+{
+    uint64_t const total_blob_gas = parent_header.excess_blob_gas.value_or(0) +
+                                    parent_header.blob_gas_used.value_or(0);
+    uint64_t const target_blob_gas =
+        target_blob_gas_per_block(current_blob_schedule);
+
+    if (total_blob_gas < target_blob_gas) {
+        return 0;
+    }
+
+    if constexpr (traits::eip_7918_active()) {
+        constexpr uint256_t PRICE_RATIO = GAS_PER_BLOB / BLOB_BASE_COST;
+
+        auto const threshold = checked_mul(
+            PRICE_RATIO,
+            get_base_fee_per_blob_gas(
+                parent_header.excess_blob_gas.value_or(0),
+                current_blob_schedule));
+
+        uint256_t const execution_base_fee =
+            parent_header.base_fee_per_gas.value_or(uint256_t{});
+
+        if (threshold && execution_base_fee > threshold.assume_value()) {
+            return parent_header.excess_blob_gas.value_or(0) +
+                   parent_header.blob_gas_used.value_or(0) *
+                       (current_blob_schedule.max_blobs_per_block -
+                        current_blob_schedule.target_blobs_per_block) /
+                       current_blob_schedule.max_blobs_per_block;
+        }
+    }
+
+    return total_blob_gas - target_blob_gas;
+}
+
+EXPLICIT_TRAITS(calc_excess_blob_gas);
 
 uint64_t get_total_blob_gas(Transaction const &tx) noexcept
 {

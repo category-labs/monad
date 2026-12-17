@@ -14,27 +14,40 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #include <category/core/address.hpp>
+#include <category/core/assert.h>
+#include <category/core/byte_string.hpp>
 #include <category/core/hex.hpp>
+#include <category/execution/ethereum/db/trie_db.hpp>
+#include <category/execution/ethereum/db/util.hpp>
 #include <category/execution/ethereum/precompiles.hpp>
 #include <category/execution/ethereum/state2/block_state.hpp>
+#include <category/execution/ethereum/state3/state.hpp>
 #include <category/execution/ethereum/trace/call_tracer.hpp>
+#include <category/mpt/db.hpp>
+#include <category/vm/evm/call_status.hpp>
+#include <category/vm/evm/message.hpp>
+#include <category/vm/evm/result.hpp>
+#include <category/vm/evm/revision.hpp>
 #include <category/vm/evm/traits.hpp>
+#include <category/vm/vm.hpp>
 #include <monad/test/traits_test.hpp>
-
-#include <evmc/evmc.h>
-#include <evmc/evmc.hpp>
 
 #include <gtest/gtest.h>
 
 #include <nlohmann/json.hpp>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
-#include <iterator>
 #include <limits>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -127,15 +140,28 @@ namespace
                                   "fffe5bfeffffffff00000001"})
             .value();
 
-    struct evmc_some_error
-    {
-    };
+    // EIP-152 test vector 8.
+    // The resulting gas cost (1 gas / round) exceeds any practical gas limit,
+    // testing the OUT_OF_GAS path in check_call_eth_precompile (without running
+    // the precompile).
+    static auto const BLAKE2F_MAX_ROUNDS_INPUT =
+        from_hex(
+            std::string_view{
+                "ffffffff" // maximum number of rounds
+                "48c9bdf267e6096a3ba7ca8485ae67bb2bf894fe72f36e3cf1361d5f3af54f"
+                "a5d182e6ad7f520e511f6c3e2b8c68059b6bbd41fbabd9831f79217e1319cd"
+                "e05b6162630000000000000000000000000000000000000000000000000000"
+                "00000000000000000000000000000000000000000000000000000000000000"
+                "00000000000000000000000000000000000000000000000000000000000000"
+                "00000000000000000000000000000000000000000000000000000000000000"
+                "0000000000000300000000000000000000000000000001"})
+            .value();
 
     struct test_case
     {
         std::string name;
-        evmc::bytes input;
-        std::variant<evmc::bytes, evmc_some_error, evmc_status_code> expected;
+        byte_string input;
+        std::variant<byte_string, CallStatus> expected;
         int64_t gas;
         std::optional<int64_t> gas_offset;
     };
@@ -143,15 +169,15 @@ namespace
     void from_json(nlohmann::json const &j, test_case &t)
     {
         t.name = j.at("Name");
-        std::string input = j.at("Input");
+        std::string const input = j.at("Input");
         t.input = from_hex(std::string_view{input}).value();
         if (j.contains("Expected")) {
-            std::string expected = j.at("Expected");
+            std::string const expected = j.at("Expected");
             t.expected = from_hex(std::string_view{expected}).value();
         }
         else {
             MONAD_ASSERT(j.contains("ExpectedError"));
-            t.expected = evmc_some_error{};
+            t.expected = CallStatus::PrecompileFailure;
         }
 
         // Expected-to-fail tests don't have a Gas field, so we assign them the
@@ -183,7 +209,7 @@ namespace
     transform_test_cases(std::span<test_case const> source, Callable &&f)
     {
         auto res = std::vector<test_case>{};
-        for (auto &t : source) {
+        for (auto const &t : source) {
             test_case copy{t};
             f(copy);
             res.emplace_back(std::move(copy));
@@ -194,12 +220,12 @@ namespace
     static test_case const ECRECOVER_TEST_CASES[] = {
         {.name = "ecrecover_unrecoverable_key_enough_gas",
          .input = ECRECOVER_UNRECOVERABLE_KEY_INPUT,
-         .expected = evmc::bytes{},
+         .expected = byte_string{},
          .gas = 3'000,
          .gas_offset = 3'000},
         {.name = "ecrecover_unrecoverable_key_insufficient_gas",
          .input = ECRECOVER_UNRECOVERABLE_KEY_INPUT,
-         .expected = evmc_status_code::EVMC_OUT_OF_GAS,
+         .expected = CallStatus::OutOfGas,
          .gas = 3'000,
          .gas_offset = -1},
         {.name = "ecrecover_valid_key_enough_gas",
@@ -209,73 +235,73 @@ namespace
          .gas_offset = 3'000},
         {.name = "ecrecover_valid_key_insufficient_gas",
          .input = ECRECOVER_VALID_KEY_INPUT,
-         .expected = evmc_status_code::EVMC_OUT_OF_GAS,
+         .expected = CallStatus::OutOfGas,
          .gas = 3'000,
          .gas_offset = -1}};
 
     static test_case const SHA256_TEST_CASES[] = {
         {.name = "sha256_empty_enough_gas",
-         .input = evmc::bytes{},
+         .input = byte_string{},
          .expected = SHA256_NULL_HASH,
          .gas = 60,
          .gas_offset = 40},
         {.name = "sha256_empty_insufficient_gas",
-         .input = evmc::bytes{},
-         .expected = evmc_status_code::EVMC_OUT_OF_GAS,
+         .input = byte_string{},
+         .expected = CallStatus::OutOfGas,
          .gas = 60,
          .gas_offset = -1},
         {.name = "sha256_message_enough_gas",
-         .input = evmc::bytes{reinterpret_cast<uint8_t const *>("lol"), 3},
+         .input = byte_string{reinterpret_cast<uint8_t const *>("lol"), 3},
          .expected = SHA256_LOL_HASH,
          .gas = 72,
          .gas_offset = 1},
         {.name = "sha256_message_insufficient_gas",
-         .input = evmc::bytes{reinterpret_cast<uint8_t const *>("lol"), 3},
-         .expected = evmc_status_code::EVMC_OUT_OF_GAS,
+         .input = byte_string{reinterpret_cast<uint8_t const *>("lol"), 3},
+         .expected = CallStatus::OutOfGas,
          .gas = 72,
          .gas_offset = -1}};
 
     static test_case const RIPEMD160_TEST_CASES[] = {
         {.name = "ripemd160_empty_enough_gas",
-         .input = evmc::bytes{},
+         .input = byte_string{},
          .expected = RIPEMD160_NULL_HASH,
          .gas = 600,
          .gas_offset = 1},
         {.name = "ripemd160_empty_insufficient_gas",
-         .input = evmc::bytes{},
-         .expected = evmc_status_code::EVMC_OUT_OF_GAS,
+         .input = byte_string{},
+         .expected = CallStatus::OutOfGas,
          .gas = 600,
          .gas_offset = -1},
         {.name = "ripemd160_message_enough_gas",
-         .input = evmc::bytes{reinterpret_cast<uint8_t const *>("lol"), 3},
+         .input = byte_string{reinterpret_cast<uint8_t const *>("lol"), 3},
          .expected = RIPEMD160_LOL_HASH,
          .gas = 720,
          .gas_offset = 1},
         {.name = "ripemd160_message_insufficient_gas",
-         .input = evmc::bytes{reinterpret_cast<uint8_t const *>("lol"), 3},
-         .expected = evmc_status_code::EVMC_OUT_OF_GAS,
+         .input = byte_string{reinterpret_cast<uint8_t const *>("lol"), 3},
+         .expected = CallStatus::OutOfGas,
          .gas = 720,
          .gas_offset = -1}};
 
     static test_case const IDENTITY_TEST_CASES[] = {
         {.name = "identity_empty_enough_gas",
-         .input = evmc::bytes{},
-         .expected = evmc::bytes{},
+         .input = byte_string{},
+         .expected = byte_string{},
          .gas = 15,
          .gas_offset = 1},
         {.name = "identity_empty_insufficient_gas",
-         .input = evmc::bytes{},
-         .expected = evmc_status_code::EVMC_OUT_OF_GAS,
+         .input = byte_string{},
+         .expected = CallStatus::OutOfGas,
          .gas = 15,
          .gas_offset = -1},
         {.name = "identity_nonempty_enough_gas",
-         .input = evmc::bytes{reinterpret_cast<uint8_t const *>("dead"), 4},
-         .expected = evmc::bytes{reinterpret_cast<uint8_t const *>("dead"), 4},
+         .input = byte_string{reinterpret_cast<uint8_t const *>("dead"), 4},
+         .expected = byte_string{reinterpret_cast<uint8_t const *>("dead"), 4},
          .gas = 18,
          .gas_offset = 1},
         {.name = "identity_nonempty_insufficient_gas",
-         .input = evmc::bytes{reinterpret_cast<uint8_t const *>("dead"), 4},
-         .expected = evmc_status_code::EVMC_OUT_OF_GAS,
+         .input = byte_string{reinterpret_cast<uint8_t const *>("dead"), 4},
+         .expected = CallStatus::OutOfGas,
          .gas = 18,
          .gas_offset = -1}};
 
@@ -287,9 +313,18 @@ namespace
          .gas_offset = 3'000},
         {.name = "point_evaluation_insufficient_gas",
          .input = POINT_EVALUATION_INPUT,
-         .expected = evmc_status_code::EVMC_OUT_OF_GAS,
+         .expected = CallStatus::OutOfGas,
          .gas = 50'000,
          .gas_offset = -1}};
+
+    // The maximum round number 0xFFFFFFFF is impractical to actually
+    // execute, so only check that the gas cost is enforced.
+    static test_case const BLAKE2F_MAX_ROUNDS_TEST_CASES[] = {
+        {.name = "blake_2f_max_rounds_gas_cost_only",
+         .input = BLAKE2F_MAX_ROUNDS_INPUT,
+         .expected = CallStatus::OutOfGas,
+         .gas = 30'000'000,
+         .gas_offset = 0}};
 
     template <Traits traits>
     void do_geth_tests(
@@ -304,21 +339,20 @@ namespace
 
         for (auto const &test_case : test_cases) {
             auto test_with_gas_offset = [&](int64_t gas_offset) {
-                evmc_message const input = {
+                vm::Message const input = {
                     .gas = test_case.gas + gas_offset,
                     .input_data = test_case.input.data(),
                     .input_size = test_case.input.size(),
                     .code_address = code_address};
 
                 NoopCallTracer call_tracer{};
-                evmc::Result const result =
-                    check_call_precompile<traits>(s, call_tracer, input)
+                vm::Result const result =
+                    check_call_precompile<traits>(s, call_tracer, input, false)
                         .value();
 
                 if (auto const *expected_value =
-                        std::get_if<evmc::bytes>(&test_case.expected)) {
-                    EXPECT_EQ(
-                        result.status_code, evmc_status_code::EVMC_SUCCESS)
+                        std::get_if<byte_string>(&test_case.expected)) {
+                    EXPECT_EQ(result.status_code, CallStatus::Success)
                         << suite_name << " test case " << test_case.name;
 
                     EXPECT_EQ(result.gas_left, gas_offset)
@@ -336,17 +370,10 @@ namespace
                     }
                 }
                 else {
-                    EXPECT_NE(
-                        result.status_code, evmc_status_code::EVMC_SUCCESS)
+                    EXPECT_EQ(
+                        result.status_code,
+                        std::get<CallStatus>(test_case.expected))
                         << suite_name << " test case " << test_case.name;
-
-                    // expecting a specific error code
-                    if (auto const *expected_error_code =
-                            std::get_if<evmc_status_code>(
-                                &test_case.expected)) {
-                        EXPECT_EQ(result.status_code, *expected_error_code)
-                            << suite_name << " test case " << test_case.name;
-                    }
 
                     EXPECT_EQ(result.gas_left, 0)
                         << suite_name << " test case " << test_case.name
@@ -384,8 +411,7 @@ namespace
 TYPED_TEST(TraitsTest, ecrecover)
 {
     if constexpr (is_monad_trait_v<typename TestFixture::Trait>) {
-        if constexpr (TestFixture::Trait::monad_rev() >= MONAD_SEVEN) {
-            // MONAD_SEVEN doubles the price of ecrecover
+        if constexpr (TestFixture::Trait::monad_pricing_version() >= 1) {
             auto const tests = transform_test_cases(
                 ECRECOVER_TEST_CASES, [](auto &test) { test.gas *= 2; });
             return do_geth_tests<typename TestFixture::Trait>(
@@ -417,41 +443,30 @@ TYPED_TEST(TraitsTest, identity)
 
 TYPED_TEST(TraitsTest, modular_exponentiation)
 {
-    static_assert(TestFixture::Trait::evm_rev() > MONAD_ETH_SPURIOUS_DRAGON);
+    static_assert(TestFixture::Trait::evm_rev() >= EvmRevision::Berlin);
 
-    if constexpr (TestFixture::Trait::evm_rev() < MONAD_ETH_BERLIN) {
-        do_geth_tests<typename TestFixture::Trait>(
-            "Modular Exponentiation", "modexp.json", 0x05_address);
-    }
-    else if constexpr (TestFixture::Trait::evm_rev() < MONAD_ETH_OSAKA) {
-        // EIP-2565 repricing since Berlin
-        do_geth_tests<typename TestFixture::Trait>(
-            "Modular Exponentiation", "modexp_eip2565.json", 0x05_address);
-    }
-    else {
-        // EIP-7883 repricing since Osaka
+    if constexpr (TestFixture::Trait::eip_7883_active()) {
         do_geth_tests<typename TestFixture::Trait>(
             "Modular Exponentiation", "modexp_eip7883.json", 0x05_address);
+    }
+    else {
+        do_geth_tests<typename TestFixture::Trait>(
+            "Modular Exponentiation", "modexp_eip2565.json", 0x05_address);
     }
 }
 
 TYPED_TEST(TraitsTest, bn_add)
 {
-    static_assert(TestFixture::Trait::evm_rev() > MONAD_ETH_SPURIOUS_DRAGON);
+    static_assert(TestFixture::Trait::evm_rev() >= EvmRevision::Istanbul);
 
     auto tests =
         load_test_cases(test_resource::geth_vectors_dir / "bn256Add.json");
 
     if constexpr (is_monad_trait_v<typename TestFixture::Trait>) {
-        if constexpr (TestFixture::Trait::monad_rev() >= MONAD_SEVEN) {
-            // MONAD_SEVEN doubles the price of bn_add
+        if constexpr (TestFixture::Trait::monad_pricing_version() >= 1) {
             tests =
                 transform_test_cases(tests, [](auto &test) { test.gas *= 2; });
         }
-    }
-    else if constexpr (TestFixture::Trait::evm_rev() < MONAD_ETH_ISTANBUL) {
-        // Before https://eips.ethereum.org/EIPS/eip-1108
-        tests = transform_test_cases(tests, [](auto &test) { test.gas = 500; });
     }
 
     do_geth_tests<typename TestFixture::Trait>("bn_add", tests, 0x06_address);
@@ -459,22 +474,16 @@ TYPED_TEST(TraitsTest, bn_add)
 
 TYPED_TEST(TraitsTest, bn_mul)
 {
-    static_assert(TestFixture::Trait::evm_rev() > MONAD_ETH_SPURIOUS_DRAGON);
+    static_assert(TestFixture::Trait::evm_rev() >= EvmRevision::Istanbul);
 
     auto tests = load_test_cases(
         test_resource::geth_vectors_dir / "bn256ScalarMul.json");
 
     if constexpr (is_monad_trait_v<typename TestFixture::Trait>) {
-        if constexpr (TestFixture::Trait::monad_rev() >= MONAD_SEVEN) {
-            // MONAD_SEVEN increases the price of bn_mul by 5x
+        if constexpr (TestFixture::Trait::monad_pricing_version() >= 1) {
             tests =
                 transform_test_cases(tests, [](auto &test) { test.gas *= 5; });
         }
-    }
-    else if constexpr (TestFixture::Trait::evm_rev() < MONAD_ETH_ISTANBUL) {
-        // Before https://eips.ethereum.org/EIPS/eip-1108
-        tests =
-            transform_test_cases(tests, [](auto &test) { test.gas = 40'000; });
     }
 
     do_geth_tests<typename TestFixture::Trait>("bn_mul", tests, 0x07_address);
@@ -482,25 +491,16 @@ TYPED_TEST(TraitsTest, bn_mul)
 
 TYPED_TEST(TraitsTest, bn_pairing)
 {
-    static_assert(TestFixture::Trait::evm_rev() > MONAD_ETH_SPURIOUS_DRAGON);
+    static_assert(TestFixture::Trait::evm_rev() >= EvmRevision::Istanbul);
 
     auto tests =
         load_test_cases(test_resource::geth_vectors_dir / "bn256Pairing.json");
 
     if constexpr (is_monad_trait_v<typename TestFixture::Trait>) {
-        if constexpr (TestFixture::Trait::monad_rev() >= MONAD_SEVEN) {
-            // MONAD_SEVEN increases the price of bn_pairing by 5x
+        if constexpr (TestFixture::Trait::monad_pricing_version() >= 1) {
             tests =
                 transform_test_cases(tests, [](auto &test) { test.gas *= 5; });
         }
-    }
-    else if constexpr (TestFixture::Trait::evm_rev() < MONAD_ETH_ISTANBUL) {
-        // Before https://eips.ethereum.org/EIPS/eip-1108
-        tests = transform_test_cases(tests, [](auto &test) {
-            // k = input size in bytes / 192;
-            auto const k = test.input.size() / 192;
-            test.gas = static_cast<int64_t>(80'000 * k + 100'000);
-        });
     }
 
     do_geth_tests<typename TestFixture::Trait>(
@@ -509,42 +509,44 @@ TYPED_TEST(TraitsTest, bn_pairing)
 
 TYPED_TEST(TraitsTest, blake2f)
 {
-    if constexpr (TestFixture::Trait::evm_rev() < MONAD_ETH_ISTANBUL) {
-        EXPECT_FALSE(is_precompile<typename TestFixture::Trait>(0x09_address));
-    }
-    else {
-        auto blake2f_test = [&](char const *name, std::string_view json) {
-            std::vector<test_case> tests =
-                load_test_cases(test_resource::geth_vectors_dir / json);
+    static_assert(TestFixture::Trait::evm_rev() >= EvmRevision::Istanbul);
 
-            if constexpr (is_monad_trait_v<typename TestFixture::Trait>) {
-                if constexpr (TestFixture::Trait::monad_rev() >= MONAD_SEVEN) {
-                    // MONAD_SEVEN doubles the price of blake2F
-                    tests = transform_test_cases(
-                        tests, [](auto &test) { test.gas *= 2; });
-                }
+    auto blake2f_test = [&](char const *name, std::string_view json) {
+        std::vector<test_case> tests =
+            load_test_cases(test_resource::geth_vectors_dir / json);
+
+        if constexpr (is_monad_trait_v<typename TestFixture::Trait>) {
+            if constexpr (TestFixture::Trait::monad_pricing_version() >= 1) {
+                tests = transform_test_cases(tests, [](auto &test) {
+                    if (test.gas != std::numeric_limits<int64_t>::max()) {
+                        test.gas *= 2;
+                    }
+                });
             }
+        }
 
-            do_geth_tests<typename TestFixture::Trait>(
-                name, tests, 0x09_address);
-        };
+        do_geth_tests<typename TestFixture::Trait>(name, tests, 0x09_address);
+    };
 
-        blake2f_test("blake_2f_valid", "blake2F.json");
-        blake2f_test("blake_2f_invalid", "fail-blake2f.json");
-    }
+    blake2f_test("blake_2f_valid", "blake2F.json");
+    blake2f_test("blake_2f_invalid", "fail-blake2f.json");
+
+    do_geth_tests<typename TestFixture::Trait>(
+        "blake_2f_max_rounds_gas_cost_only",
+        BLAKE2F_MAX_ROUNDS_TEST_CASES,
+        0x09_address);
 }
 
 TYPED_TEST(TraitsTest, point_evaluation)
 {
-    if constexpr (TestFixture::Trait::evm_rev() < MONAD_ETH_CANCUN) {
+    if constexpr (!TestFixture::Trait::eip_4844_precompile_active()) {
         EXPECT_FALSE(is_precompile<typename TestFixture::Trait>(0x0a_address));
     }
     else {
         ASSERT_TRUE(init_trusted_setup());
 
         if constexpr (is_monad_trait_v<typename TestFixture::Trait>) {
-            if constexpr (TestFixture::Trait::monad_rev() >= MONAD_SEVEN) {
-                // In MONAD_SEVEN point_evaluation cost is increased by 4x
+            if constexpr (TestFixture::Trait::monad_pricing_version() >= 1) {
                 auto const tests = transform_test_cases(
                     POINT_EVALUATION_CASES, [](auto &test) { test.gas *= 4; });
                 return do_geth_tests<typename TestFixture::Trait>(
@@ -559,7 +561,7 @@ TYPED_TEST(TraitsTest, point_evaluation)
 
 TYPED_TEST(TraitsTest, blsg1add)
 {
-    if constexpr (TestFixture::Trait::evm_rev() < MONAD_ETH_PRAGUE) {
+    if constexpr (!TestFixture::Trait::eip_2537_active()) {
         EXPECT_FALSE(is_precompile<typename TestFixture::Trait>(0x0b_address));
     }
     else {
@@ -573,7 +575,7 @@ TYPED_TEST(TraitsTest, blsg1add)
 
 TYPED_TEST(TraitsTest, blsg1mul)
 {
-    if constexpr (TestFixture::Trait::evm_rev() < MONAD_ETH_PRAGUE) {
+    if constexpr (!TestFixture::Trait::eip_2537_active()) {
         EXPECT_FALSE(is_precompile<typename TestFixture::Trait>(0x0c_address));
     }
     else {
@@ -593,7 +595,7 @@ TYPED_TEST(TraitsTest, blsg1mul)
 
 TYPED_TEST(TraitsTest, blsg2add)
 {
-    if constexpr (TestFixture::Trait::evm_rev() < MONAD_ETH_PRAGUE) {
+    if constexpr (!TestFixture::Trait::eip_2537_active()) {
         EXPECT_FALSE(is_precompile<typename TestFixture::Trait>(0x0d_address));
     }
     else {
@@ -606,7 +608,7 @@ TYPED_TEST(TraitsTest, blsg2add)
 
 TYPED_TEST(TraitsTest, blsg2mul)
 {
-    if constexpr (TestFixture::Trait::evm_rev() < MONAD_ETH_PRAGUE) {
+    if constexpr (!TestFixture::Trait::eip_2537_active()) {
         EXPECT_FALSE(is_precompile<typename TestFixture::Trait>(0x0e_address));
     }
     else {
@@ -623,7 +625,7 @@ TYPED_TEST(TraitsTest, blsg2mul)
 
 TYPED_TEST(TraitsTest, bls_pairing_check)
 {
-    if constexpr (TestFixture::Trait::evm_rev() < MONAD_ETH_PRAGUE) {
+    if constexpr (!TestFixture::Trait::eip_2537_active()) {
         EXPECT_FALSE(is_precompile<typename TestFixture::Trait>(0x0f_address));
     }
     else {
@@ -638,7 +640,7 @@ TYPED_TEST(TraitsTest, bls_pairing_check)
 
 TYPED_TEST(TraitsTest, bls_map_g1)
 {
-    if constexpr (TestFixture::Trait::evm_rev() < MONAD_ETH_PRAGUE) {
+    if constexpr (!TestFixture::Trait::eip_2537_active()) {
         EXPECT_FALSE(is_precompile<typename TestFixture::Trait>(0x10_address));
     }
     else {
@@ -651,7 +653,7 @@ TYPED_TEST(TraitsTest, bls_map_g1)
 
 TYPED_TEST(TraitsTest, bls_map_g2)
 {
-    if constexpr (TestFixture::Trait::evm_rev() < MONAD_ETH_PRAGUE) {
+    if constexpr (!TestFixture::Trait::eip_2537_active()) {
         EXPECT_FALSE(is_precompile<typename TestFixture::Trait>(0x11_address));
     }
     else {
@@ -676,25 +678,21 @@ TYPED_TEST(TraitsTest, p256_verify)
 
 TYPED_TEST(TraitsTest, modexp_truncated_input)
 {
-    static_assert(TestFixture::Trait::evm_rev() > MONAD_ETH_SPURIOUS_DRAGON);
+    static_assert(TestFixture::Trait::evm_rev() >= EvmRevision::Berlin);
 
     // Before Osaka, inputs to modexp could be arbitrarily large, and
     // would just fail for gas reasons. After Osaka, the large padded
     // modulus size in this example fails to validate.
     static constexpr auto expected_failure =
-        TestFixture::Trait::eip_7823_active()
-            ? evmc_status_code::EVMC_PRECOMPILE_FAILURE
-            : evmc_status_code::EVMC_OUT_OF_GAS;
+        TestFixture::Trait::eip_7823_active() ? CallStatus::PrecompileFailure
+                                              : CallStatus::OutOfGas;
 
     static constexpr auto min_gas = [] {
-        if constexpr (TestFixture::Trait::evm_rev() >= MONAD_ETH_OSAKA) {
+        if constexpr (TestFixture::Trait::eip_7883_active()) {
             return 500;
         }
-        else if constexpr (TestFixture::Trait::evm_rev() >= MONAD_ETH_BERLIN) {
-            return 200;
-        }
         else {
-            return 10;
+            return 200;
         }
     }();
 

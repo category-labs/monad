@@ -30,11 +30,8 @@ if(MONAD_COMPILER_BENCHMARKS)
 endif()
 
 if(MONAD_COMPILER_TESTING)
+  add_subdirectory(monadml_evm)
   add_subdirectory(fuzzer)
-endif()
-
-if(MONAD_COMPILER_BENCHMARKS OR MONAD_COMPILER_TESTING)
-  add_subdirectory(vm)
 endif()
 
 add_subdirectory(utils)

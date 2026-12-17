@@ -16,27 +16,31 @@
 #include <category/core/address.hpp>
 #include <category/core/assert.h>
 #include <category/core/bytes.hpp>
+#include <category/core/bytes_hash_compare.hpp>
 #include <category/core/config.hpp>
 #include <category/core/fiber/fiber_group.hpp>
 #include <category/core/fiber/priority_pool.hpp>
 #include <category/core/int.hpp>
 #include <category/core/likely.h>
+#include <category/core/monad_exception.hpp>
 #include <category/core/result.hpp>
 #include <category/execution/ethereum/block_hash_buffer.hpp>
-#include <category/execution/ethereum/block_hash_history.hpp>
 #include <category/execution/ethereum/block_reward.hpp>
 #include <category/execution/ethereum/chain/chain.hpp>
 #include <category/execution/ethereum/core/block.hpp>
 #include <category/execution/ethereum/core/fmt/transaction_fmt.hpp>
 #include <category/execution/ethereum/core/receipt.hpp>
 #include <category/execution/ethereum/core/transaction.hpp>
+#include <category/execution/ethereum/core/units.hpp>
 #include <category/execution/ethereum/core/withdrawal.hpp>
 #include <category/execution/ethereum/dispatch_transaction.hpp>
 #include <category/execution/ethereum/event/exec_event_ctypes.h>
 #include <category/execution/ethereum/event/exec_event_recorder.hpp>
 #include <category/execution/ethereum/event/record_txn_events.hpp>
 #include <category/execution/ethereum/execute_block.hpp>
+#include <category/execution/ethereum/execute_block_header.hpp>
 #include <category/execution/ethereum/execute_transaction.hpp>
+#include <category/execution/ethereum/execution_modalities.hpp>
 #include <category/execution/ethereum/metrics/block_metrics.hpp>
 #include <category/execution/ethereum/process_requests.hpp>
 #include <category/execution/ethereum/state2/block_state.hpp>
@@ -44,20 +48,26 @@
 #include <category/execution/ethereum/trace/call_tracer.hpp>
 #include <category/execution/ethereum/trace/event_trace.hpp>
 #include <category/execution/ethereum/trace/state_tracer.hpp>
+#include <category/execution/ethereum/types/incarnation.hpp>
 #include <category/execution/ethereum/validate_block.hpp>
-#include <category/execution/monad/staking/execute_block_prelude.hpp>
+#include <category/execution/monad/chain/monad_chain.hpp>
+#include <category/execution/monad/staking/priority_fee.hpp>
 #include <category/vm/evm/explicit_traits.hpp>
+#include <category/vm/evm/revision.hpp>
 #include <category/vm/evm/traits.hpp>
 
+#include <ankerl/unordered_dense.h>
 #include <boost/fiber/future/promise.hpp>
 #include <boost/outcome/try.hpp>
-#include <evmc/evmc.h>
-#include <evmc/evmc.hpp>
+
+#include <quill/std/Optional.h>
 
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <exception>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -75,30 +85,152 @@ void process_withdrawal(
     if (withdrawals.has_value()) {
         for (auto const &withdrawal : withdrawals.value()) {
             state.add_to_balance(
-                withdrawal.recipient,
-                uint256_t{withdrawal.amount} * uint256_t{1'000'000'000u});
+                withdrawal.recipient, uint256_t{withdrawal.amount} * GWEI);
         }
     }
 }
 
-// EIP-4788
-void set_beacon_root(State &state, BlockHeader const &header)
+struct AddressKey
 {
-    constexpr auto BEACON_ROOTS_ADDRESS{
-        0x000F3df6D732807Ef1319fB7B8bB8522d0Beac02_address};
-    constexpr uint256_t HISTORY_BUFFER_LENGTH{8191};
+    static constexpr size_t k_bytes = sizeof(Address) + sizeof(bytes32_t);
 
-    if (state.account_exists(BEACON_ROOTS_ADDRESS)) {
-        uint256_t timestamp{header.timestamp};
-        bytes32_t k1{
-            to_bytes(to_big_endian(timestamp % HISTORY_BUFFER_LENGTH))};
-        bytes32_t k2{to_bytes(to_big_endian(
-            timestamp % HISTORY_BUFFER_LENGTH + HISTORY_BUFFER_LENGTH))};
-        state.set_storage(
-            BEACON_ROOTS_ADDRESS, k1, to_bytes(to_big_endian(timestamp)));
-        state.set_storage(
-            BEACON_ROOTS_ADDRESS, k2, header.parent_beacon_block_root.value());
+    uint8_t bytes[k_bytes];
+
+    AddressKey() = default;
+
+    AddressKey(Address const &addr, bytes32_t const &key)
+    {
+        memcpy(bytes, addr.bytes, sizeof(Address));
+        memcpy(&bytes[sizeof(Address)], key.bytes, sizeof(bytes32_t));
     }
+
+    bool operator==(AddressKey const &other) const
+    {
+        return memcmp(bytes, other.bytes, k_bytes) == 0;
+    }
+};
+
+void prefetch_access_lists(
+    std::span<Transaction const> const transactions, BlockState &block_state,
+    fiber::FiberGroup &priority_pool, BlockMetrics &block_metrics)
+{
+    auto const access_list_begin = std::chrono::steady_clock::now();
+    ankerl::unordered_dense::map<Address, Incarnation> access_list_accounts;
+    {
+        for (Transaction const &tx : transactions) {
+            for (auto const &ae : tx.access_list) {
+                access_list_accounts.try_emplace(ae.a, Incarnation{0, 0});
+            }
+        }
+        size_t const count = access_list_accounts.size();
+        MONAD_ASSERT_THROW(
+            count <= std::numeric_limits<std::ptrdiff_t>::max(),
+            "access list prefetch count overflows ptrdiff_t");
+        std::shared_ptr<boost::fibers::promise<void>[]> const promises{
+            new boost::fibers::promise<void>[count]};
+        size_t i = 0;
+        for (auto const &[addr, _] : access_list_accounts) {
+            MONAD_ASSERT(i < count);
+            priority_pool.submit(i, [promises, i, addr, &block_state]() {
+                std::exception_ptr current_exception = nullptr;
+                try {
+                    block_state.read_account(addr);
+                }
+                catch (...) {
+                    current_exception = std::current_exception();
+                }
+                auto &promise = promises[static_cast<std::ptrdiff_t>(i)];
+                if (MONAD_UNLIKELY(current_exception)) {
+                    promise.set_exception(current_exception);
+                }
+                else {
+                    promise.set_value();
+                }
+            });
+            ++i;
+        }
+        block_metrics.num_access_list_addrs = count;
+        std::exception_ptr first_exception = nullptr;
+        for (size_t j = 0; j < count; ++j) {
+            auto const e = promises[static_cast<std::ptrdiff_t>(j)]
+                               .get_future()
+                               .get_exception_ptr();
+            if (e && !first_exception) {
+                first_exception = e;
+            }
+        }
+        if (MONAD_UNLIKELY(first_exception)) {
+            std::rethrow_exception(first_exception);
+        }
+        MONAD_ASSERT_THROW(i == count, "access list account prefetch miscount");
+        for (auto &[addr, incarnation] : access_list_accounts) {
+            auto const account = block_state.read_account(addr);
+            incarnation = account ? account->incarnation : Incarnation{0, 0};
+        }
+    }
+    {
+        using AddressKeyHash = BytesHashCompare<AddressKey>;
+        ankerl::unordered_dense::
+            map<AddressKey, std::pair<Address, bytes32_t>, AddressKeyHash>
+                storage_keys;
+        for (Transaction const &tx : transactions) {
+            for (auto const &ae : tx.access_list) {
+                for (bytes32_t const &key : ae.keys) {
+                    storage_keys.try_emplace(
+                        AddressKey{ae.a, key}, std::make_pair(ae.a, key));
+                }
+            }
+        }
+        size_t const count = storage_keys.size();
+        MONAD_ASSERT_THROW(
+            count <= std::numeric_limits<std::ptrdiff_t>::max(),
+            "access list prefetch count overflows ptrdiff_t");
+        std::shared_ptr<boost::fibers::promise<void>[]> const promises{
+            new boost::fibers::promise<void>[count]};
+        size_t i = 0;
+        for (auto const &[_, addr_key] : storage_keys) {
+            auto const &[addr, key] = addr_key;
+            auto const it = access_list_accounts.find(addr);
+            MONAD_ASSERT(it != access_list_accounts.end());
+            Incarnation const incarnation = it->second;
+            MONAD_ASSERT(i < count);
+            priority_pool.submit(
+                i, [promises, i, addr, incarnation, key, &block_state]() {
+                    std::exception_ptr current_exception = nullptr;
+                    try {
+                        block_state.read_storage(addr, incarnation, key);
+                    }
+                    catch (...) {
+                        current_exception = std::current_exception();
+                    }
+                    auto &promise = promises[static_cast<std::ptrdiff_t>(i)];
+                    if (MONAD_UNLIKELY(current_exception)) {
+                        promise.set_exception(current_exception);
+                    }
+                    else {
+                        promise.set_value();
+                    }
+                });
+            ++i;
+        }
+        block_metrics.num_access_list_keys = count;
+        std::exception_ptr first_exception = nullptr;
+        for (size_t j = 0; j < count; ++j) {
+            auto const e = promises[static_cast<std::ptrdiff_t>(j)]
+                               .get_future()
+                               .get_exception_ptr();
+            if (e && !first_exception) {
+                first_exception = e;
+            }
+        }
+        if (MONAD_UNLIKELY(first_exception)) {
+            std::rethrow_exception(first_exception);
+        }
+        MONAD_ASSERT_THROW(i == count, "access list storage prefetch miscount");
+    }
+    block_metrics.access_list_time =
+        std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now() - access_list_begin);
 }
 
 MONAD_ANONYMOUS_NAMESPACE_END
@@ -111,7 +243,7 @@ std::vector<std::optional<Address>> recover_senders(
 {
     std::vector<std::optional<Address>> senders{transactions.size()};
 
-    std::shared_ptr<boost::fibers::promise<void>[]> promises{
+    std::shared_ptr<boost::fibers::promise<void>[]> const promises{
         new boost::fibers::promise<void>[transactions.size()]};
 
     for (unsigned i = 0; i < transactions.size(); ++i) {
@@ -171,32 +303,6 @@ std::vector<std::vector<std::optional<Address>>> recover_authorities(
 }
 
 template <Traits traits>
-void execute_block_header(BlockState &block_state, BlockHeader const &header)
-{
-    static_assert(traits::evm_rev() > MONAD_ETH_HOMESTEAD);
-
-    State state{block_state, Incarnation{header.number, 0}};
-
-    deploy_block_hash_history_contract<traits>(state);
-    set_block_hash_history<traits>(state, header);
-
-    if constexpr (traits::evm_rev() >= MONAD_ETH_CANCUN) {
-        set_beacon_root(state, header);
-    }
-
-    // TODO: move to execute_monad_block eventually
-    if constexpr (is_monad_trait_v<traits>) {
-        staking::execute_block_prelude<traits>(state);
-    }
-
-    MONAD_ASSERT(block_state.can_merge(state));
-    block_state.merge(state);
-    record_account_access_events(MONAD_ACCT_ACCESS_BLOCK_PROLOGUE, state);
-}
-
-EXPLICIT_TRAITS(execute_block_header);
-
-template <Traits traits>
 Result<std::vector<Receipt>> execute_block_transactions(
     Chain const &chain, BlockHeader const &header,
     std::span<Transaction const> const transactions,
@@ -206,14 +312,20 @@ Result<std::vector<Receipt>> execute_block_transactions(
     fiber::FiberGroup &priority_pool, BlockMetrics &block_metrics,
     std::span<std::unique_ptr<CallTracerBase>> const call_tracers,
     std::span<std::unique_ptr<trace::StateTracer>> const state_tracers,
-    ChainContext<traits> const &chain_ctx, bool const trace_transfers)
+    ChainContext<traits> const &chain_ctx,
+    ExecutionEventRecorder *const exec_recorder, bool const trace_transfers)
 {
     MONAD_ASSERT(senders.size() == transactions.size());
     MONAD_ASSERT(senders.size() == call_tracers.size());
     MONAD_ASSERT(senders.size() == state_tracers.size());
 
-    std::shared_ptr<boost::fibers::promise<void>[]> promises{
+    std::shared_ptr<boost::fibers::promise<void>[]> const promises{
         new boost::fibers::promise<void>[transactions.size() + 1]};
+    std::shared_ptr<boost::fibers::future<void>[]> const futures{
+        new boost::fibers::future<void>[transactions.size() + 1]};
+    for (auto i = 0u; i < transactions.size() + 1; ++i) {
+        futures[i] = promises[i].get_future();
+    }
     promises[0].set_value();
 
     std::shared_ptr<std::optional<Result<Receipt>>[]> const results{
@@ -228,6 +340,7 @@ Result<std::vector<Receipt>> execute_block_transactions(
              i = i,
              results = results,
              promises = promises,
+             futures = futures,
              &transaction = transactions[i],
              &sender = senders[i],
              &authorities = authorities[i],
@@ -238,8 +351,11 @@ Result<std::vector<Receipt>> execute_block_transactions(
              &call_tracer = *call_tracers[i],
              &state_tracer = *state_tracers[i],
              &chain_ctx = chain_ctx,
+             exec_recorder = exec_recorder,
              trace_transfers = trace_transfers] {
-                record_txn_marker_event(MONAD_EXEC_TXN_PERF_EVM_ENTER, i);
+                record_txn_marker_event(
+                    exec_recorder, MONAD_EXEC_TXN_PERF_EVM_ENTER, i);
+                std::exception_ptr current_exception = nullptr;
                 try {
                     results[i] = dispatch_transaction<traits>(
                         chain,
@@ -251,43 +367,65 @@ Result<std::vector<Receipt>> execute_block_transactions(
                         block_hash_buffer,
                         block_state,
                         block_metrics,
-                        promises[i],
+                        futures[i],
                         call_tracer,
                         state_tracer,
                         chain_ctx,
+                        exec_recorder,
                         trace_transfers);
                     if (results[i]->has_error()) {
-                        record_txn_error_event(i, results[i]->error());
+                        record_txn_error_event(
+                            exec_recorder, i, results[i]->error());
                     }
-                    record_txn_marker_event(MONAD_EXEC_TXN_PERF_EVM_EXIT, i);
-                    // Call promise.set_value/set_exception the last thing,
-                    // because this signals that the transaction is finished.
-                    promises[i + 1].set_value();
+                    record_txn_marker_event(
+                        exec_recorder, MONAD_EXEC_TXN_PERF_EVM_EXIT, i);
                 }
                 catch (...) {
-                    promises[i + 1].set_exception(std::current_exception());
+                    current_exception = std::current_exception();
+                }
+
+                // Call `promises[i + 1].set_{exception,value}` as the last
+                // thing, signalling that this transaction has finished.
+                if (MONAD_UNLIKELY(current_exception)) {
+                    // An exception occurred during the execution of this
+                    // transaction. We must wait on the predecessor transaction
+                    // here to maintain the invariant that execution of every
+                    // transaction has finished before processing the results.
+                    // We wait here rather than inside the catch block, because
+                    // Boost Fiber does not support suspending within an
+                    // exception handler.
+                    futures[i].wait();
+                    promises[i + 1].set_exception(current_exception);
+                }
+                else {
+                    promises[i + 1].set_value();
                 }
             });
     }
 
     auto const last = static_cast<ptrdiff_t>(transactions.size());
-    promises[last].get_future().get();
+    futures[last].wait();
+    for (ptrdiff_t i = 1; i <= last; ++i) {
+        futures[i].get();
+    }
     block_metrics.tx_exec_time =
         std::chrono::duration_cast<std::chrono::microseconds>(
             std::chrono::steady_clock::now() - tx_exec_begin);
 
     std::vector<Receipt> retvals;
     for (unsigned i = 0; i < transactions.size(); ++i) {
-        MONAD_ASSERT(results[i].has_value());
-        if (MONAD_UNLIKELY(results[i].value().has_error())) {
+        MONAD_ASSERT_THROW(
+            results[i].has_value(), "missing transaction result");
+        auto &result = results[i].value();
+        if (MONAD_UNLIKELY(result.has_error())) {
             LOG_ERROR(
                 "tx {} {} validation failed: {}",
                 i,
                 transactions[i],
-                results[i].value().assume_error().message().c_str());
+                result.assume_error().message().c_str());
+            return std::move(result).as_failure();
         }
-        BOOST_OUTCOME_TRY(auto retval, std::move(results[i].value()));
-        retvals.push_back(std::move(retval));
+        retvals.push_back(std::move(result).assume_value());
     }
 
     // YP eq. 22
@@ -310,9 +448,11 @@ Result<std::vector<Receipt>> execute_block(
     std::span<std::unique_ptr<CallTracerBase>> const call_tracers,
     std::span<std::unique_ptr<trace::StateTracer>> const state_tracers,
     trace::StateTracer &system_call_state_tracer,
-    ChainContext<traits> const &chain_ctx, bool const trace_transfers)
+    ChainContext<traits> const &chain_ctx,
+    ExecutionEventRecorder *const exec_recorder, bool const trace_transfers,
+    std::optional<bytes32_t> *const requests_hash_out)
 {
-    static_assert(traits::evm_rev() > MONAD_ETH_TANGERINE_WHISTLE);
+    static_assert(traits::evm_rev() >= EvmRevision::SpuriousDragon);
 
     TRACE_BLOCK_EVENT(StartBlock);
 
@@ -320,7 +460,12 @@ Result<std::vector<Receipt>> execute_block(
     MONAD_ASSERT(senders.size() == call_tracers.size());
     MONAD_ASSERT(senders.size() == state_tracers.size());
 
-    execute_block_header<traits>(block_state, block.header);
+    execute_block_header<traits>(block_state, block.header, exec_recorder);
+
+    if (access_list_prefetch(chain_ctx.mode)) {
+        prefetch_access_lists(
+            block.transactions, block_state, priority_pool, block_metrics);
+    }
 
     BOOST_OUTCOME_TRY(
         auto const retvals,
@@ -337,16 +482,20 @@ Result<std::vector<Receipt>> execute_block(
             call_tracers,
             state_tracers,
             chain_ctx,
+            exec_recorder,
             trace_transfers));
 
     State state{
         block_state, Incarnation{block.header.number, Incarnation::LAST_TX}};
 
-    if constexpr (traits::evm_rev() >= MONAD_ETH_SHANGHAI) {
+    if constexpr (traits::eip_4895_active()) {
         process_withdrawal(state, block.withdrawals);
     }
 
     if constexpr (traits::eip_7685_active()) {
+        MONAD_ASSERT_THROW(
+            block.header.requests_hash.has_value(),
+            "block header must have requests hash when EIP-7685 is active");
         BOOST_OUTCOME_TRY(
             auto const computed_requests_hash,
             process_requests<traits>(
@@ -357,20 +506,38 @@ Result<std::vector<Receipt>> execute_block(
                 system_call_state_tracer,
                 chain_ctx,
                 retvals));
-        MONAD_ASSERT(block.header.requests_hash.has_value());
         if (MONAD_UNLIKELY(
+                !skip_requests_hash_validation(chain_ctx.mode) &&
                 computed_requests_hash != block.header.requests_hash.value())) {
             return BlockError::InvalidRequestsHash;
         }
+        if (requests_hash_out != nullptr) {
+            *requests_hash_out = computed_requests_hash;
+        }
+    }
+
+    if constexpr (traits::eip_7928_active()) {
+        MONAD_ASSERT_THROW(
+            block.header.block_access_list_hash.has_value(),
+            "block header must have block access list hash when EIP-7928 is "
+            "active");
+        // TODO(EIP-7928) compute and validate hash
     }
 
     apply_block_reward<traits>(state, block);
 
+    // TODO: move to execute_monad_block
+    if constexpr (traits::mip_11_active()) {
+        staking::distribute_priority_fees(state);
+    }
+
     state.destruct_touched_dead();
 
-    MONAD_ASSERT(block_state.can_merge(state));
+    MONAD_ASSERT_THROW(
+        block_state.can_merge(state), "block state cannot be merged");
     block_state.merge(state);
-    record_account_access_events(MONAD_ACCT_ACCESS_BLOCK_EPILOGUE, state);
+    record_account_access_events(
+        exec_recorder, MONAD_ACCT_ACCESS_BLOCK_EPILOGUE, state);
 
     return retvals;
 }

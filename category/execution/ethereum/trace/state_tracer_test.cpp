@@ -13,48 +13,64 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+#include <category/core/keccak.hpp>
 #include <category/execution/ethereum/block_hash_buffer.hpp>
 #include <category/execution/ethereum/block_reward.hpp>
 #include <category/execution/ethereum/chain/ethereum_mainnet.hpp>
 #include <category/execution/ethereum/core/account.hpp>
 #include <category/execution/ethereum/core/transaction.hpp>
-#include <category/execution/ethereum/evm.hpp>
-#include <category/execution/ethereum/evmc_host.hpp>
+#include <category/execution/ethereum/core/units.hpp>
+#include <category/execution/ethereum/create_contract_address.hpp>
+#include <category/execution/ethereum/execute_message.hpp>
 #include <category/execution/ethereum/execute_transaction.hpp>
+#include <category/execution/ethereum/metrics/block_metrics.hpp>
 #include <category/execution/ethereum/process_requests.hpp>
 #include <category/execution/ethereum/state2/block_state.hpp>
 #include <category/execution/ethereum/state3/account_state.hpp>
 #include <category/execution/ethereum/state3/state.hpp>
+#include <category/execution/ethereum/state_host.hpp>
 #include <category/execution/ethereum/trace/call_tracer.hpp>
 #include <category/execution/ethereum/trace/state_tracer.hpp>
 #include <category/execution/ethereum/tx_context.hpp>
 #include <category/execution/ethereum/validate_transaction.hpp>
 #include <category/execution/monad/chain/monad_chain.hpp>
+#include <category/execution/monad/chain/monad_testnet.hpp>
 #include <category/execution/monad/reserve_balance.hpp>
+#include <category/vm/code.hpp>
+#include <category/vm/evm/access_status.hpp>
 #include <monad/test/traits_test.hpp>
 
 #include <category/core/address.hpp>
+#include <category/core/byte_string.hpp>
 #include <category/core/bytes.hpp>
+#include <category/core/hex.hpp>
 #include <category/core/int.hpp>
 #include <category/execution/ethereum/chain/chain.hpp>
 #include <category/execution/ethereum/db/trie_db.hpp>
 #include <category/execution/ethereum/db/util.hpp>
 #include <category/execution/ethereum/state2/state_deltas.hpp>
 #include <category/mpt/db.hpp>
+#include <category/vm/evm/message.hpp>
 #include <category/vm/evm/monad/revision.h>
 #include <category/vm/evm/traits.hpp>
 #include <category/vm/vm.hpp>
-#include <evmc/evmc.h>
-#include <evmc/evmc.hpp>
+
+#include <boost/fiber/future/promise.hpp>
 
 #include <ankerl/unordered_dense.h>
-#include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
+
+#include <gtest/gtest.h>
 
 #include <test_resource_data.h>
 
-#include <bit>
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <format>
+#include <memory>
 #include <optional>
+#include <span>
 #include <vector>
 
 using namespace monad;
@@ -77,6 +93,12 @@ namespace
         0x8d8ebb65ec00cb973d4fe086a607728fd1b9de14aa48208381eed9592f0dee9a_bytes32;
     constexpr auto key7 =
         0xff896b09014882056009dedb136458f017fcef9a4729467d0d00b4fd413fb1f1_bytes32;
+    constexpr auto key8 =
+        0x1bcaa6207d1a05724c223335b6fe7af41a8e8ae2c0b6d737b05fe9abb98ee02b_bytes32;
+    constexpr auto page0_slot1 =
+        0x0000000000000000000000000000000000000000000000000000000000000001_bytes32;
+    constexpr auto page1_slot0 =
+        0x0000000000000000000000000000000000000000000000000000000000000080_bytes32;
     constexpr auto value1 =
         0x0000000000000000000000000000000000000000000000000000000000000003_bytes32;
     constexpr auto value2 =
@@ -116,12 +138,15 @@ TEST(PrestateTracer, pre_state_to_json)
     vm::VM vm;
 
     commit_sequential(
-        tdb, sd({}), Code{{A_CODE_HASH, A_ICODE}}, BlockHeader{.number = 0});
+        tdb,
+        StateDeltas({}),
+        Code{{A_CODE_HASH, A_ICODE}},
+        BlockHeader{.number = 0});
 
     BlockState bs(tdb, vm);
     State s(bs, Incarnation{0, 0});
 
-    auto const json_str = R"(
+    auto const *const json_str = R"(
     {
         "0x0000000000000000000000000000000000000100":{
             "balance":"0x3e8",
@@ -144,7 +169,7 @@ TEST(PrestateTracer, pre_state_to_json)
 TEST(PrestateTracer, zero_nonce)
 {
     Account const a{.balance = 1000, .code_hash = NULL_HASH, .nonce = 0};
-    OriginalAccountState as{a};
+    OriginalAccountState const as{a};
 
     trace::Map<Address, OriginalAccountState> prestate{};
     prestate.emplace(ADDR_A, as);
@@ -154,12 +179,12 @@ TEST(PrestateTracer, zero_nonce)
     TrieDb tdb{db};
     vm::VM vm;
 
-    commit_sequential(tdb, sd({}), Code{}, BlockHeader{.number = 0});
+    commit_sequential(tdb, StateDeltas({}), Code{}, BlockHeader{.number = 0});
 
     BlockState bs(tdb, vm);
     State s(bs, Incarnation{0, 0});
 
-    auto const json_str = R"(
+    auto const *const json_str = R"(
     {
         "0x0000000000000000000000000000000000000100":{
             "balance":"0x3e8"
@@ -180,7 +205,7 @@ TEST(PrestateTracer, state_deltas_to_json)
     TrieDb tdb{db};
     vm::VM vm;
 
-    StateDeltas state_deltas{
+    StateDeltas const state_deltas{
         {ADDR_A,
          StateDelta{
              .account = {std::nullopt, a},
@@ -191,14 +216,14 @@ TEST(PrestateTracer, state_deltas_to_json)
 
     commit_sequential(
         tdb,
-        sd(state_deltas),
+        StateDeltas(state_deltas),
         Code{{A_CODE_HASH, A_ICODE}},
         BlockHeader{.number = 0});
 
     BlockState bs(tdb, vm);
     State s(bs, Incarnation{0, 0});
 
-    auto const json_str = R"(
+    auto const *const json_str = R"(
     {
         "post":{
             "0x0000000000000000000000000000000000000100":{
@@ -226,19 +251,19 @@ TEST(PrestateTracer, statediff_account_creation)
     TrieDb tdb{db};
     vm::VM vm;
 
-    StateDeltas state_deltas{
+    StateDeltas const state_deltas{
         {ADDR_A, StateDelta{.account = {std::nullopt, a}, .storage = {}}}};
 
     commit_sequential(
         tdb,
-        sd(state_deltas),
+        StateDeltas(state_deltas),
         Code{{A_CODE_HASH, A_ICODE}},
         BlockHeader{.number = 0});
 
     BlockState bs(tdb, vm);
     State s(bs, Incarnation{0, 0});
 
-    auto const json_str = R"(
+    auto const *const json_str = R"(
     {
         "post":{
             "0x0000000000000000000000000000000000000100":{
@@ -265,19 +290,19 @@ TEST(PrestateTracer, statediff_balance_nonce_update)
     TrieDb tdb{db};
     vm::VM vm;
 
-    StateDeltas state_deltas{
+    StateDeltas const state_deltas{
         {ADDR_A, StateDelta{.account = {a, b}, .storage = {}}}};
 
     commit_sequential(
         tdb,
-        sd(state_deltas),
+        StateDeltas(state_deltas),
         Code{{A_CODE_HASH, A_ICODE}},
         BlockHeader{.number = 0});
 
     BlockState bs(tdb, vm);
     State s(bs, Incarnation{0, 0});
 
-    auto const json_str = R"(
+    auto const *const json_str = R"(
     {
         "post":{
             "0x0000000000000000000000000000000000000100":{
@@ -309,28 +334,29 @@ TEST(PrestateTracer, statediff_delete_storage)
     TrieDb tdb{db};
     vm::VM vm;
 
-    StateDeltas state_deltas1{
+    StateDeltas const state_deltas1{
         {ADDR_A,
          StateDelta{
              .account = {a, b}, .storage = {{key1, {bytes32_t{}, value1}}}}}};
 
-    StateDeltas state_deltas2{
+    StateDeltas const state_deltas2{
         {ADDR_A,
          StateDelta{
              .account = {a, b}, .storage = {{key1, {value1, bytes32_t{}}}}}}};
 
     commit_sequential(
         tdb,
-        sd(state_deltas1),
+        StateDeltas(state_deltas1),
         Code{{A_CODE_HASH, A_ICODE}},
         BlockHeader{.number = 0});
 
-    commit_sequential(tdb, sd(state_deltas2), Code{}, BlockHeader{.number = 1});
+    commit_sequential(
+        tdb, StateDeltas(state_deltas2), Code{}, BlockHeader{.number = 1});
 
     BlockState bs(tdb, vm);
     State s(bs, Incarnation{0, 0});
 
-    auto const json_str = R"(
+    auto const *const json_str = R"(
     {
         "post":{
             "0x0000000000000000000000000000000000000100":{
@@ -364,7 +390,7 @@ TEST(PrestateTracer, statediff_multiple_fields_update)
     TrieDb tdb{db};
     vm::VM vm;
 
-    StateDeltas state_deltas{
+    StateDeltas const state_deltas{
         {ADDR_A,
          StateDelta{
              .account = {a, b},
@@ -377,14 +403,14 @@ TEST(PrestateTracer, statediff_multiple_fields_update)
 
     commit_sequential(
         tdb,
-        sd(state_deltas),
+        StateDeltas(state_deltas),
         Code{{A_CODE_HASH, A_ICODE}, {B_CODE_HASH, B_ICODE}},
         BlockHeader{.number = 0});
 
     BlockState bs(tdb, vm);
     State s(bs, Incarnation{0, 0});
 
-    auto const json_str = R"(
+    auto const *const json_str = R"(
     {
         "post":{
             "0x0000000000000000000000000000000000000100":{
@@ -422,22 +448,24 @@ TEST(PrestateTracer, statediff_account_deletion)
     TrieDb tdb{db};
     vm::VM vm;
 
-    StateDeltas state_deltas1{
+    StateDeltas const state_deltas1{
         {ADDR_A, StateDelta{.account = {std::nullopt, a}, .storage = {}}},
     };
 
-    commit_sequential(tdb, sd(state_deltas1), Code{}, BlockHeader{.number = 0});
+    commit_sequential(
+        tdb, StateDeltas(state_deltas1), Code{}, BlockHeader{.number = 0});
 
-    StateDeltas state_deltas2{
+    StateDeltas const state_deltas2{
         {ADDR_A, StateDelta{.account = {a, std::nullopt}, .storage = {}}},
     };
 
-    commit_sequential(tdb, sd(state_deltas2), Code{}, BlockHeader{.number = 1});
+    commit_sequential(
+        tdb, StateDeltas(state_deltas2), Code{}, BlockHeader{.number = 1});
 
     BlockState bs(tdb, vm);
     State s(bs, Incarnation{0, 0});
 
-    auto const json_str = R"(
+    auto const *const json_str = R"(
     {
         "post":{
         },
@@ -468,14 +496,14 @@ TEST(PrestateTracer, geth_example_prestate)
 
     Account const b{
         .balance = 0x7a48734599f7284, .code_hash = NULL_HASH, .nonce = 1133};
-    OriginalAccountState bs{b};
+    OriginalAccountState const bs{b};
     Account const c{
         .balance = uint256_t::from_string("0x2638035a26d133809"),
         .code_hash = NULL_HASH,
         .nonce = 0};
-    OriginalAccountState cs{c};
+    OriginalAccountState const cs{c};
     Account const d{.balance = 0x0, .code_hash = NULL_HASH, .nonce = 0};
-    OriginalAccountState ds{d};
+    OriginalAccountState const ds{d};
 
     trace::Map<Address, OriginalAccountState> prestate{};
     prestate.emplace(addr1, ds);
@@ -489,12 +517,15 @@ TEST(PrestateTracer, geth_example_prestate)
     vm::VM vm;
 
     commit_sequential(
-        tdb, sd({}), Code{{A_CODE_HASH, A_ICODE}}, BlockHeader{.number = 0});
+        tdb,
+        StateDeltas({}),
+        Code{{A_CODE_HASH, A_ICODE}},
+        BlockHeader{.number = 0});
 
     BlockState bs0(tdb, vm);
     State s(bs0, Incarnation{0, 0});
 
-    auto const json_str = R"(
+    auto const *const json_str = R"(
     {
         "0x0000000000000000000000000000000000000002":{
             "balance":"0x0"
@@ -531,7 +562,7 @@ TEST(PrestateTracer, geth_example_statediff)
     Account const b{
         .balance = 0x7a48429e177130a, .code_hash = NULL_HASH, .nonce = 1135};
 
-    StateDeltas state_deltas{
+    StateDeltas const state_deltas{
         {addr3, StateDelta{.account = {a, b}, .storage = {}}},
     };
 
@@ -540,12 +571,13 @@ TEST(PrestateTracer, geth_example_statediff)
     TrieDb tdb{db};
     vm::VM vm;
 
-    commit_sequential(tdb, sd(state_deltas), Code{}, BlockHeader{.number = 0});
+    commit_sequential(
+        tdb, StateDeltas(state_deltas), Code{}, BlockHeader{.number = 0});
 
     BlockState bs0(tdb, vm);
     State s(bs0, Incarnation{0, 0});
 
-    auto const json_str = R"(
+    auto const *const json_str = R"(
     {
         "post":{
             "0x35a9f94af726f07b5162df7e828cc9dc8439e7d0":{
@@ -566,19 +598,19 @@ TEST(PrestateTracer, geth_example_statediff)
 
 TEST(PrestateTracer, prestate_empty)
 {
-    trace::Map<Address, OriginalAccountState> prestate{};
+    trace::Map<Address, OriginalAccountState> const prestate{};
 
     // The State setup is only used to get code
     mpt::Db db{std::make_unique<InMemoryMachine>()};
     TrieDb tdb{db};
     vm::VM vm;
 
-    commit_sequential(tdb, sd({}), Code{}, BlockHeader{.number = 0});
+    commit_sequential(tdb, StateDeltas({}), Code{}, BlockHeader{.number = 0});
 
     BlockState bs(tdb, vm);
     State s(bs, Incarnation{0, 0});
 
-    auto const json_str = R"({})";
+    auto const *const json_str = R"({})";
 
     EXPECT_EQ(
         state_to_json(prestate, s, Address{}), nlohmann::json::parse(json_str));
@@ -586,19 +618,20 @@ TEST(PrestateTracer, prestate_empty)
 
 TEST(PrestateTracer, statediff_empty)
 {
-    StateDeltas state_deltas{};
+    StateDeltas const state_deltas{};
 
     // The State setup is only used to get code
     mpt::Db db{std::make_unique<InMemoryMachine>()};
     TrieDb tdb{db};
     vm::VM vm;
 
-    commit_sequential(tdb, sd(state_deltas), Code{}, BlockHeader{.number = 0});
+    commit_sequential(
+        tdb, StateDeltas(state_deltas), Code{}, BlockHeader{.number = 0});
 
     BlockState bs(tdb, vm);
     State s(bs, Incarnation{0, 0});
 
-    auto const json_str = R"(
+    auto const *const json_str = R"(
     {
         "post":{
         },
@@ -612,20 +645,20 @@ TEST(PrestateTracer, statediff_empty)
 
 TYPED_TEST(TraitsTest, access_list_empty)
 {
-    StateDeltas state_deltas{};
+    StateDeltas const state_deltas{};
 
     mpt::Db db{std::make_unique<InMemoryMachine>()};
     TrieDb tdb{db};
     vm::VM vm;
 
-    commit_sequential(tdb, sd(state_deltas), Code{}, BlockHeader{.number = 0});
+    commit_sequential(
+        tdb, StateDeltas(state_deltas), Code{}, BlockHeader{.number = 0});
 
     BlockState bs(tdb, vm);
     State s(bs, Incarnation{0, 0});
 
     nlohmann::json storage;
-    auto const authorities = std::vector<std::optional<Address>>{};
-    AccessListTracer tracer{storage, addr1, addr2, std::nullopt, authorities};
+    AccessListTracer tracer{storage, addr1, addr2, std::nullopt};
     tracer.encode<typename TestFixture::Trait>(s);
 
     EXPECT_EQ(storage, nlohmann::json::parse("[]"));
@@ -637,18 +670,17 @@ TYPED_TEST(TraitsTest, access_list_state_view_excludes_rejected_frame)
     TrieDb tdb{db};
     vm::VM vm;
 
-    commit_sequential(tdb, sd({}), Code{}, BlockHeader{.number = 0});
+    commit_sequential(tdb, StateDeltas({}), Code{}, BlockHeader{.number = 0});
 
     BlockState bs(tdb, vm);
     State s(bs, Incarnation{0, 0});
 
     s.push();
-    s.access_storage(addr4, key4);
+    s.access_storage<typename TestFixture::Trait>(addr4, key4);
     s.pop_reject();
 
     nlohmann::json storage;
-    auto const authorities = std::vector<std::optional<Address>>{};
-    AccessListTracer tracer{storage, addr1, addr2, std::nullopt, authorities};
+    AccessListTracer tracer{storage, addr1, addr2, std::nullopt};
     tracer.encode<typename TestFixture::Trait>(s);
 
     // Rejected frames must not leak accessed storage back into State. RPC
@@ -662,24 +694,22 @@ TYPED_TEST(TraitsTest, access_list_records_rejected_frame_storage)
     TrieDb tdb{db};
     vm::VM vm;
 
-    commit_sequential(tdb, sd({}), Code{}, BlockHeader{.number = 0});
+    commit_sequential(tdb, StateDeltas({}), Code{}, BlockHeader{.number = 0});
 
     BlockState bs(tdb, vm);
     State s(bs, Incarnation{0, 0});
 
     nlohmann::json storage;
-    auto const authorities = std::vector<std::optional<Address>>{};
-    StateTracer tracer =
-        AccessListTracer{storage, addr1, addr2, std::nullopt, authorities};
+    StateTracer tracer = AccessListTracer{storage, addr1, addr2, std::nullopt};
 
     s.push();
-    s.access_storage(addr4, key4);
+    s.access_storage<typename TestFixture::Trait>(addr4, key4);
     on_frame_reject(tracer, s);
     s.pop_reject();
 
     run_tracer<typename TestFixture::Trait>(tracer, s);
 
-    auto const json_str = R"(
+    auto const *const json_str = R"(
         [
             {
                 "address" : "0xc8ba32cab1757528daf49033e3673fae77dcf05d",
@@ -699,15 +729,13 @@ TYPED_TEST(TraitsTest, access_list_records_rejected_frame_regular_account)
     TrieDb tdb{db};
     vm::VM vm;
 
-    commit_sequential(tdb, sd({}), Code{}, BlockHeader{.number = 0});
+    commit_sequential(tdb, StateDeltas({}), Code{}, BlockHeader{.number = 0});
 
     BlockState bs(tdb, vm);
     State s(bs, Incarnation{0, 0});
 
     nlohmann::json storage;
-    auto const authorities = std::vector<std::optional<Address>>{};
-    StateTracer tracer =
-        AccessListTracer{storage, addr1, addr2, std::nullopt, authorities};
+    StateTracer tracer = AccessListTracer{storage, addr1, addr2, std::nullopt};
 
     s.push();
     s.access_account(addr4);
@@ -716,7 +744,7 @@ TYPED_TEST(TraitsTest, access_list_records_rejected_frame_regular_account)
 
     run_tracer<typename TestFixture::Trait>(tracer, s);
 
-    auto const json_str = R"(
+    auto const *const json_str = R"(
         [
             {
                 "address" : "0xc8ba32cab1757528daf49033e3673fae77dcf05d",
@@ -730,13 +758,14 @@ TYPED_TEST(TraitsTest, access_list_records_rejected_frame_regular_account)
 
 TYPED_TEST(TraitsTest, access_list_write)
 {
-    StateDeltas state_deltas{};
+    StateDeltas const state_deltas{};
 
     mpt::Db db{std::make_unique<InMemoryMachine>()};
     TrieDb tdb{db};
     vm::VM vm;
 
-    commit_sequential(tdb, sd(state_deltas), Code{}, BlockHeader{.number = 0});
+    commit_sequential(
+        tdb, StateDeltas(state_deltas), Code{}, BlockHeader{.number = 0});
 
     BlockState bs(tdb, vm);
     State s(bs, Incarnation{0, 0});
@@ -745,17 +774,16 @@ TYPED_TEST(TraitsTest, access_list_write)
     s.create_account_no_rollback(addr2);
     s.create_account_no_rollback(addr3);
 
-    s.access_storage(addr2, key1);
-    s.access_storage(addr2, key2);
-    s.access_storage(addr3, key3);
+    s.access_storage<typename TestFixture::Trait>(addr2, key1);
+    s.access_storage<typename TestFixture::Trait>(addr2, key2);
+    s.access_storage<typename TestFixture::Trait>(addr3, key3);
 
     nlohmann::json storage;
-    auto const authorities = std::vector<std::optional<Address>>{};
     auto const to = std::optional<Address>{addr5};
-    AccessListTracer tracer{storage, addr1, addr4, to, authorities};
+    AccessListTracer tracer{storage, addr1, addr4, to};
     tracer.encode<typename TestFixture::Trait>(s);
 
-    auto const json_str = R"(
+    auto const *const json_str = R"(
         [
             {
                 "address": "0x008b3b2f992c0e14edaa6e2c662bec549caa8df1",
@@ -782,7 +810,7 @@ TYPED_TEST(TraitsTest, access_list_regular_account)
     TrieDb tdb{db};
     vm::VM vm;
 
-    commit_sequential(tdb, sd({}), Code{}, BlockHeader{.number = 0});
+    commit_sequential(tdb, StateDeltas({}), Code{}, BlockHeader{.number = 0});
 
     BlockState bs(tdb, vm);
 
@@ -796,12 +824,11 @@ TYPED_TEST(TraitsTest, access_list_regular_account)
         s.create_account_no_rollback(addr4);
 
         nlohmann::json storage;
-        auto const authorities = std::vector<std::optional<Address>>{};
         auto const to = std::optional<Address>{addr3};
-        AccessListTracer tracer{storage, addr1, addr2, to, authorities};
+        AccessListTracer tracer{storage, addr1, addr2, to};
         tracer.encode<typename TestFixture::Trait>(s);
 
-        auto const json_str = R"(
+        auto const *const json_str = R"(
             [
                 {
                     "address" : "0xc8ba32cab1757528daf49033e3673fae77dcf05d",
@@ -822,15 +849,14 @@ TYPED_TEST(TraitsTest, access_list_regular_account)
         s.create_account_no_rollback(addr3);
         s.create_account_no_rollback(addr4);
 
-        s.access_storage(addr4, key1);
+        s.access_storage<typename TestFixture::Trait>(addr4, key1);
 
         nlohmann::json storage;
-        auto const authorities = std::vector<std::optional<Address>>{};
         auto const to = std::optional<Address>{addr3};
-        AccessListTracer tracer{storage, addr1, addr2, to, authorities};
+        AccessListTracer tracer{storage, addr1, addr2, to};
         tracer.encode<typename TestFixture::Trait>(s);
 
-        auto const json_str = R"(
+        auto const *const json_str = R"(
             [
                 {
                     "address" : "0xc8ba32cab1757528daf49033e3673fae77dcf05d",
@@ -851,7 +877,7 @@ TYPED_TEST(TraitsTest, access_list_sender)
     TrieDb tdb{db};
     vm::VM vm;
 
-    commit_sequential(tdb, sd({}), Code{}, BlockHeader{.number = 0});
+    commit_sequential(tdb, StateDeltas({}), Code{}, BlockHeader{.number = 0});
 
     BlockState bs(tdb, vm);
 
@@ -864,9 +890,8 @@ TYPED_TEST(TraitsTest, access_list_sender)
         s.create_account_no_rollback(addr3);
 
         nlohmann::json storage;
-        auto const authorities = std::vector<std::optional<Address>>{};
         auto const to = std::optional<Address>{addr3};
-        AccessListTracer tracer{storage, addr1, addr2, to, authorities};
+        AccessListTracer tracer{storage, addr1, addr2, to};
         tracer.encode<typename TestFixture::Trait>(s);
 
         EXPECT_EQ(storage, nlohmann::json::parse("[]"));
@@ -880,15 +905,14 @@ TYPED_TEST(TraitsTest, access_list_sender)
         s.create_account_no_rollback(addr2);
         s.create_account_no_rollback(addr3);
 
-        s.access_storage(addr1, key1);
+        s.access_storage<typename TestFixture::Trait>(addr1, key1);
 
         nlohmann::json storage;
-        auto const authorities = std::vector<std::optional<Address>>{};
         auto const to = std::optional<Address>{addr3};
-        AccessListTracer tracer{storage, addr1, addr2, to, authorities};
+        AccessListTracer tracer{storage, addr1, addr2, to};
         tracer.encode<typename TestFixture::Trait>(s);
 
-        auto const json_str = R"(
+        auto const *const json_str = R"(
             [
                 {
                     "address" : "0x0000000000000000000000000000000000000002",
@@ -909,7 +933,7 @@ TYPED_TEST(TraitsTest, access_list_beneficiary)
     TrieDb tdb{db};
     vm::VM vm;
 
-    commit_sequential(tdb, sd({}), Code{}, BlockHeader{.number = 0});
+    commit_sequential(tdb, StateDeltas({}), Code{}, BlockHeader{.number = 0});
 
     BlockState bs(tdb, vm);
 
@@ -922,9 +946,8 @@ TYPED_TEST(TraitsTest, access_list_beneficiary)
         s.create_account_no_rollback(addr3);
 
         nlohmann::json storage;
-        auto const authorities = std::vector<std::optional<Address>>{};
         auto const to = std::optional<Address>{addr3};
-        AccessListTracer tracer{storage, addr1, addr2, to, authorities};
+        AccessListTracer tracer{storage, addr1, addr2, to};
         tracer.encode<typename TestFixture::Trait>(s);
 
         EXPECT_EQ(storage, nlohmann::json::parse("[]"));
@@ -938,15 +961,14 @@ TYPED_TEST(TraitsTest, access_list_beneficiary)
         s.create_account_no_rollback(addr2);
         s.create_account_no_rollback(addr3);
 
-        s.access_storage(addr2, key1);
+        s.access_storage<typename TestFixture::Trait>(addr2, key1);
 
         nlohmann::json storage;
-        auto const authorities = std::vector<std::optional<Address>>{};
         auto const to = std::optional<Address>{addr3};
-        AccessListTracer tracer{storage, addr1, addr2, to, authorities};
+        AccessListTracer tracer{storage, addr1, addr2, to};
         tracer.encode<typename TestFixture::Trait>(s);
 
-        auto const json_str = R"(
+        auto const *const json_str = R"(
             [
                 {
                     "address" : "0x008b3b2f992c0e14edaa6e2c662bec549caa8df1",
@@ -967,7 +989,7 @@ TYPED_TEST(TraitsTest, access_list_recipient)
     TrieDb tdb{db};
     vm::VM vm;
 
-    commit_sequential(tdb, sd({}), Code{}, BlockHeader{.number = 0});
+    commit_sequential(tdb, StateDeltas({}), Code{}, BlockHeader{.number = 0});
 
     BlockState bs(tdb, vm);
 
@@ -980,9 +1002,8 @@ TYPED_TEST(TraitsTest, access_list_recipient)
         s.create_account_no_rollback(addr3);
 
         nlohmann::json storage;
-        auto const authorities = std::vector<std::optional<Address>>{};
         auto const to = std::optional<Address>{addr3};
-        AccessListTracer tracer{storage, addr1, addr2, to, authorities};
+        AccessListTracer tracer{storage, addr1, addr2, to};
         tracer.encode<typename TestFixture::Trait>(s);
 
         EXPECT_EQ(storage, nlohmann::json::parse("[]"));
@@ -996,15 +1017,14 @@ TYPED_TEST(TraitsTest, access_list_recipient)
         s.create_account_no_rollback(addr2);
         s.create_account_no_rollback(addr3);
 
-        s.access_storage(addr3, key1);
+        s.access_storage<typename TestFixture::Trait>(addr3, key1);
 
         nlohmann::json storage;
-        auto const authorities = std::vector<std::optional<Address>>{};
         auto const to = std::optional<Address>{addr3};
-        AccessListTracer tracer{storage, addr1, addr2, to, authorities};
+        AccessListTracer tracer{storage, addr1, addr2, to};
         tracer.encode<typename TestFixture::Trait>(s);
 
-        auto const json_str = R"(
+        auto const *const json_str = R"(
             [
                 {
                     "address" : "0x35a9f94af726f07b5162df7e828cc9dc8439e7d0",
@@ -1025,7 +1045,7 @@ TYPED_TEST(TraitsTest, access_list_authorities)
     TrieDb tdb{db};
     vm::VM vm;
 
-    commit_sequential(tdb, sd({}), Code{}, BlockHeader{.number = 0});
+    commit_sequential(tdb, StateDeltas({}), Code{}, BlockHeader{.number = 0});
 
     BlockState bs(tdb, vm);
 
@@ -1043,7 +1063,8 @@ TYPED_TEST(TraitsTest, access_list_authorities)
         auto const authorities =
             std::vector<std::optional<Address>>{addr4, addr5};
         auto const to = std::optional<Address>{addr3};
-        AccessListTracer tracer{storage, addr1, addr2, to, authorities};
+        AccessListTracer tracer{storage, addr1, addr2, to};
+        tracer.exclude_authorities(authorities);
         tracer.encode<typename TestFixture::Trait>(s);
 
         EXPECT_EQ(storage, nlohmann::json::parse("[]"));
@@ -1059,17 +1080,18 @@ TYPED_TEST(TraitsTest, access_list_authorities)
         s.create_account_no_rollback(addr4);
         s.create_account_no_rollback(addr5);
 
-        s.access_storage(addr4, key1);
-        s.access_storage(addr5, key2);
+        s.access_storage<typename TestFixture::Trait>(addr4, key1);
+        s.access_storage<typename TestFixture::Trait>(addr5, key2);
 
         nlohmann::json storage;
         auto const authorities =
             std::vector<std::optional<Address>>{addr4, addr5};
         auto const to = std::optional<Address>{addr3};
-        AccessListTracer tracer{storage, addr1, addr2, to, authorities};
+        AccessListTracer tracer{storage, addr1, addr2, to};
+        tracer.exclude_authorities(authorities);
         tracer.encode<typename TestFixture::Trait>(s);
 
-        auto const json_str = R"(
+        auto const *const json_str = R"(
             [
                 {
                     "address" : "0xc8ba32cab1757528daf49033e3673fae77dcf05d",
@@ -1096,7 +1118,7 @@ TYPED_TEST(TraitsTest, access_list_precompiles)
     TrieDb tdb{db};
     vm::VM vm;
 
-    commit_sequential(tdb, sd({}), Code{}, BlockHeader{.number = 0});
+    commit_sequential(tdb, StateDeltas({}), Code{}, BlockHeader{.number = 0});
 
     BlockState bs(tdb, vm);
 
@@ -1106,7 +1128,7 @@ TYPED_TEST(TraitsTest, access_list_precompiles)
         0x000000000000000000000000000000000000000b_address;
 
     auto const json_string = [] {
-        if constexpr (TestFixture::Trait::evm_rev() < MONAD_ETH_PRAGUE) {
+        if constexpr (!TestFixture::Trait::eip_2537_active()) {
             return R"(
                     [
                         {
@@ -1132,12 +1154,106 @@ TYPED_TEST(TraitsTest, access_list_precompiles)
         s.create_account_no_rollback(bls_g1_add);
 
         nlohmann::json storage;
-        auto const authorities = std::vector<std::optional<Address>>{};
         auto const to = std::optional<Address>{addr3};
-        AccessListTracer tracer{storage, addr1, addr2, to, authorities};
+        AccessListTracer tracer{storage, addr1, addr2, to};
         tracer.encode<typename TestFixture::Trait>(s);
 
         EXPECT_EQ(storage, nlohmann::json::parse(json_string));
+    }
+}
+
+// ExecuteTransaction finalizes before it runs the state tracer, so a contract
+// created and self-destructed to itself in one transaction is traced in its
+// finalized form: under EIP-8246 a preserved account showing only its balance
+// (nonce 0, no code and cleared storage are omitted), before EIP-8246 nothing
+// on either side.
+TYPED_TEST(TraitsTest, statediff_selfdestruct_same_tx_preserved)
+{
+    static constexpr auto from{
+        0xf8636377b7a998b51a3cf2bd711b870b3ab0ad56_address};
+    static constexpr uint64_t nonce = 25;
+    auto const created = create_contract_address(from, nonce);
+
+    mpt::Db db{std::make_unique<InMemoryMachine>()};
+    TrieDb tdb{db};
+    vm::VM vm;
+    BlockState bs{tdb, vm};
+    BlockMetrics metrics;
+
+    {
+        State state{bs, Incarnation{0, 0}};
+        state.add_to_balance(from, 20_ether);
+        state.set_nonce(from, nonce);
+        bs.merge(state);
+    }
+
+    // Initcode: PUSH1 1 PUSH1 0 SSTORE ADDRESS SELFDESTRUCT
+    auto const data = byte_string{0x60, 0x01, 0x60, 0x00, 0x55, 0x30, 0xff};
+
+    Transaction const tx{
+        .sc =
+            {
+                .signature =
+                    {
+                        .r =
+                            0x5fd883bb01a10915ebc06621b925bd6d624cb6768976b73c0d468b31f657d15b_u256,
+                        .s =
+                            0x121d855c539a23aadf6f06ac21165db1ad5efd261842e82a719c9863ca4ac04c_u256,
+                    },
+            },
+        .nonce = nonce,
+        .max_fee_per_gas = 1,
+        .gas_limit = 100'000,
+        .value = 1_ether,
+        .to = std::nullopt,
+        .data = data,
+    };
+
+    BlockHeader const header{};
+    BlockHashBufferFinalized const block_hash_buffer;
+
+    NoopCallTracer noop_call_tracer;
+    nlohmann::json diff;
+    StateTracer state_tracer = StateDiffTracer{diff};
+
+    boost::fibers::promise<void> prev_promise{};
+    auto prev = prev_promise.get_future();
+    prev_promise.set_value();
+
+    auto const chain_ctx =
+        ChainContext<typename TestFixture::Trait>::debug_empty();
+
+    auto const receipt = ExecuteTransaction<typename TestFixture::Trait>(
+        MonadTestnet{},
+        0,
+        tx,
+        from,
+        {},
+        header,
+        block_hash_buffer,
+        bs,
+        metrics,
+        prev,
+        noop_call_tracer,
+        state_tracer,
+        chain_ctx,
+        /*exec_recorder=*/nullptr)();
+
+    ASSERT_TRUE(receipt.has_value());
+    EXPECT_EQ(receipt.value().status, 1u);
+
+    ASSERT_TRUE(diff.contains("pre") && diff.contains("post")) << diff.dump();
+    auto const key = std::format("0x{}", to_hex(created));
+    EXPECT_FALSE(diff["pre"].contains(key)) << diff.dump();
+    if constexpr (TestFixture::Trait::eip_8246_active()) {
+        auto const *const json_str = R"({"balance":"0xde0b6b3a7640000"})";
+        EXPECT_EQ(
+            diff["post"].value(key, nlohmann::json{}),
+            nlohmann::json::parse(json_str))
+            << diff.dump();
+    }
+    else {
+        EXPECT_FALSE(diff["post"].contains(key)) << diff.dump();
     }
 }
 
@@ -1153,7 +1269,7 @@ TEST(PrestateTracer, prestate_access_storage)
     // Block 0
     commit_sequential(
         tdb,
-        sd(
+        StateDeltas(
             {{ADDR_A,
               StateDelta{
                   .account = {std::nullopt, a},
@@ -1170,9 +1286,9 @@ TEST(PrestateTracer, prestate_access_storage)
     // Touch some of the account's storage.
     // First access the account to bring it into the state object; this is a
     // prerequisite for accessing the storage.
-    EXPECT_EQ(s.access_account(ADDR_A), EVMC_ACCESS_COLD);
-    EXPECT_TRUE(s.original().find(ADDR_A) != s.original().end());
-    EXPECT_TRUE(s.current().find(ADDR_A) != s.current().end());
+    EXPECT_EQ(s.access_account(ADDR_A), AccessStatus::Cold);
+    EXPECT_TRUE(s.original().contains(ADDR_A));
+    EXPECT_TRUE(s.current().contains(ADDR_A));
     EXPECT_EQ(s.get_storage(ADDR_A, key2), value2);
     {
         // Run prestate tracer
@@ -1180,7 +1296,7 @@ TEST(PrestateTracer, prestate_access_storage)
         trace::PrestateTracer tracer{trace, ADDR_A};
         tracer.encode(s.original(), s);
 
-        auto const json_str = R"(
+        auto const *const json_str = R"(
         {
             "0x0000000000000000000000000000000000000100": {
                 "balance": "0x0",
@@ -1202,7 +1318,71 @@ TEST(PrestateTracer, prestate_access_storage)
 
         // We only read the storage, so no changes are recorded in the
         // statediff.
-        auto const json_str = R"(
+        auto const *const json_str = R"(
+        {
+            "post": {},
+            "pre": {}
+        })";
+
+        EXPECT_EQ(trace, nlohmann::json::parse(json_str));
+    }
+}
+
+TEST(PrestateTracer, prestate_access_zero_storage)
+{
+    // Setup matter
+    mpt::Db db{std::make_unique<InMemoryMachine>()};
+    TrieDb tdb{db};
+    vm::VM vm;
+
+    Account const a{.balance = 0, .nonce = 1};
+
+    // Block 0
+    commit_sequential(
+        tdb,
+        StateDeltas(
+            {{ADDR_A,
+              StateDelta{.account = {std::nullopt, a}, .storage = {}}}}),
+        {},
+        BlockHeader{.number = 0});
+
+    BlockState bs(tdb, vm);
+    State s(bs, Incarnation{0, 0});
+
+    // Regression from block 89733717 capture: reading an untouched slot must
+    // still include that slot with a zero value in prestate output.
+    EXPECT_EQ(s.access_account(ADDR_A), AccessStatus::Cold);
+    EXPECT_EQ(s.get_storage(ADDR_A, key8), bytes32_t{});
+
+    {
+        // Run prestate tracer
+        nlohmann::json trace;
+        trace::PrestateTracer tracer{trace, ADDR_A};
+        tracer.encode(s.original(), s);
+
+        auto const *const json_str = R"(
+        {
+            "0x0000000000000000000000000000000000000100": {
+                "balance": "0x0",
+                "nonce": 1,
+                "storage": {
+                    "0x1bcaa6207d1a05724c223335b6fe7af41a8e8ae2c0b6d737b05fe9abb98ee02b": "0x0000000000000000000000000000000000000000000000000000000000000000"
+                }
+            }
+        })";
+
+        EXPECT_EQ(trace, nlohmann::json::parse(json_str));
+    }
+
+    {
+        // Run statediff tracer
+        nlohmann::json trace;
+        trace::StateDiffTracer tracer{trace};
+        tracer.encode(tracer.trace(s), s);
+
+        // We only read the storage, so no changes are recorded in the
+        // statediff.
+        auto const *const json_str = R"(
         {
             "post": {},
             "pre": {}
@@ -1224,7 +1404,9 @@ TEST(PrestateTracer, prestate_retain_beneficiary_set_storage)
     // Block 0
     commit_sequential(
         tdb,
-        sd({{ADDR_A, StateDelta{.account = {std::nullopt, a}, .storage = {}}}}),
+        StateDeltas(
+            {{ADDR_A,
+              StateDelta{.account = {std::nullopt, a}, .storage = {}}}}),
         {},
         BlockHeader{.number = 0});
 
@@ -1241,11 +1423,14 @@ TEST(PrestateTracer, prestate_retain_beneficiary_set_storage)
         trace::PrestateTracer tracer{trace, ADDR_A};
         tracer.encode(s.original(), s);
 
-        auto const json_str = R"(
+        auto const *const json_str = R"(
         {
             "0x0000000000000000000000000000000000000100":{
                 "balance": "0x0",
-                "nonce": 1
+                "nonce": 1,
+                "storage": {
+                    "0x00000000000000000000000000000000000000000000000000000000cafebabe": "0x0000000000000000000000000000000000000000000000000000000000000000"
+                }
             }
 
         })";
@@ -1259,7 +1444,7 @@ TEST(PrestateTracer, prestate_retain_beneficiary_set_storage)
         trace::StateDiffTracer tracer{trace};
         tracer.encode(tracer.trace(s), s);
 
-        auto const json_str = R"(
+        auto const *const json_str = R"(
         {
             "post": {
                 "0x0000000000000000000000000000000000000100": {
@@ -1292,7 +1477,7 @@ TEST(PrestateTracer, prestate_retain_beneficiary_modified_storage)
     // Block 0
     commit_sequential(
         tdb,
-        sd(
+        StateDeltas(
             {{ADDR_A,
               StateDelta{
                   .account = {std::nullopt, a},
@@ -1313,7 +1498,7 @@ TEST(PrestateTracer, prestate_retain_beneficiary_modified_storage)
         trace::PrestateTracer tracer{trace, ADDR_A};
         tracer.encode(s.original(), s);
 
-        auto const json_str = R"(
+        auto const *const json_str = R"(
         {
             "0x0000000000000000000000000000000000000100":{
                 "balance":"0x0",
@@ -1333,7 +1518,7 @@ TEST(PrestateTracer, prestate_retain_beneficiary_modified_storage)
         trace::StateDiffTracer tracer{trace};
         tracer.encode(tracer.trace(s), s);
 
-        auto const json_str = R"(
+        auto const *const json_str = R"(
         {
             "post": {
                 "0x0000000000000000000000000000000000000100": {
@@ -1369,7 +1554,9 @@ TEST(PrestateTracer, prestate_retain_beneficiary_modified_balance)
     // Block 0
     commit_sequential(
         tdb,
-        sd({{ADDR_A, StateDelta{.account = {std::nullopt, a}, .storage = {}}}}),
+        StateDeltas(
+            {{ADDR_A,
+              StateDelta{.account = {std::nullopt, a}, .storage = {}}}}),
         {},
         BlockHeader{.number = 0});
 
@@ -1388,7 +1575,7 @@ TEST(PrestateTracer, prestate_retain_beneficiary_modified_balance)
         // Run tracer
         tracer.encode(s.original(), s);
 
-        auto const json_str = R"(
+        auto const *const json_str = R"(
         {
             "0x0000000000000000000000000000000000000100":{
                 "balance":"0x0",
@@ -1408,7 +1595,7 @@ TEST(PrestateTracer, prestate_retain_beneficiary_modified_balance)
         // Run tracer
         tracer.encode(tracer.trace(s), s);
 
-        auto const json_str = R"(
+        auto const *const json_str = R"(
         {
             "post": {
                 "0x0000000000000000000000000000000000000100":{
@@ -1439,7 +1626,9 @@ TEST(PrestateTracer, prestate_retain_beneficiary_modified_nonce)
     // Block 0
     commit_sequential(
         tdb,
-        sd({{ADDR_A, StateDelta{.account = {std::nullopt, a}, .storage = {}}}}),
+        StateDeltas(
+            {{ADDR_A,
+              StateDelta{.account = {std::nullopt, a}, .storage = {}}}}),
         {},
         BlockHeader{.number = 0});
 
@@ -1456,7 +1645,7 @@ TEST(PrestateTracer, prestate_retain_beneficiary_modified_nonce)
         trace::PrestateTracer tracer{trace, ADDR_A};
         tracer.encode(s.original(), s);
 
-        auto const json_str = R"(
+        auto const *const json_str = R"(
         {
             "0x0000000000000000000000000000000000000100":{
                 "balance":"0x0",
@@ -1474,7 +1663,7 @@ TEST(PrestateTracer, prestate_retain_beneficiary_modified_nonce)
         trace::StateDiffTracer tracer{trace};
         tracer.encode(tracer.trace(s), s);
 
-        auto const json_str = R"(
+        auto const *const json_str = R"(
         {
             "post": {
                 "0x0000000000000000000000000000000000000100": {
@@ -1505,7 +1694,9 @@ TEST(PrestateTracer, prestate_retain_beneficiary_modified_code_hash)
     // Block 0
     commit_sequential(
         tdb,
-        sd({{ADDR_A, StateDelta{.account = {std::nullopt, a}, .storage = {}}}}),
+        StateDeltas(
+            {{ADDR_A,
+              StateDelta{.account = {std::nullopt, a}, .storage = {}}}}),
         Code{{A_CODE_HASH, A_ICODE}},
         BlockHeader{.number = 0});
 
@@ -1523,7 +1714,7 @@ TEST(PrestateTracer, prestate_retain_beneficiary_modified_code_hash)
         trace::PrestateTracer tracer{trace, ADDR_A};
         tracer.encode(s.original(), s);
 
-        auto const json_str = R"(
+        auto const *const json_str = R"(
         {
             "0x0000000000000000000000000000000000000100":{
                 "balance":"0x0",
@@ -1541,7 +1732,7 @@ TEST(PrestateTracer, prestate_retain_beneficiary_modified_code_hash)
         trace::StateDiffTracer tracer{trace};
         tracer.encode(tracer.trace(s), s);
 
-        auto const json_str = R"(
+        auto const *const json_str = R"(
         {
             "post": {
                 "0x0000000000000000000000000000000000000100": {
@@ -1574,7 +1765,7 @@ TEST(PrestateTracer, prestate_retain_beneficiary_access_storage)
     // Block 0
     commit_sequential(
         tdb,
-        sd(
+        StateDeltas(
             {{ADDR_A,
               StateDelta{
                   .account = {std::nullopt, a},
@@ -1591,9 +1782,9 @@ TEST(PrestateTracer, prestate_retain_beneficiary_access_storage)
     // Touch some of the account's storage.
     // First access the account to bring it into the state object; this is a
     // prerequisite for accessing the storage.
-    EXPECT_EQ(s.access_account(ADDR_A), EVMC_ACCESS_COLD);
-    EXPECT_TRUE(s.original().find(ADDR_A) != s.original().end());
-    EXPECT_TRUE(s.current().find(ADDR_A) != s.current().end());
+    EXPECT_EQ(s.access_account(ADDR_A), AccessStatus::Cold);
+    EXPECT_TRUE(s.original().contains(ADDR_A));
+    EXPECT_TRUE(s.current().contains(ADDR_A));
     EXPECT_EQ(s.get_storage(ADDR_A, key2), value2);
     {
         // Run prestate tracer
@@ -1601,7 +1792,7 @@ TEST(PrestateTracer, prestate_retain_beneficiary_access_storage)
         trace::PrestateTracer tracer{trace, ADDR_A};
         tracer.encode(s.original(), s);
 
-        auto const json_str = R"(
+        auto const *const json_str = R"(
         {
             "0x0000000000000000000000000000000000000100": {
                 "balance": "0x0",
@@ -1623,7 +1814,7 @@ TEST(PrestateTracer, prestate_retain_beneficiary_access_storage)
 
         // We only read the storage, so no changes are recorded in the
         // statediff.
-        auto const json_str = R"(
+        auto const *const json_str = R"(
         {
             "post": {},
             "pre": {}
@@ -1645,7 +1836,9 @@ TEST(PrestateTracer, prestate_omit_beneficiary)
     // Block 0
     commit_sequential(
         tdb,
-        sd({{ADDR_A, StateDelta{.account = {std::nullopt, a}, .storage = {}}}}),
+        StateDeltas(
+            {{ADDR_A,
+              StateDelta{.account = {std::nullopt, a}, .storage = {}}}}),
         {},
         BlockHeader{.number = 0});
 
@@ -1655,9 +1848,9 @@ TEST(PrestateTracer, prestate_omit_beneficiary)
 
     // Touch the account, so it shows up in `state.original` and
     // `state.current`.
-    EXPECT_EQ(s.access_account(ADDR_A), EVMC_ACCESS_COLD);
-    EXPECT_TRUE(s.original().find(ADDR_A) != s.original().end());
-    EXPECT_TRUE(s.current().find(ADDR_A) != s.current().end());
+    EXPECT_EQ(s.access_account(ADDR_A), AccessStatus::Cold);
+    EXPECT_TRUE(s.original().contains(ADDR_A));
+    EXPECT_TRUE(s.current().contains(ADDR_A));
 
     {
         // Run prestate tracer
@@ -1665,7 +1858,7 @@ TEST(PrestateTracer, prestate_omit_beneficiary)
         trace::PrestateTracer tracer{trace, ADDR_A};
         tracer.encode(s.original(), s);
 
-        auto const json_str = "null";
+        auto const *const json_str = "null";
 
         EXPECT_EQ(trace, nlohmann::json::parse(json_str));
     }
@@ -1676,7 +1869,7 @@ TEST(PrestateTracer, prestate_omit_beneficiary)
         trace::StateDiffTracer tracer{trace};
         tracer.encode(tracer.trace(s), s);
 
-        auto const json_str = R"(
+        auto const *const json_str = R"(
         {
             "post": {},
             "pre": {}
@@ -1693,19 +1886,19 @@ TEST(PrestateTracer, prestate_empty_block_no_reward)
     TrieDb tdb{db};
     vm::VM vm;
 
-    BlockHeader header{.number = 0, .beneficiary = ADDR_A};
+    BlockHeader const header{.number = 0, .beneficiary = ADDR_A};
     Block const block{header, {}, {}};
 
     // Block 0
-    commit_sequential(tdb, sd({}), {}, header);
+    commit_sequential(tdb, StateDeltas({}), {}, header);
 
     BlockState bs(tdb, vm);
     State s(bs, Incarnation{0, 0});
 
     // Apply block reward.
     apply_block_reward<MonadTraits<MONAD_NEXT>>(s, block);
-    EXPECT_TRUE(s.original().find(ADDR_A) == s.original().end());
-    EXPECT_TRUE(s.current().find(ADDR_A) == s.current().end());
+    EXPECT_FALSE(s.original().contains(ADDR_A));
+    EXPECT_FALSE(s.current().contains(ADDR_A));
 
     {
         // Run prestate tracer
@@ -1713,7 +1906,7 @@ TEST(PrestateTracer, prestate_empty_block_no_reward)
         trace::PrestateTracer tracer{trace, ADDR_A};
         tracer.encode(s.original(), s);
 
-        auto const json_str = "null";
+        auto const *const json_str = "null";
 
         EXPECT_EQ(trace, nlohmann::json::parse(json_str));
     }
@@ -1724,7 +1917,7 @@ TEST(PrestateTracer, prestate_empty_block_no_reward)
         trace::StateDiffTracer tracer{trace};
         tracer.encode(tracer.trace(s), s);
 
-        auto const json_str = R"(
+        auto const *const json_str = R"(
         {
             "post": {},
             "pre": {}
@@ -1741,8 +1934,8 @@ TEST(PrestateTracer, prestate_empty_block_no_reward)
 // asserts that the recorded codes map contains the (code_hash, intercode)
 // pair that the site is responsible for. The sites are:
 //
-//   1. EvmcHostBase::get_code_size  (EXTCODESIZE host hook)
-//   2. EvmcHostBase::copy_code       (EXTCODECOPY host hook)
+//   1. StateHostBase::get_code_size  (EXTCODESIZE host hook)
+//   2. StateHostBase::copy_code       (EXTCODECOPY host hook)
 //   3. execute_call_message          (called contract code, per CALL)
 //   4. system_call (via process_requests, EIP-7002/7251)
 //   5. validate_ethereum_transaction (EIP-7702 sender code check)
@@ -1767,7 +1960,7 @@ namespace
         monad::vm::make_shared_intercode(SYSTEM_STUB_CODE);
 }
 
-// Site 1: EvmcHostBase::get_code_size
+// Site 1: StateHostBase::get_code_size
 TYPED_TEST(TraitsTest, code_tracer_records_extcodesize)
 {
     mpt::Db db{std::make_unique<InMemoryMachine>()};
@@ -1776,11 +1969,11 @@ TYPED_TEST(TraitsTest, code_tracer_records_extcodesize)
 
     commit_sequential(
         tdb,
-        sd(
-            {{ADDR_A,
-              StateDelta{
-                  .account =
-                      {std::nullopt, Account{.code_hash = A_CODE_HASH}}}}}),
+        StateDeltas{
+            {ADDR_A,
+             StateDelta{
+                 .account =
+                     {std::nullopt, Account{.code_hash = A_CODE_HASH}}}}},
         Code{{A_CODE_HASH, A_ICODE}},
         BlockHeader{.number = 0});
 
@@ -1794,7 +1987,7 @@ TYPED_TEST(TraitsTest, code_tracer_records_extcodesize)
         ChainContext<typename TestFixture::Trait>::debug_empty();
     uint256_t const base_fee{0};
     trace::StateTracer state_tracer = trace::CodeTracer{};
-    EvmcHost<typename TestFixture::Trait> host{
+    StateHost<typename TestFixture::Trait> const host{
         call_tracer,
         state_tracer,
         EMPTY_TX_CONTEXT,
@@ -1816,7 +2009,7 @@ TYPED_TEST(TraitsTest, code_tracer_records_extcodesize)
         byte_string_view(A_ICODE->code(), A_ICODE->size()));
 }
 
-// Site 2: EvmcHostBase::copy_code
+// Site 2: StateHostBase::copy_code
 TYPED_TEST(TraitsTest, code_tracer_records_extcodecopy)
 {
     mpt::Db db{std::make_unique<InMemoryMachine>()};
@@ -1825,11 +2018,11 @@ TYPED_TEST(TraitsTest, code_tracer_records_extcodecopy)
 
     commit_sequential(
         tdb,
-        sd(
-            {{ADDR_A,
-              StateDelta{
-                  .account =
-                      {std::nullopt, Account{.code_hash = A_CODE_HASH}}}}}),
+        StateDeltas{
+            {ADDR_A,
+             StateDelta{
+                 .account =
+                     {std::nullopt, Account{.code_hash = A_CODE_HASH}}}}},
         Code{{A_CODE_HASH, A_ICODE}},
         BlockHeader{.number = 0});
 
@@ -1843,7 +2036,7 @@ TYPED_TEST(TraitsTest, code_tracer_records_extcodecopy)
         ChainContext<typename TestFixture::Trait>::debug_empty();
     uint256_t const base_fee{0};
     trace::StateTracer state_tracer = trace::CodeTracer{};
-    EvmcHost<typename TestFixture::Trait> host{
+    StateHost<typename TestFixture::Trait> const host{
         call_tracer,
         state_tracer,
         EMPTY_TX_CONTEXT,
@@ -1880,14 +2073,15 @@ TYPED_TEST(TraitsTest, code_tracer_records_called_contract_code)
 
     commit_sequential(
         tdb,
-        sd({{ADDR_A,
+        StateDeltas{
+            {ADDR_A,
              StateDelta{
                  .account =
                      {std::nullopt, Account{.balance = 10'000'000'000}}}},
             {ADDR_B,
              StateDelta{
                  .account =
-                     {std::nullopt, Account{.code_hash = B_CODE_HASH}}}}}),
+                     {std::nullopt, Account{.code_hash = B_CODE_HASH}}}}},
         Code{{B_CODE_HASH, B_ICODE}},
         BlockHeader{.number = 0});
 
@@ -1901,7 +2095,7 @@ TYPED_TEST(TraitsTest, code_tracer_records_called_contract_code)
         ChainContext<typename TestFixture::Trait>::debug_empty();
     uint256_t const base_fee{0};
     trace::StateTracer state_tracer = trace::CodeTracer{};
-    EvmcHost<typename TestFixture::Trait> host{
+    StateHost<typename TestFixture::Trait> host{
         call_tracer,
         state_tracer,
         EMPTY_TX_CONTEXT,
@@ -1915,8 +2109,8 @@ TYPED_TEST(TraitsTest, code_tracer_records_called_contract_code)
     // depth = 1 to bypass the depth-0 reserve-balance revert path; we want
     // to isolate execute_call_message's own code-read here.
     auto msg_memory = vm.message_memory_ref();
-    evmc_message const msg{
-        .kind = EVMC_CALL,
+    vm::Message const msg{
+        .kind = vm::CallKind::Call,
         .depth = 1,
         .gas = 1'000'000,
         .recipient = ADDR_B,
@@ -1951,7 +2145,8 @@ TYPED_TEST(TraitsTest, code_tracer_records_system_contract_code)
 
         commit_sequential(
             tdb,
-            sd({{WITHDRAWAL_REQUEST_ADDRESS,
+            StateDeltas{
+                {WITHDRAWAL_REQUEST_ADDRESS,
                  StateDelta{
                      .account =
                          {std::nullopt,
@@ -1960,7 +2155,7 @@ TYPED_TEST(TraitsTest, code_tracer_records_system_contract_code)
                  StateDelta{
                      .account =
                          {std::nullopt,
-                          Account{.code_hash = SYSTEM_STUB_CODE_HASH}}}}}),
+                          Account{.code_hash = SYSTEM_STUB_CODE_HASH}}}}},
             Code{{SYSTEM_STUB_CODE_HASH, SYSTEM_STUB_ICODE}},
             BlockHeader{.number = 0});
 
@@ -1998,7 +2193,7 @@ TYPED_TEST(TraitsTest, code_tracer_records_system_contract_code)
 // Site 5: validate_ethereum_transaction records sender code on EIP-7702 check
 TYPED_TEST(TraitsTest, code_tracer_records_sender_code_in_validate)
 {
-    if constexpr (TestFixture::Trait::evm_rev() < MONAD_ETH_PRAGUE) {
+    if constexpr (!TestFixture::Trait::eip_7702_active()) {
         GTEST_SKIP() << "EIP-7702 sender code read requires Prague+";
     }
     else {
@@ -2011,14 +2206,14 @@ TYPED_TEST(TraitsTest, code_tracer_records_sender_code_in_validate)
         // but the read site still records --- which is the property under test.
         commit_sequential(
             tdb,
-            sd(
-                {{ADDR_A,
-                  StateDelta{
-                      .account =
-                          {std::nullopt,
-                           Account{
-                               .balance = 100'000'000'000'000'000,
-                               .code_hash = C_CODE_HASH}}}}}),
+            StateDeltas{
+                {ADDR_A,
+                 StateDelta{
+                     .account =
+                         {std::nullopt,
+                          Account{
+                              .balance = 100'000'000'000'000'000,
+                              .code_hash = C_CODE_HASH}}}}},
             Code{{C_CODE_HASH, C_ICODE}},
             BlockHeader{.number = 0});
 
@@ -2028,7 +2223,7 @@ TYPED_TEST(TraitsTest, code_tracer_records_sender_code_in_validate)
         Transaction const tx{.gas_limit = 60'500};
         trace::StateTracer state_tracer = trace::CodeTracer{};
         (void)validate_ethereum_transaction<typename TestFixture::Trait>(
-            tx, ADDR_A, state, state_tracer);
+            tx, ADDR_A, state, state_tracer, ExecutionMode{});
 
         auto const &codes = std::get<trace::CodeTracer>(state_tracer).codes;
         auto const it = codes.find(C_CODE_HASH);
@@ -2054,7 +2249,7 @@ TYPED_TEST(TraitsTest, code_tracer_records_sender_code_in_validate)
 // covered by the witness-generation integration tests.
 TYPED_TEST(EvmTraitsTest, code_tracer_records_authorization_code)
 {
-    if constexpr (TestFixture::Trait::evm_rev() < MONAD_ETH_PRAGUE) {
+    if constexpr (!TestFixture::Trait::eip_7702_active()) {
         GTEST_SKIP() << "EIP-7702 authority code read requires Prague+";
     }
     else {
@@ -2064,7 +2259,8 @@ TYPED_TEST(EvmTraitsTest, code_tracer_records_authorization_code)
 
         commit_sequential(
             tdb,
-            sd({{ADDR_A,
+            StateDeltas{
+                {ADDR_A,
                  StateDelta{
                      .account =
                          {std::nullopt,
@@ -2074,7 +2270,7 @@ TYPED_TEST(EvmTraitsTest, code_tracer_records_authorization_code)
                 {ADDR_B,
                  StateDelta{
                      .account =
-                         {std::nullopt, Account{.code_hash = B_CODE_HASH}}}}}),
+                         {std::nullopt, Account{.code_hash = B_CODE_HASH}}}}},
             Code{{B_CODE_HASH, B_ICODE}},
             BlockHeader{.number = 0});
 
@@ -2104,7 +2300,7 @@ TYPED_TEST(EvmTraitsTest, code_tracer_records_authorization_code)
             ChainContext<typename TestFixture::Trait>::debug_empty();
         uint256_t const base_fee{0};
         trace::StateTracer state_tracer = trace::CodeTracer{};
-        EvmcHost<typename TestFixture::Trait> host{
+        StateHost<typename TestFixture::Trait> host{
             call_tracer,
             state_tracer,
             EMPTY_TX_CONTEXT,
@@ -2145,7 +2341,7 @@ TYPED_TEST(EvmTraitsTest, code_tracer_records_authorization_code)
 TYPED_TEST(MonadTraitsTest, code_tracer_records_reserve_balance_code)
 {
     using Trait = typename TestFixture::Trait;
-    if (TestFixture::REV < MONAD_FOUR) {
+    if (!Trait::reserve_balance_active()) {
         GTEST_SKIP() << "reserve-balance code reads are MONAD_FOUR+ only";
     }
 
@@ -2157,7 +2353,8 @@ TYPED_TEST(MonadTraitsTest, code_tracer_records_reserve_balance_code)
 
     commit_sequential(
         tdb,
-        sd({{SENDER,
+        StateDeltas{
+            {SENDER,
              StateDelta{
                  .account =
                      {std::nullopt,
@@ -2168,8 +2365,7 @@ TYPED_TEST(MonadTraitsTest, code_tracer_records_reserve_balance_code)
              StateDelta{
                  .account =
                      {std::nullopt,
-                      Account{
-                          .balance = 100'000, .code_hash = B_CODE_HASH}}}}}),
+                      Account{.balance = 100'000, .code_hash = B_CODE_HASH}}}}},
         Code{{A_CODE_HASH, A_ICODE}, {B_CODE_HASH, B_ICODE}},
         BlockHeader{.number = 0});
 
@@ -2223,4 +2419,334 @@ TYPED_TEST(MonadTraitsTest, code_tracer_records_reserve_balance_code)
     EXPECT_EQ(
         byte_string_view(it_b->second->code(), it_b->second->size()),
         byte_string_view(B_ICODE->code(), B_ICODE->size()));
+}
+
+// Under MIP-8 (mip_8_active), eth_createAccessList deduplicates storage keys
+// to one minimum-slot representative per page.
+
+TYPED_TEST(MonadTraitsTest, access_list_page_dedup_same_page)
+{
+    if constexpr (!TestFixture::Trait::mip_8_active()) {
+        GTEST_SKIP() << "page-gas dedup only active when mip_8_active";
+    }
+
+    mpt::Db db{std::make_unique<InMemoryMachine>()};
+    TrieDb tdb{db};
+    vm::VM vm;
+
+    commit_sequential(tdb, StateDeltas({}), Code{}, BlockHeader{.number = 0});
+
+    BlockState bs(tdb, vm);
+    State s(bs, Incarnation{0, 0});
+
+    s.create_account_no_rollback(addr1);
+    s.create_account_no_rollback(addr2);
+    s.create_account_no_rollback(addr3);
+    s.create_account_no_rollback(addr4);
+
+    // key4 (0x...00) and page0_slot1 (0x...01) are on the same page (both <
+    // 128)
+    s.access_storage<typename TestFixture::Trait>(addr4, key4);
+    s.access_storage<typename TestFixture::Trait>(addr4, page0_slot1);
+
+    nlohmann::json storage;
+    auto const to = std::optional<Address>{addr3};
+    AccessListTracer tracer{storage, addr1, addr2, to};
+    tracer.encode<typename TestFixture::Trait>(s);
+
+    auto const *const json_str = R"([
+        {
+            "address": "0xc8ba32cab1757528daf49033e3673fae77dcf05d",
+            "storageKeys": [
+                "0x0000000000000000000000000000000000000000000000000000000000000000"
+            ]
+        }
+    ])";
+
+    EXPECT_EQ(storage, nlohmann::json::parse(json_str));
+}
+
+TYPED_TEST(MonadTraitsTest, access_list_page_dedup_same_page_three_slots)
+{
+    if constexpr (!TestFixture::Trait::mip_8_active()) {
+        GTEST_SKIP() << "page-gas dedup only active when mip_8_active";
+    }
+
+    mpt::Db db{std::make_unique<InMemoryMachine>()};
+    TrieDb tdb{db};
+    vm::VM vm;
+
+    commit_sequential(tdb, StateDeltas({}), Code{}, BlockHeader{.number = 0});
+
+    BlockState bs(tdb, vm);
+    State s(bs, Incarnation{0, 0});
+
+    s.create_account_no_rollback(addr1);
+    s.create_account_no_rollback(addr2);
+    s.create_account_no_rollback(addr3);
+    s.create_account_no_rollback(addr4);
+
+    // Slots 0, 1, 2 are all on page 0; only slot 0 should survive.
+    constexpr auto page0_slot2 =
+        0x0000000000000000000000000000000000000000000000000000000000000002_bytes32;
+    s.access_storage<typename TestFixture::Trait>(addr4, key4);
+    s.access_storage<typename TestFixture::Trait>(addr4, page0_slot1);
+    s.access_storage<typename TestFixture::Trait>(addr4, page0_slot2);
+
+    nlohmann::json storage;
+    auto const to = std::optional<Address>{addr3};
+    AccessListTracer tracer{storage, addr1, addr2, to};
+    tracer.encode<typename TestFixture::Trait>(s);
+
+    auto const *const json_str = R"([
+        {
+            "address": "0xc8ba32cab1757528daf49033e3673fae77dcf05d",
+            "storageKeys": [
+                "0x0000000000000000000000000000000000000000000000000000000000000000"
+            ]
+        }
+    ])";
+
+    EXPECT_EQ(storage, nlohmann::json::parse(json_str));
+}
+
+TYPED_TEST(MonadTraitsTest, access_list_mip8_passthrough_two_addresses)
+{
+    if constexpr (!TestFixture::Trait::mip_8_active()) {
+        GTEST_SKIP() << "page-gas dedup only active when mip_8_active";
+    }
+
+    mpt::Db db{std::make_unique<InMemoryMachine>()};
+    TrieDb tdb{db};
+    vm::VM vm;
+
+    commit_sequential(tdb, StateDeltas({}), Code{}, BlockHeader{.number = 0});
+
+    BlockState bs(tdb, vm);
+    State s(bs, Incarnation{0, 0});
+
+    s.create_account_no_rollback(addr1);
+    s.create_account_no_rollback(addr2);
+    s.create_account_no_rollback(addr3);
+    s.create_account_no_rollback(addr4);
+    s.create_account_no_rollback(addr5);
+
+    // Two addresses each with one slot in page-gas mode; both must appear in
+    // the output unchanged (no dedup occurs because each address sees only one
+    // slot).
+    s.access_storage<typename TestFixture::Trait>(addr4, key4);
+    s.access_storage<typename TestFixture::Trait>(addr5, page1_slot0);
+
+    nlohmann::json storage;
+    auto const to = std::optional<Address>{addr3};
+    AccessListTracer tracer{storage, addr1, addr2, to};
+    tracer.encode<typename TestFixture::Trait>(s);
+
+    // Sort outer array by address for deterministic comparison
+    std::sort(storage.begin(), storage.end(), [](auto const &a, auto const &b) {
+        return a["address"] < b["address"];
+    });
+
+    auto const *const json_str = R"([
+        {
+            "address": "0xc8ba32cab1757528daf49033e3673fae77dcf05d",
+            "storageKeys": [
+                "0x0000000000000000000000000000000000000000000000000000000000000000"
+            ]
+        },
+        {
+            "address": "0xe02ad958162c9acb9c3eb90f67b02db21b10d3e0",
+            "storageKeys": [
+                "0x0000000000000000000000000000000000000000000000000000000000000080"
+            ]
+        }
+    ])";
+
+    EXPECT_EQ(storage, nlohmann::json::parse(json_str));
+}
+
+TYPED_TEST(MonadTraitsTest, access_list_page_dedup_one_addr_two_pages)
+{
+    if constexpr (!TestFixture::Trait::mip_8_active()) {
+        GTEST_SKIP() << "page-gas dedup only active when mip_8_active";
+    }
+
+    mpt::Db db{std::make_unique<InMemoryMachine>()};
+    TrieDb tdb{db};
+    vm::VM vm;
+
+    commit_sequential(tdb, StateDeltas({}), Code{}, BlockHeader{.number = 0});
+
+    BlockState bs(tdb, vm);
+    State s(bs, Incarnation{0, 0});
+
+    s.create_account_no_rollback(addr1);
+    s.create_account_no_rollback(addr2);
+    s.create_account_no_rollback(addr3);
+    s.create_account_no_rollback(addr4);
+
+    // key4 (0x...00, page 0) and page1_slot0 (0x...80 = 128, page 1) are on
+    // different pages under the same address — both representatives must
+    // survive
+    s.access_storage<typename TestFixture::Trait>(addr4, key4);
+    s.access_storage<typename TestFixture::Trait>(addr4, page1_slot0);
+
+    nlohmann::json storage;
+    auto const to = std::optional<Address>{addr3};
+    AccessListTracer tracer{storage, addr1, addr2, to};
+    tracer.encode<typename TestFixture::Trait>(s);
+
+    ASSERT_EQ(storage.size(), 1U);
+    EXPECT_EQ(
+        storage[0]["address"], "0xc8ba32cab1757528daf49033e3673fae77dcf05d");
+    auto two_page_keys = storage[0]["storageKeys"];
+    std::sort(two_page_keys.begin(), two_page_keys.end());
+    ASSERT_EQ(two_page_keys.size(), 2U);
+    EXPECT_EQ(
+        two_page_keys[0],
+        "0x0000000000000000000000000000000000000000000000000000000000000000");
+    EXPECT_EQ(
+        two_page_keys[1],
+        "0x0000000000000000000000000000000000000000000000000000000000000080");
+}
+
+TYPED_TEST(MonadTraitsTest, access_list_page_dedup_old_revision)
+{
+    if constexpr (TestFixture::Trait::mip_8_active()) {
+        GTEST_SKIP()
+            << "old-revision behaviour only tested before mip_8_active";
+    }
+
+    mpt::Db db{std::make_unique<InMemoryMachine>()};
+    TrieDb tdb{db};
+    vm::VM vm;
+
+    commit_sequential(tdb, StateDeltas({}), Code{}, BlockHeader{.number = 0});
+
+    BlockState bs(tdb, vm);
+    State s(bs, Incarnation{0, 0});
+
+    s.create_account_no_rollback(addr1);
+    s.create_account_no_rollback(addr2);
+    s.create_account_no_rollback(addr3);
+    s.create_account_no_rollback(addr4);
+
+    // Same page, but old revisions return all accessed slots unchanged
+    s.access_storage<typename TestFixture::Trait>(addr4, key4);
+    s.access_storage<typename TestFixture::Trait>(addr4, page0_slot1);
+
+    nlohmann::json storage;
+    auto const to = std::optional<Address>{addr3};
+    AccessListTracer tracer{storage, addr1, addr2, to};
+    tracer.encode<typename TestFixture::Trait>(s);
+
+    ASSERT_EQ(storage.size(), 1U);
+    EXPECT_EQ(
+        storage[0]["address"], "0xc8ba32cab1757528daf49033e3673fae77dcf05d");
+    auto old_keys = storage[0]["storageKeys"];
+    std::sort(old_keys.begin(), old_keys.end());
+    ASSERT_EQ(old_keys.size(), 2U);
+    EXPECT_EQ(
+        old_keys[0],
+        "0x0000000000000000000000000000000000000000000000000000000000000000");
+    EXPECT_EQ(
+        old_keys[1],
+        "0x0000000000000000000000000000000000000000000000000000000000000001");
+}
+
+TYPED_TEST(MonadTraitsTest, access_list_page_dedup_page_boundary)
+{
+    if constexpr (!TestFixture::Trait::mip_8_active()) {
+        GTEST_SKIP() << "page-gas dedup only active when mip_8_active";
+    }
+
+    mpt::Db db{std::make_unique<InMemoryMachine>()};
+    TrieDb tdb{db};
+    vm::VM vm;
+
+    commit_sequential(tdb, StateDeltas({}), Code{}, BlockHeader{.number = 0});
+
+    BlockState bs(tdb, vm);
+    State s(bs, Incarnation{0, 0});
+
+    s.create_account_no_rollback(addr1);
+    s.create_account_no_rollback(addr2);
+    s.create_account_no_rollback(addr3);
+    s.create_account_no_rollback(addr4);
+
+    // 0x7f (127) is the last slot on page 0; 0x80 (128) is the first slot on
+    // page 1. Both must survive deduplication since they are on different
+    // pages.
+    constexpr auto page0_last =
+        0x000000000000000000000000000000000000000000000000000000000000007f_bytes32;
+    s.access_storage<typename TestFixture::Trait>(addr4, page0_last);
+    s.access_storage<typename TestFixture::Trait>(addr4, page1_slot0);
+
+    nlohmann::json storage;
+    auto const to = std::optional<Address>{addr3};
+    AccessListTracer tracer{storage, addr1, addr2, to};
+    tracer.encode<typename TestFixture::Trait>(s);
+
+    ASSERT_EQ(storage.size(), 1U);
+    EXPECT_EQ(
+        storage[0]["address"], "0xc8ba32cab1757528daf49033e3673fae77dcf05d");
+    auto boundary_keys = storage[0]["storageKeys"];
+    std::sort(boundary_keys.begin(), boundary_keys.end());
+    ASSERT_EQ(boundary_keys.size(), 2U);
+    EXPECT_EQ(
+        boundary_keys[0],
+        "0x000000000000000000000000000000000000000000000000000000000000007f");
+    EXPECT_EQ(
+        boundary_keys[1],
+        "0x0000000000000000000000000000000000000000000000000000000000000080");
+}
+
+TYPED_TEST(MonadTraitsTest, access_list_page_dedup_multi_byte_page_boundary)
+{
+    if constexpr (!TestFixture::Trait::mip_8_active()) {
+        GTEST_SKIP() << "page-gas dedup only active when mip_8_active";
+    }
+
+    mpt::Db db{std::make_unique<InMemoryMachine>()};
+    TrieDb tdb{db};
+    vm::VM vm;
+
+    commit_sequential(tdb, StateDeltas({}), Code{}, BlockHeader{.number = 0});
+
+    BlockState bs(tdb, vm);
+    State s(bs, Incarnation{0, 0});
+
+    s.create_account_no_rollback(addr1);
+    s.create_account_no_rollback(addr2);
+    s.create_account_no_rollback(addr3);
+    s.create_account_no_rollback(addr4);
+
+    // 0x00ff is the last slot on page 1; 0x0100 is the first slot on page 2.
+    // key.bytes[30] == 0x01 for slot 0x0100, so the carry term
+    // (key.bytes[i-1] << 1) is non-zero — exercising cross-byte shifting.
+    // Both slots must survive deduplication since they are on different pages.
+    constexpr auto page1_last =
+        0x00000000000000000000000000000000000000000000000000000000000000ff_bytes32;
+    constexpr auto page2_first =
+        0x0000000000000000000000000000000000000000000000000000000000000100_bytes32;
+    s.access_storage<typename TestFixture::Trait>(addr4, page1_last);
+    s.access_storage<typename TestFixture::Trait>(addr4, page2_first);
+
+    nlohmann::json storage;
+    auto const to = std::optional<Address>{addr3};
+    AccessListTracer tracer{storage, addr1, addr2, to};
+    tracer.encode<typename TestFixture::Trait>(s);
+
+    ASSERT_EQ(storage.size(), 1U);
+    EXPECT_EQ(
+        storage[0]["address"], "0xc8ba32cab1757528daf49033e3673fae77dcf05d");
+    auto boundary_keys = storage[0]["storageKeys"];
+    std::sort(boundary_keys.begin(), boundary_keys.end());
+    ASSERT_EQ(boundary_keys.size(), 2U);
+    EXPECT_EQ(
+        boundary_keys[0],
+        "0x00000000000000000000000000000000000000000000000000000000000000ff");
+    EXPECT_EQ(
+        boundary_keys[1],
+        "0x0000000000000000000000000000000000000000000000000000000000000100");
 }

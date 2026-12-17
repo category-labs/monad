@@ -15,28 +15,35 @@
 
 #include <category/async/io.hpp>
 #include <category/core/assert.h>
-#include <category/core/basic_formatter.hpp>
 #include <category/core/byte_string.hpp>
 #include <category/core/config.hpp>
 #include <category/core/keccak.hpp>
+#include <category/core/likely.h>
 #include <category/core/log.hpp>
 #include <category/core/runtime/unaligned.hpp>
-#include <category/execution/ethereum/core/block.hpp>
+#include <category/crypto/keccak.h>
 #include <category/execution/ethereum/core/rlp/bytes_rlp.hpp>
 #include <category/execution/ethereum/db/util.hpp>
+#include <category/mpt/nibbles_view.hpp>
+#include <category/mpt/node.hpp>
+#include <category/mpt/node_cursor.hpp>
 #include <category/mpt/traverse.hpp>
+#include <category/mpt/util.hpp>
+#include <category/statesync/statesync_messages.h>
 #include <category/statesync/statesync_server.h>
 #include <category/statesync/statesync_server_context.hpp>
+#include <category/statesync/statesync_version.h>
+
+#include <quill/std/Chrono.h>
 
 #include <chrono>
-#include <fcntl.h>
-#include <mutex>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/un.h>
-#include <thread>
-#include <unistd.h>
 
 struct monad_statesync_server
 {
@@ -161,7 +168,8 @@ bool send_deletion(
     };
 
     for (uint64_t i = rq.old_target + 1; i <= rq.target; ++i) {
-        if (!ctx.deletions.for_each(i, fn)) {
+        auto const deletions = ctx.deletions.find(i);
+        if (!deletions) {
             LOG_INFO(
                 "Request failed: deletion not found for block={} "
                 "(old_target={}, "
@@ -170,6 +178,9 @@ bool send_deletion(
                 rq.old_target,
                 rq.target);
             return false;
+        }
+        for (auto const &deletion : *deletions) {
+            fn(deletion);
         }
     }
     return true;
@@ -200,11 +211,14 @@ bool statesync_server_handle_request(
         uint64_t until;
         uint64_t *num_upserts;
         uint64_t *upsert_bytes;
+        // peer speaks 1.3 or newer, so storage pages go out verbatim
+        bool emit_page_records;
 
         Traverse(
             monad_statesync_server *const sync, NibblesView const prefix,
             uint64_t const from, uint64_t const until,
-            uint64_t *const num_upserts, uint64_t *const upsert_bytes)
+            uint64_t *const num_upserts, uint64_t *const upsert_bytes,
+            bool const emit_page_records)
             : nibble{INVALID_BRANCH}
             , depth{0}
             , sync{sync}
@@ -213,6 +227,7 @@ bool statesync_server_handle_request(
             , until{until}
             , num_upserts{num_upserts}
             , upsert_bytes{upsert_bytes}
+            , emit_page_records{emit_page_records}
         {
         }
 
@@ -264,11 +279,11 @@ bool statesync_server_handle_request(
                                              unsigned char const *const v1 =
                                                  nullptr,
                                              uint64_t const size1 = 0) {
-                    uint64_t const size2 = node.value().size();
+                    auto const value = node.value();
                     sync->statesync_server_send_upsert(
-                        sync->net, type, v1, size1, node.value().data(), size2);
+                        sync->net, type, v1, size1, value.data(), value.size());
                     ++(*num_upserts);
-                    *upsert_bytes += size1 + size2;
+                    *upsert_bytes += size1 + value.size();
                 };
 
                 if (nibble == CODE_NIBBLE) {
@@ -282,10 +297,35 @@ bool statesync_server_handle_request(
                     }
                     else {
                         MONAD_ASSERT(depth == (HASH_SIZE * 2));
-                        send_upsert(
-                            SYNC_TYPE_UPSERT_STORAGE,
-                            reinterpret_cast<unsigned char *>(&addr),
-                            sizeof(addr));
+                        if (emit_page_records) {
+                            send_upsert(
+                                SYNC_TYPE_UPSERT_STORAGE_PAGE,
+                                reinterpret_cast<unsigned char const *>(&addr),
+                                sizeof(addr));
+                        }
+                        else {
+                            // A peer below 1.3 cannot decode page records:
+                            // expand the page into one slot-format upsert per
+                            // non-zero slot.
+                            auto const decoded =
+                                decode_storage_page_leaf(node.value());
+                            MONAD_ASSERT(decoded.has_value());
+                            for (auto const [slot_key, slot_val] :
+                                 decoded.value().slots()) {
+                                auto const entry =
+                                    encode_storage_db(slot_key, slot_val);
+                                sync->statesync_server_send_upsert(
+                                    sync->net,
+                                    SYNC_TYPE_UPSERT_STORAGE,
+                                    reinterpret_cast<unsigned char const *>(
+                                        &addr),
+                                    sizeof(addr),
+                                    entry.data(),
+                                    entry.size());
+                                ++(*num_upserts);
+                                *upsert_bytes += sizeof(addr) + entry.size();
+                            }
+                        }
                     }
                 }
             }
@@ -404,7 +444,8 @@ bool statesync_server_handle_request(
         rq.from,
         rq.until,
         &num_upserts,
-        &upsert_bytes);
+        &upsert_bytes,
+        rq.version >= MONAD_STATESYNC_VERSION_1_3);
     if (!db.traverse(finalized_root, traverse, rq.target)) {
         LOG_INFO(
             "Request failed: traverse failed for target={} prefix={} "

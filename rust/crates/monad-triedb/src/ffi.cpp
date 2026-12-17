@@ -18,20 +18,28 @@
 #include <category/core/byte_string.hpp>
 #include <category/core/log.hpp>
 #include <category/core/nibble.h>
+#include <category/execution/ethereum/db/util.hpp>
+#include <category/execution/monad/db/storage_page.hpp>
 #include <category/execution/monad/staking/read_valset.hpp>
 #include <category/mpt/db.hpp>
+#include <category/mpt/db_stats_shm.hpp>
+#include <category/mpt/detail/collected_stats.hpp>
 #include <category/mpt/ondisk_db_config.hpp>
 #include <category/mpt/traverse.hpp>
 #include <category/mpt/traverse_util.hpp>
+#include <category/mpt/util.hpp>
 
-#include <cassert>
+#include <quill/std/SystemError.h>
+
+#include <algorithm>
+#include <cstring>
 #include <filesystem>
 #include <iostream>
 #include <limits>
 #include <memory>
 #include <optional>
+#include <type_traits>
 #include <utility>
-#include <vector>
 
 struct TriedbRoInner
 {
@@ -39,15 +47,44 @@ struct TriedbRoInner
     monad::mpt::Db db;
     monad::mpt::AsyncContext async_ctx;
 
+    // Secondary timeline, opened when active. Both timelines share the one
+    // AsyncIOContext (an AsyncIO is one-per-thread). During the migration the
+    // secondary is the page-encoded backfill target; after page db gets
+    // promoted to primary, secondary becomes the frozen slot-encoded history
+    // that serves pre-cutoff versions the primary doesn't have. Versioned
+    // reads route primary first, then secondary (see db_for).
+    std::optional<monad::mpt::Db> secondary_db;
+    std::optional<monad::mpt::AsyncContext> secondary_async_ctx;
+
     explicit TriedbRoInner(
-        std::vector<std::filesystem::path> dbname_paths,
-        uint64_t const node_lru_max_mem)
+        std::filesystem::path dbname_path, uint64_t const node_lru_max_mem)
         : io_ctx{monad::mpt::ReadOnlyOnDiskDbConfig{
               .disable_mismatching_storage_pool_check = true,
-              .dbname_paths = std::move(dbname_paths)}}
+              .dbname_path = std::move(dbname_path)}}
         , db{io_ctx}
         , async_ctx{db, node_lru_max_mem}
     {
+        if (db.timeline_active(monad::mpt::timeline_id::secondary)) {
+            secondary_db.emplace(io_ctx, monad::mpt::timeline_id::secondary);
+            secondary_async_ctx.emplace(*secondary_db, node_lru_max_mem);
+        }
+    }
+
+    // The primary owns everything from its earliest version upward; only
+    // versions below that floor fall through to the secondary (the strictly
+    // older history). An empty primary reports INVALID_BLOCK_NUM (u64 max)
+    // as its earliest, which routes every version to the secondary.
+    monad::mpt::Db &db_for(uint64_t const version)
+    {
+        if (version >= db.get_earliest_version() || !secondary_db.has_value()) {
+            return db;
+        }
+        return *secondary_db;
+    }
+
+    monad::mpt::AsyncContext &async_ctx_for(uint64_t const version)
+    {
+        return (&db_for(version) == &db) ? async_ctx : *secondary_async_ctx;
     }
 };
 
@@ -73,32 +110,27 @@ namespace
 }
 
 int triedb_open(
-    char const *dbdirpath, TriedbRoInner **db, uint64_t const node_lru_max_mem)
+    char const *dbpath, TriedbRoInner **db, uint64_t const node_lru_max_mem)
 {
-    if (dbdirpath == nullptr || db == nullptr || *db != nullptr) {
+    if (dbpath == nullptr || db == nullptr || *db != nullptr) {
         return -1;
     }
 
-    std::vector<std::filesystem::path> paths;
     std::error_code ec;
-
-    if (std::filesystem::is_block_file(dbdirpath, ec)) {
-        paths.emplace_back(dbdirpath);
+    if (std::filesystem::is_directory(dbpath, ec)) {
+        LOG_ERROR(
+            "Database path {} is a directory, but a database is the single "
+            "storage device it lives on; name that device.",
+            dbpath);
+        return -2;
     }
-    else if (!ec) {
-        for (auto const &file :
-             std::filesystem::directory_iterator(dbdirpath, ec)) {
-            paths.emplace_back(file.path());
-        }
-    }
-
     if (ec) {
-        LOG_ERROR("Failed to inspect database path: {} ({})", dbdirpath, ec);
+        LOG_ERROR("Failed to inspect database path: {} ({})", dbpath, ec);
         return -2;
     }
 
     try {
-        *db = new TriedbRoInner{std::move(paths), node_lru_max_mem};
+        *db = new TriedbRoInner{dbpath, node_lru_max_mem};
     }
     catch (std::exception const &e) {
         std::cerr << e.what();
@@ -123,8 +155,8 @@ int triedb_read(
 
     *value = nullptr;
 
-    auto result =
-        db->db.find(key_to_nibbles_view(key, key_len_nibbles), block_id);
+    auto result = db->db_for(block_id).find(
+        key_to_nibbles_view(key, key_len_nibbles), block_id);
     if (!result.has_value()) {
         return -1;
     }
@@ -142,6 +174,215 @@ int triedb_read(
         *value = buf;
     }
     return value_len;
+}
+
+bool triedb_is_page_encoded(TriedbRoInner *const db)
+{
+    if (db == nullptr) {
+        return false;
+    }
+    return db->db.state_machine_type() == monad::mpt::state_machine_kind::monad;
+}
+
+uint8_t triedb_migration_phase(TriedbRoInner *const db)
+{
+    // Phase codes; must stay in sync with the contract in ffi.h and the Rust
+    // MigrationPhase mapping in lib.rs. The phase fully determines each
+    // timeline's encoding (see ffi.h), so readers derive both from it.
+    enum phase : uint8_t
+    {
+        legacy = 0,
+        dual_timeline = 1,
+        page_encoded = 2,
+        promoted = 3,
+    };
+
+    if (db == nullptr) {
+        return legacy;
+    }
+    bool const secondary_active =
+        db->db.timeline_active(monad::mpt::timeline_id::secondary);
+    if (db->db.state_machine_type() == monad::mpt::state_machine_kind::monad) {
+        return secondary_active ? promoted : page_encoded;
+    }
+    return secondary_active ? dual_timeline : legacy;
+}
+
+struct TriedbStatsReader
+{
+    monad::mpt::DbStatsReader reader;
+};
+
+int triedb_stats_open(
+    char const *const path, TriedbStatsReader **const stats_reader)
+{
+    if (path == nullptr || stats_reader == nullptr ||
+        *stats_reader != nullptr) {
+        return -1;
+    }
+
+    // Nothing may unwind into Rust across this extern "C" boundary: every
+    // allocating call belongs inside the try, non-std throws included.
+    try {
+        auto reader = monad::mpt::DbStatsReader::open(path);
+        if (!reader.has_value()) {
+            return -2;
+        }
+        *stats_reader = new TriedbStatsReader{std::move(*reader)};
+    }
+    catch (std::exception const &e) {
+        std::cerr << e.what();
+        return -3;
+    }
+    catch (...) {
+        std::cerr << "triedb_stats_open: unknown exception";
+        return -3;
+    }
+    return 0;
+}
+
+void triedb_stats_close(TriedbStatsReader *const stats_reader)
+{
+    delete stats_reader;
+}
+
+bool triedb_update_stats_read(
+    TriedbStatsReader *const stats_reader, triedb_update_stats *const out)
+{
+    static_assert(
+        sizeof(triedb_update_stats) ==
+        sizeof(monad::mpt::detail::TrieUpdateCollectedStats));
+
+    if (stats_reader == nullptr || out == nullptr) {
+        return false;
+    }
+
+    auto const stats = stats_reader->reader.read_update_stats();
+    if (!stats.has_value()) {
+        return false;
+    }
+
+    out->nodes_created_or_updated = stats->nodes_created_or_updated;
+    out->nreads_compaction = stats->nreads_compaction;
+    out->nreads_before_compact_offset_fast =
+        stats->nreads_before_compact_offset[0];
+    out->nreads_before_compact_offset_slow =
+        stats->nreads_before_compact_offset[1];
+    out->nreads_after_compact_offset_fast =
+        stats->nreads_after_compact_offset[0];
+    out->nreads_after_compact_offset_slow =
+        stats->nreads_after_compact_offset[1];
+    out->bytes_read_before_compact_offset_fast =
+        stats->bytes_read_before_compact_offset[0];
+    out->bytes_read_before_compact_offset_slow =
+        stats->bytes_read_before_compact_offset[1];
+    out->bytes_read_after_compact_offset_fast =
+        stats->bytes_read_after_compact_offset[0];
+    out->bytes_read_after_compact_offset_slow =
+        stats->bytes_read_after_compact_offset[1];
+    out->compacted_nodes_in_fast = stats->compacted_nodes_in_fast;
+    out->compacted_nodes_in_slow = stats->compacted_nodes_in_slow;
+    out->nodes_copied_fast_to_fast_for_fast =
+        stats->nodes_copied_fast_to_fast_for_fast;
+    out->nodes_copied_fast_to_fast_for_slow =
+        stats->nodes_copied_fast_to_fast_for_slow;
+    out->nodes_copied_slow_to_fast_for_slow =
+        stats->nodes_copied_slow_to_fast_for_slow;
+    out->compacted_bytes_in_fast = stats->compacted_bytes_in_fast;
+    out->compacted_bytes_in_slow = stats->compacted_bytes_in_slow;
+    out->bytes_copied_slow_to_fast_for_slow =
+        stats->bytes_copied_slow_to_fast_for_slow;
+    out->nodes_updated_expire = stats->nodes_updated_expire;
+    out->nreads_expire = stats->nreads_expire;
+    return true;
+}
+
+bool triedb_thread_idle_stats_read(
+    TriedbStatsReader *const stats_reader, triedb_thread_idle *const out,
+    size_t *const count)
+{
+    using monad::mpt::detail::ThreadIdleSection;
+    static_assert(
+        TRIEDB_THREAD_IDLE_MAX ==
+        std::extent_v<decltype(ThreadIdleSection::slots)>);
+    static_assert(
+        sizeof(triedb_thread_idle) ==
+        sizeof(monad::mpt::detail::ThreadIdleSlot));
+
+    if (stats_reader == nullptr || out == nullptr || count == nullptr) {
+        return false;
+    }
+    auto const section = stats_reader->reader.read_thread_idle();
+    if (!section.has_value()) {
+        return false;
+    }
+    for (uint32_t i = 0; i < section->count; ++i) {
+        std::memcpy(out[i].name, section->slots[i].name, sizeof(out[i].name));
+        out[i].name[sizeof(out[i].name) - 1] = '\0';
+        out[i].idle_ns = section->slots[i].idle_ns;
+        out[i].registered_at_ns = section->slots[i].registered_at_ns;
+    }
+    *count = section->count;
+    return true;
+}
+
+void triedb_storage_stats_read(
+    TriedbRoInner *const db, triedb_storage_stats *const out)
+{
+    if (out == nullptr) {
+        return;
+    }
+    *out = {0, 0};
+    if (db == nullptr) {
+        return;
+    }
+    auto const stats = db->db.get_storage_stats();
+    out->disk_capacity_bytes = stats.disk_capacity_bytes;
+    out->disk_used_bytes = stats.disk_used_bytes;
+}
+
+void triedb_compute_page_key(
+    uint8_t const *const slot_key, uint8_t *const out_page_key)
+{
+    monad::bytes32_t key;
+    memcpy(key.bytes, slot_key, sizeof(key.bytes));
+    auto const page_key = monad::compute_page_key(key);
+    memcpy(out_page_key, page_key.bytes, sizeof(page_key.bytes));
+}
+
+uint8_t triedb_compute_slot_offset(uint8_t const *const slot_key)
+{
+    monad::bytes32_t key;
+    memcpy(key.bytes, slot_key, sizeof(key.bytes));
+    return monad::compute_slot_offset(key);
+}
+
+bool triedb_decode_storage_page_slot(
+    uint8_t const *const leaf, size_t const leaf_len, uint8_t const offset,
+    uint8_t *const out_value)
+{
+    if (leaf == nullptr || out_value == nullptr) {
+        return false;
+    }
+    monad::byte_string_view enc{leaf, leaf_len};
+    auto const page_bytes = monad::decode_storage_db_ignore_key(enc);
+    if (page_bytes.has_error()) {
+        return false;
+    }
+    auto const page = monad::decode_storage_page(page_bytes.value());
+    if (page.has_error()) {
+        return false;
+    }
+    // offset is the slot key's low 7 bits (0..SLOT_OFFSET_MASK). Reject an
+    // out-of-range value rather than masking it: masking would silently read
+    // the wrong slot (e.g. 0x80 -> slot 0) and hide a caller bug, and indexing
+    // past the 128-slot page would be UB.
+    if (offset > monad::storage_page_t::SLOT_OFFSET_MASK) {
+        return false;
+    }
+    auto const slot = page.value()[offset];
+    memcpy(out_value, slot.bytes, sizeof(slot.bytes));
+    return true;
 }
 
 namespace
@@ -193,7 +434,7 @@ void triedb_async_read(
 {
     auto *state = new auto(monad::async::connect(
         monad::mpt::make_get_sender(
-            &db->async_ctx,
+            &db->async_ctx_for(block_id),
             key_to_nibbles_view(key, key_len_nibbles),
             block_id),
         AsyncReadReceiver{callback, user}));
@@ -230,8 +471,10 @@ namespace
                 node.path_nibble_view());
 
             if (node.has_value()) { // node is a leaf
-                assert(
-                    (path_.nibble_size() & 1) == 0); // assert even nibble size
+                MONAD_ASSERT_PRINTF(
+                    (path_.nibble_size() & 1) == 0,
+                    "Only supported for even length paths but got %u nibbles",
+                    path_.nibble_size());
                 size_t const path_bytes = path_.nibble_size() / 2;
                 auto path_data = std::make_unique<uint8_t[]>(path_bytes);
 
@@ -343,7 +586,8 @@ bool triedb_traverse(
     triedb_async_traverse_callback_fn callback)
 {
     monad::mpt::NibblesView const prefix{0, key_len_nibbles, key};
-    auto cursor = db->db.find(prefix, block_id);
+    monad::mpt::Db &routed_db = db->db_for(block_id);
+    auto cursor = routed_db.find(prefix, block_id);
     if (!cursor.has_value()) {
         callback(
             triedb_async_traverse_callback_finished_early,
@@ -358,7 +602,8 @@ bool triedb_traverse(
     TraverseMachineWithCallback machine(
         context, callback, monad::mpt::NibblesView{});
 
-    bool const completed = db->db.traverse(cursor.value(), machine, block_id);
+    bool const completed =
+        routed_db.traverse(cursor.value(), machine, block_id);
 
     callback(
         completed ? triedb_async_traverse_callback_finished_normally
@@ -405,13 +650,14 @@ void triedb_async_ranged_get(
                 value.data(),
                 value.size());
         });
+    monad::mpt::AsyncContext &ctx = db->async_ctx_for(block_id);
     (new auto(monad::async::connect(
-         monad::mpt::make_get_node_sender(&db->async_ctx, prefix, block_id),
+         monad::mpt::make_get_node_sender(&ctx, prefix, block_id),
          GetRootForTraverseReceiver(
              context,
              callback,
              monad::mpt::make_traverse_sender(
-                 &db->async_ctx, {}, std::move(machine), block_id)))))
+                 &ctx, {}, std::move(machine), block_id)))))
         ->initiate();
 }
 
@@ -423,18 +669,21 @@ void triedb_async_traverse(
     monad::mpt::NibblesView const prefix{0, key_len_nibbles, key};
     auto machine = std::make_unique<TraverseMachineWithCallback>(
         context, callback, monad::mpt::NibblesView{});
+    monad::mpt::AsyncContext &ctx = db->async_ctx_for(block_id);
     (new auto(monad::async::connect(
-         monad::mpt::make_get_node_sender(&db->async_ctx, prefix, block_id),
+         monad::mpt::make_get_node_sender(&ctx, prefix, block_id),
          GetRootForTraverseReceiver(
              context,
              callback,
              monad::mpt::make_traverse_sender(
-                 &db->async_ctx, {}, std::move(machine), block_id)))))
+                 &ctx, {}, std::move(machine), block_id)))))
         ->initiate();
 }
 
 size_t triedb_poll(TriedbRoInner *db, bool const blocking, size_t const count)
 {
+    // Both timelines share one AsyncIO, so polling the primary handle pumps
+    // the secondary's reads too.
     return db->db.poll(blocking, count);
 }
 
@@ -449,7 +698,7 @@ uint64_t triedb_latest_proposed_version(TriedbRoInner *db)
     return db->db.get_latest_proposed_version();
 }
 
-monad_c_bytes32 triedb_latest_proposed_block_id(TriedbRoInner *db)
+monad_bytes32 triedb_latest_proposed_block_id(TriedbRoInner *db)
 {
     return db->db.get_latest_proposed_block_id();
 }
@@ -459,7 +708,7 @@ uint64_t triedb_latest_voted_version(TriedbRoInner *db)
     return db->db.get_latest_voted_version();
 }
 
-monad_c_bytes32 triedb_latest_voted_block_id(TriedbRoInner *db)
+monad_bytes32 triedb_latest_voted_block_id(TriedbRoInner *db)
 {
     return db->db.get_latest_voted_block_id();
 }
@@ -476,12 +725,31 @@ uint64_t triedb_latest_verified_version(TriedbRoInner *db)
 
 uint64_t triedb_earliest_version(TriedbRoInner *db)
 {
-    return db->db.get_earliest_version();
+    uint64_t earliest = db->db.get_earliest_version();
+    if (db->secondary_db.has_value()) {
+        earliest = std::min(earliest, db->secondary_db->get_earliest_version());
+    }
+    return earliest;
 }
 
 uint64_t triedb_latest_version(TriedbRoInner *db)
 {
-    return db->db.get_latest_version();
+    uint64_t latest = db->db.get_latest_version();
+    if (db->secondary_db.has_value()) {
+        uint64_t const secondary_latest =
+            db->secondary_db->get_latest_version();
+        if (latest == monad::mpt::INVALID_BLOCK_NUM ||
+            (secondary_latest != monad::mpt::INVALID_BLOCK_NUM &&
+             secondary_latest > latest)) {
+            latest = secondary_latest;
+        }
+    }
+    return latest;
+}
+
+uint64_t triedb_primary_earliest_version(TriedbRoInner *db)
+{
+    return db->db.get_earliest_version();
 }
 
 namespace
@@ -502,7 +770,8 @@ void triedb_free_valset(validator_set *valset)
 validator_set *triedb_read_valset(
     TriedbRoInner *db, size_t const block_num, uint64_t const requested_epoch)
 {
-    auto ret = monad::staking::read_valset(db->db, block_num, requested_epoch);
+    auto ret = monad::staking::read_valset(
+        db->db_for(block_num), block_num, requested_epoch);
     if (!ret.has_value()) {
         return nullptr;
     }

@@ -13,6 +13,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+#include <category/core/address.hpp>
 #include <category/core/assert.h>
 #include <category/core/byte_string.hpp>
 #include <category/core/bytes.hpp>
@@ -20,15 +21,14 @@
 #include <category/core/config.hpp>
 #include <category/core/hex.hpp>
 #include <category/core/int.hpp>
-#include <category/core/keccak.hpp>
 #include <category/core/likely.h>
-#include <category/execution/ethereum/core/rlp/transaction_rlp.hpp>
-#include <category/execution/ethereum/core/transaction.hpp>
+#include <category/execution/ethereum/core/account.hpp>
 #include <category/execution/ethereum/precompiles.hpp>
 #include <category/execution/ethereum/state2/state_deltas.hpp>
 #include <category/execution/ethereum/state3/account_state.hpp>
 #include <category/execution/ethereum/state3/state.hpp>
 #include <category/execution/ethereum/trace/state_tracer.hpp>
+#include <category/execution/monad/db/storage_page.hpp>
 #include <category/vm/evm/explicit_traits.hpp>
 #include <category/vm/evm/traits.hpp>
 
@@ -194,8 +194,7 @@ namespace trace
 
     AccessListTracer::AccessListTracer(
         nlohmann::json &storage, Address const &sender,
-        Address const &beneficiary, std::optional<Address> const &to,
-        std::span<std::optional<Address> const> const authorities)
+        Address const &beneficiary, std::optional<Address> const &to)
         : storage_(storage)
     {
         excluded_addresses_.insert(sender);
@@ -204,7 +203,11 @@ namespace trace
         if (to.has_value()) {
             excluded_addresses_.insert(*to);
         }
+    }
 
+    void AccessListTracer::exclude_authorities(
+        std::span<std::optional<Address> const> const authorities)
+    {
         for (auto const &authority : authorities) {
             if (authority.has_value()) {
                 excluded_addresses_.insert(*authority);
@@ -261,11 +264,21 @@ namespace trace
         for (auto const &[address, storage_keys] : accesses_) {
             auto &entry = entries.emplace_back();
             entry.address = address;
-            entry.storage_keys.assign(storage_keys.begin(), storage_keys.end());
             // Match go-ethereum's access-list tracer output order: storage
             // keys are sorted within each address, then entries are sorted by
             // address below.
+            entry.storage_keys.assign(storage_keys.begin(), storage_keys.end());
             std::ranges::sort(entry.storage_keys);
+            if constexpr (traits::mip_8_active()) {
+                // Under page-gas (MIP-8), warming one slot warms all 128 slots
+                // on its page, so keep only one representative per page. The
+                // keys are already sorted ascending, so each page's slots are
+                // contiguous and unique() retains the first (= minimum) of
+                // each run -- avoiding charging users for redundant entries.
+                auto const dups = std::ranges::unique(
+                    entry.storage_keys, {}, compute_page_key);
+                entry.storage_keys.erase(dups.begin(), dups.end());
+            }
         }
         std::ranges::sort(entries, {}, &AccessListEntry::address);
 
@@ -318,6 +331,15 @@ namespace trace
         }
     }
 
+    void exclude_authorities(
+        StateTracer &tracer,
+        std::span<std::optional<Address> const> const authorities)
+    {
+        if (auto *access_list = std::get_if<AccessListTracer>(&tracer)) {
+            access_list->exclude_authorities(authorities);
+        }
+    }
+
     template <Traits traits>
     void run_tracer(StateTracer &tracer, State &state)
     {
@@ -344,10 +366,6 @@ namespace trace
     {
         json res = json::object();
         for (auto const &[key, value] : storage) {
-            if (value == bytes32_t{}) {
-                // Zero values should not appear in the output.
-                continue;
-            }
             auto const key_json = bytes_to_hex(key.bytes);
             auto const value_json = bytes_to_hex(value.bytes);
             res[key_json] = value_json;
@@ -469,7 +487,8 @@ namespace trace
 
                 // * Deletion operations are represented by:
                 //   - Account selfdestruct: Account appears in pre but not in
-                //     post
+                //     post. Under EIP-8246 one holding a balance is preserved
+                //     and appears in both, with nonce 0 and no code.
                 //   - Storage clearing (setting a storage value to zero is also
                 //     treated as clearing): Storage slot appears in pre but not
                 //     in post
@@ -517,7 +536,7 @@ namespace trace
                     }
 
                     if (state_delta.storage.empty() &&
-                        post.find(address_key) == post.end()) {
+                        !post.contains(address_key)) {
                         continue;
                     }
                     pre[address_key] = account_to_json(original_account, state);

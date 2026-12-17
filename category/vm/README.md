@@ -3,11 +3,11 @@
 > [!WARNING]  
 > This project is an untested work in progress.
 
-An implementation of an [EVMC][evmc]-compatible implementation of the Ethereum
-Virtual Machine. The native backend uses asmjit to compile EVM bytecode
-directly to x86 machine code for faster execution. The work in this project is
-a C++ reimplementation of the [`monad-jit`][jit] project, with the eventual
-aim of merging the compiler into the core Monad monorepo.
+An implementation of the Ethereum Virtual Machine. The native backend uses
+asmjit to compile EVM bytecode directly to x86 machine code for faster
+execution. The work in this project is a C++ reimplementation of the
+[`monad-jit`][jit] project, with the eventual aim of merging the compiler into
+the core Monad monorepo.
 
 ## Building & Running
 
@@ -88,40 +88,17 @@ If the project is configured with `MONAD_COMPILER_TESTING` enabled, e.g.
 $ cmake -S . -B build -DMONAD_COMPILER_TESTING=ON
 ```
 then debug assertions will be enabled even when the `NDEBUG` macro is
-defined. With `MONAD_COMPILER_TESTING` configuration one can also define
-the `EVMONE_DEBUG_TRACE=1` environment variable to get runtime debug
-information from evmone and the test host, defined in the evmone project.
-For example
+defined. For example
 ```
 $ export MONAD_COMPILER_DEBUG_TRACE=1
-$ export EVMONE_DEBUG_TRACE=1
-$ scrips/vm/fuzzer.sh
+$ scripts/vm/fuzzer.sh
 ...
-offset: 0x59  opcode: 0x90  gas_left: 29977858
-offset: 0x5a  opcode: 0x62  gas_left: 29977855
-offset: 0x5e  opcode: 0x1  gas_left: 29977852
-offset: 0x5f  opcode: 0x55  gas_left: 29977849
-offset: 0x60  opcode: 0x0  gas_left: 29975649
-START baseline_execute address 095E7BAEA6A6C7C4C2DFEB977EFAC326AF552D87 with gas = 379000
 Block 0x00: gas remaining: 379000
 Block 0x2d: gas remaining: 378784
-END baseline_execute address 095E7BAEA6A6C7C4C2DFEB977EFAC326AF552D87
-offset: 0x00  opcode: 0x33  gas_left: 30000000
-offset: 0x01  opcode: 0x73  gas_left: 29999998
-...
-offset: 0x16  opcode: 0x14  gas_left: 29999995
-offset: 0x5f  opcode: 0x55  gas_left: 29977849
-offset: 0x60  opcode: 0x0  gas_left: 29975649
-START baseline_execute address 095E7BAEA6A6C7C4C2DFEB977EFAC326AF552D87 with gas = 379000
-Block 0x00: gas remaining: 379000
-END baseline_execute address 095E7BAEA6A6C7C4C2DFEB977EFAC326AF552D87
 ```
 
-The lines starting with `offset` contain runtime debug information from
-evmone, with one line for each instruction executed by evmone. The
-`START` and `END` lines contain information about which contracts are
-executing. Lines starting with `Block` contain runtime debug output
-from `monad-compiler`.
+Lines starting with `Block` contain runtime debug output from
+`monad-compiler`, one for each basic block entered.
 
 ### Fuzzer
 
@@ -137,28 +114,36 @@ and build
 cmake --build
 ```
 
-Use the helper script `scrips/fuzzer.sh` to run the fuzzer.
+Use the helper script `scripts/vm/fuzzer.sh` to run the fuzzer.
 
 Execute
 ```
-scripts/fuzzer.sh --help
+scripts/vm/fuzzer.sh --help
 ```
 for more information.
 
-The script `scripts/tmux-fuzzer.sh` can be used to start concurrent fuzzer
-instances in Tmux sessions. Use
+The script `scripts/vm/fuzz.sh` runs concurrent fuzzer instances with
+consecutive seeds and stops at the first failure, printing the log of the
+failing seed. Execute
 ```
-scripts/tmux-fuzzer.sh start
+scripts/vm/fuzz.sh -h
 ```
-to start the concurrent fuzzer Tmux sessions. Then command
+for its options; CI runs `scripts/vm/fuzz.sh -c 26 -i 5 -t 420`.
+
+The script `scripts/vm/tmux-fuzzer.sh` starts concurrent fuzzer instances in
+Tmux sessions that keep running until you stop them. Use
 ```
-scripts/tmux-fuzzer.sh status
+scripts/vm/tmux-fuzzer.sh start
 ```
-can be used to query status of the Tmux sessions. Use
+to start the sessions,
 ```
-scripts/tmux-fuzzer.sh kill
+scripts/vm/tmux-fuzzer.sh status
 ```
-to kill all the fuzzer Tmux sessions.
+to query their status, and
+```
+scripts/vm/tmux-fuzzer.sh kill
+```
+to kill them.
 
 ## Benchmarks
 
@@ -188,7 +173,7 @@ As an example, to set up and run the BurntPix benchmarks using GCC 14:
 $ CC=gcc-14 CXX=g++-14 cmake                                \
     -S . -B build                                           \
     -G Ninja                                                \
-    -DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/gcc-avx2.cmake  \
+    -DCMAKE_TOOLCHAIN_FILE=category/core/toolchains/gcc-avx512.cmake  \
     -DCMAKE_BUILD_TYPE=Release                              \
     -DMONAD_COMPILER_TESTING=Off                            \
     -DMONAD_COMPILER_BENCHMARKS=On
@@ -199,12 +184,11 @@ Benchmark                                        Time             CPU   Iteratio
 ----------------------------------------------------------------------------------
 burntpix/0x0/0x7a120/interpreter        1025652212 ns   1025644766 ns            1
 burntpix/0x0/0x7a120/compiler            509836576 ns    509846789 ns            1
-burntpix/0x0/0x7a120/evmone              802911097 ns    802921406 ns            1
 ...
 ```
 
 Note the most important points for achieving accurate results (release build,
-testing mode disabled, AVX2 toolchain file selected).
+testing mode disabled, the default Zen4 AVX-512 toolchain file selected).
 
 ### Analysis Scripts
 
@@ -221,7 +205,7 @@ ten times and print statistics:
 $ CC=gcc-14 CXX=g++-14 cmake                                \
     -S . -B build                                           \
     -G Ninja                                                \
-    -DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/gcc-avx2.cmake  \
+    -DCMAKE_TOOLCHAIN_FILE=category/core/toolchains/gcc-avx512.cmake  \
     -DCMAKE_BUILD_TYPE=Release                              \
     -DMONAD_COMPILER_TESTING=Off                            \
     -DMONAD_COMPILER_BENCHMARKS=On                          \
@@ -257,10 +241,10 @@ never in production.
 There are three main components:
 - A compiler from EVM bytecode to native x86 machine code (using asmjit); the
   programs generated by this compiler rely on being linked against a runtime
-  support library, and on being run in the context of an EVMC-compatible host.
+  support library, and on being run against a `vm::Host`.
 - A runtime support library for EVM programs that handles interaction with the
   host context (gas calculations etc.).
-- An EVMC-compatible VM layer that handles compiling bytecode to native code,
+- A VM layer that handles compiling bytecode to native code,
   then executing the compiled code.
 
 ## Documentation
@@ -285,7 +269,6 @@ $ ssh -N -L 8000:localhost:8000 <user@some-peach>
 The documentation is then accessible from `http://localhost:8000` locally.
 
 [doxygen]: https://www.doxygen.nl/
-[evmc]: https://github.com/ethereum/evmc
 [jit]: https://github.com/monad-crypto/monad-jit
 [hunter]: https://github.com/ethereum/evmc/pull/169
 
@@ -305,7 +288,7 @@ scripts/check-clang-tidy.sh
 
 Automatic fixes can be applied to a clean working tree with:
 ```console
-scripts/apply-clang-tidy-fixes.sh build run-clang-tidy-19
+scripts/check-clang-tidy.sh -- -fix -format
 ```
 
 To run the formatter, call:

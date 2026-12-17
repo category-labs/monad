@@ -23,7 +23,7 @@
 
 MONAD_NAMESPACE_BEGIN
 
-struct SignatureAndChain
+struct Secp256k1Signature
 {
     static constexpr uint256_t secp256k1_order = [] {
         using namespace monad::literals;
@@ -33,10 +33,16 @@ struct SignatureAndChain
 
     uint256_t r{};
     uint256_t s{};
-    std::optional<uint256_t> chain_id{};
     uint8_t y_parity{};
 
-    void from_v(uint256_t const &);
+    /**
+     * Returns true if the signature's r and s components are both within the
+     * range [1, secp256k1_order - 1].
+     */
+    constexpr bool has_valid_range() const
+    {
+        return r > 0 && s > 0 && r < secp256k1_order && s < secp256k1_order;
+    }
 
     /**
      * Returns true if the signature's s component is in the upper (malleated)
@@ -49,17 +55,22 @@ struct SignatureAndChain
 
     constexpr bool is_valid() const
     {
-        if (!r || !s) {
-            return false;
-        }
-        if (r >= secp256k1_order || s >= secp256k1_order) {
-            return false;
-        }
-        if (has_upper_s()) {
-            return false;
-        }
-        return true;
+        return has_valid_range() && !has_upper_s() && y_parity <= 1;
     }
+
+    friend bool operator==(
+        Secp256k1Signature const &, Secp256k1Signature const &) = default;
+};
+
+static_assert(sizeof(Secp256k1Signature) == 72);
+static_assert(alignof(Secp256k1Signature) == 8);
+
+struct SignatureAndChain
+{
+    Secp256k1Signature signature{};
+    std::optional<uint256_t> chain_id{};
+
+    void from_v(uint256_t const &);
 
     friend bool
     operator==(SignatureAndChain const &, SignatureAndChain const &) = default;

@@ -42,6 +42,7 @@
 #include <category/execution/ethereum/trace/state_tracer.hpp>
 #include <category/execution/ethereum/tx_context.hpp>
 #include <category/execution/monad/chain/monad_chain.hpp>
+#include <category/execution/monad/domain_spoke.hpp>
 #include <category/execution/monad/reserve_balance/reserve_balance_contract.hpp>
 #include <category/execution/monad/staking/util/constants.hpp>
 #include <category/mpt/db.hpp>
@@ -135,6 +136,19 @@ MC4CAQAwBQYDK2VuBCIEICIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIi
     // Public key for load_test_key(), whose raw private key is 0x11 * 32.
     constexpr auto DOMAIN_PUBLIC_KEY =
         0x7b4e909bbe7ffe44c465a220037d608ee35897d31ef972f07f74892cb0f73f13_bytes32;
+
+    // Puts a spoke that admits every frame where a private domain's access
+    // check asks: PUSH1 1 PUSH0 MSTORE PUSH1 32 PUSH0 RETURN. Running it
+    // costs a checked frame ACCESS_CHECK_GAS.
+    constexpr int64_t ACCESS_CHECK_GAS = 13;
+
+    void admit_every_frame(State &state)
+    {
+        state.set_nonce(DOMAIN_SPOKE, 1);
+        state.set_code(
+            DOMAIN_SPOKE,
+            byte_string{0x60, 0x01, 0x5f, 0x52, 0x60, 0x20, 0x5f, 0xf3});
+    }
 }
 
 struct ApplicationEncryptionContractTest : public ::testing::Test
@@ -178,6 +192,7 @@ struct ApplicationEncryptionContractTest : public ::testing::Test
     {
         chain_ctx.mode = LiveExecution{ChainKind::PrivateDomain};
         chain_ctx.encryption_context = &encryption_context;
+        admit_every_frame(state);
     }
 
     byte_string seal_input(
@@ -417,7 +432,18 @@ TEST_F(ApplicationEncryptionContractTest, dispatch_enforces_gas_cost)
             SCOPED_TRACE(gas);
             auto message = precompile_call(test_case.input, test_case.sender);
             message.gas = gas;
-            auto const result = execute_message(message);
+            // The dispatch itself: a frame with this little gas fails its
+            // access check before it reaches the precompile.
+            auto const result = check_call_domain_precompile<traits>(
+                                    state,
+                                    call_tracer,
+                                    message,
+                                    false,
+                                    0,
+                                    &chain_ctx,
+                                    &tx_context,
+                                    &tx)
+                                    .value();
             if (gas < test_case.cost) {
                 EXPECT_EQ(result.status_code, CallStatus::OutOfGas);
                 EXPECT_EQ(result.gas_left, 0);
@@ -451,7 +477,7 @@ TEST_F(
     // mode seed is zero.
     auto const result = execute_message(precompile_call(input, SPOKE_CA));
     ASSERT_EQ(result.status_code, CallStatus::Success);
-    EXPECT_EQ(result.gas_left, PRECOMPILE_GAS_LIMIT - 500);
+    EXPECT_EQ(result.gas_left, PRECOMPILE_GAS_LIMIT - ACCESS_CHECK_GAS - 500);
     EXPECT_EQ(result.gas_refund, 0);
     EXPECT_EQ(host.call_sequence_, 1);
     EXPECT_EQ(
@@ -594,7 +620,8 @@ TEST_F(ApplicationEncryptionContractTest, domain_access_list)
     }
     EXPECT_EQ(
         addresses,
-        (std::vector<Address>{staking::STAKING_CA, RESERVE_BALANCE_CA}));
+        (std::vector<Address>{
+            staking::STAKING_CA, RESERVE_BALANCE_CA, DOMAIN_SPOKE}));
 }
 
 TEST_F(
@@ -672,7 +699,8 @@ TEST_F(
     auto const result = execute_seal();
     ASSERT_EQ(result.status_code, CallStatus::Success);
     EXPECT_EQ(host.call_sequence_, 7);
-    EXPECT_EQ(result.gas_left, PRECOMPILE_GAS_LIMIT - 26'328);
+    EXPECT_EQ(
+        result.gas_left, PRECOMPILE_GAS_LIMIT - ACCESS_CHECK_GAS - 26'328);
     EXPECT_EQ(result.gas_refund, 0);
 
     // Python cryptography 50.0.2, RFC 9180 labeled HKDF and independently
@@ -1398,7 +1426,9 @@ TEST_F(ApplicationEncryptionContractTest, unseal_opens_dynamic_arguments)
         ASSERT_EQ(dispatched.status_code, CallStatus::Success);
         ASSERT_EQ(input.size() % 32, 0);
         auto const cost = static_cast<int64_t>(4'500 + 6 * (input.size() / 32));
-        EXPECT_EQ(dispatched.gas_left, PRECOMPILE_GAS_LIMIT - cost);
+        EXPECT_EQ(
+            dispatched.gas_left,
+            PRECOMPILE_GAS_LIMIT - ACCESS_CHECK_GAS - cost);
         EXPECT_EQ(dispatched.gas_refund, 0);
         EXPECT_EQ(
             (byte_string_view{dispatched.output_data, dispatched.output_size}),
@@ -1754,13 +1784,16 @@ TEST_P(
     EXPECT_EQ(failed.output_size, 0);
     EXPECT_EQ(failed.gas_left, 0);
 
+    // Each frame is followed by its access check.
     auto const compiled = GetParam() == vm::VM::CompilerOnly;
-    ASSERT_EQ(frames.size(), compiled ? 1 : 2);
+    ASSERT_EQ(frames.size(), compiled ? 2 : 4);
     EXPECT_EQ(frames[0].to, CALLER);
+    EXPECT_EQ(frames[1].to, DOMAIN_SPOKE);
     if (!compiled) {
-        EXPECT_EQ(frames[1].to, ALE_CA);
-        EXPECT_EQ(frames[1].status, CallStatus::Success);
-        EXPECT_FALSE(frames[1].output.empty());
+        EXPECT_EQ(frames[2].to, ALE_CA);
+        EXPECT_EQ(frames[2].status, CallStatus::Success);
+        EXPECT_FALSE(frames[2].output.empty());
+        EXPECT_EQ(frames[3].to, DOMAIN_SPOKE);
     }
     EXPECT_EQ(traced_host.call_sequence_, 7);
 
@@ -1824,6 +1857,7 @@ INSTANTIATE_TEST_SUITE_P(
 TEST_F(ApplicationEncryptionContractTest, call_sequence_is_local_to_host)
 {
     State other_state{block_state, Incarnation{0, 1}};
+    admit_every_frame(other_state);
     StateHost<traits> other{
         call_tracer,
         state_tracer,
@@ -1839,7 +1873,7 @@ TEST_F(ApplicationEncryptionContractTest, call_sequence_is_local_to_host)
     vm::Message const message{
         .kind = vm::CallKind::Call,
         .depth = 1,
-        .gas = 1'000,
+        .gas = 100'000,
         .recipient = Address{4},
         .code_address = Address{4}};
     ASSERT_EQ(host.call(message).status_code, CallStatus::Success);

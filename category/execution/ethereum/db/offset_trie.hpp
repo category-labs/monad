@@ -121,6 +121,73 @@ private:
 // Longest path a node may carry.
 inline constexpr unsigned MAX_PATH_NIBBLES = 64;
 
+// A lookup key and a position in it. Descending the trie advances the
+// position and leaves the key bytes in place, so each step costs one nibble
+// read and the bytes on either side of the position stay addressable.
+class KeyCursor
+{
+    unsigned char const *data_;
+    unsigned position_;
+    unsigned end_;
+
+public:
+    // A view converts implicitly so callers can pass a key where a cursor
+    // is taken.
+    // NOLINTNEXTLINE(google-explicit-constructor)
+    KeyCursor(NibblesView const key)
+        : data_{key.data()}
+        , position_{key.begin_nibble()}
+        , end_{position_ + key.nibble_size()}
+    {
+    }
+
+    // First byte of the key; nibble i is in byte i / 2, high half first.
+    unsigned char const *data() const
+    {
+        return data_;
+    }
+
+    // Nibble index of the next unconsumed nibble.
+    unsigned position() const
+    {
+        return position_;
+    }
+
+    // One past the nibble index of the key's last nibble.
+    unsigned end() const
+    {
+        return end_;
+    }
+
+    unsigned remaining() const
+    {
+        return end_ - position_;
+    }
+
+    // The unconsumed nibbles.
+    NibblesView rest() const
+    {
+        return NibblesView{position_, end_, data_};
+    }
+
+    // Consume one nibble.
+    unsigned next()
+    {
+        MONAD_DEBUG_ASSERT(position_ < end_);
+        unsigned const byte = data_[position_ / 2];
+        // An even position selects the high half of the byte.
+        unsigned const nibble = (byte >> ((~position_ & 1) * 4)) & 0xf;
+        ++position_;
+        return nibble;
+    }
+
+    void skip(unsigned const nibble_count)
+    {
+        MONAD_DEBUG_ASSERT(nibble_count <= remaining());
+        position_ += nibble_count;
+    }
+};
+
 // A node's stable id. 0 = null; `n` in the [HEADER_LEN, blob_len) range is
 // a blob offset (unless shadowed by an overlay); n >= OVERLAY_BASE is a
 // fresh overlay node.
@@ -569,13 +636,13 @@ public:
     // Walk the (pre-state) trie rooted at `id` following `key`; return the
     // leaf view if the key is present, else `NullView`. Aborts on a Digest
     // (incomplete witness). Traverses through the view accessors via match.
-    NodeViewBase find_original(NodeId id, NibblesView key) const;
+    NodeViewBase find_original(NodeId id, KeyCursor key) const;
 
     // As find_original, but a Digest on the path yields nullopt instead of
     // aborting: the witness cannot say whether the key is present. For
     // callers that decide what an unproven key means themselves.
     std::optional<NodeViewBase>
-    try_find_original(NodeId id, NibblesView key) const;
+    try_find_original(NodeId id, KeyCursor key) const;
 
     NodeId put_branch(NodeId, std::array<node_id_wire_t, 16> const &);
     NodeId put_ext(NodeId, NibblesView, NodeId);
@@ -584,7 +651,7 @@ public:
     // Copies account data verbatim but appends a new path
     NodeId clone_acct(NodeId id, AccountLeafView acc, NibblesView new_path);
     std::pair<NodeId, Nibbles>
-    upsert_node(NodeId const id, NibblesView const key);
+    upsert_node(NodeId const id, KeyCursor const key);
 
     // What the node at the erased key's ancestor has to do about it. There is
     // no shape dimension here on purpose: an id outlives a re-encode, so a
@@ -597,7 +664,7 @@ public:
         Unmodified,
         Modified
     };
-    EraseResult erase_node(NodeId, NibblesView);
+    EraseResult erase_node(NodeId, KeyCursor);
 
     // keccak of the (current) trie rooted at `id`; NULL_ID -> NULL_ROOT.
     // Serves the account root and the storage sub-root an account leaf spans.

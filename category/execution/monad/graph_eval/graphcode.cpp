@@ -748,6 +748,15 @@ GraphEvalError GraphcodeValidator::validate_op<Opcode::QMatMul>(TensorType &out)
     if (x->dtype() != y->dtype()) {
         return GraphEvalError::TypeError;
     }
+    // The kernels' menu (MIP_SPEC_CHANGES.md item 10): an output of the
+    // inputs' signedness, either as wide as the inputs or wide: 32 bits for
+    // 8-bit inputs, 64 for 16- and 32-bit ones (64-bit inputs: 64 only)
+    size_t const in_width = dtype_size(x->dtype());
+    size_t const out_width = dtype_size(out_dtype);
+    if (dtype_signed(out_dtype) != dtype_signed(x->dtype()) ||
+        (out_width != in_width && out_width != (in_width == 1 ? 4 : 8))) {
+        return GraphEvalError::TypeError;
+    }
     std::array<uint16_t, MAX_RANK> dimensions{};
     dimensions[0] = x->shape().dimensions()[0];
     dimensions[1] = y->shape().dimensions()[0];

@@ -13,7 +13,6 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-#include "category/execution/monad/graph_eval/matmul_fast.hpp"
 #include "category/execution/monad/graph_eval/references.hpp"
 #include "category/execution/monad/graph_eval/scalar.hpp"
 #include <boost/outcome/success_failure.hpp>
@@ -26,6 +25,9 @@
 #include <category/execution/monad/graph_eval/graphcode.hpp>
 #include <category/execution/monad/graph_eval/lite.hpp>
 #include <category/execution/monad/graph_eval/matmul.hpp>
+#include <category/execution/monad/graph_eval/matmul/matmul_16.hpp>
+#include <category/execution/monad/graph_eval/matmul/matmul_32.hpp>
+#include <category/execution/monad/graph_eval/matmul/matmul_8.hpp>
 #include <category/execution/monad/graph_eval/tensor.hpp>
 #include <category/execution/monad/graph_eval/unaligned.hpp>
 
@@ -447,7 +449,23 @@ GraphEvalError eval_op<Opcode::QMatMul>(
     auto const x = take_input_tensor(graphcode, code, addresses);
     auto const y = take_input_tensor(graphcode, code, addresses);
     auto out = output_tensor(graphcode, output_id, addresses);
-    qmatmul_fast(x, y, bits, out);
+    // The validator allows only the outputs and shifts the matmul_N kernels
+    // take (MIP_SPEC_CHANGES.md item 10), so the input width picks the
+    // kernel. 64-bit inputs go to qmatmul.
+    switch (dtype_size(x.type().dtype())) {
+    case 1:
+        matmul_8(x, y, out, bits);
+        break;
+    case 2:
+        matmul_16(x, y, out, bits);
+        break;
+    case 4:
+        matmul_32(x, y, out, bits);
+        break;
+    default:
+        qmatmul(x, y, bits, out);
+        break;
+    }
     return GraphEvalError::Success;
 }
 

@@ -26,14 +26,14 @@ using namespace monad::literals;
 
 TEST(DomainSpoke, code_is_what_the_constructor_deploys)
 {
-    // The hash of the code that deploying DomainSpoke with these constructor
-    // arguments leaves, from `forge create` and `cast code` on anvil.
+    // Runtime code hash from deploying DomainSpoke at monad-domains d35347943
+    // in Forge with the constructor arguments below.
     EXPECT_EQ(
         to_bytes(keccak256(domain_spoke_code(
             5328559,
             20143,
             0x1111111111111111111111111111111111111111_address))),
-        0xe20e6879acea2b66d9a59563941fa2c8e70a8bbdf8e5f51e2840c57008e52a3b_bytes32);
+        0x8790985033e29db18c76d5013007b1102a8beab70f7994d1dc160441f268b3c8_bytes32);
 }
 
 TEST(DomainSpoke, code_depends_on_each_argument)

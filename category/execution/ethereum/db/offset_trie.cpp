@@ -175,7 +175,7 @@ OffsetTrie::OffsetTrie(byte_string_view const blob)
         node_offsets, [](uint64_t const w) { return w == 0; }));
 }
 
-NodeViewBase OffsetTrie::find_original(NodeId id, NibblesView key) const
+NodeViewBase OffsetTrie::find_original(NodeId id, KeyCursor key) const
 {
     auto const found = try_find_original(id, key);
     if (MONAD_UNLIKELY(!found)) {
@@ -185,37 +185,42 @@ NodeViewBase OffsetTrie::find_original(NodeId id, NibblesView key) const
 }
 
 std::optional<NodeViewBase>
-OffsetTrie::try_find_original(NodeId id, NibblesView key) const
+OffsetTrie::try_find_original(NodeId id, KeyCursor key) const
 {
     std::optional<NodeViewBase> found = empty();
+    // Validate the entry ID; an overlay ID is not a valid original root.
+    // Descendant IDs were already validated by the blob constructor.
+    NodeViewBase node = get_original(id);
     while (id != NULL_ID) {
+        // Test the common branch case before the general tag dispatch.
+        if (MONAD_LIKELY(node.tag() == BRANCH)) {
+            if (key.remaining() == 0) { // no value at a branch
+                break;
+            }
+            id = BranchView{node}.child(key.next());
+            node = get_original(id);
+            continue;
+        }
         id = match(
-            get_original(id),
+            node,
             Cases{
-                [&](BranchView b) -> NodeId {
-                    if (key.nibble_size() == 0) { // no value at a branch
-                        return NULL_ID;
-                    }
-                    NodeId const next = b.child(key.get(0));
-                    key = key.substr(1);
-                    return next;
-                },
+                [](BranchView) -> NodeId { std::unreachable(); },
                 [&](ExtView e) -> NodeId {
-                    NibblesView const ep = e.path();
-                    if (!key.starts_with(ep)) {
+                    NibblesView const extension_path = e.path();
+                    if (!key.rest().starts_with(extension_path)) {
                         return NULL_ID;
                     }
-                    key = key.substr(ep.nibble_size());
+                    key.skip(extension_path.nibble_size());
                     return e.child();
                 },
                 [&](AccountLeafView l) -> NodeId {
-                    if (l.path() == key) {
+                    if (l.path() == key.rest()) {
                         found = l;
                     }
                     return NULL_ID;
                 },
                 [&](StorageLeafView l) -> NodeId {
-                    if (l.path() == key) {
+                    if (l.path() == key.rest()) {
                         found = l;
                     }
                     return NULL_ID;
@@ -225,12 +230,12 @@ OffsetTrie::try_find_original(NodeId id, NibblesView key) const
                     return NULL_ID;
                 },
                 [](NullView) -> NodeId {
-                    // There is only a single NullView node, namely the NULL_ID
-                    // magic header. However, since id is strictly greater than
-                    // 0 inside the loop, get_original can never reach it.
-                    std::unreachable();
+                    // The loop excludes the NULL_ID header. Any other null
+                    // tag indicates a malformed node.
+                    MONAD_ABORT("malformed trie: node not found");
                 },
             });
+        node = get_original(id);
     }
     return found;
 }
@@ -633,7 +638,7 @@ void OffsetTrie::fold_ext_node_path_maybe(
 }
 
 std::pair<NodeId, Nibbles>
-OffsetTrie::upsert_node(NodeId const id, NibblesView const key)
+OffsetTrie::upsert_node(NodeId const id, KeyCursor const cursor)
 {
     hashes_.erase(id); // dirtied along the descent
     // Leaf split/overwrite, shared by both leaf types. Only re-emitting if the
@@ -644,6 +649,7 @@ OffsetTrie::upsert_node(NodeId const id, NibblesView const key)
     auto const split_leaf =
         [&](NibblesView const path,
             auto const &reput_old) -> std::pair<NodeId, Nibbles> {
+        NibblesView const key = cursor.rest();
         if (path == key) { // exact match -> overwrite (reuse id + its path)
             return {id, Nibbles{key}};
         }
@@ -673,7 +679,7 @@ OffsetTrie::upsert_node(NodeId const id, NibblesView const key)
                 // Empty slot (or an empty trie's root): a fresh leaf
                 // holding the whole remaining key, which the caller
                 // materialises.
-                return {fresh_id(), Nibbles{key}};
+                return {fresh_id(), Nibbles{cursor.rest()}};
             },
             [&](StorageLeafView l) -> std::pair<NodeId, Nibbles> {
                 bytes32_t const v = l.value();
@@ -690,9 +696,12 @@ OffsetTrie::upsert_node(NodeId const id, NibblesView const key)
                 Nibbles const p{e.path()};
                 NibblesView const path{p};
                 NodeId child = e.child();
+                NibblesView const key = cursor.rest();
                 unsigned const cp = common_prefix_length(path, key);
                 if (cp == path.nibble_size()) { // full prefix -> descend
-                    return upsert_node(child, key.substr(cp));
+                    KeyCursor below = cursor;
+                    below.skip(cp);
+                    return upsert_node(child, below);
                 }
                 // diverge mid-extension
                 std::array<node_id_wire_t, 16> children{};
@@ -714,15 +723,16 @@ OffsetTrie::upsert_node(NodeId const id, NibblesView const key)
                 return {leaf, Nibbles{key.substr(cp + 1)}};
             },
             [&](BranchView b) -> std::pair<NodeId, Nibbles> {
-                MONAD_ASSERT(key.nibble_size() > 0); // never ends at branch
-                unsigned const nib = key.get(0);
+                MONAD_ASSERT(cursor.remaining() > 0); // never ends at branch
+                KeyCursor below = cursor;
+                unsigned const nib = below.next();
                 std::array<node_id_wire_t, 16> children = b.children();
                 NodeId const child = NodeId{children[nib]};
                 // Recurse into the slot: a NULL_ID child lets upsert_node
                 // allocate the leaf; an existing child keeps its stable id.
                 // Only rewrite the branch when a previously-empty slot
                 // fills.
-                auto const result = upsert_node(child, key.substr(1));
+                auto const result = upsert_node(child, below);
                 if (child == NULL_ID) {
                     children[nib] = to_node_id_wire_t(result.first);
                     put_branch(id, children);
@@ -736,7 +746,7 @@ OffsetTrie::upsert_node(NodeId const id, NibblesView const key)
 }
 
 OffsetTrie::EraseResult
-OffsetTrie::erase_node(NodeId const id, NibblesView const key)
+OffsetTrie::erase_node(NodeId const id, KeyCursor const cursor)
 {
     return match(
         get_current(id),
@@ -745,23 +755,27 @@ OffsetTrie::erase_node(NodeId const id, NibblesView const key)
                 return OffsetTrie::EraseResult::Unmodified;
             },
             [&](StorageLeafView l) -> OffsetTrie::EraseResult {
-                return l.path() == key ? OffsetTrie::EraseResult::Erased
-                                       : OffsetTrie::EraseResult::Unmodified;
+                return l.path() == cursor.rest()
+                           ? OffsetTrie::EraseResult::Erased
+                           : OffsetTrie::EraseResult::Unmodified;
             },
             [&](AccountLeafView l) -> OffsetTrie::EraseResult {
-                return l.path() == key ? OffsetTrie::EraseResult::Erased
-                                       : OffsetTrie::EraseResult::Unmodified;
+                return l.path() == cursor.rest()
+                           ? OffsetTrie::EraseResult::Erased
+                           : OffsetTrie::EraseResult::Unmodified;
             },
             [&](ExtView e) -> OffsetTrie::EraseResult {
                 NodeId const child_id = e.child();
                 MONAD_ASSERT(child_id != NULL_ID);
                 Nibbles const p{e.path()};
                 NibblesView const path{p};
-                unsigned const cp = common_prefix_length(path, key);
+                unsigned const cp = common_prefix_length(path, cursor.rest());
                 if (cp < path.nibble_size()) { // key not under this ext
                     return OffsetTrie::EraseResult::Unmodified;
                 }
-                auto const erase_child = erase_node(child_id, key.substr(cp));
+                KeyCursor below = cursor;
+                below.skip(cp);
+                auto const erase_child = erase_node(child_id, below);
                 if (erase_child ==
                     OffsetTrie::EraseResult::Erased) { // child gone -> ext
                                                        // gone
@@ -786,14 +800,15 @@ OffsetTrie::erase_node(NodeId const id, NibblesView const key)
                         }});
             },
             [&](BranchView b) -> OffsetTrie::EraseResult {
-                MONAD_ASSERT(key.nibble_size() > 0);
-                unsigned const branch = key.get(0);
+                MONAD_ASSERT(cursor.remaining() > 0);
+                KeyCursor below = cursor;
+                unsigned const branch = below.next();
                 std::array<node_id_wire_t, 16> children = b.children();
                 NodeId const child = NodeId{children[branch]};
                 if (child == NULL_ID) {
                     return OffsetTrie::EraseResult::Unmodified;
                 }
-                auto const erase_child = erase_node(child, key.substr(1));
+                auto const erase_child = erase_node(child, below);
                 if (erase_child == OffsetTrie::EraseResult::Unmodified) {
                     return OffsetTrie::EraseResult::Unmodified;
                 }

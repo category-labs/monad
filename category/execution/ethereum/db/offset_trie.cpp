@@ -1252,8 +1252,8 @@ namespace
     }
 
     // Append a path as nodes store it: a 1-byte nibble count then
-    // ceil(nlen/2) packed nibbles, left-aligned (nibble 0 in the high
-    // nibble of the first byte) — exactly what path_view reads back.
+    // ceil(nlen/2) packed nibbles, right-aligned (the last nibble in the low
+    // half of the last byte) — exactly what path_view reads back.
     void append_path(byte_string &b, NibblesView const path)
     {
         unsigned const nlen = path.nibble_size();
@@ -1261,31 +1261,26 @@ namespace
         b.push_back(static_cast<unsigned char>(nlen));
         size_t const start = b.size();
         b.resize(start + (nlen + 1) / 2, 0);
-        if (nlen == 0) {
+        unsigned char *dst = b.data() + start;
+        // An odd count puts its first nibble alone in the low half of the
+        // first byte; the high half stays zero.
+        unsigned const lead = nlen & 1;
+        if (lead) {
+            *dst++ = path.get(0);
+        }
+        // What is left is a whole number of bytes: a straight copy when the
+        // source also continues on a byte boundary, one uniform 4-bit shift
+        // when it does not.
+        unsigned const whole = nlen / 2;
+        if (whole == 0) {
             return;
         }
-        // The destination is byte-aligned by construction -- nibble 0 goes to
-        // the high half of b[start] -- so what follows is a BYTE run, not a
-        // nibble run: a straight copy when the source also starts on a byte
-        // boundary, one uniform 4-bit shift when it does not. Same shape as
-        // compact_encode_raw, and the same reason: paths here run 56-59
-        // nibbles, so the nibble loop paid a shift and a read-modify-write 57
-        // times over.
-        unsigned char *const dst = b.data() + start;
-        unsigned char const *const src = path.data();
-        bool const odd_start = path.begin_nibble(); // the run starts mid-byte
-        unsigned const whole = nlen / 2; // destination bytes a copy can fill
-        if (!odd_start) {
-            std::memcpy(dst, src, whole);
+        NibblesView const rest = path.substr(lead);
+        if (!rest.begin_nibble()) {
+            std::memcpy(dst, rest.data(), whole);
         }
         else {
-            mpt::shift_nibbles_left(dst, src, whole);
-        }
-        if (nlen % 2) {
-            // An odd count leaves one nibble in the high half of the last byte,
-            // whose low half has to stay zero -- so that byte cannot come from
-            // a byte copy.
-            set_nibble(dst, nlen - 1, path.get(nlen - 1));
+            mpt::shift_nibbles_left(dst, rest.data(), whole);
         }
     }
 

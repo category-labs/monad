@@ -22,7 +22,7 @@ You are helping the user configure and build the monad C++ project located at $C
 - Build directory: `build/` (relative to project root)
 - Default build type: `RelWithDebInfo`
 - Compiler requirements: GCC 15+ or Clang 19+
-- CPU architecture: Zen4-class AVX-512 is the default and highly recommended (see `gcc-avx512.cmake`; plain x86-64-v4/Skylake-X does not qualify). `-march=haswell` (x86-64-v3, `gcc-avx2.cmake`) is the minimum supported target, for CPUs without those extensions; CI, docker and the sanitizer toolchains also use it
+- CPU architecture: Zen4-class AVX-512 is the default and highly recommended (see `gcc-avx512.cmake`; plain x86-64-v4/Skylake-X does not qualify). `-march=x86-64-v3 -madx` (x86-64-v3 + ADX, Broadwell/Zen1; `gcc-avx2.cmake`) is the minimum supported target, for CPUs without those extensions; CI, docker and the sanitizer toolchains also use it. Haswell is not supported: it lacks ADX
 - Toolchain files: `category/core/toolchains/` — these set architecture and sanitizer flags
 
 ### Available toolchain files
@@ -30,11 +30,11 @@ You are helping the user configure and build the monad C++ project located at $C
 | Toolchain | Use case |
 |-----------|----------|
 | `category/core/toolchains/gcc-avx512.cmake` | **Default** — Zen4 AVX-512: `-march=x86-64-v4 -mtune=znver4` + ADX/AES/PCLMUL/SHA/VAES/VPCLMULQDQ/GFNI + AVX512 IFMA/VBMI/VBMI2/VNNI/BITALG/VPOPCNTDQ. Works with both GCC and Clang. |
-| `category/core/toolchains/gcc-avx2.cmake` | `-march=haswell` (x86-64-v3), the minimum supported ISA. Use on a machine without Zen4-class AVX-512, or to reproduce CI. Works with both GCC and Clang. |
-| `category/core/toolchains/gcc-asan.cmake` | ASAN + UBSAN (includes `-march=haswell`). **GCC only — do not use with Clang** (use `clang-fuzz.cmake` instead). |
-| `category/core/toolchains/gcc-tsan.cmake` | TSAN (includes `-march=haswell`). **GCC only.** |
-| `category/core/toolchains/clang-tsan.cmake` | TSAN (includes `-march=haswell`). **Clang only.** |
-| `category/core/toolchains/clang-fuzz.cmake` | ASAN + UBSAN + fuzzing coverage instrumentation. **Clang only.** Note: includes fuzzing flags (`-fsanitize-coverage`, `-DFUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION`), so this is more than plain ASAN. There is no plain Clang ASAN toolchain — warn the user about the extra flags if they just asked for `--asan --clang`. |
+| `category/core/toolchains/gcc-avx2.cmake` | `-march=x86-64-v3 -madx` (x86-64-v3 + ADX), the minimum supported ISA. Use on a machine without Zen4-class AVX-512, or to reproduce CI. Works with both GCC and Clang. |
+| `category/core/toolchains/gcc-asan.cmake` | ASAN + UBSAN (includes `gcc-avx2.cmake`). **GCC only — do not use with Clang** (use `clang-fuzz.cmake` instead). |
+| `category/core/toolchains/gcc-tsan.cmake` | TSAN (includes `gcc-avx2.cmake`). **GCC only.** |
+| `category/core/toolchains/clang-tsan.cmake` | TSAN (includes `gcc-avx2.cmake`). **Clang only.** |
+| `category/core/toolchains/clang-fuzz.cmake` | ASAN + UBSAN + fuzzing coverage instrumentation (includes `gcc-avx2.cmake`). **Clang only.** Note: includes fuzzing flags (`-fsanitize-coverage`, `-DFUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION`), so this is more than plain ASAN. There is no plain Clang ASAN toolchain — warn the user about the extra flags if they just asked for `--asan --clang`. |
 
 ### CMake options available
 
@@ -113,7 +113,7 @@ You are helping the user configure and build the monad C++ project located at $C
    - **Compiler selection**: The system default compiler may be too old. Explicitly set the compiler:
      - GCC (default): `CC=gcc-15 CXX=g++-15`
      - Clang (`--clang` flag): `CC=clang-19 CXX=clang++-19`
-   - Ensure the required architecture flags are set (the Zen4 AVX-512 set from `gcc-avx512.cmake`, or `-march=haswell` from `gcc-avx2.cmake` for the AVX2 target) so that C/C++ and assembly sources (e.g., `keccak_impl.S`) compile correctly. The recommended way is to pass `-DCMAKE_TOOLCHAIN_FILE=category/core/toolchains/<toolchain>.cmake`. Alternatively, `CFLAGS`, `CXXFLAGS`, and `ASMFLAGS` environment variables can provide the same flags.
+   - Ensure the required architecture flags are set (the Zen4 AVX-512 set from `gcc-avx512.cmake`, or `-march=x86-64-v3 -madx` from `gcc-avx2.cmake` for the AVX2 target) so that C/C++ and assembly sources (e.g., `keccak_impl.S`) compile correctly. The recommended way is to pass `-DCMAKE_TOOLCHAIN_FILE=category/core/toolchains/<toolchain>.cmake`. Alternatively, `CFLAGS`, `CXXFLAGS`, and `ASMFLAGS` environment variables can provide the same flags.
    - Always pass `-G Ninja`
    - Always pass `-DCMAKE_EXPORT_COMPILE_COMMANDS:BOOL=TRUE`
    - Set `CMAKE_BUILD_TYPE` based on flags: `--debug` -> Debug, `--release` -> Release, default -> RelWithDebInfo
@@ -121,8 +121,8 @@ You are helping the user configure and build the monad C++ project located at $C
      - **GCC (default)**:
        - Default (no sanitizer flags): `gcc-avx512.cmake`
        - `--avx2`: `gcc-avx2.cmake`
-       - `--asan`: `gcc-asan.cmake` (includes ASAN + UBSAN + `-march=haswell`). **Warning:** GCC ASAN breaks the must-tail calling convention used by the VM interpreter. CI excludes the GCC+ASAN combination for VM tests. If the user is working on VM code, recommend `--asan --clang` instead.
-       - `--tsan`: `gcc-tsan.cmake` (includes TSAN + `-march=haswell`)
+       - `--asan`: `gcc-asan.cmake` (includes ASAN + UBSAN + `gcc-avx2.cmake`). **Warning:** GCC ASAN breaks the must-tail calling convention used by the VM interpreter. CI excludes the GCC+ASAN combination for VM tests. If the user is working on VM code, recommend `--asan --clang` instead.
+       - `--tsan`: `gcc-tsan.cmake` (includes TSAN + `gcc-avx2.cmake`)
        - `--ubsan`: `gcc-asan.cmake` (UBSAN is bundled with ASAN in this toolchain)
      - **Clang (`--clang`)**:
        - Default (no sanitizer flags): `gcc-avx512.cmake` (arch-only flags are compiler-agnostic)

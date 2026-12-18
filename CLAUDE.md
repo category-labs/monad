@@ -31,12 +31,14 @@ Use `/build`, `/test`, `/lint`, `/format`, `/fuzz` skills for full options (sani
 | Toolchain | Compiler | Flags |
 |-----------|----------|-------|
 | `gcc-avx512.cmake` | GCC or Clang | Zen4 AVX-512: `-march=x86-64-v4 -mtune=znver4` + ADX/AES/PCLMUL/SHA/VAES/VPCLMULQDQ/GFNI + AVX512 IFMA/VBMI/VBMI2/VNNI/BITALG/VPOPCNTDQ (default; highly recommended for nodes) |
-| `gcc-avx2.cmake` | GCC or Clang | `-march=haswell` (x86-64-v3); minimum supported ISA, for CPUs without Zen4-class AVX-512 (slower crypto) |
+| `gcc-avx2.cmake` | GCC or Clang | `-march=x86-64-v3 -madx` (x86-64-v3 + ADX, Broadwell/Zen1); minimum supported ISA, for CPUs without Zen4-class AVX-512 (slower crypto) |
 | `gcc-avx2-ci.cmake` | GCC or Clang | `gcc-avx2` with line tables only (`-g1`); used by CI |
-| `gcc-asan.cmake` | GCC or Clang | ASAN + UBSAN. **Breaks VM interpreter under GCC** (must-tail incompatibility) |
-| `gcc-tsan.cmake` | GCC only | TSAN |
-| `clang-tsan.cmake` | Clang only | TSAN |
-| `clang-fuzz.cmake` | Clang only | ASAN + UBSAN + fuzzing instrumentation |
+| `gcc-asan.cmake` | GCC or Clang | `gcc-avx2` + ASAN + UBSAN. **Breaks VM interpreter under GCC** (must-tail incompatibility) |
+| `gcc-tsan.cmake` | GCC only | `gcc-avx2` + TSAN |
+| `clang-tsan.cmake` | Clang only | `gcc-avx2` + TSAN |
+| `clang-fuzz.cmake` | Clang only | `gcc-avx2` + ASAN + UBSAN + fuzzing instrumentation |
+
+x86-64-v3 + ADX is the floor for every build, whatever the toolchain: the VM's native compiler emits AVX2/BMI2/LZCNT/MOVBE, and `cmake/blst.cmake` always builds blst's ADX assembly. `require_cpu_features()` (`category/core/cpu_features.hpp`) enforces that floor, plus every extension the build flags enable, at startup of the `monad` daemon and in `monad_executor_create` (RPC), so an unsupported CPU fails immediately instead of with a SIGILL on the first transaction that reaches such code. Call it first in any new binary that executes transactions, and add any ISA extension that new code uses without runtime dispatch to its list.
 
 ## PR Conventions
 

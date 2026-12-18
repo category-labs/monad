@@ -143,6 +143,18 @@ vm::SharedVarcode BlockState::read_code(bytes32_t const &code_hash)
     }
 }
 
+void BlockState::prefetch_account(Address const &address)
+{
+    read_account(address);
+}
+
+void BlockState::prefetch_storage(Address const &address, bytes32_t const &key)
+{
+    auto const account = read_account(address);
+    read_storage(
+        address, account ? account->incarnation : Incarnation{0, 0}, key);
+}
+
 bool BlockState::can_merge(State &state) const
 {
     MONAD_ASSERT(state_);

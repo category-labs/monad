@@ -115,11 +115,11 @@ void prefetch_access_lists(
     fiber::FiberGroup &priority_pool, BlockMetrics &block_metrics)
 {
     auto const access_list_begin = std::chrono::steady_clock::now();
-    ankerl::unordered_dense::map<Address, Incarnation> access_list_accounts;
+    ankerl::unordered_dense::set<Address> access_list_accounts;
     {
         for (Transaction const &tx : transactions) {
             for (auto const &ae : tx.access_list) {
-                access_list_accounts.try_emplace(ae.a, Incarnation{0, 0});
+                access_list_accounts.insert(ae.a);
             }
         }
         size_t const count = access_list_accounts.size();
@@ -129,12 +129,12 @@ void prefetch_access_lists(
         std::shared_ptr<boost::fibers::promise<void>[]> const promises{
             new boost::fibers::promise<void>[count]};
         size_t i = 0;
-        for (auto const &[addr, _] : access_list_accounts) {
+        for (Address const &addr : access_list_accounts) {
             MONAD_ASSERT(i < count);
             priority_pool.submit(i, [promises, i, addr, &block_state]() {
                 std::exception_ptr current_exception = nullptr;
                 try {
-                    block_state.read_account(addr);
+                    block_state.prefetch_account(addr);
                 }
                 catch (...) {
                     current_exception = std::current_exception();
@@ -163,10 +163,6 @@ void prefetch_access_lists(
             std::rethrow_exception(first_exception);
         }
         MONAD_ASSERT_THROW(i == count, "access list account prefetch miscount");
-        for (auto &[addr, incarnation] : access_list_accounts) {
-            auto const account = block_state.read_account(addr);
-            incarnation = account ? account->incarnation : Incarnation{0, 0};
-        }
     }
     {
         using AddressKeyHash = BytesHashCompare<AddressKey>;
@@ -190,27 +186,23 @@ void prefetch_access_lists(
         size_t i = 0;
         for (auto const &[_, addr_key] : storage_keys) {
             auto const &[addr, key] = addr_key;
-            auto const it = access_list_accounts.find(addr);
-            MONAD_ASSERT(it != access_list_accounts.end());
-            Incarnation const incarnation = it->second;
             MONAD_ASSERT(i < count);
-            priority_pool.submit(
-                i, [promises, i, addr, incarnation, key, &block_state]() {
-                    std::exception_ptr current_exception = nullptr;
-                    try {
-                        block_state.read_storage(addr, incarnation, key);
-                    }
-                    catch (...) {
-                        current_exception = std::current_exception();
-                    }
-                    auto &promise = promises[static_cast<std::ptrdiff_t>(i)];
-                    if (MONAD_UNLIKELY(current_exception)) {
-                        promise.set_exception(current_exception);
-                    }
-                    else {
-                        promise.set_value();
-                    }
-                });
+            priority_pool.submit(i, [promises, i, addr, key, &block_state]() {
+                std::exception_ptr current_exception = nullptr;
+                try {
+                    block_state.prefetch_storage(addr, key);
+                }
+                catch (...) {
+                    current_exception = std::current_exception();
+                }
+                auto &promise = promises[static_cast<std::ptrdiff_t>(i)];
+                if (MONAD_UNLIKELY(current_exception)) {
+                    promise.set_exception(current_exception);
+                }
+                else {
+                    promise.set_value();
+                }
+            });
             ++i;
         }
         block_metrics.num_access_list_keys = count;

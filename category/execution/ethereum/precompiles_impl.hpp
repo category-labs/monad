@@ -91,6 +91,7 @@ MONAD_AWS_RENAME(ERR_clear_error)
 #include <category/core/hex.hpp>
 #include <category/core/int.hpp>
 #include <category/core/likely.h>
+#include <category/crypto/ml_dsa.hpp>
 #include <category/crypto/silkpre_vendor/blake2b.h>
 #include <category/crypto/silkpre_vendor/bn128.hpp>
 #include <category/crypto/silkpre_vendor/rmd160.h>
@@ -474,6 +475,56 @@ p256_verify_impl(byte_string_view const input, std::span<uint8_t, 32> const out)
     std::memset(out.data(), 0, 32);
     out.data()[31] = 1;
     return {out.data(), 32};
+}
+
+// Monad precompiles
+
+// MIP-27: pubkey || signature || message, verified as pure ML-DSA with an
+// empty context at the parameter set of the called address. Writes the word
+// 1 if the signature is valid and 0 otherwise, including when the input is
+// too short.
+template <size_t PkSize, size_t SigSize, auto Verify>
+[[gnu::always_inline]] inline PrecompileImplResult mldsa_verify_impl(
+    byte_string_view const input, std::span<uint8_t, 32> const out)
+{
+    std::span<uint8_t const> const in{input};
+    bool const verified =
+        in.size() >= PkSize + SigSize && Verify(
+                                             in.first<PkSize>(),
+                                             in.subspan<PkSize, SigSize>(),
+                                             {},
+                                             in.subspan(PkSize + SigSize));
+
+    std::memset(out.data(), 0, 32);
+    out.data()[31] = verified ? 1 : 0;
+    return {out.data(), 32};
+}
+
+[[gnu::always_inline]] inline PrecompileImplResult mldsa44_verify_impl(
+    byte_string_view const input, std::span<uint8_t, 32> const out)
+{
+    return mldsa_verify_impl<
+        ml_dsa::MLDSA44_PUBLIC_KEY_SIZE,
+        ml_dsa::MLDSA44_SIGNATURE_SIZE,
+        ml_dsa::mldsa44_verify>(input, out);
+}
+
+[[gnu::always_inline]] inline PrecompileImplResult mldsa65_verify_impl(
+    byte_string_view const input, std::span<uint8_t, 32> const out)
+{
+    return mldsa_verify_impl<
+        ml_dsa::MLDSA65_PUBLIC_KEY_SIZE,
+        ml_dsa::MLDSA65_SIGNATURE_SIZE,
+        ml_dsa::mldsa65_verify>(input, out);
+}
+
+[[gnu::always_inline]] inline PrecompileImplResult mldsa87_verify_impl(
+    byte_string_view const input, std::span<uint8_t, 32> const out)
+{
+    return mldsa_verify_impl<
+        ml_dsa::MLDSA87_PUBLIC_KEY_SIZE,
+        ml_dsa::MLDSA87_SIGNATURE_SIZE,
+        ml_dsa::mldsa87_verify>(input, out);
 }
 
 MONAD_NAMESPACE_END

@@ -124,6 +124,11 @@ uint64_t bls12_map_fp2_to_g2_gas_cost(byte_string_view);
 // Rollup precompiles
 uint64_t p256_verify_gas_cost(byte_string_view);
 
+// Monad precompiles
+uint64_t mldsa44_verify_gas_cost(byte_string_view);
+uint64_t mldsa65_verify_gas_cost(byte_string_view);
+uint64_t mldsa87_verify_gas_cost(byte_string_view);
+
 struct PrecompileResult
 {
     CallStatus status_code;
@@ -159,6 +164,9 @@ PrecompileResult bls12_pairing_check_execute(byte_string_view);
 PrecompileResult bls12_map_fp_to_g1_execute(byte_string_view);
 PrecompileResult bls12_map_fp2_to_g2_execute(byte_string_view);
 PrecompileResult p256_verify_execute(byte_string_view);
+PrecompileResult mldsa44_verify_execute(byte_string_view);
+PrecompileResult mldsa65_verify_execute(byte_string_view);
+PrecompileResult mldsa87_verify_execute(byte_string_view);
 PrecompileResult identity_execute(byte_string_view);
 
 struct PrecompileImplResult
@@ -223,6 +231,15 @@ PrecompileImplResult bls12_map_fp2_to_g2_impl(
 
 PrecompileImplResult
 p256_verify_impl(byte_string_view input, std::span<uint8_t, 32> const out);
+
+PrecompileImplResult
+mldsa44_verify_impl(byte_string_view input, std::span<uint8_t, 32> const out);
+
+PrecompileImplResult
+mldsa65_verify_impl(byte_string_view input, std::span<uint8_t, 32> const out);
+
+PrecompileImplResult
+mldsa87_verify_impl(byte_string_view input, std::span<uint8_t, 32> const out);
 
 PrecompileImplResult
 identity_impl(byte_string_view input, std::span<uint8_t> const out);

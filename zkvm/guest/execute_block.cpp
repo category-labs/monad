@@ -38,6 +38,7 @@
 #include <category/execution/ethereum/core/withdrawal.hpp>
 #include <category/execution/ethereum/db/ordered_trie.hpp>
 #include <category/execution/ethereum/execute_transaction.hpp>
+#include <category/execution/ethereum/execution_header.hpp>
 #include <category/execution/ethereum/process_requests.hpp>
 #include <category/execution/ethereum/state3/state.hpp>
 #include <category/execution/ethereum/state_host.hpp>
@@ -167,7 +168,7 @@ void execute_block_prologue(State &state, BlockHeader const &header)
 template <Traits traits>
 Receipt execute_final(
     State &state, Transaction const &tx, Address const &sender,
-    BlockHeader const &header, CalldataTokens const tokens,
+    ExecutionHeader const &header, CalldataTokens const tokens,
     vm::Result const &result)
 {
     static_assert(traits::evm_rev() >= EvmRevision::SpuriousDragon);
@@ -181,7 +182,7 @@ Receipt execute_final(
         static_cast<uint64_t>(result.gas_left),
         static_cast<uint64_t>(result.gas_refund));
     auto const gas_cost =
-        gas_price<traits>(tx, header.base_fee_per_gas.value_or(0));
+        gas_price<traits>(tx, header.block_header.base_fee_per_gas.value_or(0));
     state.add_to_balance(sender, gas_cost * gas_refund);
 
     auto gas_used = tx.gas_limit - gas_refund;
@@ -196,8 +197,8 @@ Receipt execute_final(
     }
 
     uint256_t const reward = calculate_txn_award<traits>(
-        tx, header.base_fee_per_gas.value_or(0), gas_used);
-    state.add_to_balance(header.beneficiary, reward);
+        tx, header.block_header.base_fee_per_gas.value_or(0), gas_used);
+    state.add_to_balance(header.block_header.beneficiary, reward);
 
     state.destruct_suicides<traits>();
     state.destruct_touched_dead();
@@ -217,7 +218,7 @@ Result<Receipt> execute_transaction(
     Chain const &chain, uint64_t const i, Transaction const &tx,
     Address const &sender,
     std::span<std::optional<Address> const> const authorities,
-    BlockHeader const &header, BlockHashBuffer const &block_hash_buffer,
+    ExecutionHeader const &header, BlockHashBuffer const &block_hash_buffer,
     ChainContext<traits> const &chain_ctx, State &state)
 {
     ExecuteTransactionNoValidation<traits> execute{
@@ -225,10 +226,9 @@ Result<Receipt> execute_transaction(
 
     BOOST_OUTCOME_TRY(static_validate_transaction<traits>(
         tx,
-        header.base_fee_per_gas,
-        header.excess_blob_gas,
+        header.block_header.base_fee_per_gas,
+        header.blob_base_fee,
         chain.get_chain_id(),
-        chain.get_blob_schedule(header.timestamp),
         chain_ctx.mode,
         execute.calldata_tokens()));
 
@@ -239,17 +239,13 @@ Result<Receipt> execute_transaction(
         tx,
         sender,
         state,
-        header.base_fee_per_gas.value_or(0),
+        header.block_header.base_fee_per_gas.value_or(0),
         authorities,
         state_tracer,
         chain_ctx.mode));
 
-    auto const tx_context = get_tx_context<traits>(
-        tx,
-        sender,
-        header,
-        chain.get_chain_id(),
-        chain.get_blob_schedule(header.timestamp));
+    auto const tx_context =
+        get_tx_context<traits>(tx, sender, header, chain.get_chain_id());
     StateHost<traits> host{
         call_tracer,
         state_tracer,
@@ -257,7 +253,7 @@ Result<Receipt> execute_transaction(
         block_hash_buffer,
         state,
         tx,
-        header.base_fee_per_gas,
+        header.block_header.base_fee_per_gas,
         i,
         chain_ctx};
 
@@ -323,6 +319,8 @@ Result<bytes32_t> execute_block_zkvm(
     // block_gas_used stays within the block limit and subtraction cannot wrap.
     uint64_t block_gas_used = 0;
 
+    ExecutionHeader const header{block.header, chain};
+
     for (uint64_t i = 0; i < block.transactions.size(); ++i) {
         if (MONAD_UNLIKELY(
                 block.transactions[i].gas_limit >
@@ -338,7 +336,7 @@ Result<bytes32_t> execute_block_zkvm(
                 block.transactions[i],
                 senders[i],
                 authorities[i],
-                block.header,
+                header,
                 block_hash_buffer,
                 chain_ctx,
                 state));
@@ -364,7 +362,7 @@ Result<bytes32_t> execute_block_zkvm(
                 chain,
                 state,
                 block_hash_buffer,
-                block.header,
+                header,
                 state_tracer,
                 chain_ctx,
                 receipts));

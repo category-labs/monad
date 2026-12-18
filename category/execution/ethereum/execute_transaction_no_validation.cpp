@@ -22,11 +22,10 @@
 #include <category/core/config.hpp>
 #include <category/core/int.hpp>
 #include <category/core/likely.h>
-#include <category/execution/ethereum/chain/blob_schedule.hpp>
 #include <category/execution/ethereum/chain/chain.hpp>
-#include <category/execution/ethereum/core/block.hpp>
 #include <category/execution/ethereum/core/transaction.hpp>
 #include <category/execution/ethereum/execute_message.hpp>
+#include <category/execution/ethereum/execution_header.hpp>
 #include <category/execution/ethereum/state3/state.hpp>
 #include <category/execution/ethereum/state_host.hpp>
 #include <category/execution/ethereum/trace/state_tracer.hpp>
@@ -50,8 +49,7 @@ MONAD_ANONYMOUS_NAMESPACE_BEGIN
 template <Traits traits>
 constexpr void irrevocable_change(
     State &state, Transaction const &tx, Address const &sender,
-    uint256_t const &base_fee_per_gas, uint64_t const excess_blob_gas,
-    BlobSchedule const &blob_schedule)
+    uint256_t const &base_fee_per_gas, uint256_t const &blob_base_fee)
 {
     if (tx.to) { // EVM will increment if new contract
         auto const nonce = state.get_nonce(sender);
@@ -61,7 +59,7 @@ constexpr void irrevocable_change(
     uint256_t blob_gas = 0;
     if constexpr (traits::eip_4844_active()) {
         blob_gas = (tx.type == TransactionType::eip4844)
-                       ? calc_blob_fee(tx, excess_blob_gas, blob_schedule)
+                       ? calc_blob_fee(tx, blob_base_fee)
                        : 0;
     }
     auto const upfront_cost =
@@ -77,7 +75,7 @@ template <Traits traits>
 ExecuteTransactionNoValidation<traits>::ExecuteTransactionNoValidation(
     Chain const &chain, Transaction const &tx, Address const &sender,
     std::span<std::optional<Address> const> const authorities,
-    BlockHeader const &header)
+    ExecutionHeader const &header)
     : chain_{chain}
     , tx_{tx}
     , sender_{sender}
@@ -224,7 +222,7 @@ vm::Result ExecuteTransactionNoValidation<traits>::operator()(
             state,
             sender_,
             tx_,
-            header_.base_fee_per_gas,
+            header_.block_header.base_fee_per_gas,
             host.i_,
             host.state_tracer_,
             host.chain_ctx_);
@@ -234,9 +232,8 @@ vm::Result ExecuteTransactionNoValidation<traits>::operator()(
         state,
         tx_,
         sender_,
-        header_.base_fee_per_gas.value_or(0),
-        header_.excess_blob_gas.value_or(0),
-        chain_.get_blob_schedule(header_.timestamp));
+        header_.block_header.base_fee_per_gas.value_or(0),
+        header_.blob_base_fee);
 
     uint64_t auth_refund = 0u;
     if constexpr (traits::eip_7702_active()) {
@@ -244,7 +241,7 @@ vm::Result ExecuteTransactionNoValidation<traits>::operator()(
     }
 
     if constexpr (traits::eip_3651_active()) {
-        host.access_account(header_.beneficiary);
+        host.access_account(header_.block_header.beneficiary);
     }
 
     state.access_account(sender_);

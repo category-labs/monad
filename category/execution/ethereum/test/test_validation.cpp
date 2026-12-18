@@ -93,9 +93,9 @@ TYPED_TEST(TraitsTest, validate_enough_gas)
         static_validate_transaction<typename TestFixture::Trait>(
             t,
             0,
-            std::nullopt,
+            get_base_fee_per_blob_gas(
+                0, default_blob_schedule<typename TestFixture::Trait>()),
             1,
-            default_blob_schedule<typename TestFixture::Trait>(),
             live_execution,
             tokens_in_calldata(t));
 
@@ -118,9 +118,9 @@ TYPED_TEST(TraitsTest, validate_floor_gas)
         static_validate_transaction<typename TestFixture::Trait>(
             t,
             0,
-            std::nullopt,
+            get_base_fee_per_blob_gas(
+                0, default_blob_schedule<typename TestFixture::Trait>()),
             1,
-            default_blob_schedule<typename TestFixture::Trait>(),
             live_execution,
             tokens_in_calldata(t));
 
@@ -306,9 +306,9 @@ TYPED_TEST(InMemoryStateTraitsTest, successful_validation)
         static_validate_transaction<typename TestFixture::Trait>(
             tx,
             0,
-            std::nullopt,
+            get_base_fee_per_blob_gas(
+                0, default_blob_schedule<typename TestFixture::Trait>()),
             1,
-            default_blob_schedule<typename TestFixture::Trait>(),
             live_execution,
             tokens_in_calldata(tx));
     EXPECT_TRUE(result1.has_value());
@@ -336,9 +336,9 @@ TYPED_TEST(TraitsTest, invalid_signature)
         static_validate_transaction<typename TestFixture::Trait>(
             t,
             0,
-            std::nullopt,
+            get_base_fee_per_blob_gas(
+                0, default_blob_schedule<typename TestFixture::Trait>()),
             1,
-            default_blob_schedule<typename TestFixture::Trait>(),
             live_execution,
             tokens_in_calldata(t));
     ASSERT_TRUE(result.has_error());
@@ -361,9 +361,9 @@ TYPED_TEST(TraitsTest, simulation_skips_signature_check)
         return static_validate_transaction<typename TestFixture::Trait>(
             t,
             0,
-            std::nullopt,
+            get_base_fee_per_blob_gas(
+                0, default_blob_schedule<typename TestFixture::Trait>()),
             1,
-            default_blob_schedule<typename TestFixture::Trait>(),
             mode,
             tokens_in_calldata(t));
     };
@@ -395,9 +395,9 @@ TYPED_TEST(TraitsTest, simulation_checks_chain_id)
             static_validate_transaction<typename TestFixture::Trait>(
                 t,
                 0,
-                std::nullopt,
+                get_base_fee_per_blob_gas(
+                    0, default_blob_schedule<typename TestFixture::Trait>()),
                 1,
-                default_blob_schedule<typename TestFixture::Trait>(),
                 monad::test::SimulationTestAccess::make(strict),
                 tokens_in_calldata(t));
         ASSERT_TRUE(result.has_error()) << "strict_validation=" << strict;
@@ -420,9 +420,9 @@ TYPED_TEST(TraitsTest, max_fee_less_than_base)
         static_validate_transaction<typename TestFixture::Trait>(
             t,
             37'000'000'000,
-            std::nullopt,
+            get_base_fee_per_blob_gas(
+                0, default_blob_schedule<typename TestFixture::Trait>()),
             1,
-            default_blob_schedule<typename TestFixture::Trait>(),
             live_execution,
             tokens_in_calldata(t));
     ASSERT_TRUE(result.has_error());
@@ -443,9 +443,9 @@ TYPED_TEST(TraitsTest, priority_fee_greater_than_max)
         static_validate_transaction<typename TestFixture::Trait>(
             t,
             29'000'000'000,
-            std::nullopt,
+            get_base_fee_per_blob_gas(
+                0, default_blob_schedule<typename TestFixture::Trait>()),
             1,
-            default_blob_schedule<typename TestFixture::Trait>(),
             live_execution,
             tokens_in_calldata(t));
     ASSERT_TRUE(result.has_error());
@@ -491,9 +491,9 @@ TYPED_TEST(TraitsTest, init_code_exceed_limit)
         static_validate_transaction<typename TestFixture::Trait>(
             t,
             0,
-            std::nullopt,
+            get_base_fee_per_blob_gas(
+                0, default_blob_schedule<typename TestFixture::Trait>()),
             1,
-            default_blob_schedule<typename TestFixture::Trait>(),
             live_execution,
             tokens_in_calldata(t));
     if constexpr (TestFixture::Trait::eip_3860_active()) {

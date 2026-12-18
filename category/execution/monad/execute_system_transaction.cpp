@@ -97,9 +97,8 @@ Result<Receipt> ExecuteSystemTransaction<traits>::operator()()
         auto tx_validation_result = static_validate_transaction<traits>(
             tx,
             std::nullopt /* 0 base fee to pass validation */,
-            std::nullopt /* 0 blob fee to pass validation */,
+            uint256_t{} /* 0 blob fee to pass validation */,
             chain_.get_chain_id(),
-            chain_.get_blob_schedule(header_.timestamp),
             mode_,
             tokens_in_calldata(tx));
         if (tx_validation_result.has_error()) {

@@ -51,6 +51,7 @@ enum class TransactionError
     InvalidBlobHash,
     EmptyAuthorizationList,
     ExecutionTimeout,
+    GasLimitAboveCap,
 };
 
 MONAD_NAMESPACE_END

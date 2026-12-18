@@ -110,6 +110,13 @@ Result<void> static_validate_transaction(
         }
     }
 
+    if constexpr (traits::eip_7825_active()) {
+        constexpr uint64_t MAX_TX_GAS_LIMIT = uint64_t{1} << 24;
+        if (MONAD_UNLIKELY(tx.gas_limit > MAX_TX_GAS_LIMIT)) {
+            return TransactionError::GasLimitAboveCap;
+        }
+    }
+
     if constexpr (traits::eip_7702_active()) {
         if (tx.type == TransactionType::eip7702) {
             if (MONAD_UNLIKELY(tx.authorization_list.empty())) {

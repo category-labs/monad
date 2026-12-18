@@ -100,6 +100,7 @@ namespace monad
         { T::eip_7702_active() } -> std::same_as<bool>;
         { T::eip_7708_active() } -> std::same_as<bool>;
         { T::eip_7823_active() } -> std::same_as<bool>;
+        { T::eip_7825_active() } -> std::same_as<bool>;
         { T::eip_7843_active() } -> std::same_as<bool>;
         { T::eip_7883_active() } -> std::same_as<bool>;
         { T::eip_7918_active() } -> std::same_as<bool>;
@@ -274,6 +275,11 @@ namespace monad
         }
 
         static consteval bool eip_7823_active() noexcept
+        {
+            return Rev >= EvmRevision::Osaka;
+        }
+
+        static consteval bool eip_7825_active() noexcept
         {
             return Rev >= EvmRevision::Osaka;
         }
@@ -575,6 +581,12 @@ namespace monad
         static consteval bool eip_7823_active() noexcept
         {
             return evm_rev() >= EvmRevision::Osaka;
+        }
+
+        static consteval bool eip_7825_active() noexcept
+        {
+            // Monad's transaction gas limits are unchanged.
+            return false;
         }
 
         static consteval bool eip_7843_active() noexcept

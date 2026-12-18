@@ -62,7 +62,8 @@ quick_status_code_from_enum<monad::TransactionError>::value_mappings()
         {TransactionError::EmptyAuthorizationList,
          "empty authorization list",
          {}},
-        {TransactionError::ExecutionTimeout, "execution timeout", {}}};
+        {TransactionError::ExecutionTimeout, "execution timeout", {}},
+        {TransactionError::GasLimitAboveCap, "gas limit above cap", {}}};
 
     return v;
 }

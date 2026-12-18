@@ -317,6 +317,36 @@ TYPED_TEST(InMemoryStateTraitsTest, successful_validation)
     EXPECT_TRUE(result2.has_value());
 }
 
+TYPED_TEST(TraitsTest, transaction_gas_limit_cap)
+{
+    // The cap is inclusive: accept 2^24, then test one gas above it.
+    Transaction transaction{
+        .sc = {.signature = {.r = r, .s = s}},
+        .max_fee_per_gas = 1,
+        .gas_limit = uint64_t{1} << 24,
+        .to = to};
+    auto const validate = [&] {
+        return static_validate_transaction<typename TestFixture::Trait>(
+            transaction,
+            0,
+            std::nullopt,
+            1,
+            default_blob_schedule<typename TestFixture::Trait>(),
+            live_execution);
+    };
+    EXPECT_TRUE(validate().has_value());
+
+    ++transaction.gas_limit;
+    auto const result = validate();
+    if constexpr (TestFixture::Trait::eip_7825_active()) {
+        ASSERT_TRUE(result.has_error());
+        EXPECT_EQ(result.error(), TransactionError::GasLimitAboveCap);
+    }
+    else {
+        EXPECT_TRUE(result.has_value());
+    }
+}
+
 TYPED_TEST(TraitsTest, invalid_signature)
 {
     // A transaction that passes every earlier static check but carries a bad

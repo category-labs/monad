@@ -36,6 +36,7 @@
 #include <category/vm/evm/message.hpp>
 #include <category/vm/evm/result.hpp>
 #include <category/vm/evm/traits.hpp>
+#include <category/vm/gas_profile.hpp>
 #include <category/vm/memory_pool.hpp>
 
 #include <cstdint>
@@ -269,10 +270,21 @@ vm::Result ExecuteTransactionNoValidation<traits>::operator()(
         }
     }
 
+    if constexpr (vm::gas_profile::enabled) {
+        profile_intrinsic_gas<traits>(tx_);
+    }
+    auto const frame = vm::gas_profile::frame_enter(msg.gas);
+
     auto result =
         (msg.kind == vm::CallKind::Create || msg.kind == vm::CallKind::Create2)
             ? ::monad::execute_create_message<traits>(&host, state, msg)
             : ::monad::execute_call_message<traits>(&host, state, msg);
+
+    vm::gas_profile::frame_exit(frame, result);
+    if constexpr (vm::gas_profile::enabled) {
+        vm::gas_profile::tx_exec(
+            intrinsic_gas<traits>(tx_), msg.gas - result.gas_left);
+    }
 
     result.gas_refund += auth_refund;
     return result;

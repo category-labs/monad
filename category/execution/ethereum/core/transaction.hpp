@@ -22,6 +22,7 @@
 #include <category/core/byte_string.hpp>
 #include <category/core/bytes.hpp>
 #include <category/core/int.hpp>
+#include <category/execution/ethereum/core/frame.hpp>
 #include <category/execution/ethereum/core/signature.hpp>
 
 #include <algorithm>
@@ -37,6 +38,7 @@ enum class TransactionType : char
     eip1559,
     eip4844,
     eip7702,
+    eip8141 = 6, // 5 is the EIP-7702 authorization magic
     LAST,
 };
 
@@ -91,11 +93,12 @@ struct Transaction
     uint256_t max_fee_per_blob_gas{};
     std::vector<bytes32_t> blob_versioned_hashes{};
     AuthorizationList authorization_list{};
+    FramePayload frame{};
 
     friend bool operator==(Transaction const &, Transaction const &) = default;
 };
 
-static_assert(sizeof(Transaction) == 384);
+static_assert(sizeof(Transaction) == 512);
 static_assert(alignof(Transaction) == 8);
 
 std::optional<Address> recover_sender(Transaction const &);

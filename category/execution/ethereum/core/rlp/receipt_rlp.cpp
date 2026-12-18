@@ -13,6 +13,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+#include <category/core/assert.h>
 #include <category/core/byte_string.hpp>
 #include <category/core/bytes.hpp>
 #include <category/core/likely.h>
@@ -60,8 +61,40 @@ byte_string encode_bloom(Receipt::Bloom const &bloom)
     return encode_string2(to_byte_string_view(bloom));
 }
 
+byte_string encode_eip8141_receipt(Receipt const &receipt)
+{
+    byte_string frames;
+    size_t log_index = 0;
+    for (auto const &frame : receipt.frames) {
+        MONAD_ASSERT(frame.log_count <= receipt.logs.size() - log_index);
+        byte_string logs;
+        for (uint64_t i = 0; i < frame.log_count; ++i) {
+            logs += encode_log(receipt.logs[log_index++]);
+        }
+        frames += encode_list2(
+            encode_unsigned(std::to_underlying(frame.status)),
+            encode_list2(
+                encode_unsigned(frame.execution_gas_used),
+                encode_unsigned(frame.state_gas_used)),
+            encode_list2(logs));
+    }
+    MONAD_ASSERT(log_index == receipt.logs.size());
+
+    auto receipt_bytes = encode_list2(
+        encode_unsigned(receipt.gas_used),
+        encode_address(receipt.payer),
+        encode_list2(frames));
+    receipt_bytes.insert(
+        receipt_bytes.begin(), static_cast<unsigned char>(receipt.type));
+    return receipt_bytes;
+}
+
 byte_string encode_receipt(Receipt const &receipt)
 {
+    if (receipt.type == TransactionType::eip8141) {
+        return encode_eip8141_receipt(receipt);
+    }
+
     byte_string log_result{};
 
     for (auto const &i : receipt.logs) {
@@ -159,6 +192,57 @@ Result<Receipt> decode_untyped_receipt(byte_string_view &enc)
     return receipt;
 }
 
+Result<Receipt> decode_eip8141_receipt(byte_string_view &enc)
+{
+    Receipt receipt;
+    BOOST_OUTCOME_TRY(auto payload, parse_list_metadata(enc));
+
+    receipt.type = TransactionType::eip8141;
+    BOOST_OUTCOME_TRY(receipt.gas_used, decode_unsigned<uint64_t>(payload));
+    BOOST_OUTCOME_TRY(receipt.payer, decode_address(payload));
+
+    BOOST_OUTCOME_TRY(auto frames_payload, parse_list_metadata(payload));
+    while (!frames_payload.empty()) {
+        FrameReceipt frame;
+        BOOST_OUTCOME_TRY(
+            auto frame_payload, parse_list_metadata(frames_payload));
+
+        BOOST_OUTCOME_TRY(
+            auto const status, decode_unsigned<uint8_t>(frame_payload));
+        if (MONAD_UNLIKELY(status > std::to_underlying(FrameStatus::Skipped))) {
+            return DecodeError::Overflow;
+        }
+        frame.status = static_cast<FrameStatus>(status);
+
+        BOOST_OUTCOME_TRY(auto gas_used, parse_list_metadata(frame_payload));
+        BOOST_OUTCOME_TRY(
+            frame.execution_gas_used, decode_unsigned<uint64_t>(gas_used));
+        BOOST_OUTCOME_TRY(
+            frame.state_gas_used, decode_unsigned<uint64_t>(gas_used));
+        if (MONAD_UNLIKELY(!gas_used.empty())) {
+            return DecodeError::InputTooLong;
+        }
+
+        BOOST_OUTCOME_TRY(auto const logs, decode_logs(frame_payload));
+        frame.log_count = logs.size();
+        for (auto const &log : logs) {
+            receipt.add_log(log);
+        }
+
+        if (MONAD_UNLIKELY(!frame_payload.empty())) {
+            return DecodeError::InputTooLong;
+        }
+
+        receipt.frames.emplace_back(frame);
+    }
+
+    if (MONAD_UNLIKELY(!payload.empty())) {
+        return DecodeError::InputTooLong;
+    }
+
+    return receipt;
+}
+
 Result<Receipt> decode_receipt(byte_string_view &enc)
 {
     if (MONAD_UNLIKELY(enc.empty())) {
@@ -171,6 +255,9 @@ Result<Receipt> decode_receipt(byte_string_view &enc)
     if (first < 0xc0) // eip 2718 - typed transaction envelope
     {
         enc = enc.substr(1);
+        if (first == 0x6) {
+            return decode_eip8141_receipt(enc);
+        }
         BOOST_OUTCOME_TRY(receipt, decode_untyped_receipt(enc));
         switch (first) {
         case 0x1:

@@ -40,6 +40,9 @@ Result<AccessList> decode_access_list(byte_string_view &);
 Result<AuthorizationEntry> decode_authorization_entry(byte_string_view &);
 Result<AuthorizationList> decode_authorization_list(byte_string_view &);
 
+Result<Frame> decode_frame(byte_string_view &);
+Result<FrameSignature> decode_frame_signature(byte_string_view &);
+
 Result<Transaction> decode_transaction_legacy(byte_string_view &);
 Result<Transaction> decode_transaction_eip2718(byte_string_view &);
 Result<Transaction> decode_transaction(byte_string_view &);

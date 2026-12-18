@@ -141,6 +141,71 @@ byte_string encode_eip2718_base(Transaction const &txn)
     return encoding;
 }
 
+byte_string encode_frame(Frame const &frame)
+{
+    return encode_list2(
+        encode_unsigned(std::to_underlying(frame.mode)),
+        encode_unsigned(frame.flags),
+        encode_address(frame.to),
+        encode_list2(
+            encode_unsigned(frame.execution_gas_limit),
+            encode_unsigned(frame.state_gas_limit)),
+        encode_unsigned(frame.value),
+        encode_string2(frame.data));
+}
+
+// A signature over the transaction's signing hash cannot be part of that
+// hash, so its length is hashed in its place.
+byte_string
+encode_frame_signature(FrameSignature const &signature, bool const for_signing)
+{
+    bool const elide = for_signing && !signature.message.has_value();
+    return encode_list2(
+        encode_unsigned(std::to_underlying(signature.scheme)),
+        encode_string2(signature.signer),
+        encode_optional_bytes32(signature.message),
+        elide ? encode_unsigned(signature.signature.size())
+              : encode_string2(signature.signature));
+}
+
+byte_string encode_eip8141_base(Transaction const &txn, bool const for_signing)
+{
+    byte_string nonce_keys;
+    for (auto const &key : txn.frame.nonce_keys) {
+        nonce_keys += encode_unsigned(key);
+    }
+
+    byte_string frames;
+    for (auto const &frame : txn.frame.frames) {
+        frames += encode_frame(frame);
+    }
+
+    byte_string signatures;
+    for (auto const &signature : txn.frame.signatures) {
+        signatures += encode_frame_signature(signature, for_signing);
+    }
+
+    byte_string blob_versioned_hashes;
+    for (auto const &hash : txn.blob_versioned_hashes) {
+        blob_versioned_hashes += encode_bytes32(hash);
+    }
+
+    byte_string encoding{};
+
+    encoding += encode_unsigned(txn.sc.chain_id.value_or(0));
+    encoding += encode_list2(nonce_keys);
+    encoding += encode_unsigned(txn.nonce);
+    encoding += encode_address(txn.frame.sender);
+    encoding += encode_list2(frames);
+    encoding += encode_list2(signatures);
+    encoding += encode_list2(
+        encode_unsigned(txn.frame.max_fee),
+        encode_unsigned(txn.max_priority_fee_per_gas));
+    encoding += encode_list2(blob_versioned_hashes);
+
+    return encoding;
+}
+
 byte_string encode_transaction(Transaction const &txn)
 {
     if (txn.type == TransactionType::legacy) {
@@ -149,6 +214,12 @@ byte_string encode_transaction(Transaction const &txn)
             encode_unsigned(get_v(txn.sc)),
             encode_unsigned(txn.sc.signature.r),
             encode_unsigned(txn.sc.signature.s));
+    }
+    else if (txn.type == TransactionType::eip8141) {
+        auto const prefix =
+            byte_string(1, static_cast<unsigned char>(txn.type));
+
+        return prefix + encode_list2(encode_eip8141_base(txn, false));
     }
     else {
         auto const prefix =
@@ -175,6 +246,12 @@ byte_string encode_transaction_for_signing(Transaction const &txn)
         else {
             return encode_list2(encode_legacy_base(txn));
         }
+    }
+    else if (txn.type == TransactionType::eip8141) {
+        auto const prefix =
+            byte_string(1, static_cast<unsigned char>(txn.type));
+
+        return prefix + encode_list2(encode_eip8141_base(txn, true));
     }
     else {
         auto const prefix =
@@ -305,6 +382,121 @@ Result<Transaction> decode_transaction_legacy(byte_string_view &enc)
     return txn;
 }
 
+Result<Frame> decode_frame(byte_string_view &enc)
+{
+    Frame frame;
+    BOOST_OUTCOME_TRY(auto payload, parse_list_metadata(enc));
+
+    BOOST_OUTCOME_TRY(auto const mode, decode_unsigned<uint8_t>(payload));
+    if (MONAD_UNLIKELY(mode > std::to_underlying(FrameMode::Assert))) {
+        return DecodeError::Overflow;
+    }
+    frame.mode = static_cast<FrameMode>(mode);
+
+    BOOST_OUTCOME_TRY(frame.flags, decode_unsigned<uint8_t>(payload));
+    if (MONAD_UNLIKELY((frame.flags & ~frame_flags::ALL) != 0)) {
+        return DecodeError::Overflow;
+    }
+
+    BOOST_OUTCOME_TRY(frame.to, decode_optional_address(payload));
+
+    BOOST_OUTCOME_TRY(auto gas_limits, parse_list_metadata(payload));
+    BOOST_OUTCOME_TRY(
+        frame.execution_gas_limit, decode_unsigned<uint64_t>(gas_limits));
+    BOOST_OUTCOME_TRY(
+        frame.state_gas_limit, decode_unsigned<uint64_t>(gas_limits));
+    if (MONAD_UNLIKELY(!gas_limits.empty())) {
+        return DecodeError::InputTooLong;
+    }
+
+    BOOST_OUTCOME_TRY(frame.value, decode_unsigned<uint256_t>(payload));
+    BOOST_OUTCOME_TRY(frame.data, decode_string(payload));
+
+    if (MONAD_UNLIKELY(!payload.empty())) {
+        return DecodeError::InputTooLong;
+    }
+
+    return frame;
+}
+
+Result<FrameSignature> decode_frame_signature(byte_string_view &enc)
+{
+    FrameSignature signature;
+    BOOST_OUTCOME_TRY(auto payload, parse_list_metadata(enc));
+
+    BOOST_OUTCOME_TRY(auto const scheme, decode_unsigned<uint8_t>(payload));
+    if (MONAD_UNLIKELY(
+            scheme > std::to_underlying(FrameSignatureScheme::P256))) {
+        return DecodeError::Overflow;
+    }
+    signature.scheme = static_cast<FrameSignatureScheme>(scheme);
+
+    BOOST_OUTCOME_TRY(signature.signer, decode_string(payload));
+    BOOST_OUTCOME_TRY(signature.message, decode_optional_bytes32(payload));
+    BOOST_OUTCOME_TRY(signature.signature, decode_string(payload));
+
+    if (MONAD_UNLIKELY(!payload.empty())) {
+        return DecodeError::InputTooLong;
+    }
+
+    return signature;
+}
+
+// `enc` starts after the transaction type byte.
+Result<Transaction> decode_transaction_eip8141(byte_string_view &enc)
+{
+    Transaction txn;
+    BOOST_OUTCOME_TRY(auto payload, parse_list_metadata(enc));
+
+    txn.type = TransactionType::eip8141;
+    BOOST_OUTCOME_TRY(auto const chain_id, decode_unsigned<uint64_t>(payload));
+    txn.sc.chain_id = uint256_t{chain_id};
+
+    BOOST_OUTCOME_TRY(auto nonce_keys_payload, parse_list_metadata(payload));
+    while (!nonce_keys_payload.empty()) {
+        BOOST_OUTCOME_TRY(
+            auto const key, decode_unsigned<uint256_t>(nonce_keys_payload));
+        txn.frame.nonce_keys.emplace_back(key);
+    }
+
+    BOOST_OUTCOME_TRY(txn.nonce, decode_unsigned<uint64_t>(payload));
+    BOOST_OUTCOME_TRY(txn.frame.sender, decode_address(payload));
+
+    BOOST_OUTCOME_TRY(auto frames_payload, parse_list_metadata(payload));
+    while (!frames_payload.empty()) {
+        BOOST_OUTCOME_TRY(auto frame, decode_frame(frames_payload));
+        txn.frame.frames.emplace_back(std::move(frame));
+    }
+
+    BOOST_OUTCOME_TRY(auto signatures_payload, parse_list_metadata(payload));
+    while (!signatures_payload.empty()) {
+        BOOST_OUTCOME_TRY(
+            auto signature, decode_frame_signature(signatures_payload));
+        txn.frame.signatures.emplace_back(std::move(signature));
+    }
+
+    BOOST_OUTCOME_TRY(auto fees_payload, parse_list_metadata(payload));
+    BOOST_OUTCOME_TRY(
+        txn.frame.max_fee, decode_unsigned<uint256_t>(fees_payload));
+    BOOST_OUTCOME_TRY(
+        txn.max_priority_fee_per_gas, decode_unsigned<uint256_t>(fees_payload));
+    if (MONAD_UNLIKELY(!fees_payload.empty())) {
+        return DecodeError::InputTooLong;
+    }
+
+    BOOST_OUTCOME_TRY(auto hashes_payload, parse_list_metadata(payload));
+    while (!hashes_payload.empty()) {
+        BOOST_OUTCOME_TRY(auto const hash, decode_bytes32(hashes_payload));
+        txn.blob_versioned_hashes.emplace_back(hash);
+    }
+
+    if (MONAD_UNLIKELY(!payload.empty() || !enc.empty())) {
+        return DecodeError::InputTooLong;
+    }
+
+    return txn;
+}
+
 Result<Transaction> decode_transaction_eip2718(byte_string_view &enc)
 {
     Transaction txn;
@@ -313,11 +505,15 @@ Result<Transaction> decode_transaction_eip2718(byte_string_view &enc)
     }
     if (MONAD_UNLIKELY(
             enc[0] == static_cast<unsigned char>(TransactionType::legacy) ||
+            enc[0] == 0x05 || // the EIP-7702 authorization magic
             enc[0] >= static_cast<unsigned char>(TransactionType::LAST))) {
         return DecodeError::InvalidTxnType;
     }
     txn.type = static_cast<TransactionType>(enc[0]);
     enc = enc.substr(1);
+    if (txn.type == TransactionType::eip8141) {
+        return decode_transaction_eip8141(enc);
+    }
     BOOST_OUTCOME_TRY(auto payload, parse_list_metadata(enc));
 
     txn.sc.chain_id = uint256_t{};

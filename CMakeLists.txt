@@ -152,6 +152,12 @@ option(immer_BUILD_TESTS OFF)
 option(immer_BUILD_EXAMPLES OFF)
 option(immer_BUILD_EXTRAS OFF)
 add_subdirectory("third_party/immer" SYSTEM)
+# immer allocates nodes smaller than their type which trips UBSAN's object-size check.
+target_compile_options(
+  immer
+  INTERFACE
+    "$<$<CXX_COMPILER_ID:Clang>:-fsanitize-ignorelist=${PROJECT_SOURCE_DIR}/category/core/toolchains/ubsan-immer.ignorelist>"
+)
 
 # intx
 add_subdirectory("third_party/intx")
@@ -265,11 +271,7 @@ function(monad_add_test_death target)
                "${ADD_DEATH_TEST_FAIL_REGEX}"
                ${ADD_DEATH_TEST_TEST_PROPERTIES}
                ENVIRONMENT
-               ASAN_OPTIONS=abort_on_error=1
-               ENVIRONMENT
-               UBSAN_OPTIONS=halt_on_error=1,print_stacktrace=1
-               ENVIRONMENT
-               TSAN_OPTIONS=external_symbolizer_path=/usr/bin/llvm-symbolizer)
+    "ASAN_OPTIONS=abort_on_error=1;UBSAN_OPTIONS=halt_on_error=1,print_stacktrace=1;TSAN_OPTIONS=external_symbolizer_path=/usr/bin/llvm-symbolizer")
 endfunction()
 
 # ##############################################################################

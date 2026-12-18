@@ -85,6 +85,7 @@ namespace
         case BlockError::SystemCallFailed:
         case BlockError::InvalidRequestsHash:
         case BlockError::InvalidDepositLog:
+        case BlockError::BlockSizeAboveLimit:
             return CallStatus::Rejected;
         }
         return CallStatus::InternalError;

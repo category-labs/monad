@@ -106,6 +106,7 @@ namespace monad
         { T::eip_7883_active() } -> std::same_as<bool>;
         { T::eip_7918_active() } -> std::same_as<bool>;
         { T::eip_7928_active() } -> std::same_as<bool>;
+        { T::eip_7934_active() } -> std::same_as<bool>;
         { T::eip_7939_active() } -> std::same_as<bool>;
         { T::eip_7951_active() } -> std::same_as<bool>;
         { T::eip_7981_active() } -> std::same_as<bool>;
@@ -308,6 +309,11 @@ namespace monad
         static consteval bool eip_7928_active() noexcept
         {
             return Rev >= EvmRevision::Amsterdam;
+        }
+
+        static consteval bool eip_7934_active() noexcept
+        {
+            return Rev >= EvmRevision::Osaka;
         }
 
         static consteval bool eip_7939_active() noexcept
@@ -620,6 +626,12 @@ namespace monad
         {
             // Monad Amsterdam blocks carry an unused block_access_list_hash
             // field.
+            return false;
+        }
+
+        static consteval bool eip_7934_active() noexcept
+        {
+            // Monad's block size rules are unchanged.
             return false;
         }
 

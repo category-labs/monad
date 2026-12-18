@@ -157,6 +157,14 @@ extern "C" void monad_zkvm_execute_witness(void)
         MONAD_ABORT("unsupported revision");
     }();
     MONAD_ASSERT(valid.has_value());
+    // The block was decoded from all of block_rlp.
+    auto const sized = [&]() -> monad::Result<void> {
+        SWITCH_EVM_TRAITS(
+            monad::static_validate_block_rlp_size,
+            witness.value().block_rlp.size());
+        MONAD_ABORT("unsupported revision");
+    }();
+    MONAD_ASSERT(sized.has_value());
 
     auto const root_result = [&]() -> monad::Result<monad::bytes32_t> {
         SWITCH_EVM_TRAITS(

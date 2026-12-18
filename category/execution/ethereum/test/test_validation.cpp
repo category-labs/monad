@@ -38,6 +38,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <optional>
@@ -769,6 +770,26 @@ TYPED_TEST(TraitsTest, validate_excess_blob_gas_against_parent)
             chain, block, parent);
         ASSERT_TRUE(result.has_error());
         EXPECT_EQ(result.error(), BlockError::InvalidExcessBlobGas);
+    }
+}
+
+TYPED_TEST(TraitsTest, validate_block_rlp_size)
+{
+    // EIP-7934: MAX_BLOCK_SIZE - SAFETY_MARGIN = 10 MiB - 2 MiB.
+    constexpr size_t max_rlp_block_size = 8 * 1024 * 1024;
+    EXPECT_TRUE(static_validate_block_rlp_size<typename TestFixture::Trait>(
+                    max_rlp_block_size)
+                    .has_value());
+
+    auto const result =
+        static_validate_block_rlp_size<typename TestFixture::Trait>(
+            max_rlp_block_size + 1);
+    if constexpr (TestFixture::Trait::eip_7934_active()) {
+        ASSERT_TRUE(result.has_error());
+        EXPECT_EQ(result.error(), BlockError::BlockSizeAboveLimit);
+    }
+    else {
+        EXPECT_TRUE(result.has_value());
     }
 }
 

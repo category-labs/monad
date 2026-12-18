@@ -44,6 +44,7 @@
 #include <boost/outcome/success_failure.hpp>
 #include <boost/outcome/try.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <initializer_list>
 #include <limits>
@@ -306,6 +307,21 @@ Result<void> static_validate_block_with_parent(
 
 EXPLICIT_TRAITS(static_validate_block_with_parent);
 
+template <Traits traits>
+Result<void> static_validate_block_rlp_size(size_t const block_rlp_size)
+{
+    if constexpr (traits::eip_7934_active()) {
+        // MAX_BLOCK_SIZE - SAFETY_MARGIN: 10 MiB - 2 MiB
+        constexpr size_t MAX_RLP_BLOCK_SIZE = 8 * 1024 * 1024;
+        if (MONAD_UNLIKELY(block_rlp_size > MAX_RLP_BLOCK_SIZE)) {
+            return BlockError::BlockSizeAboveLimit;
+        }
+    }
+    return success();
+}
+
+EXPLICIT_TRAITS(static_validate_block_rlp_size);
+
 Result<void>
 validate_output_header(BlockHeader const &input, BlockHeader const &output)
 {
@@ -385,7 +401,8 @@ quick_status_code_from_enum<monad::BlockError>::value_mappings()
          {}},
         {BlockError::SystemCallFailed, "system call failed", {}},
         {BlockError::InvalidRequestsHash, "invalid requests hash", {}},
-        {BlockError::InvalidDepositLog, "invalid deposit log", {}}};
+        {BlockError::InvalidDepositLog, "invalid deposit log", {}},
+        {BlockError::BlockSizeAboveLimit, "block size above limit", {}}};
 
     return v;
 }

@@ -40,6 +40,7 @@
 #include <category/execution/ethereum/execute_block.hpp>
 #include <category/execution/ethereum/execute_block_header.hpp>
 #include <category/execution/ethereum/execute_transaction.hpp>
+#include <category/execution/ethereum/execution_header.hpp>
 #include <category/execution/ethereum/execution_modalities.hpp>
 #include <category/execution/ethereum/metrics/block_metrics.hpp>
 #include <category/execution/ethereum/process_requests.hpp>
@@ -304,7 +305,7 @@ std::vector<std::vector<std::optional<Address>>> recover_authorities(
 
 template <Traits traits>
 Result<std::vector<Receipt>> execute_block_transactions(
-    Chain const &chain, BlockHeader const &header,
+    Chain const &chain, ExecutionHeader const &header,
     std::span<Transaction const> const transactions,
     std::span<Address const> const senders,
     std::span<std::vector<std::optional<Address>> const> const authorities,
@@ -467,11 +468,13 @@ Result<std::vector<Receipt>> execute_block(
             block.transactions, block_state, priority_pool, block_metrics);
     }
 
+    ExecutionHeader const header{block.header, chain};
+
     BOOST_OUTCOME_TRY(
         auto const retvals,
         execute_block_transactions<traits>(
             chain,
-            block.header,
+            header,
             block.transactions,
             senders,
             authorities,
@@ -502,7 +505,7 @@ Result<std::vector<Receipt>> execute_block(
                 chain,
                 state,
                 block_hash_buffer,
-                block.header,
+                header,
                 system_call_state_tracer,
                 chain_ctx,
                 retvals));

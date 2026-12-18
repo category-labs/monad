@@ -17,8 +17,8 @@
 #include <category/core/bytes.hpp>
 #include <category/core/config.hpp>
 #include <category/core/int.hpp>
-#include <category/execution/ethereum/core/block.hpp>
 #include <category/execution/ethereum/core/transaction.hpp>
+#include <category/execution/ethereum/execution_header.hpp>
 #include <category/execution/ethereum/transaction_gas.hpp>
 #include <category/execution/ethereum/tx_context.hpp>
 #include <category/vm/evm/explicit_traits.hpp>
@@ -31,28 +31,28 @@ MONAD_NAMESPACE_BEGIN
 
 template <Traits traits>
 vm::TxContext get_tx_context(
-    Transaction const &tx, Address const &sender, BlockHeader const &hdr,
-    uint256_t const &chain_id, BlobSchedule const &blob_schedule)
+    Transaction const &tx, Address const &sender, ExecutionHeader const &hdr,
+    uint256_t const &chain_id)
 {
     return {
-        .tx_gas_price = store_be_as<bytes32_t>(
-            gas_price<traits>(tx, hdr.base_fee_per_gas.value_or(0))),
+        .tx_gas_price = store_be_as<bytes32_t>(gas_price<traits>(
+            tx, hdr.block_header.base_fee_per_gas.value_or(0))),
         .tx_origin = sender,
-        .block_coinbase = hdr.beneficiary,
-        .block_number = static_cast<int64_t>(hdr.number),
-        .block_timestamp = static_cast<int64_t>(hdr.timestamp),
-        .block_gas_limit = static_cast<int64_t>(hdr.gas_limit),
-        .block_prev_randao = hdr.difficulty
-                                 ? store_be_as<bytes32_t>(hdr.difficulty)
-                                 : hdr.prev_randao,
+        .block_coinbase = hdr.block_header.beneficiary,
+        .block_number = static_cast<int64_t>(hdr.block_header.number),
+        .block_timestamp = static_cast<int64_t>(hdr.block_header.timestamp),
+        .block_gas_limit = static_cast<int64_t>(hdr.block_header.gas_limit),
+        .block_prev_randao =
+            hdr.block_header.difficulty
+                ? store_be_as<bytes32_t>(hdr.block_header.difficulty)
+                : hdr.block_header.prev_randao,
         .chain_id = store_be_as<bytes32_t>(chain_id),
-        .block_base_fee =
-            store_be_as<bytes32_t>(hdr.base_fee_per_gas.value_or(0)),
-        .blob_base_fee = store_be_as<bytes32_t>(get_base_fee_per_blob_gas(
-            hdr.excess_blob_gas.value_or(0), blob_schedule)),
+        .block_base_fee = store_be_as<bytes32_t>(
+            hdr.block_header.base_fee_per_gas.value_or(0)),
+        .blob_base_fee = store_be_as<bytes32_t>(hdr.blob_base_fee),
         .blob_hashes = tx.blob_versioned_hashes.data(),
         .blob_hashes_count = tx.blob_versioned_hashes.size(),
-        .block_round = hdr.slot_number.value_or(0),
+        .block_round = hdr.block_header.slot_number.value_or(0),
     };
 }
 

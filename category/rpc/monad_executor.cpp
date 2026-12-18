@@ -58,6 +58,7 @@
 #include <category/execution/ethereum/execute_block.hpp>
 #include <category/execution/ethereum/execute_block_header.hpp>
 #include <category/execution/ethereum/execute_transaction.hpp>
+#include <category/execution/ethereum/execution_header.hpp>
 #include <category/execution/ethereum/execution_modalities.hpp>
 #include <category/execution/ethereum/precompiles.hpp>
 #include <category/execution/ethereum/rlp/decode.hpp>
@@ -245,13 +246,14 @@ namespace
         CallTracerBase &call_tracer, trace::StateTracer &state_tracer,
         Simulation const &execution_mode)
     {
+        ExecutionHeader const execution_header{header, chain};
         BOOST_OUTCOME_TRY(static_validate_transaction<traits>(
             txn,
             header.base_fee_per_gas,
-            header.excess_blob_gas,
+            execution_header.blob_base_fee,
             chain.get_chain_id(),
-            chain.get_blob_schedule(header.timestamp),
-            execution_mode));
+            execution_mode,
+            tokens_in_calldata(txn)));
 
         // Recover the authorities only after static validation, which bounds
         // the length of the authorization list by the gas limit.
@@ -305,11 +307,7 @@ namespace
         }();
 
         auto const tx_context = get_tx_context<traits>(
-            txn,
-            sender,
-            header,
-            chain.get_chain_id(),
-            chain.get_blob_schedule(header.timestamp));
+            txn, sender, execution_header, chain.get_chain_id());
 
         StateHost<traits> host{
             call_tracer,
@@ -322,12 +320,7 @@ namespace
             0,
             chain_context};
         auto execution_result = ExecuteTransactionNoValidation<traits>{
-            chain,
-            txn,
-            sender,
-            authorities,
-            header,
-        }(state, host);
+            chain, txn, sender, authorities, execution_header}(state, host);
 
         // compute gas_refund and gas_used
         auto const gas_refund = compute_gas_refund<traits>(
@@ -469,7 +462,7 @@ namespace
 
             BOOST_OUTCOME_TRY(execute_block_transactions<traits>(
                 chain,
-                header,
+                ExecutionHeader{header, chain},
                 transactions_view,
                 senders_view,
                 authorities_view,
@@ -520,7 +513,7 @@ namespace
 
             BOOST_OUTCOME_TRY(execute_block_transactions<traits>(
                 chain,
-                header,
+                ExecutionHeader{header, chain},
                 transactions_view,
                 senders_view,
                 authorities_view,

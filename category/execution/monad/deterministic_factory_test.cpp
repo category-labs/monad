@@ -129,9 +129,8 @@ namespace
             vm::TxContext const tx_context = get_tx_context<Trait>(
                 tx,
                 sender,
-                header,
-                chain.get_chain_id(),
-                chain.get_blob_schedule(header.timestamp));
+                ExecutionHeader{header, chain},
+                chain.get_chain_id());
             NoopCallTracer call_tracer{};
             trace::StateTracer noop_state_tracer = std::monostate{};
             BlockHashBufferFinalized const buffer{};

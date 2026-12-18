@@ -22,12 +22,16 @@
 #include <category/core/fiber/priority_pool.hpp>
 #include <category/core/int.hpp>
 #include <category/core/likely.h>
+#include <category/core/math.hpp>
 #include <category/core/monad_exception.hpp>
 #include <category/core/result.hpp>
 #include <category/execution/ethereum/block_hash_buffer.hpp>
 #include <category/execution/ethereum/block_reward.hpp>
 #include <category/execution/ethereum/chain/chain.hpp>
 #include <category/execution/ethereum/core/block.hpp>
+#include <category/execution/ethereum/core/ecrecover.hpp>
+#include <category/execution/ethereum/core/ecrecover/impl.hpp>
+#include <category/execution/ethereum/core/ecrecover/types.hpp>
 #include <category/execution/ethereum/core/fmt/transaction_fmt.hpp>
 #include <category/execution/ethereum/core/receipt.hpp>
 #include <category/execution/ethereum/core/transaction.hpp>
@@ -59,9 +63,11 @@
 #include <ankerl/unordered_dense.h>
 #include <boost/fiber/future/promise.hpp>
 #include <boost/outcome/try.hpp>
+#include <boost/thread/futures/wait_for_all.hpp>
 
 #include <quill/std/Optional.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -233,73 +239,230 @@ void prefetch_access_lists(
             std::chrono::steady_clock::now() - access_list_begin);
 }
 
+// recover_signers splits the pooled signatures into batches of up to
+// MAX_SIGNER_BATCH, aiming for SIGNER_BATCHES_PER_THREAD batches per pool
+// thread so the load stays balanced. A batch larger than SIGNER_BATCH_LANES
+// is rounded up to a multiple of it, the lane count of a vectorized
+// recover_addresses.
+constexpr size_t SIGNER_BATCH_LANES = 8;
+constexpr size_t MAX_SIGNER_BATCH = 256;
+constexpr size_t SIGNER_BATCHES_PER_THREAD = 4;
+
+// Recovering a sender hashes the signing encoding of its transaction, and a
+// batch hashes its senders one after another on one thread. Batches are sized
+// by signature count, so a few large transactions landing in the same batch
+// would make it the longest task by far. A sender whose transaction carries
+// at least SEPARATE_SENDER_PAYLOAD bytes of calldata and access list is
+// therefore recovered by a pool task of its own. Below that, hashing costs at
+// most about a fifth of an ECDSA recovery, which keeps batches balanced.
+constexpr size_t SEPARATE_SENDER_PAYLOAD = 4096;
+
+// The bytes of calldata and access list in the signing encoding of `tx`, its
+// variable-length fields that can make hashing it expensive
+size_t sender_payload_size(Transaction const &tx)
+{
+    size_t size = tx.data.size();
+    for (AccessEntry const &entry : tx.access_list) {
+        size += sizeof(entry.a.bytes) + entry.keys.size() * sizeof(bytes32_t);
+    }
+    return size;
+}
+
+// Runs `f` and signals its outcome through `promise`, outside the catch block
+// as in execute_block_transactions
+template <typename F>
+void run_and_signal(boost::fibers::promise<void> &promise, F const &f)
+{
+    std::exception_ptr current_exception = nullptr;
+    try {
+        f();
+    }
+    catch (...) {
+        current_exception = std::current_exception();
+    }
+    if (MONAD_UNLIKELY(current_exception)) {
+        promise.set_exception(current_exception);
+    }
+    else {
+        promise.set_value();
+    }
+}
+
+size_t
+signer_batch_size(size_t const num_signatures, unsigned const num_threads)
+{
+    size_t const target_batches =
+        std::max(size_t{1}, size_t{num_threads}) * SIGNER_BATCHES_PER_THREAD;
+    size_t const size = std::max(
+        size_t{1}, (num_signatures + target_batches - 1) / target_batches);
+    if (size <= SIGNER_BATCH_LANES) {
+        return size;
+    }
+    return std::min(MAX_SIGNER_BATCH, round_up(size, SIGNER_BATCH_LANES));
+}
+
+// Index of the transaction owning signature `index`, where transaction i owns
+// the signatures [offsets[i], offsets[i + 1]), which may be empty
+size_t transaction_of_signature(
+    std::span<size_t const> const offsets, size_t const index)
+{
+    MONAD_ASSERT(!offsets.empty() && index < offsets.back());
+    return static_cast<size_t>(
+               std::ranges::upper_bound(offsets, index) - offsets.begin()) -
+           1;
+}
+
+// Recovers the signatures [begin, end) of the pooled sequence, in which
+// transaction i owns [offsets[i], offsets[i + 1]): first its sender, unless
+// that is recovered by a task of its own, then its authorization entries in
+// order. Every signature has its own element of `signers`, so batches over
+// disjoint ranges can run concurrently.
+void recover_signer_batch(
+    std::span<Transaction const> const transactions,
+    std::span<size_t const> const offsets, size_t const begin, size_t const end,
+    RecoveredSigners &signers)
+{
+    std::vector<RecoverAddressInput> inputs;
+    std::vector<std::optional<Address> *> results;
+    inputs.reserve(end - begin);
+    results.reserve(end - begin);
+
+    size_t tx = transaction_of_signature(offsets, begin);
+    for (size_t index = begin; index < end; ++index) {
+        while (index >= offsets[tx + 1]) {
+            ++tx;
+        }
+        Transaction const &transaction = transactions[tx];
+        // The authorization entries take the last slots of the range, so a
+        // slot before them is the sender
+        size_t const first_authority =
+            offsets[tx + 1] - transaction.authorization_list.size();
+        std::optional<RecoverAddressInput> input;
+        std::optional<Address> *result;
+        if (index < first_authority) {
+            input = make_sender_recover_input(transaction);
+            result = &signers.senders[tx];
+        }
+        else {
+            input = make_authority_recover_input(
+                transaction.authorization_list[index - first_authority]);
+            result = &signers.authorities[tx][index - first_authority];
+        }
+        // A malformed signature has no signer, so its result stays nullopt
+        if (input.has_value()) {
+            inputs.push_back(*input);
+            results.push_back(result);
+        }
+    }
+
+    std::vector<RecoverAddressOutput> outputs(inputs.size());
+    recover_addresses(inputs, outputs);
+    for (size_t i = 0; i < outputs.size(); ++i) {
+        *results[i] = to_address(outputs[i]);
+    }
+}
+
 MONAD_ANONYMOUS_NAMESPACE_END
 
 MONAD_NAMESPACE_BEGIN
 
-std::vector<std::optional<Address>> recover_senders(
+RecoveredSigners recover_signers(
     std::span<Transaction const> const transactions,
     fiber::PriorityPool &priority_pool)
 {
-    std::vector<std::optional<Address>> senders{transactions.size()};
+    RecoveredSigners signers{
+        .senders = std::vector<std::optional<Address>>(transactions.size()),
+        .authorities = {}};
+    signers.authorities.reserve(transactions.size());
 
-    std::shared_ptr<boost::fibers::promise<void>[]> const promises{
-        new boost::fibers::promise<void>[transactions.size()]};
+    // Transaction i owns the signatures [offsets[i], offsets[i + 1]) of the
+    // pooled sequence. Senders in `separate_senders` are left out of it.
+    std::vector<size_t> offsets;
+    offsets.reserve(transactions.size() + 1);
+    offsets.push_back(0);
+    std::vector<size_t> separate_senders;
+    for (size_t i = 0; i < transactions.size(); ++i) {
+        Transaction const &transaction = transactions[i];
+        size_t const num_authorities = transaction.authorization_list.size();
+        signers.authorities.emplace_back(num_authorities);
+        bool const batch_sender =
+            sender_payload_size(transaction) < SEPARATE_SENDER_PAYLOAD;
+        if (!batch_sender) {
+            separate_senders.push_back(i);
+        }
+        offsets.push_back(
+            offsets.back() + size_t{batch_sender} + num_authorities);
+    }
 
-    for (unsigned i = 0; i < transactions.size(); ++i) {
+    size_t const num_signatures = offsets.back();
+    size_t const batch_size =
+        num_signatures == 0
+            ? 1
+            : signer_batch_size(num_signatures, priority_pool.num_threads());
+    size_t const num_batches = (num_signatures + batch_size - 1) / batch_size;
+    size_t const num_tasks = separate_senders.size() + num_batches;
+    if (num_tasks == 0) {
+        return signers;
+    }
+
+    // Shared with the tasks, which may still be inside set_value when the
+    // waiter below wakes up. If a task drops the last reference, this frame and
+    // every other task are done with the promises, so the lock that destroying
+    // one takes is uncontended and cannot suspend the pool fiber.
+    auto const promises =
+        std::make_shared<std::vector<boost::fibers::promise<void>>>(num_tasks);
+    std::vector<boost::fibers::future<void>> futures;
+    futures.reserve(num_tasks);
+    for (auto &promise : *promises) {
+        futures.push_back(promise.get_future());
+    }
+
+    for (size_t task = 0; task < separate_senders.size(); ++task) {
+        size_t const i = separate_senders[task];
         priority_pool.submit(
             i,
-            [i = i,
-             promises = promises,
-             &sender = senders[i],
-             &transaction = transactions[i]] {
-                sender = recover_sender(transaction);
-                promises[i].set_value();
+            [task,
+             promises,
+             &transaction = transactions[i],
+             &sender = signers.senders[i]] {
+                run_and_signal((*promises)[task], [&] {
+                    sender = recover_sender(transaction);
+                });
             });
     }
 
-    for (unsigned i = 0; i < transactions.size(); ++i) {
-        promises[i].get_future().wait();
-    }
-
-    return senders;
-}
-
-std::vector<std::vector<std::optional<Address>>> recover_authorities(
-    std::span<Transaction const> const transactions,
-    fiber::PriorityPool &priority_pool)
-{
-    std::vector<std::vector<std::optional<Address>>> authorities{
-        transactions.size()};
-    std::vector<std::shared_ptr<boost::fibers::promise<void>[]>> promises{
-        transactions.size()};
-
-    for (auto i = 0u; i < transactions.size(); ++i) {
-        authorities[i] = std::vector<std::optional<Address>>{
-            transactions[i].authorization_list.size()};
-        promises[i] = std::shared_ptr<boost::fibers::promise<void>[]>{
-            new boost::fibers::promise<void>[authorities[i].size()]};
-
-        for (auto j = 0u; j < authorities[i].size(); ++j) {
-            priority_pool.submit(
-                i,
-                [j = j,
-                 auth_promises = promises[i],
-                 &auth = authorities[i][j],
-                 &auth_entry = transactions[i].authorization_list[j]]() {
-                    auth = recover_authority(auth_entry);
-                    auth_promises[j].set_value();
+    for (size_t batch = 0; batch < num_batches; ++batch) {
+        size_t const task = separate_senders.size() + batch;
+        size_t const begin = batch * batch_size;
+        size_t const end = std::min(num_signatures, begin + batch_size);
+        // Prioritize by the first transaction the batch covers, so batches
+        // for earlier transactions are scheduled first
+        uint64_t const priority = transaction_of_signature(offsets, begin);
+        priority_pool.submit(
+            priority,
+            [task,
+             begin,
+             end,
+             promises,
+             transactions,
+             offsets = std::span<size_t const>{offsets},
+             &signers] {
+                TRACE_TXN_EVENT(StartSenderRecovery);
+                run_and_signal((*promises)[task], [&] {
+                    recover_signer_batch(
+                        transactions, offsets, begin, end, signers);
                 });
-        }
+            });
     }
 
-    for (auto i = 0u; i < transactions.size(); ++i) {
-        for (auto j = 0u; j < transactions[i].authorization_list.size(); ++j) {
-            promises[i][j].get_future().wait();
-        }
+    // Every task writes into `signers` and the batches read `offsets`, so all
+    // of them must finish before an exception from any one is rethrown
+    boost::wait_for_all(futures.begin(), futures.end());
+    for (auto &future : futures) {
+        future.get();
     }
 
-    return authorities;
+    return signers;
 }
 
 template <Traits traits>

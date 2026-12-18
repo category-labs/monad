@@ -14,11 +14,13 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #include <category/core/byte_string.hpp>
+#include <category/core/int.hpp>
 #include <category/execution/ethereum/rlp/encode2.hpp>
 
 #include <gtest/gtest.h>
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 
 using namespace monad;
@@ -33,6 +35,25 @@ TEST(Rlp, ToBigEndianCompacted)
     EXPECT_EQ(bytes_1, monad::byte_string({0x04, 0x00}));
     EXPECT_EQ(bytes_1, bytes_2);
     EXPECT_EQ(bytes_2, bytes_3);
+}
+
+TEST(Rlp, ToBigEndianCompactedUint256)
+{
+    std::array<uint256_t, 8> const values{
+        uint256_t{0},
+        uint256_t{1} << 63,
+        uint256_t{1} << 64,
+        uint256_t{1} << 127,
+        uint256_t{1} << 128,
+        uint256_t{1} << 191,
+        uint256_t{1} << 192,
+        (uint256_t{1} << 200) | uint256_t{1}};
+    for (auto const &value : values) {
+        // Explicit template arguments select the original generic encoder.
+        EXPECT_EQ(to_big_compact(value), to_big_compact<uint256_t>(value));
+    }
+    uint256_t const maximum = ~uint256_t{0};
+    EXPECT_EQ(to_big_compact(maximum), to_big_compact<uint256_t>(maximum));
 }
 
 TEST(Rlp, EncodeString)
@@ -67,6 +88,20 @@ TEST(Rlp, EncodeString)
     EXPECT_EQ(encoding, monad::byte_string({0x84, 0x00, 0x01, 0x02, 0x03}));
 }
 
+TEST(Rlp, EncodeNullEmptyString)
+{
+    byte_string_view const empty{};
+    ASSERT_EQ(empty.data(), nullptr);
+    EXPECT_EQ(encode_string2(empty), byte_string({0x80}));
+
+    unsigned char buffer[2]{0, 0xff};
+    unsigned char *cursor = buffer;
+    append_string2(cursor, empty);
+    EXPECT_EQ(cursor, buffer + 1);
+    EXPECT_EQ(buffer[0], 0x80);
+    EXPECT_EQ(buffer[1], 0xff);
+}
+
 TEST(Rlp, EncodeList)
 {
     // Empty list
@@ -80,4 +115,35 @@ TEST(Rlp, EncodeList)
     EXPECT_EQ(
         encoding,
         monad::byte_string({0xc8, 0x83, 'c', 'a', 't', 0x83, 'd', 'o', 'g'}));
+}
+
+TEST(Rlp, EncodeListWithNullEmptyPayload)
+{
+    // Lists accept already encoded payloads, including an empty byte view.
+    struct EmptyPayload
+    {
+        unsigned char const *data() const
+        {
+            return nullptr;
+        }
+
+        size_t size() const
+        {
+            return 0;
+        }
+
+        // encode_list2 takes std::convertible_to<byte_string>, which needs an
+        // implicit conversion.
+        // NOLINTNEXTLINE(google-explicit-constructor)
+        operator byte_string() const
+        {
+            return {};
+        }
+    };
+
+    EXPECT_EQ(encode_list2(EmptyPayload{}), byte_string({0xc0}));
+    EXPECT_EQ(
+        encode_list2(
+            EmptyPayload{}, encode_string2(to_byte_string_view("cat"))),
+        byte_string({0xc4, 0x83, 'c', 'a', 't'}));
 }

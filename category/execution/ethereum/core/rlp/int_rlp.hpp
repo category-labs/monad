@@ -25,10 +25,13 @@
 #include <category/execution/ethereum/rlp/decode.hpp>
 #include <category/execution/ethereum/rlp/encode2.hpp>
 
+#include <boost/outcome/success_failure.hpp>
 #include <boost/outcome/try.hpp>
 
 #include <bit>
+#include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <span>
 
 MONAD_RLP_NAMESPACE_BEGIN
@@ -64,6 +67,44 @@ inline Result<T> decode_unsigned(byte_string_view &enc)
 {
     BOOST_OUTCOME_TRY(auto const payload, parse_string_metadata(enc));
     return decode_raw_num<T>(payload);
+}
+
+// Decode canonical integers into out without a Result<T> temporary.
+// Fall back to decode_unsigned for other inputs to preserve its errors.
+template <unsigned_integral T>
+[[gnu::always_inline]] inline Result<void>
+decode_unsigned_into(byte_string_view &enc, T &out)
+{
+    if (MONAD_LIKELY(!enc.empty())) {
+        unsigned char const b = enc[0];
+        if (b < 0x80) {
+            if (MONAD_LIKELY(b != 0)) {
+                out = T{b};
+                enc.remove_prefix(1);
+                return BOOST_OUTCOME_V2_NAMESPACE::success();
+            }
+        }
+        else {
+            size_t const n = size_t{b} - 0x80;
+            if (n == 0) {
+                out = T{};
+                enc.remove_prefix(1);
+                return BOOST_OUTCOME_V2_NAMESPACE::success();
+            }
+            unsigned char const *const p = enc.data() + 1;
+            if (MONAD_LIKELY(
+                    n <= sizeof(T) && n < enc.size() && p[0] != 0 &&
+                    (n != 1 || p[0] >= 0x80))) {
+                T v{};
+                std::memcpy(&as_bytes(v)[sizeof(T) - n], p, n);
+                out = bswap(v);
+                enc.remove_prefix(1 + n);
+                return BOOST_OUTCOME_V2_NAMESPACE::success();
+            }
+        }
+    }
+    BOOST_OUTCOME_TRY(out, decode_unsigned<T>(enc));
+    return BOOST_OUTCOME_V2_NAMESPACE::success();
 }
 
 inline Result<bool> decode_bool(byte_string_view &enc)

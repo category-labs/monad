@@ -17,31 +17,40 @@
 #include <category/core/config.hpp>
 #include <category/core/int.hpp>
 #include <category/core/keccak.hpp>
+#include <category/execution/ethereum/core/bloom_chunks.hpp>
 #include <category/execution/ethereum/core/receipt.hpp>
 
 #include <cstdint>
 
 MONAD_NAMESPACE_BEGIN
 
+namespace
+{
+    [[gnu::always_inline]] inline void
+    set_3_bits_in(Receipt::Bloom &bloom, uint64_t const chunks)
+    {
+        for (unsigned i = 0; i < 3; ++i) {
+            uint64_t const bit = (chunks >> (48 - 16 * i)) & 2047u;
+            bloom[255u - bit / 8u] |=
+                static_cast<unsigned char>(1u << (bit & 7u));
+        }
+    }
+}
+
 void set_3_bits(Receipt::Bloom &bloom, byte_string_view const bytes)
 {
     // YP Eqn 29
     auto const hash = keccak256(bytes);
-    for (unsigned i = 0; i < 3; ++i) {
-        // Load each 16-bit big-endian chunk from the hash as a native integer.
-        uint16_t const bit =
-            load_be_unsafe<uint16_t>(hash.bytes + i * 2) & 2047u;
-        unsigned int const byte = 255u - bit / 8u;
-        bloom[byte] |= static_cast<unsigned char>(1u << (bit & 7u));
-    }
+    // Load 64 bits once to extract the three 16-bit big-endian chunks.
+    set_3_bits_in(bloom, load_be_unsafe<uint64_t>(hash.bytes));
 }
 
 void populate_bloom(Receipt::Bloom &bloom, Receipt::Log const &log)
 {
     // YP Eqn 28
-    set_3_bits(bloom, to_byte_string_view(log.address.bytes));
+    set_3_bits_in(bloom, bloom_chunks(log.address));
     for (auto const &i : log.topics) {
-        set_3_bits(bloom, to_byte_string_view(i.bytes));
+        set_3_bits_in(bloom, bloom_chunks(i));
     }
 }
 

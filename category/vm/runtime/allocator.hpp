@@ -18,6 +18,7 @@
 #include <category/core/runtime/uint256.hpp>
 #include <category/core/thread_local.h>
 #include <category/vm/runtime/cached_allocator.hpp>
+#include <category/vm/runtime/context_platform.hpp>
 
 #include <cstddef>
 
@@ -26,7 +27,8 @@ namespace monad::vm::runtime
     struct EvmStackAllocatorMeta
     {
         using base_type = uint256_t;
-        static constexpr size_t size = 1024;
+        static constexpr size_t max_stack_height = 1024;
+        static constexpr size_t size = max_stack_height + evm_stack_spare_slots;
         static constexpr size_t alignment = 32;
         static MONAD_THREAD_LOCAL CachedAllocatorList cache_list;
     };

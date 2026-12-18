@@ -43,6 +43,7 @@ enum class DecodeError
     PathTooShort,
     PathTooLong,
     NonCanonical,
+    UnsupportedFeature,
 };
 
 MONAD_RLP_NAMESPACE_END

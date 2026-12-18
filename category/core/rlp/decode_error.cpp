@@ -47,6 +47,9 @@ quick_status_code_from_enum<monad::rlp::DecodeError>::value_mappings()
         {DecodeError::PathTooShort, "path too short", {}},
         {DecodeError::PathTooLong, "path too long", {}},
         {DecodeError::NonCanonical, "non-canonical encoding", {}},
+        {DecodeError::UnsupportedFeature,
+         "unsupported native transaction feature",
+         {}},
     };
 
     return v;

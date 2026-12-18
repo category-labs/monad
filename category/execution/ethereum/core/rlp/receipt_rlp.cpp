@@ -77,7 +77,8 @@ byte_string encode_receipt(Receipt const &receipt)
     if (receipt.type == TransactionType::eip1559 ||
         receipt.type == TransactionType::eip2930 ||
         receipt.type == TransactionType::eip4844 ||
-        receipt.type == TransactionType::eip7702) {
+        receipt.type == TransactionType::eip7702 ||
+        receipt.type == TransactionType::monad) {
         receipt_bytes.insert(
             receipt_bytes.begin(), static_cast<unsigned char>(receipt.type));
     }
@@ -143,11 +144,15 @@ Result<std::vector<Receipt::Log>> decode_logs(byte_string_view &enc)
     return logs;
 }
 
-Result<Receipt> decode_untyped_receipt(byte_string_view &enc)
+Result<Receipt>
+decode_untyped_receipt(byte_string_view &enc, bool const native = false)
 {
     Receipt receipt;
     BOOST_OUTCOME_TRY(auto payload, parse_list_metadata(enc));
     BOOST_OUTCOME_TRY(receipt.status, decode_unsigned<uint64_t>(payload));
+    if (MONAD_UNLIKELY(native && receipt.status > 1)) {
+        return DecodeError::NonCanonical;
+    }
     BOOST_OUTCOME_TRY(receipt.gas_used, decode_unsigned<uint64_t>(payload));
     BOOST_OUTCOME_TRY(receipt.bloom, decode_bloom(payload));
     BOOST_OUTCOME_TRY(receipt.logs, decode_logs(payload));
@@ -171,7 +176,10 @@ Result<Receipt> decode_receipt(byte_string_view &enc)
     if (first < 0xc0) // eip 2718 - typed transaction envelope
     {
         enc = enc.substr(1);
-        BOOST_OUTCOME_TRY(receipt, decode_untyped_receipt(enc));
+        BOOST_OUTCOME_TRY(
+            receipt,
+            decode_untyped_receipt(
+                enc, first == static_cast<uint8_t>(TransactionType::monad)));
         switch (first) {
         case 0x1:
             receipt.type = TransactionType::eip2930;
@@ -184,6 +192,9 @@ Result<Receipt> decode_receipt(byte_string_view &enc)
             break;
         case 0x4:
             receipt.type = TransactionType::eip7702;
+            break;
+        case static_cast<uint8_t>(TransactionType::monad):
+            receipt.type = TransactionType::monad;
             break;
         default:
             return DecodeError::InvalidTxnType;

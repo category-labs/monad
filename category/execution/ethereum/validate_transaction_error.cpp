@@ -61,7 +61,12 @@ quick_status_code_from_enum<monad::TransactionError>::value_mappings()
         {TransactionError::InvalidBlobHash, "invalid blob hash", {}},
         {TransactionError::EmptyAuthorizationList,
          "empty authorization list",
-         {}}};
+         {}},
+        {TransactionError::InvalidFrame, "invalid frame", {}},
+        {TransactionError::NonceKeysNotSupported,
+         "nonce keys not supported",
+         {}},
+        {TransactionError::BlobsNotSupported, "blobs not supported", {}}};
 
     return v;
 }

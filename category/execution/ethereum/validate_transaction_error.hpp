@@ -50,6 +50,9 @@ enum class TransactionError
     InvalidSignature,
     InvalidBlobHash,
     EmptyAuthorizationList,
+    InvalidFrame,
+    NonceKeysNotSupported,
+    BlobsNotSupported,
 };
 
 MONAD_NAMESPACE_END

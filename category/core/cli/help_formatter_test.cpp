@@ -22,6 +22,7 @@
 
 #include <cstddef>
 #include <string>
+#include <vector>
 
 using namespace monad::cli;
 
@@ -207,15 +208,59 @@ TEST(HelpFormatter, positional_arguments_render_in_arguments_section)
 
     auto const out = render_help(app);
     EXPECT_NE(
-        out.find("Usage: monad-test [OPTIONS] <ARGS>..."), std::string::npos)
+        out.find("Usage: monad-test [OPTIONS] [PATH]"), std::string::npos)
         << out;
     EXPECT_NE(out.find("Arguments:"), std::string::npos)
         << "expected an Arguments: section for positional options in:\n"
         << out;
-    EXPECT_NE(out.find("<PATH>"), std::string::npos)
-        << "positional placeholder should render under Arguments:\n"
+    EXPECT_NE(out.find("[PATH]"), std::string::npos)
+        << "optional positional should use clap's notation under Arguments:\n"
         << out;
+    EXPECT_EQ(out.find("<PATH>"), std::string::npos) << out;
     EXPECT_NE(out.find("input path"), std::string::npos);
+}
+
+TEST(HelpFormatter, required_positional_usage_preserves_name)
+{
+    CLI::App app{"desc", "monad-test"};
+    HelpFormatter{"v0"}.install(app);
+    std::string path;
+    app.add_option("path", path, "input path")->required();
+
+    auto const out = render_help(app);
+    EXPECT_NE(
+        out.find("Usage: monad-test [OPTIONS] <PATH>\n"), std::string::npos)
+        << out;
+}
+
+TEST(HelpFormatter, variadic_positional_usage_preserves_name_and_ellipsis)
+{
+    CLI::App app{"desc", "monad-test"};
+    HelpFormatter{"v0"}.install(app);
+    std::vector<std::string> paths;
+    app.add_option("paths", paths, "input paths");
+
+    auto const out = render_help(app);
+    EXPECT_NE(
+        out.find("Usage: monad-test [OPTIONS] [PATHS]..."),
+        std::string::npos)
+        << out;
+    EXPECT_NE(out.find("Arguments:\n  [PATHS]..."), std::string::npos) << out;
+}
+
+TEST(HelpFormatter, positional_usage_precedes_subcommand)
+{
+    CLI::App app{"desc", "monad-test"};
+    HelpFormatter{"v0"}.install(app);
+    std::string path;
+    app.add_option("path", path, "input path");
+    app.add_subcommand("run", "run command");
+
+    auto const out = render_help(app);
+    EXPECT_NE(
+        out.find("Usage: monad-test [OPTIONS] [PATH] [COMMAND]\n"),
+        std::string::npos)
+        << out;
 }
 
 TEST(HelpFormatter, snake_case_aliases_are_collapsed_to_first_long_name)

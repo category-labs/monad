@@ -25,6 +25,11 @@
 
 namespace monad::vm::interpreter::detail
 {
+    // 1024 words cover 2^16 code bytes, every PUSH2 destination: the
+    // interpreter tests a static destination's bit without comparing it with
+    // the code size. Bits beyond the code stay zero.
+    inline constexpr size_t jumpdest_min_words = 1024;
+
     // Sets a bit in `bits` for each JUMPDEST. `bits` must hold
     // jumpdest_word_count(code_size) words.
     //

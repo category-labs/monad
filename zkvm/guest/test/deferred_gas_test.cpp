@@ -1,0 +1,525 @@
+// Copyright (C) 2025-26 Category Labs, Inc.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+// Exercise the deferred gas checks of the guest's interpreter: opcodes charge
+// their gas as they run but test it only at checkpoints (should_check_gas in
+// stack.hpp). Once gas runs out between checkpoints, no frame may end
+// successfully, reach the host or keep its writes. Built with
+// MONAD_ZKVM_GAS_SELFTEST, this file replaces the guest's entry point; run the
+// ELF with test/run_deferred_gas_zisk_test.py. The eager reference, built with
+// MONAD_ZKVM_GAS_CHECK_EVERY_OPCODE as well, must pass too.
+#include <category/core/address.hpp>
+#include <category/core/byte_string.hpp>
+#include <category/core/bytes.hpp>
+#include <category/core/int.hpp>
+#include <category/execution/ethereum/block_hash_buffer.hpp>
+#include <category/execution/ethereum/chain/chain.hpp>
+#include <category/execution/ethereum/core/account.hpp>
+#include <category/execution/ethereum/core/receipt.hpp>
+#include <category/execution/ethereum/core/transaction.hpp>
+#include <category/execution/ethereum/execute_message.hpp>
+#include <category/execution/ethereum/state2/block_state.hpp>
+#include <category/execution/ethereum/state3/state.hpp>
+#include <category/execution/ethereum/state_host.hpp>
+#include <category/execution/ethereum/trace/call_tracer.hpp>
+#include <category/execution/ethereum/trace/state_tracer.hpp>
+#include <category/vm/evm/opcodes.hpp>
+#include <category/vm/evm/traits.hpp>
+#include <category/vm/host.hpp>
+#include <category/vm/interpreter/execute.hpp>
+#include <category/vm/interpreter/intercode.hpp>
+#include <category/vm/runtime/allocator.hpp>
+#include <category/vm/runtime/types.hpp>
+#include <category/vm/vm.hpp>
+
+#include <io-interface/zkvm_io.h>
+#include <zkvm/core/zisk_alloc.hpp>
+
+#include <zkvm/guest/test/stub_db.hpp>
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <initializer_list>
+#include <span>
+#include <utility>
+#include <vector>
+
+using namespace monad;
+using namespace monad::test;
+
+namespace
+{
+    using namespace monad::vm;
+    using enum compiler::EvmOpCode;
+    using GasTraits = EvmTraits<EvmRevision::Cancun>;
+
+    // Any callback other than get_tx_context is observable by the witness
+    // provider. Count reads as well as writes: a reverted read can still fail
+    // when the corresponding proof is absent.
+    struct CountingHost final : Host
+    {
+        mutable unsigned accesses = 0;
+        TxContext tx{};
+
+        CountingHost()
+        {
+            tx.block_number = 1;
+        }
+
+        bool account_exists(Address const &) const override
+        {
+            ++accesses;
+            return false;
+        }
+
+        bytes32_t get_storage(Address const &, bytes32_t const &) const override
+        {
+            ++accesses;
+            return {};
+        }
+
+        StorageStatus set_storage(
+            Address const &, bytes32_t const &, bytes32_t const &) override
+        {
+            ++accesses;
+            return StorageStatus::Assigned;
+        }
+
+        uint256_t get_balance(Address const &) const override
+        {
+            ++accesses;
+            return {};
+        }
+
+        size_t get_code_size(Address const &) const override
+        {
+            ++accesses;
+            return 0;
+        }
+
+        bytes32_t get_code_hash(Address const &) const override
+        {
+            ++accesses;
+            return {};
+        }
+
+        size_t
+        copy_code(Address const &, size_t, uint8_t *, size_t) const override
+        {
+            ++accesses;
+            return 0;
+        }
+
+        bool selfdestruct(Address const &, Address const &) override
+        {
+            ++accesses;
+            return false;
+        }
+
+        vm::Result call(Message const &) override
+        {
+            ++accesses;
+            return vm::Result{CallStatus::Failure, 0, 0};
+        }
+
+        TxContext const *get_tx_context() const override
+        {
+            return &tx;
+        }
+
+        bytes32_t get_block_hash(int64_t) const override
+        {
+            ++accesses;
+            return {};
+        }
+
+        void emit_log(
+            Address const &, uint8_t const *, size_t, bytes32_t const *,
+            size_t) override
+        {
+            ++accesses;
+        }
+
+        AccessStatus access_account(Address const &) override
+        {
+            ++accesses;
+            return AccessStatus::Warm;
+        }
+
+        AccessStatus access_storage(Address const &, bytes32_t const &) override
+        {
+            ++accesses;
+            return AccessStatus::Warm;
+        }
+
+        bytes32_t
+        get_transient_storage(Address const &, bytes32_t const &) const override
+        {
+            ++accesses;
+            return {};
+        }
+
+        void set_transient_storage(
+            Address const &, bytes32_t const &, bytes32_t const &) override
+        {
+            ++accesses;
+        }
+
+        PageStorageStatus
+        update_page(Address const &, bytes32_t const &, StorageStatus) override
+        {
+            ++accesses;
+            return {};
+        }
+    };
+
+    struct Outcome
+    {
+        CallStatus status;
+        int64_t gas;
+        int64_t refund;
+        size_t output;
+        unsigned accesses;
+    };
+
+    // The guest heap never frees (zkvm/core/zisk_alloc.hpp), and each run
+    // allocates at least its code analysis: over 8 KiB with the jump
+    // destination map. So that the number of cases is not bounded by the
+    // heap, a run gives its allocations back, zeroed again: guest code
+    // assumes that a fresh allocation was never written.
+    class HeapRewind
+    {
+        std::size_t const start_{ZISK_BUMP_HEAP_POS};
+
+    public:
+        HeapRewind() = default;
+        HeapRewind(HeapRewind const &) = delete;
+        HeapRewind &operator=(HeapRewind const &) = delete;
+
+        ~HeapRewind()
+        {
+            std::memset(
+                reinterpret_cast<void *>(start_),
+                0,
+                ZISK_BUMP_HEAP_POS - start_);
+            ZISK_BUMP_HEAP_POS = start_;
+        }
+    };
+
+    Outcome run(std::span<uint8_t const> const code, int64_t const gas)
+    {
+        HeapRewind const rewind;
+        CountingHost host;
+        Message msg{};
+        msg.gas = gas;
+        auto ctx = runtime::Context::from(host, &msg, code);
+        interpreter::Intercode const analysis{code};
+        alignas(runtime::EvmStackAllocatorMeta::alignment)
+            std::array<uint256_t, runtime::EvmStackAllocatorMeta::size>
+                stack;
+        interpreter::execute<GasTraits>(ctx, analysis, stack.data());
+        auto const result = ctx.copy_to_result<GasTraits>();
+        return {
+            result.status_code,
+            result.gas_left,
+            result.gas_refund,
+            result.output_size,
+            host.accesses};
+    }
+
+    bool failed_cleanly(Outcome const &r)
+    {
+        // A stack error can precede the delayed OOG. Both exceptional statuses
+        // must consume all gas, return no data and perform no host access.
+        return r.status != CallStatus::Success &&
+               r.status != CallStatus::Revert && r.gas == 0 && r.refund == 0 &&
+               r.output == 0 && r.accesses == 0;
+    }
+
+    // Only the backing database is fake. Opcode writes and frame rejection
+    // use the production StateHost, execute_call_message and State journal.
+    struct GasStateFixture
+    {
+        struct EmptyHashes final : BlockHashBuffer
+        {
+            bytes32_t zero{};
+
+            uint64_t n() const override
+            {
+                return 0;
+            }
+
+            bytes32_t const &get(uint64_t) const override
+            {
+                return zero;
+            }
+        } hashes;
+
+        StubDb db;
+        VM vm;
+        BlockState block{db, vm};
+        State state{block, Incarnation{0, 0}};
+        NoopCallTracer call_tracer;
+        trace::StateTracer state_tracer{};
+        TxContext context{};
+        Transaction tx{};
+        ChainContext<GasTraits> chain{};
+        Address sender = addr(0x20);
+        Address recipient = addr(0x21);
+
+        explicit GasStateFixture(byte_string_view const code)
+        {
+            db.put_account(0x20, Account{.balance = 100, .nonce = 7});
+            db.put_account(0x21, Account{.balance = 10, .nonce = 1});
+            db.put_storage(0x21, 0, key(7));
+            db.put_storage(0x21, 2, key(9));
+            state.set_code(recipient, code);
+            // This frame belongs to the caller and must survive child failure.
+            state.push();
+            state.set_storage(recipient, key(0), key(11));
+            state.set_transient_storage(recipient, key(0), key(55));
+            state.set_nonce(sender, 42);
+            state.store_log(Receipt::Log{.address = sender});
+        }
+
+        vm::Result call(int64_t const gas)
+        {
+            StateHost<GasTraits> host{
+                call_tracer,
+                state_tracer,
+                context,
+                hashes,
+                state,
+                tx,
+                0,
+                0,
+                chain};
+            auto memory = vm.message_memory_ref();
+            Message message{
+                .kind = CallKind::Call,
+                .depth = 1,
+                .gas = gas,
+                .recipient = recipient,
+                .sender = sender,
+                .code_address = recipient,
+                .memory_handle = memory.get(),
+                .memory = memory.get(),
+                .memory_capacity = vm.message_memory_capacity(),
+            };
+            message.value.bytes[31] = 3;
+            return execute_call_message<GasTraits>(&host, state, message);
+        }
+
+        bool parent_preserved()
+        {
+            return state.get_storage(recipient, key(0)) == key(11) &&
+                   state.get_storage(recipient, key(1)) == key(0) &&
+                   state.get_storage(recipient, key(2)) == key(9) &&
+                   state.get_transient_storage(recipient, key(0)) == key(55) &&
+                   state.get_transient_storage(recipient, key(1)) == key(0) &&
+                   state.get_balance(sender) == 100 &&
+                   state.get_balance(recipient) == 10 &&
+                   state.get_nonce(sender) == 42 && state.logs().size() == 1 &&
+                   state.logs()[0] == Receipt::Log{.address = sender};
+        }
+
+        bool writes_visible()
+        {
+            return state.get_storage(recipient, key(0)) == key(43) &&
+                   state.get_storage(recipient, key(1)) == key(99) &&
+                   state.get_storage(recipient, key(2)) == key(0) &&
+                   state.get_transient_storage(recipient, key(0)) == key(88) &&
+                   state.get_transient_storage(recipient, key(1)) == key(89) &&
+                   state.get_balance(sender) == 97 &&
+                   state.get_balance(recipient) == 13 &&
+                   state.get_nonce(sender) == 42 && state.logs().size() == 2 &&
+                   state.logs()[1] == Receipt::Log{.address = recipient};
+        }
+
+        bool reject_parent()
+        {
+            state.pop_reject();
+            return state.get_storage(recipient, key(0)) == key(7) &&
+                   state.get_storage(recipient, key(1)) == key(0) &&
+                   state.get_storage(recipient, key(2)) == key(9) &&
+                   state.get_transient_storage(recipient, key(0)) == key(0) &&
+                   state.get_transient_storage(recipient, key(1)) == key(0) &&
+                   state.get_nonce(sender) == 7 && state.logs().empty() &&
+                   state.get_balance(sender) == 100 &&
+                   state.get_balance(recipient) == 10;
+        }
+    };
+}
+
+// Returns a bitmask: bit N set means interpreter case N failed.
+static std::uint32_t deferred_gas_failures()
+{
+    std::uint32_t failures = 0;
+    unsigned test = 0;
+    auto check = [&](bool const ok) {
+        if (!ok) {
+            failures |= std::uint32_t{1} << test;
+        }
+        ++test;
+    };
+    auto exhausted = [&](std::initializer_list<uint8_t> code, int64_t gas) {
+        check(failed_cleanly(run(std::span{code.begin(), code.size()}, gas)));
+    };
+
+    // Ordinary and padded STOP; no successful exit with deferred negative gas.
+    exhausted({PUSH1, 0x00, 0x00}, 2);
+    exhausted({PUSH1, 0x00}, 2);
+    exhausted({PUSH1}, 2); // Truncated immediate reads zero padding.
+    exhausted({PUSH1, 0, PUSH1, 0, RETURN}, 5); // RETURN empty output.
+    exhausted(
+        {PUSH1, 0, PUSH1, 0, REVERT}, 5); // REVERT must become exceptional.
+    exhausted({PUSH1, 0, GAS, 0x00}, 2); // GAS.
+    exhausted({JUMPDEST, PUSH1, 0, JUMP}, 3); // Backward JUMP must terminate.
+    exhausted({PUSH1, 0, PUSH1, 0, JUMPI}, 5); // Untaken JUMPI still checks.
+    exhausted({PUSH1, 0, 0xfe}, 2); // INVALID after deferred OOG.
+    exhausted({PUSH1, 0, ADD}, 2); // Stack underflow after deferred OOG.
+    exhausted({PUSH1, 0, MLOAD}, 2); // MLOAD: no allocation after OOG.
+    exhausted({PUSH1, 0, PUSH1, 0, SSTORE}, 5); // SSTORE.
+    exhausted({PUSH1, 0, PUSH1, 0, TSTORE}, 5); // TSTORE.
+    exhausted({PUSH1, 0, SELFDESTRUCT}, 2); // SELFDESTRUCT.
+    exhausted({PUSH1, 0, PUSH1, 0, LOG0}, 5); // LOG0.
+    exhausted({PUSH1, 0, SLOAD}, 2); // SLOAD.
+    exhausted({PUSH1, 0, BLOCKHASH}, 2); // BLOCKHASH(0) is in range.
+    exhausted({PUSH1, 0, SELFBALANCE}, 2); // SELFBALANCE.
+    exhausted({PUSH1, 0, TLOAD}, 2); // TLOAD.
+    // Also fail in the host-reading opcode itself, not only its predecessor.
+    exhausted({PUSH1, 0, BLOCKHASH}, 22);
+    exhausted({SELFBALANCE}, 4);
+    exhausted({PUSH1, 0, TLOAD}, 102);
+
+    std::vector<uint8_t> overflow(1025, PUSH0); // PUSH0, stack capacity 1024.
+    check(failed_cleanly(run(overflow, 2047)));
+    std::vector<uint8_t> call(7, PUSH0);
+    call.push_back(CALL);
+    check(failed_cleanly(run(call, 13))); // CALL must not reach the host.
+
+    // Sweep the exact success boundary of a pure chain (3 + 3 + 3 + 2).
+    std::array<uint8_t, 7> const pure{PUSH1, 1, PUSH1, 2, ADD, POP, 0x00};
+    bool boundary = true;
+    for (int64_t gas = 0; gas <= 13; ++gas) {
+        auto const r = run(pure, gas);
+        boundary &= gas < 11 ? failed_cleanly(r)
+                             : r.status == CallStatus::Success &&
+                                   r.gas == gas - 11 && r.output == 0 &&
+                                   r.refund == 0 && r.accesses == 0;
+    }
+    check(boundary);
+    // At exactly the required gas, RETURN and REVERT retain their status.
+    std::array<uint8_t, 5> const ret{PUSH1, 0, PUSH1, 0, RETURN};
+    std::array<uint8_t, 5> const rev{PUSH1, 0, PUSH1, 0, REVERT};
+    auto const r = run(ret, 6);
+    auto const v = run(rev, 6);
+    check(r.status == CallStatus::Success && r.gas == 0 && r.output == 0);
+    check(v.status == CallStatus::Revert && v.gas == 0 && v.output == 0);
+    // The extra host-read checkpoints must not reject affordable reads.
+    bool reads = true;
+    for (auto const [op, cost] : std::array<std::pair<uint8_t, int64_t>, 3>{
+             {{BLOCKHASH, 23}, {SELFBALANCE, 8}, {TLOAD, 103}}}) {
+        std::array<uint8_t, 4> const code{PUSH1, 0, op, STOP};
+        auto const result = run(code, cost);
+        reads &= result.status == CallStatus::Success && result.gas == 0 &&
+                 result.accesses == 1;
+    }
+    check(reads);
+
+    bool effects = true;
+    for (auto const [op, operands] :
+         std::array<std::pair<uint8_t, unsigned>, 8>{
+             {{MSTORE, 2},
+              {MSTORE8, 2},
+              {SHA3, 2},
+              {CREATE, 3},
+              {CREATE2, 4},
+              {CALLCODE, 7},
+              {DELEGATECALL, 6},
+              {STATICCALL, 6}}}) {
+        std::vector<uint8_t> code(operands, PUSH0);
+        code.push_back(op);
+        effects &= failed_cleanly(run(code, 2 * operands - 1));
+    }
+    check(effects);
+    return failures;
+}
+
+// Returns a bitmask: bit N set means state case N failed.
+static std::uint32_t deferred_gas_state_failures()
+{
+    // Repeated overwrite, new slot, refund-producing deletion, transient
+    // overwrite and insertion, then a log. The final two PUSHes exhaust gas
+    // only after all of these writes have completed.
+    std::vector<uint8_t> code{
+        PUSH1, 42, PUSH1, 0, SSTORE, PUSH1, 43, PUSH1, 0, SSTORE,
+        PUSH1, 99, PUSH1, 1, SSTORE, PUSH1, 0,  PUSH1, 2, SSTORE,
+        PUSH1, 88, PUSH1, 0, TSTORE, PUSH1, 89, PUSH1, 1, TSTORE,
+        PUSH1, 0,  PUSH1, 0, LOG0,   PUSH1, 0,  PUSH1, 0, STOP};
+    std::uint32_t failures = 0;
+    int64_t consumed = 0;
+    {
+        GasStateFixture control{{code.data(), code.size()}};
+        auto const result = control.call(100'000);
+        if (result.status_code != CallStatus::Success ||
+            result.gas_refund <= 0 || !control.writes_visible()) {
+            failures |= 1;
+        }
+        consumed = 100'000 - result.gas_left;
+        // A successful child must still be undone if its parent later fails.
+        if (!control.reject_parent()) {
+            failures |= 2;
+        }
+    }
+    if (failures != 0 || consumed <= 6) {
+        return failures | 1;
+    }
+
+    unsigned bit = 2;
+    for (uint8_t const ending :
+         {uint8_t(STOP), uint8_t(RETURN), uint8_t(REVERT), uint8_t(0xfe)}) {
+        code.back() = ending;
+        GasStateFixture fixture{{code.data(), code.size()}};
+        auto const result = fixture.call(consumed - 1);
+        bool const exceptional =
+            ending == 0xfe ? result.status_code != CallStatus::Success &&
+                                 result.status_code != CallStatus::Revert
+                           : result.status_code == CallStatus::OutOfGas;
+        bool const restored = fixture.parent_preserved();
+        bool const parent_rejected = fixture.reject_parent();
+        if (!exceptional || result.gas_left != 0 || result.gas_refund != 0 ||
+            result.output_size != 0 || !restored || !parent_rejected) {
+            failures |= std::uint32_t{1} << bit;
+        }
+        ++bit;
+    }
+    return failures;
+}
+
+// The Rust launcher calls the witness pipeline's entry symbol. The output is
+// the interpreter cases' failure mask, a marker that shows the cases ran to
+// completion, then the state cases' failure mask.
+extern "C" void monad_zkvm_execute_witness()
+{
+    std::uint32_t const mask = deferred_gas_failures();
+    std::uint32_t const state_mask = deferred_gas_state_failures();
+    unsigned char output[32]{0, 0, 0, 0, 'G', 'A', 'S', '2'};
+    __builtin_memcpy(output, &mask, sizeof(mask));
+    __builtin_memcpy(output + 8, &state_mask, sizeof(state_mask));
+    write_output(output, sizeof(output));
+}

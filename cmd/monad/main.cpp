@@ -19,6 +19,7 @@
 #include <category/core/basic_formatter.hpp>
 #include <category/core/cli/help_formatter.hpp>
 #include <category/core/config.hpp>
+#include <category/core/cpu_features.hpp>
 #include <category/core/event/owned_event_ring.hpp>
 #include <category/core/fiber/priority_pool.hpp>
 #include <category/core/likely.h>
@@ -130,6 +131,8 @@ namespace fs = std::filesystem;
 
 int main(int const argc, char const *argv[])
 try {
+    require_cpu_features();
+
     cxx_runtime_terminate_handler = std::get_terminate();
     std::set_terminate(backtrace_terminate_handler);
 

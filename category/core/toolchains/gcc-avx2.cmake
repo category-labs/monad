@@ -13,9 +13,9 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-# x86-64-v3 (Haswell) toolchain: the minimum supported ISA, for CPUs without
+# x86-64-v3 + ADX (Broadwell/Zen1) toolchain: the minimum supported ISA, for CPUs without
 # the Zen4-class AVX-512 extensions. Where the hardware supports it,
 # gcc-avx512.cmake is highly recommended: cryptography is substantially faster.
-set(CMAKE_ASM_FLAGS_INIT "-march=haswell")
-set(CMAKE_C_FLAGS_INIT "-march=haswell")
-set(CMAKE_CXX_FLAGS_INIT "-march=haswell")
+set(CMAKE_ASM_FLAGS_INIT "-march=x86-64-v3 -madx")
+set(CMAKE_C_FLAGS_INIT "-march=x86-64-v3 -madx")
+set(CMAKE_CXX_FLAGS_INIT "-march=x86-64-v3 -madx")

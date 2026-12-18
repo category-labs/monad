@@ -61,24 +61,52 @@ namespace
     }
 }
 
+OriginalAccountState::OriginalAccountState(StateDelta &delta)
+    : AccountState{delta.account.second}
+    , block_delta_{&delta}
+{
+}
+
 OriginalAccountState &State::original_account_state(Address const &address)
 {
     if (original_memo_state_ != nullptr && address == original_memo_address_) {
         return *original_memo_state_;
     }
-    auto it = original_.find(address);
-    if (it == original_.end()) {
-        // block state
-        auto const account = block_state_.read_account(address);
-        it = original_.try_emplace(address, account).first;
-    }
+
+    // Pass a recipe, not the result of read_account_delta: function arguments
+    // are evaluated before try_emplace, even when the row already exists.
+    // This avoids both an unnecessary block lookup and a separate find here.
+    struct DeferredAccountDelta
+    {
+        BlockState &block_state;
+        Address const &address;
+
+        // If the row is missing, try_emplace constructs OriginalAccountState.
+        // Its constructor needs StateDelta&, so C++ invokes this conversion.
+        // An existing row requires no construction and never calls this code.
+        operator StateDelta &() const
+        {
+            return block_state.read_account_delta(address);
+        }
+    };
+
+    // DeferredAccountDelta is temporary; the delta belongs to BlockState.
+    // The new row retains a pointer to that stable delta, not to the temporary.
+    OriginalAccountState &row =
+        original_
+            .try_emplace(address, DeferredAccountDelta{block_state_, address})
+            .first->second;
     original_memo_address_ = address;
-    original_memo_state_ = &it->second;
-    return it->second;
+    original_memo_state_ = &row;
+    return row;
 }
 
 AccountState const &State::recent_account_state(Address const &address)
 {
+    if (AccountState *const cached = cached_current_account(address);
+        cached != nullptr) {
+        return *cached;
+    }
     // current
     auto const it = current_.find(address);
     if (it != current_.end()) {
@@ -112,8 +140,12 @@ AccountState &State::current_account_state(Address const &address)
     bool created = false;
     if (MONAD_UNLIKELY(it == current_.end())) {
         // original
-        auto const &account_state = original_account_state(address);
-        it = current_.try_emplace(address, account_state).first;
+        auto &account_state = original_account_state(address);
+        // Only account_ is populated in the original's AccountState base.
+        // Construct empty containers directly; original slots stay in
+        // prestate_storage_ and remain accessible through original_state_.
+        it = current_.try_emplace(address, account_state.account_).first;
+        it->second.original_state_ = &account_state;
         created = true;
         // Record creation separately from dirty tracking.
         journal_created(address);
@@ -272,6 +304,23 @@ State::State(
     , relaxed_validation_{relaxed_validation}
     , rb_{this}
 {
+    // Reserve initial capacity to avoid repeated growth for each transaction.
+    // The guest's bump allocator does not reclaim old allocations.
+    // Containers can still grow beyond this floor.
+    constexpr size_t INITIAL_CAPACITY = 16;
+    original_.reserve(INITIAL_CAPACITY);
+    current_.reserve(INITIAL_CAPACITY);
+    // Reserve more room for slot-related undo records to avoid early growth
+    // and copies. reserve() allocates capacity without constructing entries.
+    constexpr size_t INITIAL_SLOT_CAPACITY = 64;
+    undo_.reserve(INITIAL_SLOT_CAPACITY);
+    undo_accounts_.reserve(INITIAL_CAPACITY);
+    undo_words_.reserve(INITIAL_SLOT_CAPACITY);
+    undo_u64_.reserve(INITIAL_CAPACITY);
+    undo_slots_.reserve(INITIAL_SLOT_CAPACITY);
+    undo_marks_.reserve(INITIAL_CAPACITY);
+    logs_.reserve(INITIAL_CAPACITY);
+    log_marks_.reserve(INITIAL_CAPACITY);
 }
 
 State::Map<Address, OriginalAccountState> const &State::original() const
@@ -538,8 +587,14 @@ bool State::is_current_incarnation(Address const &address)
 
 bytes32_t State::get_storage(Address const &address, bytes32_t const &key)
 {
-    auto const it = current_.find(address);
-    if (it == current_.end()) {
+    AccountState *current_state = cached_current_account(address);
+    if (current_state == nullptr) {
+        auto const it = current_.find(address);
+        if (it != current_.end()) {
+            current_state = &it->second;
+        }
+    }
+    if (current_state == nullptr) {
         auto const it2 = original_.find(address);
         MONAD_ASSERT(it2 != original_.end());
         auto &account_state = it2->second;
@@ -550,23 +605,25 @@ bytes32_t State::get_storage(Address const &address, bytes32_t const &key)
             return *it3;
         }
         else {
-            bytes32_t const value = block_state_.read_storage(
-                address, account.value().incarnation, key);
+            bytes32_t const &value = block_state_.read_storage(
+                *account_state.block_delta_,
+                address,
+                account.value().incarnation,
+                key);
             storage.insert(key, value);
             return value;
         }
     }
     else {
-        auto const &account_state = it->second;
+        auto const &account_state = *current_state;
         auto const &account = account_state.account_;
         MONAD_ASSERT(account.has_value());
         auto const &storage = account_state.storage_;
         if (auto const *const it2 = storage.find(key); it2) {
             return *it2;
         }
-        auto const it2 = original_.find(address);
-        MONAD_ASSERT(it2 != original_.end());
-        auto &original_account_state = it2->second;
+        MONAD_ASSERT(account_state.original_state_ != nullptr);
+        auto &original_account_state = *account_state.original_state_;
         auto const &original_account = original_account_state.account_;
         if (!original_account.has_value() ||
             account.value().incarnation !=
@@ -578,8 +635,11 @@ bytes32_t State::get_storage(Address const &address, bytes32_t const &key)
             return *it3;
         }
         else {
-            bytes32_t const value = block_state_.read_storage(
-                address, account.value().incarnation, key);
+            bytes32_t const &value = block_state_.read_storage(
+                *original_account_state.block_delta_,
+                address,
+                account.value().incarnation,
+                key);
             original_storage.insert(key, value);
             return value;
         }
@@ -669,15 +729,16 @@ StorageStatus State::set_storage(
     MONAD_ASSERT(account_state.account_);
     // original
     {
-        auto &orig_account_state = original_account_state(address);
+        MONAD_ASSERT(account_state.original_state_ != nullptr);
+        auto &orig_account_state = *account_state.original_state_;
         auto &storage = orig_account_state.prestate_storage_;
         if (auto const *const it = storage.find(key); it) {
             original_value = *it;
         }
         else {
             Incarnation const incarnation = account_state.account_->incarnation;
-            bytes32_t const value =
-                block_state_.read_storage(address, incarnation, key);
+            bytes32_t const &value = block_state_.read_storage(
+                *orig_account_state.block_delta_, address, incarnation, key);
             storage.insert(key, value);
             original_value = value;
         }

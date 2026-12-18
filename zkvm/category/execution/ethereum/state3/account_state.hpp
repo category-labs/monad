@@ -32,6 +32,8 @@
 
 MONAD_NAMESPACE_BEGIN
 
+struct StateDelta;
+
 class State;
 class BlockState;
 
@@ -41,19 +43,29 @@ namespace trace
     struct StateDiffTracer;
 }
 
-// Mutable slots with linear lookup; undo records save only written slots.
+// Mutable slots; undo records save only written slots.
 // Appending preserves indices, but reallocation can invalidate pointers
 // and erase can move the last entry.
 class FlatStorage
 {
     std::vector<std::pair<bytes32_t, bytes32_t>> entries_{};
 
+    // Small rows use linear scans; erase invalidates indexed positions.
+    SlotIndex slot_index_{};
+
 public:
     [[nodiscard]] bytes32_t const *find(bytes32_t const &key) const
     {
+        std::uint64_t const tail = key_tail(key);
+        if (slot_index_) {
+            std::uint32_t const position_plus_one =
+                slot_index_.lookup(key, tail, entries_);
+            return position_plus_one ? &entries_[position_plus_one - 1].second
+                                     : nullptr;
+        }
+        MONAD_SLOT_SCAN
         for (auto const &entry : entries_) {
-            if (__builtin_memcmp(
-                    entry.first.bytes, key.bytes, sizeof(key.bytes)) == 0) {
+            if (key_equals(key, tail, entry.first)) {
                 return &entry.second;
             }
         }
@@ -62,25 +74,47 @@ public:
 
     void upsert(bytes32_t const &key, bytes32_t const &value)
     {
+        std::uint64_t const tail = key_tail(key);
+        if (slot_index_) {
+            if (std::uint32_t const position_plus_one =
+                    slot_index_.lookup(key, tail, entries_);
+                position_plus_one != 0) {
+                entries_[position_plus_one - 1].second = value;
+                return;
+            }
+            entries_.emplace_back(key, value);
+            slot_index_.on_insert(entries_);
+            return;
+        }
+        MONAD_SLOT_SCAN
         for (auto &entry : entries_) {
-            if (__builtin_memcmp(
-                    entry.first.bytes, key.bytes, sizeof(key.bytes)) == 0) {
+            if (key_equals(key, tail, entry.first)) {
                 entry.second = value;
                 return;
             }
         }
+        // Reserve on first insertion to avoid early reallocations without
+        // allocating for unused storage. The indexed path already has
+        // an allocated vector.
+        if (MONAD_UNLIKELY(entries_.capacity() == 0)) {
+            // Start with 32 slots to avoid early growth and copies.
+            entries_.reserve(32);
+        }
         entries_.emplace_back(key, value);
+        slot_index_.on_insert(entries_);
     }
 
     // Restore absence after a reverted insertion: keeping the original value
     // here would still include the slot in the commit set.
     void erase(bytes32_t const &key)
     {
+        std::uint64_t const tail = key_tail(key);
+        MONAD_SLOT_SCAN
         for (auto &entry : entries_) {
-            if (__builtin_memcmp(
-                    entry.first.bytes, key.bytes, sizeof(key.bytes)) == 0) {
+            if (key_equals(key, tail, entry.first)) {
                 entry = entries_.back();
                 entries_.pop_back();
+                slot_index_.reset();
                 return;
             }
         }
@@ -107,6 +141,8 @@ public:
     }
 };
 
+class OriginalAccountState;
+
 class AccountState : public AccountSubstate
 {
 public: // TODO
@@ -129,6 +165,11 @@ public:
     StorageMap storage_{};
     StorageMap transient_storage_{};
     PageTracker page_tracker_{};
+
+    // Original row for overlay misses, avoiding another address lookup;
+    // null on original rows. Insertions into original_ preserve pointers,
+    // and no entries are erased during their use.
+    OriginalAccountState *original_state_{nullptr};
 
     StorageStatus zero_out_key(
         bytes32_t const &key, bytes32_t const &original_value,
@@ -222,30 +263,48 @@ public:
 };
 
 // Guard against unintended growth of the per-account state.
-static_assert(sizeof(AccountState) == 184);
+// The slot indices of storage_, transient_storage_ and A_K take 24 bytes.
+static_assert(sizeof(AccountState) == 216);
 
-// Append-only original values survive rollback. Lookup is linear; appends
-// preserve indices but may invalidate pointers.
+// Append-only original values survive rollback. Appends preserve indices
+// but may invalidate pointers.
 class PrestateStorage
 {
     // [(slot identifier, original value)]
     std::vector<std::pair<bytes32_t, bytes32_t>> entries_{};
 
+    // Append-only entries keep indexed positions stable.
+    SlotIndex slot_index_{};
+
 public:
     bytes32_t const *find(bytes32_t const &key) const
     {
+        std::uint64_t const tail = key_tail(key);
+        if (slot_index_) {
+            std::uint32_t const position_plus_one =
+                slot_index_.lookup(key, tail, entries_);
+            return position_plus_one ? &entries_[position_plus_one - 1].second
+                                     : nullptr;
+        }
+        MONAD_SLOT_SCAN
         for (auto const &entry : entries_) {
-            if (__builtin_memcmp(
-                    entry.first.bytes, key.bytes, sizeof(key.bytes)) == 0) {
+            if (key_equals(key, tail, entry.first)) {
                 return &entry.second;
             }
         }
         return nullptr;
     }
 
+    // Avoid a separate call when caching a slot read from the block state.
+    [[gnu::always_inline]]
     void insert(bytes32_t const &key, bytes32_t const &value)
     {
+        if (MONAD_UNLIKELY(entries_.capacity() == 0)) {
+            // Start with 32 slots to avoid early growth and copies.
+            entries_.reserve(32);
+        }
         entries_.emplace_back(key, value);
+        slot_index_.on_insert(entries_);
     }
 
     bool empty() const
@@ -279,6 +338,10 @@ public:
     // Original slot values; replaces the inherited storage_, left unused here.
     PrestateStorage prestate_storage_{};
 
+    // Reuse the block entry for slot reads and merge, without an address
+    // lookup. Block entries are never moved or erased.
+    StateDelta *block_delta_{nullptr};
+
     explicit OriginalAccountState(std::optional<Account> &&account)
         : AccountState(std::move(account))
     {
@@ -288,6 +351,9 @@ public:
         : AccountState{account}
     {
     }
+
+    // Copy the block's current account and retain a pointer to its delta.
+    explicit OriginalAccountState(StateDelta &delta);
 
     [[nodiscard]] bool validate_exact_balance() const
     {

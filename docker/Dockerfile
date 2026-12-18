@@ -239,9 +239,16 @@ ENV CC=clang-${LLVM_VERSION} CXX=clang++-${LLVM_VERSION}
 
 COPY . src
 
-RUN cd src && CMAKE_TOOLCHAIN_FILE=category/core/toolchains/gcc-avx2.cmake cmake -S . -B build \
+# A Release build fuzzes fastest. FUZZER_TOOLCHAIN=gcc-asan with
+# FUZZER_BUILD_TYPE=RelWithDebInfo also catches memory errors and undefined
+# behaviour in the compiler, the interpreter and the runtime functions that
+# native code calls, which the differential check alone misses when the output
+# still matches. ASan does not instrument the native code the compiler emits.
+ARG FUZZER_TOOLCHAIN=gcc-avx2
+ARG FUZZER_BUILD_TYPE=Release
+RUN cd src && CMAKE_TOOLCHAIN_FILE=category/core/toolchains/${FUZZER_TOOLCHAIN}.cmake cmake -S . -B build \
   -GNinja \
-  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_BUILD_TYPE=${FUZZER_BUILD_TYPE} \
   -DMONAD_COMPILER_TESTING=On \
   -DCMAKE_C_COMPILER=$CC \
   -DCMAKE_CXX_COMPILER=$CXX
@@ -249,7 +256,11 @@ RUN cd src && CMAKE_TOOLCHAIN_FILE=category/core/toolchains/gcc-avx2.cmake cmake
 RUN cd src && cmake --build build -t monad-compiler-fuzzer
 ARG FUZZER_BASE_SEED
 ARG FUZZER_SECONDS
-RUN cd src && ./scripts/vm/fuzz.sh -c 26 -i 5 -s "${FUZZER_BASE_SEED:-143}" -t "${FUZZER_SECONDS:-420}"
+# Sessions of each implementation; a sanitized session needs more memory and
+# CPU than a Release one.
+ARG FUZZER_COMPILER_SESSIONS=26
+ARG FUZZER_INTERPRETER_SESSIONS=5
+RUN cd src && ./scripts/vm/fuzz.sh -c "${FUZZER_COMPILER_SESSIONS}" -i "${FUZZER_INTERPRETER_SESSIONS}" -s "${FUZZER_BASE_SEED:-143}" -t "${FUZZER_SECONDS:-420}"
 
 FROM base AS runner
 COPY --from=build /src/build/category/mpt/monad-mpt /usr/local/bin/

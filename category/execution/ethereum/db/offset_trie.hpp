@@ -194,10 +194,38 @@ public:
 //
 // The id is register-width, independent of the 32-bit child field the wire
 // format stores it in (node_id_wire_t below)
-enum class NodeId : uint64_t
+//
+// Only the trie and its node views can make one from a number, so every id a
+// caller holds names a node of the trie that issued it: a blob offset the
+// OffsetTrie constructor validated, or an overlay id it allocated. That is
+// what lets the trie resolve an id without a range check. An id means nothing
+// to a different trie.
+class NodeId
 {
+    uint64_t value_{0};
+
+    explicit constexpr NodeId(uint64_t const value)
+        : value_{value}
+    {
+    }
+
+    friend class OffsetTrie;
+    friend class BranchView;
+    friend class ExtView;
+    friend class AccountLeafView;
+
+public:
+    constexpr NodeId() = default; // NULL_ID
+
+    explicit constexpr operator uint64_t() const
+    {
+        return value_;
+    }
+
+    friend constexpr bool operator==(NodeId, NodeId) = default;
 };
-inline constexpr NodeId NULL_ID{0};
+
+inline constexpr NodeId NULL_ID{};
 
 // Width of a child/root field in the node encoding
 using node_id_wire_t = uint32_t;
@@ -230,29 +258,34 @@ struct NodeIdHash
     }
 };
 
-// Widen a wire child field to an id. The one place the two representations
-// meet on the read side (append_node_id is its write-side counterpart).
-inline NodeId read_node_id(unsigned char const *const p)
+// Read a wire child field as the plain number it stores. Turning that number
+// into an id is left to the trie and its views.
+inline node_id_wire_t read_node_id_wire(unsigned char const *const p)
 {
     static_assert(std::endian::native == std::endian::little);
     node_id_wire_t v;
     std::memcpy(&v, p, sizeof(v));
-    return NodeId{v};
+    return v;
 }
 
-inline node_id_wire_t to_node_id_wire_t(NodeId v)
+inline node_id_wire_t to_node_id_wire_t(NodeId const v)
 {
-    auto const wire = static_cast<node_id_wire_t>(v);
-    MONAD_ASSERT(static_cast<uint64_t>(v) == wire);
+    uint64_t const value = static_cast<uint64_t>(v);
+    auto const wire = static_cast<node_id_wire_t>(value);
+    MONAD_ASSERT(value == wire);
     return wire;
 }
 
 // ── node writers ─────────────────────────────────────────────────────────────
-void append_branch(byte_string &out, std::array<NodeId, 16> const &children);
-void append_ext(byte_string &out, NibblesView path, NodeId child);
+// Child and storage fields are taken as wire values: a producer lays a blob
+// out by offset and holds no ids.
+void append_branch(
+    byte_string &out, std::array<node_id_wire_t, 16> const &children);
+void append_ext(byte_string &out, NibblesView path, node_id_wire_t child);
 void append_storage(byte_string &out, NibblesView path, bytes32_t const &);
 void append_acct(
-    byte_string &out, NodeId storage, Account const &, NibblesView path);
+    byte_string &out, node_id_wire_t storage, Account const &,
+    NibblesView path);
 // No put_digest counterpart: mutation never creates a Digest, they only
 // ever arrive in the pre-state blob from the producer.
 void append_digest(byte_string &out, bytes32_t const &hash);
@@ -260,16 +293,26 @@ void append_digest(byte_string &out, bytes32_t const &hash);
 // ── views ────────────────────────────────────────────────────────────────────
 // NodeViewBase is the untyped view (a pointer at the node's tag byte).
 // Typed views derive from it and add only their tag's getters.
+//
+// Only the trie points a view at bytes, and only match (or the trie) narrows
+// one to a typed view, so a child id read through a view always comes from a
+// node the trie vouches for.
+class NodeViewBase;
+template <class... Fs>
+decltype(auto) match(NodeViewBase n, Fs &&...fs);
+
 class NodeViewBase
 {
     unsigned char const *p_;
 
-public:
     explicit NodeViewBase(unsigned char const *const p)
         : p_(p)
     {
     }
 
+    friend class OffsetTrie;
+
+public:
     Tag tag() const
     {
         return Tag(*p_);
@@ -410,24 +453,34 @@ NodeViewBase::checked_end(unsigned char const *const region_end) const
 
 class NullView : public NodeViewBase
 {
-public:
-    explicit NullView(NodeViewBase b)
+    explicit NullView(NodeViewBase const b)
         : NodeViewBase(b)
     {
     }
+
+    friend class OffsetTrie;
+    template <class... Fs>
+    friend decltype(auto) match(NodeViewBase, Fs &&...);
+
+public:
 };
 
 class BranchView : public NodeViewBase
 {
-public:
-    explicit BranchView(NodeViewBase b)
+    explicit BranchView(NodeViewBase const b)
         : NodeViewBase(b)
     {
     }
 
+    friend class OffsetTrie;
+    template <class... Fs>
+    friend decltype(auto) match(NodeViewBase, Fs &&...);
+
+public:
     NodeId child(unsigned const i) const // NULL_ID if empty
     {
-        return read_node_id(payload() + sizeof(node_id_wire_t) * i);
+        return NodeId{
+            read_node_id_wire(payload() + sizeof(node_id_wire_t) * i)};
     }
 
     std::array<node_id_wire_t, 16> children() const
@@ -441,12 +494,16 @@ public:
 
 class ExtView : public NodeViewBase
 {
-public:
-    explicit ExtView(NodeViewBase b)
+    explicit ExtView(NodeViewBase const b)
         : NodeViewBase(b)
     {
     }
 
+    friend class OffsetTrie;
+    template <class... Fs>
+    friend decltype(auto) match(NodeViewBase, Fs &&...);
+
+public:
     NibblesView path() const
     {
         return path_view(child_end(payload()));
@@ -454,7 +511,7 @@ public:
 
     NodeId child() const
     {
-        return read_node_id(payload());
+        return NodeId{read_node_id_wire(payload())};
     }
 };
 
@@ -466,16 +523,20 @@ public:
 // - nibble path
 class AccountLeafView : public NodeViewBase
 {
-public:
-    explicit AccountLeafView(NodeViewBase b)
+    explicit AccountLeafView(NodeViewBase const b)
         : NodeViewBase(b)
     {
     }
 
+    friend class OffsetTrie;
+    template <class... Fs>
+    friend decltype(auto) match(NodeViewBase, Fs &&...);
+
+public:
     // NULL_ID if no storage subtree materialized.
     NodeId storage() const
     {
-        return read_node_id(payload());
+        return NodeId{read_node_id_wire(payload())};
     }
 
     // code_hash as an RLP string
@@ -524,12 +585,16 @@ public:
 
 class StorageLeafView : public NodeViewBase
 {
-public:
-    explicit StorageLeafView(NodeViewBase b)
+    explicit StorageLeafView(NodeViewBase const b)
         : NodeViewBase(b)
     {
     }
 
+    friend class OffsetTrie;
+    template <class... Fs>
+    friend decltype(auto) match(NodeViewBase, Fs &&...);
+
+public:
     NibblesView path() const
     {
         return path_view(payload() + 32);
@@ -545,12 +610,16 @@ public:
 
 class DigestView : public NodeViewBase
 {
-public:
-    explicit DigestView(NodeViewBase b)
+    explicit DigestView(NodeViewBase const b)
         : NodeViewBase(b)
     {
     }
 
+    friend class OffsetTrie;
+    template <class... Fs>
+    friend decltype(auto) match(NodeViewBase, Fs &&...);
+
+public:
     bytes32_t hash() const
     {
         bytes32_t h;
@@ -615,13 +684,12 @@ public:
         return NodeViewBase{blob_.data()};
     }
 
+    // Unchecked: a NodeId can only come from this trie (see NodeId), so a
+    // non-overlay id is NULL_ID or a validated blob offset. NULL_ID resolves
+    // to the blob's first magic byte, i.e. the EMPTY tag. An overlay id is
+    // out of range here; callers rule it out first.
     NodeViewBase get_original(NodeId const id) const
     {
-        // NULL_ID resolves to the blob's first magic byte, i.e. the EMPTY
-        // tag
-        MONAD_ASSERT(
-            id == NULL_ID || (static_cast<uint64_t>(id) >= HEADER_LEN &&
-                              static_cast<uint64_t>(id) < blob_.size()));
         return NodeViewBase{blob_.data() + static_cast<uint64_t>(id)};
     }
 
@@ -767,9 +835,10 @@ private:
         NodeId const parent, NibblesView const prefix,
         NodeViewBase const child);
 
-    // Initial root id from the blob header (root_offset, or an overlay-id
-    // sentinel for an empty trie); also validates the header.
-    static NodeId read_root(byte_string_view blob);
+    // Root offset from the blob header, unvalidated: the constructor checks
+    // it against the nodes it walked. Also validates the header's magic and
+    // version and the blob size.
+    static node_id_wire_t read_root(byte_string_view blob);
 };
 
 MONAD_MPT_NAMESPACE_END

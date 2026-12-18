@@ -62,9 +62,10 @@ namespace
         uint32_t const root_off = static_cast<uint32_t>(buf.size());
 
         auto const key = keccak256(addr.bytes);
-        mpt::append_acct(buf, mpt::NULL_ID, acct, mpt::NibblesView{key});
+        mpt::append_acct(buf, 0, acct, mpt::NibblesView{key});
 
-        // LE, matching read_node_id (both sides assert a little-endian host)
+        // LE, matching read_node_id_wire (both sides assert a little-endian
+        // host)
         std::memcpy(buf.data() + 4, &root_off, sizeof(root_off));
         return buf;
     }

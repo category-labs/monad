@@ -58,12 +58,11 @@ protected:
     CallTracerBase &call_tracer_;
 
 public:
-    bool const log_native_transfers_;
     trace::StateTracer &state_tracer_;
 
     StateHostBase(
         CallTracerBase &, trace::StateTracer &, vm::TxContext const &,
-        BlockHashBuffer const &, State &, bool log_native_transfers) noexcept;
+        BlockHashBuffer const &, State &) noexcept;
 
     virtual ~StateHostBase() noexcept = default;
 
@@ -98,7 +97,7 @@ public:
         Address const &, bytes32_t const &key, bytes32_t const &value) override;
 };
 
-static_assert(sizeof(StateHostBase) == 72);
+static_assert(sizeof(StateHostBase) == 64);
 static_assert(alignof(StateHostBase) == 8);
 
 template <Traits traits>
@@ -114,9 +113,8 @@ struct StateHost final : public StateHostBase
         vm::TxContext const &tx_context,
         BlockHashBuffer const &block_hash_buffer, State &state,
         Transaction const &tx, std::optional<uint256_t> const base_fee_per_gas,
-        uint64_t const i, ChainContext<traits> const &chain_ctx,
-        bool const log_native_transfers = false) noexcept
-        : StateHostBase{call_tracer, state_tracer, tx_context, block_hash_buffer, state, log_native_transfers}
+        uint64_t const i, ChainContext<traits> const &chain_ctx) noexcept
+        : StateHostBase{call_tracer, state_tracer, tx_context, block_hash_buffer, state}
         , tx_{tx}
         , base_fee_per_gas_{base_fee_per_gas}
         , i_{i}
@@ -127,8 +125,8 @@ struct StateHost final : public StateHostBase
     StateHost(
         CallTracerBase &, trace::StateTracer &, vm::TxContext const &,
         BlockHashBuffer const &, State &, Transaction const &,
-        std::optional<uint256_t>, uint64_t, ChainContext<traits> const &&,
-        bool = false) = delete;
+        std::optional<uint256_t>, uint64_t,
+        ChainContext<traits> const &&) = delete;
 
     virtual bool account_exists(Address const &address) const override
     {
@@ -156,13 +154,12 @@ struct StateHost final : public StateHostBase
             call_tracer_.on_self_destruct(
                 address, beneficiary, transferred_balance);
 
-            emit_native_transfer_logs<traits>(
+            report_native_transfer<traits>(
                 state_,
                 call_tracer_,
                 address,
                 beneficiary,
-                transferred_balance,
-                log_native_transfers_);
+                transferred_balance);
 
             return result;
         }
@@ -259,9 +256,9 @@ struct StateHost final : public StateHostBase
     }
 };
 
-static_assert(sizeof(StateHost<EvmTraits<EvmRevision::LatestStable>>) == 136);
+static_assert(sizeof(StateHost<EvmTraits<EvmRevision::LatestStable>>) == 128);
 static_assert(alignof(StateHost<EvmTraits<EvmRevision::LatestStable>>) == 8);
-static_assert(sizeof(StateHost<MonadTraits<MONAD_NEXT>>) == 136);
+static_assert(sizeof(StateHost<MonadTraits<MONAD_NEXT>>) == 128);
 static_assert(alignof(StateHost<MonadTraits<MONAD_NEXT>>) == 8);
 
 MONAD_NAMESPACE_END

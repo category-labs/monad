@@ -347,7 +347,7 @@ namespace
 
                 NoopCallTracer call_tracer{};
                 vm::Result const result =
-                    check_call_precompile<traits>(s, call_tracer, input, false)
+                    check_call_precompile<traits>(s, call_tracer, input)
                         .value();
 
                 if (auto const *expected_value =

@@ -56,9 +56,8 @@ void process_transaction(Transaction const &txn, nlohmann::json const &expected)
     if (auto const result = static_validate_transaction<traits>(
             txn,
             std::nullopt,
-            std::nullopt,
+            get_base_fee_per_blob_gas(0, default_blob_schedule<traits>()),
             1,
-            default_blob_schedule<traits>(),
             ExecutionMode{},
             tokens_in_calldata(txn));
         result.has_error()) {

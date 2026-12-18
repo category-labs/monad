@@ -20,6 +20,7 @@
 #include <category/core/result.hpp>
 #include <category/execution/ethereum/chain/chain.hpp>
 #include <category/execution/ethereum/core/receipt.hpp>
+#include <category/execution/ethereum/execution_header.hpp>
 #include <category/execution/ethereum/trace/state_tracer.hpp>
 #include <category/execution/ethereum/transaction_gas.hpp>
 #include <category/vm/evm/message.hpp>
@@ -35,7 +36,6 @@
 MONAD_NAMESPACE_BEGIN
 
 class BlockHashBuffer;
-struct BlockHeader;
 struct BlockMetrics;
 class BlockState;
 struct CallTracerBase;
@@ -59,14 +59,14 @@ protected:
     Transaction const &tx_;
     Address const &sender_;
     std::span<std::optional<Address> const> const authorities_;
-    BlockHeader const &header_;
+    ExecutionHeader const &header_;
     // Count calldata once for validation and execution.
     CalldataTokens const calldata_tokens_;
 
 public:
     ExecuteTransactionNoValidation(
         Chain const &, Transaction const &, Address const &,
-        std::span<std::optional<Address> const>, BlockHeader const &);
+        std::span<std::optional<Address> const>, ExecutionHeader const &);
 
     vm::Result operator()(State &, StateHost<traits> &);
 };
@@ -98,14 +98,14 @@ class ExecuteTransaction : public ExecuteTransactionNoValidation<traits>
 public:
     ExecuteTransaction(
         Chain const &, uint64_t i, Transaction const &, Address const &,
-        std::span<std::optional<Address> const>, BlockHeader const &,
+        std::span<std::optional<Address> const>, ExecutionHeader const &,
         BlockHashBuffer const &, BlockState &, BlockMetrics &,
         boost::fibers::future<void> &prev, CallTracerBase &,
         trace::StateTracer &, ChainContext<traits> const &chain_ctx,
         ExecutionEventRecorder *exec_recorder, bool trace_transfers = false);
     ExecuteTransaction(
         Chain const &, uint64_t, Transaction const &, Address const &,
-        std::span<std::optional<Address> const>, BlockHeader const &,
+        std::span<std::optional<Address> const>, ExecutionHeader const &,
         BlockHashBuffer const &, BlockState &, BlockMetrics &,
         boost::fibers::future<void> &, CallTracerBase &, trace::StateTracer &,
         ChainContext<traits> const &&, ExecutionEventRecorder *,

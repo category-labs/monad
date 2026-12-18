@@ -227,12 +227,10 @@ uint256_t calculate_txn_award(
 
 EXPLICIT_TRAITS(calculate_txn_award);
 
-uint256_t calc_blob_fee(
-    Transaction const &tx, uint64_t const excess_blob_gas,
-    BlobSchedule const &blob_schedule) noexcept
+uint256_t
+calc_blob_fee(Transaction const &tx, uint256_t const &blob_base_fee) noexcept
 {
-    return get_base_fee_per_blob_gas(excess_blob_gas, blob_schedule) *
-           get_total_blob_gas(tx);
+    return blob_base_fee * get_total_blob_gas(tx);
 }
 
 uint256_t get_base_fee_per_blob_gas(

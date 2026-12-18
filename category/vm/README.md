@@ -35,7 +35,7 @@ $ cmake --build build
 
 ### Ethereum Tests
 
-The ethereum blockchain tests can be executed with the command
+The ethereum blockchain tests can be executed with the command (after checking out `third_party/ethereum-tests` with `git submodule update --init --checkout third_party/ethereum-tests`):
 ```
 $ build/test/ethereum_test/monad-ethereum-test
 ```

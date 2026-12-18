@@ -22,8 +22,11 @@ inputs:
     description: Extra privileges for RUN steps.
     default: ''
   submodules:
-    description: Check out the submodules, skipping unused test data.
+    description: Check out the build submodules, skipping update=none test submodules.
     default: 'false'
+  extra-submodules:
+    description: Optional update=none submodules to check out (whitespace-separated).
+    default: ''
   setup:
     description: Set up Buildx (and the submodules); true for the first build in each job.
     default: 'false'
@@ -34,10 +37,15 @@ runs:
     - name: Check out submodules
       if: inputs.setup == 'true' && inputs.submodules == 'true'
       shell: bash
+      env:
+        EXTRA_SUBMODULES: ${{ inputs.extra-submodules }}
       run: |
         git config --global submodule.LegacyTests.update none
         git config --global submodule.third_party/tests.update none
         git submodule init
+        for sub in $EXTRA_SUBMODULES; do
+          git config "submodule.${sub}.update" checkout
+        done
         git submodule status | awk '{ print $2 }' |
           xargs -P 0 -n 1 git submodule update --init --recursive --depth=1 --
 

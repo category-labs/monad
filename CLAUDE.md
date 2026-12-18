@@ -235,6 +235,6 @@ Test data paths are available via generated header `test/test_resource_data.h`:
 ## Known Pitfalls
 
 - **GCC + ASAN breaks the VM interpreter** — GCC's ASAN implementation is incompatible with the must-tail calling convention used by the interpreter. Use Clang for ASAN builds when working on VM code.
-- **Submodules in worktrees** — Fresh clones and git worktrees need `git submodule update --init --recursive` before configuring.
+- **Submodules in worktrees** — Fresh clones and git worktrees need `git submodule update --init --recursive` before configuring. Test-only submodules are marked `update = none` and require explicit checkout without `--recursive`: `git submodule update --init --checkout third_party/ethereum-tests` (for Ethereum spec tests) and `git submodule update --init --checkout third_party/monad-execution-specs && git -C third_party/monad-execution-specs submodule update --init third_party/evmc` (for `MONAD_COMPILER_TESTING`).
 - **Always use toolchain files** — Passing bare `-march=...` via `CFLAGS`/`CXXFLAGS` misses assembly sources (e.g., `keccak_impl.S`). Use `-DCMAKE_TOOLCHAIN_FILE=...` instead.
-- **`MONAD_COMPILER_TESTING` needs the `monad-spec` opam switch** — create it with `scripts/ubuntu-build/install-ocaml.sh` (as yourself, not root), and re-run that when a spec bump changes `monad-spec.opam`.
+- **`MONAD_COMPILER_TESTING` needs the `monad-spec` opam switch** — check out `third_party/monad-execution-specs` first (see above), create the switch with `scripts/ubuntu-build/install-ocaml.sh` (as yourself, not root), and re-run that when a spec bump changes `monad-spec.opam`.

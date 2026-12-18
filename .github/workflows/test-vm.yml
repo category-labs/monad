@@ -85,6 +85,7 @@ jobs:
           target: build_and_test_vm
           setup: true
           submodules: true
+          extra-submodules: third_party/monad-execution-specs
           build-args: |
             CC=${{ matrix.compiler.CC }}
             CXX=${{ matrix.compiler.CXX }}
@@ -106,6 +107,7 @@ jobs:
           target: vm_fuzz
           setup: true
           submodules: true
+          extra-submodules: third_party/monad-execution-specs
           cache-from: type=gha,scope=base_vm_test
 
   python-code-quality:

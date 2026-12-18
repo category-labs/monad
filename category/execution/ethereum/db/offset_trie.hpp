@@ -22,19 +22,20 @@
 #include <category/core/bytes.hpp>
 #include <category/core/cases.hpp>
 #include <category/core/config.hpp>
+#include <category/core/likely.h>
 #include <category/core/rlp/encode.hpp>
+#include <category/core/zeroed_arena.hpp>
 #include <category/execution/ethereum/core/account.hpp>
 #include <category/execution/ethereum/core/rlp/bytes_rlp.hpp>
 #include <category/execution/ethereum/core/rlp/int_rlp.hpp>
 #include <category/mpt/config.hpp>
 #include <category/mpt/nibbles_view.hpp>
 
-#include <ankerl/unordered_dense.h>
-
 #include <array>
 #include <bit>
 #include <cstdint>
 #include <cstring>
+#include <deque>
 #include <optional>
 #include <span>
 #include <utility>
@@ -88,7 +89,14 @@ struct node_rlp_span : private std::span<unsigned char>
         return std::span<unsigned char>::data() + size();
     }
 
-    // Prepend length bytes. The caller must ensure length <= size().
+    // Start of the buffer, before the RLP stored at its end.
+    unsigned char *base() const
+    {
+        return std::span<unsigned char>::data();
+    }
+
+    // Prepend length bytes to the encoded tail. Caller must ensure length <=
+    // size().
     node_rlp_span prepend_unchecked(
         unsigned char const *const source, size_t const length) const
     {
@@ -258,17 +266,6 @@ inline bool is_overlay_id(NodeId id)
 {
     return static_cast<uint64_t>(id) >= OVERLAY_BASE;
 }
-
-struct NodeIdHash
-{
-    using is_avalanching = void;
-
-    uint64_t operator()(NodeId const id) const noexcept
-    {
-        return ankerl::unordered_dense::hash<uint64_t>{}(
-            static_cast<uint64_t>(id));
-    }
-};
 
 // Read a wire child field as the plain number it stores. Turning that number
 // into an id is left to the trie and its views.
@@ -648,7 +645,7 @@ public:
 };
 
 template <class... Fs>
-decltype(auto) match(NodeViewBase n, Fs &&...fs)
+[[gnu::always_inline]] inline decltype(auto) match(NodeViewBase n, Fs &&...fs)
 {
     Cases const v{std::forward<Fs>(fs)...};
     switch (n.tag()) {
@@ -673,33 +670,53 @@ decltype(auto) match(NodeViewBase n, Fs &&...fs)
 class OffsetTrie
 {
     byte_string_view blob_;
-    ankerl::unordered_dense::map<NodeId, byte_string, NodeIdHash> overlay_{};
+    // Owns the direct slot tables, the hash entries and the RLP windows
+    // below. Their memory starts zeroed and stays in place until the trie
+    // is destroyed.
+    ZeroedArena arena_;
+    // The overlay's node bytes. A deque keeps its elements in place as it
+    // grows, so the slots below can point to them.
+    std::deque<byte_string> node_bytes_;
+    // Direct slots point to node_bytes_ elements, or null. The elements stay
+    // put; replacing their contents may move their buffers.
+    // Blob nodes: index by id / 4.
+    byte_string **modified_blob_nodes_{nullptr};
+    // New nodes: index by id - OVERLAY_BASE.
+    byte_string **new_nodes_{nullptr};
 
     // Keep invalidated entries allocated; recomputation replaces their hash.
     struct NodeCacheEntry
     {
         bytes32_t hash;
-        bool hash_valid;
+        // Word-sized flags avoid costly byte accesses on ZisK.
+        // Zero means current. Pool entries start zeroed, so priming needs no
+        // flag store. Invalidation sets this to one.
+        uint64_t hash_stale;
+        // Saved RLP, patched in place. Dirty bits never clear: each patch
+        // revisits those children (branch bit k, extension bit 0).
+        unsigned char *priming_rlp;
+        uint64_t priming_rlp_len;
+        uint64_t dirty_children;
     };
 
-    ankerl::unordered_dense::map<NodeId, NodeCacheEntry, NodeIdHash> hashes_{};
+    // Direct slots on all targets: blob offset / 4, or fresh id - OVERLAY_BASE.
+    // Blob nodes occupy at least six bytes, so their slots cannot collide.
+    // Slots point to stable entries; untouched slots read as null.
+    // Blob ids must first be bounded by get_original/get_current.
+    // At 8 bytes per pointer, slots use about twice the blob size plus 8 MiB
+    // for fresh IDs, excluding separately allocated entries. The host clears
+    // allocations with calloc; the guest relies on fresh zeroed bump memory.
+    static constexpr uint64_t FRESH_HASH_SLOTS = uint64_t{1} << 20;
+    // Blob nodes: slot id / 4 holds an entry pointer, or null if absent.
+    NodeCacheEntry **blob_node_cache_{nullptr};
+    // New nodes: slot id - OVERLAY_BASE holds an entry pointer, or null.
+    NodeCacheEntry **new_node_cache_{nullptr};
+    // Next unused entry in the current allocation chunk.
+    NodeCacheEntry *next_cache_entry_{nullptr};
+    // One past the last entry in that chunk; reaching it triggers a refill.
+    NodeCacheEntry *cache_entries_end_{nullptr};
 
-    // Return a valid cached hash, or nullptr. Inserting into the map may
-    // invalidate the returned pointer.
-    [[nodiscard]] bytes32_t const *cached_hash(NodeId const id) const
-    {
-        auto const it = hashes_.find(id);
-        return (it != hashes_.end() && it->second.hash_valid) ? &it->second.hash
-                                                              : nullptr;
-    }
-
-    // Invalidate without erasing.
-    void invalidate_hash(NodeId const id)
-    {
-        if (auto const it = hashes_.find(id); it != hashes_.end()) {
-            it->second.hash_valid = false;
-        }
-    }
+    void refill_hash_pool(size_t entries);
 
     // Keep the 16 children 8-byte aligned, with a zero sentinel before
     // them to stop digest runs during claims. Two padding slots preserve
@@ -713,6 +730,73 @@ class OffsetTrie
     unsigned char *claim_marks_{nullptr};
     // Claims made during priming, counted in DIGEST_NODE_LEN units per node.
     size_t claimed_bytes_{0};
+
+    // Keep hashed nodes' RLP at the end of stable windows. An 8-byte stride
+    // multiple gives source and destination the same alignment modulo eight
+    // when copied into an aligned buffer, keeping DMA copies cheap.
+    static constexpr size_t RLP_WINDOW_STRIDE = 704;
+    static_assert(
+        RLP_WINDOW_STRIDE >= MAX_NODE_RLP && RLP_WINDOW_STRIDE % 8 == 0);
+    unsigned char *rlp_window_{nullptr};
+    unsigned char *rlp_windows_end_{nullptr};
+
+    void refill_rlp_windows();
+
+    // Mark a child ref for recomputation; bit 0 denotes an extension's child.
+    static void mark_dirty(NodeCacheEntry *const cached, unsigned const bit)
+    {
+        if (cached != nullptr) {
+            cached->dirty_children |= uint64_t{1} << bit;
+        }
+    }
+
+    NodeCacheEntry *new_hash_entry()
+    {
+        if (MONAD_UNLIKELY(next_cache_entry_ == cache_entries_end_)) {
+            refill_hash_pool(1024);
+        }
+        return next_cache_entry_++;
+    }
+
+    NodeCacheEntry *&hash_slot(NodeId const id) const
+    {
+        uint64_t const node_id = static_cast<uint64_t>(id);
+        if (MONAD_LIKELY(node_id < OVERLAY_BASE)) {
+            return blob_node_cache_[node_id >> 2];
+        }
+        MONAD_ASSERT(node_id - OVERLAY_BASE < FRESH_HASH_SLOTS);
+        return new_node_cache_[node_id - OVERLAY_BASE];
+    }
+
+    // The cached hash of `id`, or nullptr: absent and present-but-invalid are
+    // the same answer.
+    [[nodiscard]] bytes32_t const *cached_hash(NodeId const id) const
+    {
+        NodeCacheEntry const *const cached = hash_slot(id);
+        return (cached != nullptr && cached->hash_stale == 0) ? &cached->hash
+                                                              : nullptr;
+    }
+
+    // Invalidate without erasing. Return the entry, or nullptr if absent.
+    NodeCacheEntry *invalidate_hash(NodeId const id)
+    {
+        NodeCacheEntry *const cached = hash_slot(id);
+        if (cached != nullptr) {
+            cached->hash_stale = 1;
+        }
+        return cached;
+    }
+
+    // Cache `digest` as the hash of `id`.
+    void store_hash(NodeId const id, bytes32_t const &digest)
+    {
+        NodeCacheEntry *&slot = hash_slot(id);
+        if (slot == nullptr) {
+            slot = new_hash_entry();
+        }
+        slot->hash = digest;
+        slot->hash_stale = 0;
+    }
 
     NodeId next_id_{OVERLAY_BASE}; // fresh-id counter (>= OVERLAY_BASE)
 public:
@@ -751,11 +835,20 @@ public:
     // has materialised: it reads as empty.
     NodeViewBase get_current(NodeId const id) const
     {
-        auto const it = overlay_.find(id);
-        if (it != overlay_.end()) {
-            return NodeViewBase{it->second.data()};
+        uint64_t const node_id = static_cast<uint64_t>(id);
+        if (MONAD_LIKELY(node_id < OVERLAY_BASE)) {
+            // Validate the blob id before indexing its slot.
+            NodeViewBase const original = get_original(id);
+            byte_string const *const node_bytes =
+                modified_blob_nodes_[node_id >> 2];
+            return node_bytes != nullptr ? NodeViewBase{node_bytes->data()}
+                                         : original;
         }
-        return is_overlay_id(id) ? empty() : get_original(id);
+        MONAD_ASSERT(node_id - OVERLAY_BASE < FRESH_HASH_SLOTS);
+        byte_string const *const node_bytes =
+            new_nodes_[node_id - OVERLAY_BASE];
+        return node_bytes != nullptr ? NodeViewBase{node_bytes->data()}
+                                     : empty();
     }
 
     // Walk the (pre-state) trie rooted at `id` following `key`; return the
@@ -773,6 +866,10 @@ public:
     NodeId put_ext(NodeId, NibblesView, NodeId);
     NodeId put_storage(NodeId, NibblesView, bytes32_t const &);
     NodeId put_acct(NodeId, NibblesView, Account const &, NodeId);
+    // Caller must verify unchanged nonce, balance and code hash. Retain an
+    // original leaf with the same storage edge and patchable RLP; mark its
+    // storage root dirty. Return false without changes if it cannot be kept.
+    bool keep_account_leaf(NodeId leaf, NodeId storage);
     // Copies account data verbatim but appends a new path
     NodeId clone_acct(NodeId id, AccountLeafView acc, NibblesView new_path);
     std::pair<NodeId, Nibbles>
@@ -793,10 +890,10 @@ public:
 
     // keccak of the (current) trie rooted at `id`; NULL_ID -> NULL_ROOT.
     // Serves the account root and the storage sub-root an account leaf spans.
-    // Consults hashes_; recomputes + caches a missing or invalidated id.
+    // Consults the hash cache; recomputes + caches a missing or invalidated id.
     //
     // `id` must be a trie root. Unlike the priming pass this caches whatever
-    // it is given, and child_ref consults hashes_ before deciding whether to
+    // it is given, and child_ref consults the cache before deciding whether to
     // inline, so a cached id whose canonical RLP is under 32 B would be
     // hash-referenced by its parent where the trie inlines it. Roots are
     // exempt because they are never inlined — and both call sites hand over a
@@ -811,6 +908,13 @@ private:
     template <bool priming_pass>
     node_rlp_span child_ref_compute(
         NodeId const id, NodeViewBase const node, node_rlp_span dest);
+
+    // Return the current RLP: reuse patched priming RLP when possible,
+    // otherwise encode the node at the end of buf.
+    node_rlp_span encode_current(
+        NodeId id, NodeViewBase node, unsigned char (&buf)[MAX_NODE_RLP]);
+    size_t patch_rlp(NodeCacheEntry const &cached, NodeViewBase node);
+    bool patch_ref(NodeId child, unsigned char *ref, size_t ref_len);
 
     template <bool priming_pass>
     inline node_rlp_span child_ref(NodeId const id, node_rlp_span dest)

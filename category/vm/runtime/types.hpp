@@ -26,6 +26,7 @@
 #include <category/vm/evm/traits.hpp>
 #include <category/vm/evm/tx_context.hpp>
 #include <category/vm/runtime/bin.hpp>
+#include <category/vm/runtime/context_platform.hpp>
 #include <category/vm/runtime/exit.hpp>
 #include <category/vm/runtime/transmute.hpp>
 
@@ -260,6 +261,10 @@ namespace monad::vm::runtime
 
         exit_stack_ptr_t exit_stack_ptr = nullptr;
         bool is_stack_unwinding_active = false;
+
+        // Platform-specific trailing fields, empty on the host. Keep last:
+        // assembly addresses the members above at fixed offsets.
+        [[no_unique_address]] ContextPlatformFields platform{};
 
         [[gnu::always_inline]]
         constexpr void deduct_gas(int64_t const gas) noexcept

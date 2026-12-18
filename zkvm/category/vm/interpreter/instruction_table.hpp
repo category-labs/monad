@@ -34,6 +34,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <type_traits>
 #include <utility>
@@ -587,6 +588,34 @@ namespace monad::vm::interpreter
         MONAD_VM_NEXT(EXP);
     }
 
+    // signextend from category/core/runtime/uint256.hpp, writing the result
+    // in place: a returned value costs a stack temporary and its copies.
+    [[gnu::always_inline]] inline void
+    signextend_in_place(uint256_t const &byte_index_256, uint256_t &x)
+    {
+        if (byte_index_256 >= 31) {
+            return;
+        }
+
+        uint64_t const byte_index = byte_index_256[0];
+        uint64_t const word_index = byte_index >> 3;
+        uint64_t const word = x[word_index];
+        int64_t const signed_word = static_cast<int64_t>(word);
+        uint64_t const bit_index = (byte_index & 7) * 8;
+        // NOLINTNEXTLINE(bugprone-signed-char-misuse)
+        int64_t const signed_byte = static_cast<int8_t>(word >> bit_index);
+        uint64_t const upper = static_cast<uint64_t>(signed_byte) << bit_index;
+        int64_t const signed_lower =
+            signed_word &
+            ~(std::numeric_limits<int64_t>::min() >> (63 - bit_index));
+        uint64_t const lower = static_cast<uint64_t>(signed_lower);
+        uint64_t const sign_bits = static_cast<uint64_t>(signed_byte >> 63);
+        x[word_index] = upper | lower;
+        for (uint64_t j = word_index + 1; j < 4; ++j) {
+            x[j] = sign_bits;
+        }
+    }
+
     template <Traits traits>
     MONAD_VM_INSTRUCTION_CALL void signextend(
         runtime::Context &ctx, Intercode const &analysis,
@@ -595,7 +624,22 @@ namespace monad::vm::interpreter
     {
         MONAD_VM_CHECK(SIGNEXTEND);
         auto &&[b, x] = top_two(stack_top);
-        x = signextend(b, x);
+        // Byte indices 0..7 place the sign bit in the low 64-bit word.
+        if ((b[1] | b[2] | b[3]) == 0 && b[0] < 8) {
+            unsigned const sign_shift = static_cast<unsigned>(56 - 8 * b[0]);
+            // Move the sign bit to bit 63, then shift back arithmetically.
+            int64_t const signed_low_word =
+                static_cast<int64_t>(x[0] << sign_shift) >> sign_shift;
+            // Fill the upper words with zeros or ones according to the sign.
+            uint64_t const sign_fill =
+                static_cast<uint64_t>(signed_low_word >> 63);
+            x[0] = static_cast<uint64_t>(signed_low_word);
+            x[1] = sign_fill;
+            x[2] = sign_fill;
+            x[3] = sign_fill;
+            MONAD_VM_NEXT(SIGNEXTEND);
+        }
+        signextend_in_place(b, x);
 
         MONAD_VM_NEXT(SIGNEXTEND);
     }
@@ -1147,13 +1191,43 @@ namespace monad::vm::interpreter
     }
 
     // Memory & Storage
+
+    // Isolate rare memory growth to avoid register spills on MLOAD's fast path.
+    // Continue dispatch here instead of returning to mload. Gas and stack
+    // checks have already run; do not repeat them.
+    // This split regressed MSTORE, where memory growth is more frequent.
+    template <Traits traits>
+    [[gnu::noinline, gnu::cold]] MONAD_VM_TWIN_CALL void mload_grow(
+        runtime::Context &ctx, Intercode const &analysis,
+        uint256_t const *stack_bottom, StackTop stack_top,
+        int64_t gas_remaining, uint8_t const *instr_ptr MONAD_VM_TBL_PARAM)
+    {
+        call_runtime(runtime::mload<traits>, ctx, stack_top, gas_remaining);
+
+        MONAD_VM_NEXT(MLOAD);
+    }
+
     template <Traits traits>
     MONAD_VM_INSTRUCTION_CALL void mload(
         runtime::Context &ctx, Intercode const &analysis,
         uint256_t const *stack_bottom, StackTop stack_top,
         int64_t gas_remaining, uint8_t const *instr_ptr MONAD_VM_TBL_PARAM)
     {
-        MONAD_VM_CHECKED_RUNTIME_CALL(MLOAD, runtime::mload<traits>);
+        MONAD_VM_CHECK(MLOAD);
+
+        ctx.gas_remaining = gas_remaining;
+        auto const offset = ctx.get_memory_offset(*stack_top);
+        if (MONAD_UNLIKELY(ctx.memory.size < *offset + 32)) {
+            MONAD_VM_MUST_TAIL return mload_grow<traits>(
+                ctx,
+                analysis,
+                stack_bottom,
+                stack_top,
+                gas_remaining,
+                instr_ptr MONAD_VM_TBL_ARG);
+        }
+        runtime::mload_at<traits>(&ctx, &*stack_top, offset);
+        gas_remaining = ctx.gas_remaining;
 
         MONAD_VM_NEXT(MLOAD);
     }
@@ -1331,7 +1405,13 @@ namespace monad::vm::interpreter
     {
         MONAD_VM_CHECK(SWAP1 + (N - 1));
 
-        swap_slots(*stack_top, stack_top[-N]);
+        // Reuse Context's scratch slot to avoid a local 32-byte stack frame.
+        {
+            uint256_t *const monad_t = &ctx.platform.swap_scratch;
+            *monad_t = *stack_top;
+            *stack_top = stack_top[-static_cast<std::ptrdiff_t>(N)];
+            stack_top[-static_cast<std::ptrdiff_t>(N)] = *monad_t;
+        }
 
         MONAD_VM_NEXT(SWAP1 + (N - 1));
     }

@@ -114,6 +114,7 @@ namespace monad
         { T::mip_7_active() } -> std::same_as<bool>;
         { T::mip_8_active() } -> std::same_as<bool>;
         { T::mip_11_active() } -> std::same_as<bool>;
+        { T::mip_18_active() } -> std::same_as<bool>;
         { T::can_create_inside_delegated() } -> std::same_as<bool>;
         { T::charges_gas_limit() } -> std::same_as<bool>;
         { T::bumps_nonce_on_unfunded_create() } -> std::same_as<bool>;
@@ -344,6 +345,11 @@ namespace monad
         }
 
         static consteval bool mip_11_active() noexcept
+        {
+            return false;
+        }
+
+        static consteval bool mip_18_active() noexcept
         {
             return false;
         }
@@ -662,6 +668,11 @@ namespace monad
         static consteval bool mip_8_active() noexcept
         {
             return ::monad::mip_8_active(Rev);
+        }
+
+        static consteval bool mip_18_active() noexcept
+        {
+            return Rev == MONAD_NEXT;
         }
 
         // Pricing version 1 activates the changes in:

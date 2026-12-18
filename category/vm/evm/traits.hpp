@@ -93,6 +93,7 @@ namespace monad
         { T::eip_4895_active() } -> std::same_as<bool>;
         { T::eip_5656_active() } -> std::same_as<bool>;
         { T::eip_6780_active() } -> std::same_as<bool>;
+        { T::eip_7594_active() } -> std::same_as<bool>;
         { T::eip_7623_active() } -> std::same_as<bool>;
         { T::eip_7685_active() } -> std::same_as<bool>;
         { T::eip_7685_header_active() } -> std::same_as<bool>;
@@ -242,6 +243,11 @@ namespace monad
         static consteval bool eip_6780_active() noexcept
         {
             return Rev >= EvmRevision::Cancun;
+        }
+
+        static consteval bool eip_7594_active() noexcept
+        {
+            return Rev >= EvmRevision::Osaka;
         }
 
         static consteval bool eip_7623_active() noexcept
@@ -542,6 +548,12 @@ namespace monad
         static consteval bool eip_6780_active() noexcept
         {
             return evm_rev() >= EvmRevision::Cancun;
+        }
+
+        static consteval bool eip_7594_active() noexcept
+        {
+            // Monad's blob transaction rules are unchanged.
+            return false;
         }
 
         static consteval bool eip_7623_active() noexcept

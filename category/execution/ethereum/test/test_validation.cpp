@@ -347,6 +347,46 @@ TYPED_TEST(TraitsTest, transaction_gas_limit_cap)
     }
 }
 
+TYPED_TEST(TraitsTest, transaction_blob_count_cap)
+{
+    if constexpr (!TestFixture::Trait::eip_4844_active()) {
+        GTEST_SKIP() << "EIP-4844 is not active";
+    }
+    else {
+        // EIP-7594 caps a blob transaction at 6 blobs.
+        bytes32_t blob_hash{};
+        blob_hash.bytes[0] = 0x01; // VERSIONED_HASH_VERSION_KZG
+        Transaction t{
+            .sc = {.signature = {.r = r, .s = s}},
+            .max_fee_per_gas = 1,
+            .gas_limit = 21'000,
+            .to = to,
+            .type = TransactionType::eip4844,
+            .max_fee_per_blob_gas = 1,
+            .blob_versioned_hashes = std::vector<bytes32_t>(6, blob_hash)};
+        auto const validate = [&] {
+            return static_validate_transaction<typename TestFixture::Trait>(
+                t,
+                0,
+                std::nullopt,
+                1,
+                default_blob_schedule<typename TestFixture::Trait>(),
+                live_execution);
+        };
+        EXPECT_TRUE(validate().has_value());
+
+        t.blob_versioned_hashes.push_back(blob_hash);
+        auto const result = validate();
+        if constexpr (TestFixture::Trait::eip_7594_active()) {
+            ASSERT_TRUE(result.has_error());
+            EXPECT_EQ(result.error(), TransactionError::TooManyBlobs);
+        }
+        else {
+            EXPECT_TRUE(result.has_value());
+        }
+    }
+}
+
 TYPED_TEST(TraitsTest, invalid_signature)
 {
     // A transaction that passes every earlier static check but carries a bad

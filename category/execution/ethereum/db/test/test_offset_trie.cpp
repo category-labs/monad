@@ -33,6 +33,7 @@
 #include <array>
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -86,22 +87,41 @@ namespace
         uint32_t branch(std::array<uint32_t, 16> const &ch)
         {
             uint32_t const off = here();
-            std::array<NodeId, 16> children{};
-            for (unsigned i = 0; i < 16; ++i) {
-                children[i] = NodeId{ch[i]};
-            }
-            append_branch(buf, children);
+            append_branch(buf, ch);
             return off;
         }
 
         byte_string finalize(uint32_t const root_off)
         {
-            // LE, matching read_node_id (both sides assert a little-endian
+            // LE, matching read_node_id_wire (both sides assert a little-endian
             // host)
             std::memcpy(buf.data() + 4, &root_off, sizeof(root_off));
             return buf;
         }
     };
+
+    // Typed views are only handed out by match, so read through it.
+    std::optional<bytes32_t> storage_value(NodeViewBase const node)
+    {
+        return match(
+            node,
+            Cases{
+                [](StorageLeafView l) -> std::optional<bytes32_t> {
+                    return l.value();
+                },
+                [](auto) -> std::optional<bytes32_t> { return std::nullopt; }});
+    }
+
+    std::optional<bytes32_t> digest_hash(NodeViewBase const node)
+    {
+        return match(
+            node,
+            Cases{
+                [](DigestView d) -> std::optional<bytes32_t> {
+                    return d.hash();
+                },
+                [](auto) -> std::optional<bytes32_t> { return std::nullopt; }});
+    }
 
     // ── independent RLP oracle (allocating encode2 path) ────────────────────
     bytes32_t oracle_hash(byte_string const &rlp)
@@ -225,13 +245,12 @@ TEST(OffsetTrie, VerifyOpenViewsFind)
                 EXPECT_EQ(static_cast<uint64_t>(b.child(3)), leaf);
                 EXPECT_EQ(static_cast<uint64_t>(b.child(7)), dig);
                 EXPECT_EQ(b.child(0), NULL_ID);
+                EXPECT_EQ(storage_value(store.get_current(b.child(3))), v1);
+                EXPECT_EQ(digest_hash(store.get_current(b.child(7))), hdig);
                 return true;
             },
             [&](auto) -> bool { return false; }});
     EXPECT_TRUE(matched);
-
-    EXPECT_EQ(StorageLeafView{store.get_current(NodeId{leaf})}.value(), v1);
-    EXPECT_EQ(DigestView{store.get_current(NodeId{dig})}.hash(), hdig);
 
     // find the storage leaf by full key [3, a]
     mpt::Nibbles key{2};
@@ -239,7 +258,7 @@ TEST(OffsetTrie, VerifyOpenViewsFind)
     key.set(1, 0xa);
     auto const found = store.find_original(store.root, mpt::NibblesView{key});
     EXPECT_EQ(found.tag(), LEAF_STORAGE);
-    EXPECT_EQ(StorageLeafView{found}.value(), v1);
+    EXPECT_EQ(storage_value(found), v1);
 
     // absent key
     mpt::Nibbles absent{2};
@@ -276,7 +295,7 @@ TEST(OffsetTrie, TryFindOriginalReportsDigestAsUnproven)
         store.try_find_original(store.root, mpt::NibblesView{present});
     ASSERT_TRUE(found.has_value());
     EXPECT_EQ(found->tag(), LEAF_STORAGE);
-    EXPECT_EQ(StorageLeafView{*found}.value(), v1);
+    EXPECT_EQ(storage_value(*found), v1);
 
     // absent: the empty child under [4] proves there is no such key
     mpt::Nibbles absent{2};
@@ -323,7 +342,7 @@ TEST(OffsetTrieDeathTest, OutOfRangeChildAborts)
     ch[7] = 999999; // out-of-range child offset
     uint32_t const br = bb.branch(ch);
     byte_string const blob = bb.finalize(br);
-    // priming follows the bad edge into get_original, which aborts.
+    // The constructor rejects the out-of-range offset before following it.
     EXPECT_DEATH((void)OffsetTrie{blob}, "");
 }
 

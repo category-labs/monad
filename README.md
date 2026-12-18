@@ -57,8 +57,11 @@ supported on recent CPU models, for fast cryptographic operations.
 
 There are two supported ISA targets, each with a toolchain file in
 `category/core/toolchains/`. The Zen 4-class AVX-512 target is the default
-and is highly recommended for running a node; the AVX2 (x86-64-v3) target is
+and is highly recommended for running a node; the AVX2 (x86-64-v3 + ADX) target is
 the minimum, for CPUs that lack those AVX-512 extensions.
+
+The monad daemon and the RPC library check at startup that the CPU supports every
+instruction set extension the build uses, and abort with a list of any that are missing.
 
 #### AVX-512 (default, highly recommended)
 
@@ -91,25 +94,30 @@ for f in bmi2 adx aes pclmulqdq sha_ni vaes vpclmulqdq gfni \
 done
 ```
 
-#### AVX2 (x86-64-v3, minimum)
+#### AVX2 (x86-64-v3 + ADX, minimum)
 
 The minimum ISA support corresponds to the
 [x86-64-v3](https://en.wikipedia.org/wiki/X86-64#Microarchitecture_levels)
-feature level. The flag for this target is `-march=x86-64-v3`, or
-alternatively `-march=haswell` ("Haswell" was the codename of the first
-Intel CPU to support all of these features). The toolchain file
-`category/core/toolchains/gcc-avx2.cmake` sets `-march=haswell`.
+feature level, plus additionally requiring the ADX instruction set. The first
+AMD and Intel CPUs to support these features were Zen 1 and Broadwell, respectively.
+
+The GCC flags for this target are `-march=x86-64-v3 -madx`, and the toolchain file
+`category/core/toolchains/gcc-avx2.cmake` uses these flags.
 
 A binary built for this target runs on more CPUs, including those without
 AVX-512, but its cryptographic operations are slower than with the AVX-512
 target. The sanitizer and fuzzing toolchains, CI, and the execution docker
-build also use `-march=haswell`, because it maximizes the number of systems
+build also use these flags, because it maximizes the number of systems
 the resulting binary can run on (GitHub-hosted runners do not guarantee the
-AVX-512 extensions above). You can check a machine with (glibc 2.33 or
-later; it prints `x86-64-v3 (supported, searched)` if the machine qualifies):
+AVX-512 extensions above).
+
+You can check if the machine satisfies these conditions using `systemd-analyze`
+(systemd 248 or later); it will print "Conditions succeeded." if all instruction
+sets are available
 
 ```shell
-/lib64/ld-linux-x86-64.so.2 --help | grep x86-64-v3
+systemd-analyze condition $(printf 'ConditionCPUFeature=%s ' \
+   cx16 lahf_lm popcnt pni ssse3 sse4_1 sse4_2 avx avx2 bmi1 bmi2 f16c fma3 movbe osxsave adx)
 ```
 
 #### Building for the local machine only
@@ -148,7 +156,7 @@ file, passed through the `CMAKE_TOOLCHAIN_FILE` environment variable.  If
 you want debug binaries instead, you can also pass `CMAKE_BUILD_TYPE=Debug`
 via the environment.
 
-To build for the AVX2 (x86-64-v3) target instead, for example on a CPU
+To build for the AVX2 (x86-64-v3 + ADX) target instead, for example on a CPU
 without the Zen 4-class AVX-512 extensions, select the `gcc-avx2.cmake`
 toolchain file:
 

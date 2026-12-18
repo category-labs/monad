@@ -123,6 +123,8 @@ add_library(
   "checked_math.hpp"
   "cleanup.h"
   "cleanup.c"
+  "cpu_features.cpp"
+  "cpu_features.hpp"
   "cpu_relax.h"
   "endian.hpp"
   "format_err.c"

@@ -60,7 +60,7 @@ namespace
     {
         MONAD_ASSERT(first_nibble(slot_a) != first_nibble(slot_b));
         auto blob = empty_blob();
-        std::array<mpt::NodeId, 16> children{};
+        std::array<mpt::node_id_wire_t, 16> children{};
         children[first_nibble(slot_a)] = put_slot(blob, slot_a, value_a, 1);
         children[first_nibble(slot_b)] = put_slot(blob, slot_b, value_b, 1);
         auto const storage = put_branch(blob, children);

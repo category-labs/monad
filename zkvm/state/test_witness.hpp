@@ -71,14 +71,14 @@ namespace monad::zkvm::test
         return {'M', 'Z', 'W', 1, 0, 0, 0, 0};
     }
 
-    inline mpt::NodeId here(byte_string const &blob)
+    // A producer lays the blob out by offset: the next node's wire id.
+    inline mpt::node_id_wire_t here(byte_string const &blob)
     {
-        return mpt::NodeId{blob.size()};
+        return static_cast<mpt::node_id_wire_t>(blob.size());
     }
 
-    inline void set_root(byte_string &blob, mpt::NodeId const id)
+    inline void set_root(byte_string &blob, mpt::node_id_wire_t const wire)
     {
-        auto const wire = static_cast<uint32_t>(id);
         std::memcpy(blob.data() + 4, &wire, sizeof(wire));
     }
 
@@ -88,7 +88,7 @@ namespace monad::zkvm::test
         return mpt::NibblesView{hash}.substr(skip);
     }
 
-    inline mpt::NodeId put_digest(byte_string &blob)
+    inline mpt::node_id_wire_t put_digest(byte_string &blob)
     {
         auto const id = here(blob);
         mpt::append_digest(blob, DIGEST);
@@ -97,7 +97,7 @@ namespace monad::zkvm::test
 
     // A storage leaf spelling the whole hashed key, less `skip` nibbles
     // consumed by nodes above it.
-    inline mpt::NodeId put_slot(
+    inline mpt::node_id_wire_t put_slot(
         byte_string &blob, bytes32_t const &slot, bytes32_t const &value,
         unsigned const skip = 0)
     {
@@ -107,9 +107,9 @@ namespace monad::zkvm::test
         return id;
     }
 
-    inline mpt::NodeId put_account(
+    inline mpt::node_id_wire_t put_account(
         byte_string &blob, Address const &addr, Account const &acct,
-        mpt::NodeId const storage = mpt::NULL_ID, unsigned const skip = 0)
+        mpt::node_id_wire_t const storage = 0, unsigned const skip = 0)
     {
         auto const id = here(blob);
         auto const hash = keccak256(addr.bytes);
@@ -117,8 +117,8 @@ namespace monad::zkvm::test
         return id;
     }
 
-    inline mpt::NodeId
-    put_branch(byte_string &blob, std::array<mpt::NodeId, 16> const &ch)
+    inline mpt::node_id_wire_t
+    put_branch(byte_string &blob, std::array<mpt::node_id_wire_t, 16> const &ch)
     {
         auto const id = here(blob);
         mpt::append_branch(blob, ch);
@@ -174,10 +174,9 @@ namespace monad::zkvm::test
     {
         MONAD_ASSERT(first_nibble(shown) != first_nibble(hidden));
         auto blob = empty_blob();
-        std::array<mpt::NodeId, 16> children{};
+        std::array<mpt::node_id_wire_t, 16> children{};
         children[first_nibble(hidden)] = put_digest(blob);
-        children[first_nibble(shown)] =
-            put_account(blob, shown, acct, mpt::NULL_ID, 1);
+        children[first_nibble(shown)] = put_account(blob, shown, acct, 0, 1);
         set_root(blob, put_branch(blob, children));
         return blob;
     }
@@ -191,14 +190,13 @@ namespace monad::zkvm::test
     {
         MONAD_ASSERT(first_nibble(a) != first_nibble(b));
         auto blob = empty_blob();
-        std::array<mpt::NodeId, 16> children{};
-        mpt::NodeId storage_a = mpt::NULL_ID;
+        std::array<mpt::node_id_wire_t, 16> children{};
+        mpt::node_id_wire_t storage_a = 0;
         if (slot_a != nullptr) {
             storage_a = put_slot(blob, *slot_a, value_a);
         }
         children[first_nibble(a)] = put_account(blob, a, acct_a, storage_a, 1);
-        children[first_nibble(b)] =
-            put_account(blob, b, acct_b, mpt::NULL_ID, 1);
+        children[first_nibble(b)] = put_account(blob, b, acct_b, 0, 1);
         set_root(blob, put_branch(blob, children));
         return blob;
     }

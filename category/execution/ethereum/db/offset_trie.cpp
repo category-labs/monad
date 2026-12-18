@@ -42,7 +42,7 @@
 
 MONAD_MPT_NAMESPACE_BEGIN
 
-NodeId OffsetTrie::read_root(byte_string_view const blob)
+node_id_wire_t OffsetTrie::read_root(byte_string_view const blob)
 {
     unsigned char const *const base = blob.data();
     size_t const len = blob.size();
@@ -54,11 +54,8 @@ NodeId OffsetTrie::read_root(byte_string_view const blob)
     // blob size bounds every offset. Real witnesses are ~MBs; this only
     // rejects a pathological >=2 GiB blob.
     MONAD_ASSERT(len < OVERLAY_BASE);
-    NodeId const root = read_node_id(base + 4);
-    MONAD_ASSERT(
-        root == NULL_ID || (static_cast<uint64_t>(root) >= HEADER_LEN &&
-                            static_cast<uint64_t>(root) < len));
-    return root;
+    // The constructor validates the offset once it has walked the nodes.
+    return read_node_id_wire(base + 4);
 }
 
 namespace
@@ -79,8 +76,8 @@ namespace
 
 OffsetTrie::OffsetTrie(byte_string_view const blob)
     : blob_(blob)
-    , root{read_root(blob_)}
 {
+    uint64_t const root_offset = read_root(blob_);
     unsigned char const *const base = blob_.data();
 
     // Prime hashes bottom-up over the blob's nodes (children precede
@@ -99,16 +96,17 @@ OffsetTrie::OffsetTrie(byte_string_view const blob)
     // claims it as a child.
     // A child whose bit is clear is either previously unseen/invalid or already
     // claimed by a different parent.
-    auto const is_valid_offset = [&](NodeId c) {
-        if (c == NULL_ID) {
-            return;
+    // The one place a blob offset becomes an id, and only after this check.
+    auto const validate_node_id = [&](uint64_t const child_offset) -> NodeId {
+        if (child_offset == 0) {
+            return NULL_ID;
         }
-        uint64_t const child_offset = static_cast<uint64_t>(c);
         MONAD_ASSERT(
             child_offset < blob_.size() &&
             (node_offsets[child_offset >> 6] &
              (uint64_t{1} << (child_offset & 63))));
         set_offset_value<false>(node_offsets, child_offset);
+        return NodeId{child_offset};
     };
     unsigned char rlp_buf[MAX_NODE_RLP];
 
@@ -131,14 +129,18 @@ OffsetTrie::OffsetTrie(byte_string_view const blob)
                     uint64_t pair;
                     for (unsigned i = 0; i < 8; ++i) {
                         std::memcpy(&pair, p + i * sizeof(pair), sizeof(pair));
-                        is_valid_offset(
-                            NodeId{static_cast<node_id_wire_t>(pair)});
-                        is_valid_offset(
-                            NodeId{static_cast<node_id_wire_t>(pair >> 32)});
+                        (void)validate_node_id(
+                            static_cast<node_id_wire_t>(pair));
+                        (void)validate_node_id(
+                            static_cast<node_id_wire_t>(pair >> 32));
                     }
                 },
-                [&](ExtView e) { is_valid_offset(e.child()); },
-                [&](AccountLeafView a) { is_valid_offset(a.storage()); },
+                [&](ExtView e) {
+                    (void)validate_node_id(read_node_id_wire(e.payload()));
+                },
+                [&](AccountLeafView a) {
+                    (void)validate_node_id(read_node_id_wire(a.payload()));
+                },
                 [](auto) {}});
 
         match(
@@ -166,7 +168,7 @@ OffsetTrie::OffsetTrie(byte_string_view const blob)
         node_offset = next_offset;
     }
     MONAD_ASSERT(node.bytes() == region_end); // nodes tile exactly
-    is_valid_offset(root);
+    root = validate_node_id(root_offset);
 
     // Every node was claimed exactly once, a leftover bit is a node not
     // reachable from root.
@@ -187,8 +189,9 @@ std::optional<NodeViewBase>
 OffsetTrie::try_find_original(NodeId id, KeyCursor key) const
 {
     std::optional<NodeViewBase> found = empty();
-    // Validate the entry ID; an overlay ID is not a valid original root.
-    // Descendant IDs were already validated by the blob constructor.
+    // An overlay id is not a pre-state root. Every id below this one is read
+    // from a blob node, so it is a blob offset.
+    MONAD_ASSERT(!is_overlay_id(id));
     NodeViewBase node = get_original(id);
     while (id != NULL_ID) {
         // Test the common branch case before the general tag dispatch.
@@ -445,27 +448,11 @@ OffsetTrie::encode_rlp(NodeViewBase const node, OffsetTrie::node_rlp_span dest)
 
 namespace
 {
-    // Narrow `v` to the wire child field and append it little-endian, matching
-    // read_node_id.
-    void append_node_id(byte_string &b, NodeId const v)
+    // Append a wire child field little-endian, matching read_node_id_wire.
+    void append_node_id(byte_string &b, node_id_wire_t const wire)
     {
         static_assert(std::endian::native == std::endian::little);
-        auto const wire = to_node_id_wire_t(v);
         b.append(reinterpret_cast<unsigned char const *>(&wire), sizeof(wire));
-    }
-
-    // Children already narrowed to the wire field: the array is exactly the
-    // payload, so it copies in one go rather than word by word. Only
-    // put_branch builds children in this form, so it stays local to this TU.
-    void append_branch(
-        byte_string &out, std::array<node_id_wire_t, 16> const &children)
-    {
-        static_assert(std::endian::native == std::endian::little);
-        out.reserve(out.size() + 1 + 16 * sizeof(node_id_wire_t));
-        out.push_back(BRANCH);
-        out.append(
-            reinterpret_cast<unsigned char const *>(children.data()),
-            children.size() * sizeof(node_id_wire_t));
     }
 
     // Append a path as nodes store it: a 1-byte nibble count then
@@ -493,16 +480,20 @@ namespace
     }
 }
 
-void append_branch(byte_string &out, std::array<NodeId, 16> const &children)
+// The array is exactly the payload, so it copies in one go.
+void append_branch(
+    byte_string &out, std::array<node_id_wire_t, 16> const &children)
 {
+    static_assert(std::endian::native == std::endian::little);
     out.reserve(out.size() + 1 + 16 * sizeof(node_id_wire_t));
     out.push_back(BRANCH);
-    for (NodeId const c : children) {
-        append_node_id(out, c);
-    }
+    out.append(
+        reinterpret_cast<unsigned char const *>(children.data()),
+        children.size() * sizeof(node_id_wire_t));
 }
 
-void append_ext(byte_string &out, NibblesView const path, NodeId const child)
+void append_ext(
+    byte_string &out, NibblesView const path, node_id_wire_t const child)
 {
     out.push_back(EXT);
     append_node_id(out, child);
@@ -518,7 +509,7 @@ void append_storage(
 }
 
 void append_acct(
-    byte_string &out, NodeId const storage, Account const &acct,
+    byte_string &out, node_id_wire_t const storage, Account const &acct,
     NibblesView const path)
 {
     out.push_back(LEAF_ACCT);
@@ -573,7 +564,7 @@ NodeId
 OffsetTrie::put_ext(NodeId const id, NibblesView const path, NodeId const child)
 {
     byte_string node;
-    append_ext(node, path, child);
+    append_ext(node, path, to_node_id_wire_t(child));
     return put_node(id, std::move(node));
 }
 
@@ -602,7 +593,7 @@ NodeId OffsetTrie::put_acct(
 {
     // No storage root to pass: the leaf's hash takes it from `storage` itself.
     byte_string node;
-    append_acct(node, storage, acct, path);
+    append_acct(node, to_node_id_wire_t(storage), acct, path);
     return put_node(id, std::move(node));
 }
 

@@ -268,9 +268,15 @@ namespace zkvm
             bool account_changed = !present || recreated;
             if (!account_changed) {
                 // get_original: the upsert below may rewrite the leaf's path.
-                account_changed =
-                    mpt::AccountLeafView{trie_.get_original(account_state.leaf)}
-                        .account() != acct;
+                account_changed = mpt::match(
+                    trie_.get_original(account_state.leaf),
+                    Cases{
+                        [&](mpt::AccountLeafView const l) {
+                            return l.account() != acct;
+                        },
+                        [](auto) -> bool {
+                            MONAD_ABORT("zkvm State: account leaf moved");
+                        }});
             }
             mpt::NodeId storage =
                 recreated ? mpt::NULL_ID : account_state.storage_root;

@@ -31,8 +31,11 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <initializer_list>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -83,25 +86,71 @@ namespace
             return off;
         }
 
+        uint32_t ext(std::vector<uint8_t> const &nibs, uint32_t const child)
+        {
+            uint32_t const off = here();
+            mpt::Nibbles const path = nibs_to_path(nibs);
+            append_ext(buf, mpt::NibblesView{path}, child);
+            return off;
+        }
+
         uint32_t branch(std::array<uint32_t, 16> const &ch)
         {
             uint32_t const off = here();
-            std::array<NodeId, 16> children{};
-            for (unsigned i = 0; i < 16; ++i) {
-                children[i] = NodeId{ch[i]};
-            }
-            append_branch(buf, children);
+            append_branch(buf, ch);
             return off;
         }
 
         byte_string finalize(uint32_t const root_off)
         {
-            // LE, matching read_node_id (both sides assert a little-endian
+            // LE, matching read_node_id_wire (both sides assert a little-endian
             // host)
             std::memcpy(buf.data() + 4, &root_off, sizeof(root_off));
             return buf;
         }
     };
+
+    // Typed views are only handed out by match, so read through it.
+    std::optional<bytes32_t> storage_value(NodeViewBase const node)
+    {
+        return match(
+            node,
+            Cases{
+                [](StorageLeafView l) -> std::optional<bytes32_t> {
+                    return l.value();
+                },
+                [](auto) -> std::optional<bytes32_t> { return std::nullopt; }});
+    }
+
+    std::optional<bytes32_t> digest_hash(NodeViewBase const node)
+    {
+        return match(
+            node,
+            Cases{
+                [](DigestView d) -> std::optional<bytes32_t> {
+                    return d.hash();
+                },
+                [](auto) -> std::optional<bytes32_t> { return std::nullopt; }});
+    }
+
+    // Look `key` up through a view that starts `lead` nibbles into its
+    // backing bytes: lead == 1 starts the cursor on a low nibble.
+    std::optional<bytes32_t> find_storage(
+        OffsetTrie const &store, std::vector<uint8_t> const &key,
+        unsigned const lead)
+    {
+        mpt::Nibbles backing{key.size() + lead};
+        for (unsigned i = 0; i < lead; ++i) {
+            backing.set(i, 0xf);
+        }
+        for (unsigned i = 0; i < key.size(); ++i) {
+            backing.set(lead + i, key[i]);
+        }
+        auto const found = store.try_find_original(
+            store.root, mpt::NibblesView{backing}.substr(lead));
+        EXPECT_TRUE(found.has_value());
+        return found ? storage_value(*found) : std::nullopt;
+    }
 
     // ── independent RLP oracle (allocating encode2 path) ────────────────────
     bytes32_t oracle_hash(byte_string const &rlp)
@@ -225,13 +274,12 @@ TEST(OffsetTrie, VerifyOpenViewsFind)
                 EXPECT_EQ(static_cast<uint64_t>(b.child(3)), leaf);
                 EXPECT_EQ(static_cast<uint64_t>(b.child(7)), dig);
                 EXPECT_EQ(b.child(0), NULL_ID);
+                EXPECT_EQ(storage_value(store.get_current(b.child(3))), v1);
+                EXPECT_EQ(digest_hash(store.get_current(b.child(7))), hdig);
                 return true;
             },
             [&](auto) -> bool { return false; }});
     EXPECT_TRUE(matched);
-
-    EXPECT_EQ(StorageLeafView{store.get_current(NodeId{leaf})}.value(), v1);
-    EXPECT_EQ(DigestView{store.get_current(NodeId{dig})}.hash(), hdig);
 
     // find the storage leaf by full key [3, a]
     mpt::Nibbles key{2};
@@ -239,7 +287,7 @@ TEST(OffsetTrie, VerifyOpenViewsFind)
     key.set(1, 0xa);
     auto const found = store.find_original(store.root, mpt::NibblesView{key});
     EXPECT_EQ(found.tag(), LEAF_STORAGE);
-    EXPECT_EQ(StorageLeafView{found}.value(), v1);
+    EXPECT_EQ(storage_value(found), v1);
 
     // absent key
     mpt::Nibbles absent{2};
@@ -276,7 +324,7 @@ TEST(OffsetTrie, TryFindOriginalReportsDigestAsUnproven)
         store.try_find_original(store.root, mpt::NibblesView{present});
     ASSERT_TRUE(found.has_value());
     EXPECT_EQ(found->tag(), LEAF_STORAGE);
-    EXPECT_EQ(StorageLeafView{*found}.value(), v1);
+    EXPECT_EQ(storage_value(*found), v1);
 
     // absent: the empty child under [4] proves there is no such key
     mpt::Nibbles absent{2};
@@ -306,7 +354,15 @@ TEST(OffsetTrie, IdOfInvertsGetOriginal)
     OffsetTrie const store{blob};
 
     EXPECT_EQ(store.id_of(store.get_original(store.root)), store.root);
-    EXPECT_EQ(store.id_of(store.get_original(NodeId{leaf})), NodeId{leaf});
+    // NodeId is constructible only by the trie: take the leaf's id from the
+    // root branch.
+    NodeId const leaf_id = match(
+        store.get_original(store.root),
+        Cases{
+            [](BranchView const b) { return b.child(3); },
+            [](auto) -> NodeId { return NULL_ID; }});
+    ASSERT_EQ(static_cast<uint64_t>(leaf_id), leaf);
+    EXPECT_EQ(store.id_of(store.get_original(leaf_id)), leaf_id);
 }
 
 TEST(OffsetTrieDeathTest, IdOfAbortsOnOverlayView)
@@ -341,6 +397,113 @@ TEST(OffsetTrieDeathTest, FindOriginalAbortsOnDigest)
         "incomplete witness");
 }
 
+// Lookups that descend through extensions, where the cursor skips a whole
+// path and the next node compares against what is left of the key.
+TEST(OffsetTrie, FindOriginalThroughExtensions)
+{
+    std::vector<uint8_t> const root_nibbles{0x1, 0x2, 0x3, 0x4};
+    std::vector<uint8_t> const inner_nibbles{0x5, 0x6, 0x7, 0x8};
+    auto const concat =
+        [](std::initializer_list<std::vector<uint8_t>> const parts) {
+            std::vector<uint8_t> out;
+            for (auto const &part : parts) {
+                out.insert(out.end(), part.begin(), part.end());
+            }
+            return out;
+        };
+    auto const value = [](uint8_t const last) {
+        bytes32_t v{};
+        v.bytes[31] = last;
+        return v;
+    };
+
+    // Odd and even lengths for both extensions, so each one starts and ends
+    // on either half of a key byte.
+    for (size_t root_len = 1; root_len <= root_nibbles.size(); ++root_len) {
+        for (size_t inner_len = 1; inner_len <= inner_nibbles.size();
+             ++inner_len) {
+            SCOPED_TRACE(
+                testing::Message()
+                << "root_len=" << root_len << " inner_len=" << inner_len);
+            std::vector<uint8_t> const root_path{
+                root_nibbles.begin(),
+                root_nibbles.begin() + static_cast<ptrdiff_t>(root_len)};
+            std::vector<uint8_t> const inner_path{
+                inner_nibbles.begin(),
+                inner_nibbles.begin() + static_cast<ptrdiff_t>(inner_len)};
+
+            // root ext -> branch -> { [2]: leaf,
+            //                         [9]: ext -> branch -> { [1]: leaf,
+            //                                                 [e]: leaf } }
+            std::vector<uint8_t> const tail_a{0xa, 0xb};
+            std::vector<uint8_t> const tail_b{0xc};
+            std::vector<uint8_t> const tail_c{0xd, 0xe, 0xf};
+            BlobBuilder bb;
+            uint32_t const leaf_a = bb.storage_leaf(tail_a, value(0xa1));
+            uint32_t const leaf_b = bb.storage_leaf(tail_b, value(0xb2));
+            uint32_t const leaf_c = bb.storage_leaf(tail_c, value(0xc3));
+            std::array<uint32_t, 16> inner_children{};
+            inner_children[0x1] = leaf_b;
+            inner_children[0xe] = leaf_c;
+            uint32_t const inner_ext =
+                bb.ext(inner_path, bb.branch(inner_children));
+            std::array<uint32_t, 16> root_children{};
+            root_children[0x2] = leaf_a;
+            root_children[0x9] = inner_ext;
+            uint32_t const root_ext =
+                bb.ext(root_path, bb.branch(root_children));
+            byte_string const blob = bb.finalize(root_ext);
+            OffsetTrie const store{blob};
+
+            std::vector<std::pair<std::vector<uint8_t>, bytes32_t>> const
+                present{
+                    {concat({root_path, {0x2}, tail_a}), value(0xa1)},
+                    {concat({root_path, {0x9}, inner_path, {0x1}, tail_b}),
+                     value(0xb2)},
+                    {concat({root_path, {0x9}, inner_path, {0xe}, tail_c}),
+                     value(0xc3)},
+                };
+
+            for (unsigned lead = 0; lead < 2; ++lead) {
+                SCOPED_TRACE(testing::Message() << "lead=" << lead);
+                // A probe is found exactly when it is one of the present
+                // keys.
+                auto const check = [&](std::vector<uint8_t> const &probe) {
+                    std::optional<bytes32_t> expected;
+                    for (auto const &[key, stored] : present) {
+                        if (key == probe) {
+                            expected = stored;
+                        }
+                    }
+                    EXPECT_EQ(find_storage(store, probe, lead), expected)
+                        << "probe=" << testing::PrintToString(probe);
+                };
+                for (auto const &[key, expected] : present) {
+                    EXPECT_EQ(find_storage(store, key, lead), expected);
+
+                    // Misses: every single-nibble change, which diverges
+                    // inside an extension, at a branch or in a leaf path.
+                    for (size_t i = 0; i < key.size(); ++i) {
+                        std::vector<uint8_t> probe = key;
+                        for (uint8_t nibble = 0; nibble < 16; ++nibble) {
+                            probe[i] = nibble;
+                            check(probe);
+                        }
+                    }
+                    // Keys that run out part-way down, and one that is
+                    // longer than the leaf it reaches.
+                    for (size_t len = 0; len < key.size(); ++len) {
+                        check(
+                            {key.begin(),
+                             key.begin() + static_cast<ptrdiff_t>(len)});
+                    }
+                    check(concat({key, {0x0}}));
+                }
+            }
+        }
+    }
+}
+
 TEST(OffsetTrieDeathTest, OutOfRangeChildAborts)
 {
     BlobBuilder bb;
@@ -350,7 +513,7 @@ TEST(OffsetTrieDeathTest, OutOfRangeChildAborts)
     ch[7] = 999999; // out-of-range child offset
     uint32_t const br = bb.branch(ch);
     byte_string const blob = bb.finalize(br);
-    // priming follows the bad edge into get_original, which aborts.
+    // The constructor rejects the out-of-range offset before following it.
     EXPECT_DEATH((void)OffsetTrie{blob}, "");
 }
 

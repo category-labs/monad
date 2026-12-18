@@ -38,7 +38,8 @@ enum class EvmRevision
     Prague = 13,
     Osaka = 14,
     Amsterdam = 15,
-    Experimental = 16,
+    Bogota = 16,
+    Experimental = 17,
 
     // The maximum EVM revision supported.
     Max = Experimental,

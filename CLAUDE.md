@@ -55,8 +55,8 @@ All execution code is templated on a `Traits` parameter that encodes the chain r
 
 There are two trait families, defined in `category/vm/evm/traits.hpp`:
 
-- **`EvmTraits<EvmRevision>`** — one per EVM fork (EvmRevision::Berlin through EvmRevision::Amsterdam, 8 total)
-- **`MonadTraits<monad_revision>`** — one per Monad revision (MONAD_ZERO through MONAD_NEXT, 12 total)
+- **`EvmTraits<EvmRevision>`** — one per EVM fork (EvmRevision::Berlin through EvmRevision::Bogota, 9 total)
+- **`MonadTraits<monad_revision>`** — one per Monad revision (MONAD_ZERO through MONAD_NEXT_FRAMES, 14 total)
 
 Both satisfy the `Traits` concept, which exposes `consteval` methods for:
 - `evm_rev()` — the underlying EVM revision (MonadTraits maps to an EVM rev, e.g. MONAD_FOUR+ maps to EvmRevision::Prague)
@@ -85,16 +85,16 @@ Templates must be explicitly instantiated in `.cpp` files using macros from `cat
 
 | Macro | What it instantiates | Revisions |
 |-------|---------------------|-----------|
-| `EXPLICIT_EVM_TRAITS(f)` | Free function `f` | 8 EVM revisions |
-| `EXPLICIT_MONAD_TRAITS(f)` | Free function `f` | 12 Monad revisions |
-| `EXPLICIT_TRAITS(f)` | Free function `f` | All 20 |
-| `EXPLICIT_EVM_TRAITS_CLASS(c)` | Class template `c` | 8 EVM revisions |
-| `EXPLICIT_MONAD_TRAITS_CLASS(c)` | Class template `c` | 12 Monad revisions |
-| `EXPLICIT_MONAD_TRAITS_STRUCT(c)` | Struct template `c` | 12 Monad revisions |
-| `EXPLICIT_TRAITS_CLASS(c)` | Class template `c` | All 20 |
-| `EXPLICIT_EVM_TRAITS_MEMBER(f)` | Member function `f` | 8 EVM revisions |
-| `EXPLICIT_MONAD_TRAITS_MEMBER(f)` | Member function `f` | 12 Monad revisions |
-| `EXPLICIT_TRAITS_MEMBER(f)` | Member function `f` | All 20 |
+| `EXPLICIT_EVM_TRAITS(f)` | Free function `f` | 9 EVM revisions |
+| `EXPLICIT_MONAD_TRAITS(f)` | Free function `f` | 14 Monad revisions |
+| `EXPLICIT_TRAITS(f)` | Free function `f` | All 23 |
+| `EXPLICIT_EVM_TRAITS_CLASS(c)` | Class template `c` | 9 EVM revisions |
+| `EXPLICIT_MONAD_TRAITS_CLASS(c)` | Class template `c` | 14 Monad revisions |
+| `EXPLICIT_MONAD_TRAITS_STRUCT(c)` | Struct template `c` | 14 Monad revisions |
+| `EXPLICIT_TRAITS_CLASS(c)` | Class template `c` | All 23 |
+| `EXPLICIT_EVM_TRAITS_MEMBER(f)` | Member function `f` | 9 EVM revisions |
+| `EXPLICIT_MONAD_TRAITS_MEMBER(f)` | Member function `f` | 14 Monad revisions |
+| `EXPLICIT_TRAITS_MEMBER(f)` | Member function `f` | All 23 |
 
 **Rules:**
 - Instantiation macros go in `.cpp` files only, never in headers.
@@ -159,7 +159,11 @@ Defined in `category/vm/evm/monad/revision.h`:
 | MONAD_FOUR–EIGHT | EvmRevision::Prague | EIP-7951 active; larger initcode; Monad pricing v1 at MONAD_SEVEN |
 | MONAD_NINE | EvmRevision::Osaka | MIP-3 and MIP-4 active |
 | MONAD_TEN | EvmRevision::Osaka | MIP-8 (page-encoded storage) active |
-| MONAD_NEXT | EvmRevision::Amsterdam | Future/development; MIP-12 active |
+| MONAD_NEXT | EvmRevision::Osaka | Future/development; nothing beyond MONAD_TEN yet |
+| MONAD_NEXT_AMSTERDAM | EvmRevision::Amsterdam | Sibling of MONAD_NEXT: MONAD_TEN plus Amsterdam |
+| MONAD_NEXT_FRAMES | EvmRevision::Osaka | Sibling of MONAD_NEXT: MONAD_TEN plus EIP-8141 frame transactions and Monad's adaptations (`mip_frame_tx_modifications_active()`) |
+
+The `MONAD_NEXT*` revisions are unordered siblings; compare them only with `==`.
 
 Key differences from EVM traits: EIP-4844 (blob gas) is always disabled, cold account/storage costs are higher (Monad pricing), and code size limits are larger (128KB code, 256KB initcode). See the [Monad changelog](https://docs.monad.xyz/developer-essentials/changelog) for user-facing details of each revision.
 

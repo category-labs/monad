@@ -177,6 +177,12 @@ namespace monad::vm::runtime
     };
 
     template <>
+    struct StorageCostTable<EvmTraits<EvmRevision::Bogota>>
+        : StorageCostTable<EvmTraits<EvmRevision::Amsterdam>>
+    {
+    };
+
+    template <>
     struct StorageCostTable<MonadTraits<MONAD_ZERO>>
         : StorageCostTable<MonadTraits<MONAD_ZERO>::evm_base>
     {
@@ -251,6 +257,12 @@ namespace monad::vm::runtime
     template <>
     struct StorageCostTable<MonadTraits<MONAD_NEXT_AMSTERDAM>>
         : StorageCostTable<MonadTraits<MONAD_NEXT_AMSTERDAM>::evm_base>
+    {
+    };
+
+    template <>
+    struct StorageCostTable<MonadTraits<MONAD_NEXT_FRAMES>>
+        : StorageCostTable<MonadTraits<MONAD_NEXT_FRAMES>::evm_base>
     {
     };
 }

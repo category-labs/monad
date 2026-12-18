@@ -24,3 +24,7 @@
 
 // On call_impl's definition.
 #define MONAD_VM_CALL_IMPL_INLINE
+
+// On the declarations of runtime functions that the guest keeps out of
+// line.
+#define MONAD_VM_RUNTIME_NOINLINE

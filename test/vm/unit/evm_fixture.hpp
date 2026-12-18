@@ -65,7 +65,7 @@ namespace monad::vm::test
         // The OCaml spec VM ignores the evmc_revision it is handed and is
         // pinned to this Monad revision; execute_and_compare skips for any
         // other trait.
-        static constexpr monad_revision spec_revision = MONAD_EIGHT;
+        static constexpr monad_revision spec_revision = MONAD_TEN;
 
         static constexpr auto get_trait()
         {
@@ -159,11 +159,16 @@ namespace monad::vm::test
                 evmc::VM spec_vm{evmc_create_monadml_evm()};
                 EvmcHostAdapter host{host_};
 
+                // The spec reads memory_capacity as the MIP-3 memory budget
+                // of the call, not the size of the test's memory buffer.
+                auto spec_msg = to_evmc(msg_);
+                spec_msg.memory_capacity = 8 * 1024 * 1024;
+
                 result_ = from_evmc_result(spec_vm.execute(
                     host.get_interface(),
                     host.to_context(),
                     to_evmc_revision(TraitsTest<T>::Trait::evm_rev()),
-                    to_evmc(msg_),
+                    spec_msg,
                     code.data(),
                     code.size()));
             }

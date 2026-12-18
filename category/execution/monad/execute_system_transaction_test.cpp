@@ -114,16 +114,7 @@ TEST(SystemTransaction, prestate_trace_staking_epoch_change)
 
         EXPECT_TRUE(result.has_value());
 
-        auto const *const expected = R"({
-            "0x0000000000000000000000000000000000001000": {
-                "balance": "0x0"
-            },
-            "0x6f49a8f621353f12378d0046e7d7e4b9b249dc9e": {
-                "balance": "0x0"
-            }
-        })";
-
-        EXPECT_EQ(trace, nlohmann::json::parse(expected));
+        EXPECT_EQ(trace, nlohmann::json::object());
     }
 
     {

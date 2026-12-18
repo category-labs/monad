@@ -252,6 +252,14 @@ namespace
         return aux.metadata_ctx().primary_ring_idx();
     }
 
+    bool space_counters_recorded(char const *const path)
+    {
+        monad::mpt::AsyncIOContext io_ctx{monad::mpt::ReadOnlyOnDiskDbConfig{
+            .dbname_path = {std::filesystem::path{path}}}};
+        monad::mpt::UpdateAux const aux(io_ctx.io);
+        return aux.metadata_ctx().space_counters().has_value();
+    }
+
     // Sweep before any test runs rather than from make_temp_pool: most tests
     // here mkstemp their pool file directly, and gtest_discover_tests gives
     // each one its own process, so a filtered run would otherwise sweep
@@ -884,6 +892,63 @@ TEST_F(cli_tool_archives_restores, archives_restores)
     run_test();
 }
 
+namespace
+{
+    void archive_and_restore(
+        std::string const &source, char const *const archive,
+        char const *const target)
+    {
+        // These tests deliberately do not pass --root-offsets-chunk-count, so
+        // they are the only remaining coverage of the CLI's production default
+        // of 16 (+1 for db_metadata). Adding the flag here would make this 17 a
+        // silent lie and undersize the restore target.
+        constexpr unsigned default_num_cnv_chunks = 17;
+        ASSERT_EQ(
+            0,
+            truncate(
+                target,
+                (default_num_cnv_chunks + 16) *
+                        MONAD_ASYNC_NAMESPACE::AsyncIO::
+                            MONAD_IO_BUFFERS_WRITE_SIZE +
+                    24576));
+        {
+            std::stringstream cout;
+            std::stringstream cerr;
+            std::string_view args[] = {
+                "monad-mpt", "--storage", source.c_str(), "--archive", archive};
+            int const retcode = std::async(std::launch::async, [&] {
+                                    return main_impl(cout, cerr, args);
+                                }).get();
+            ASSERT_EQ(retcode, 0) << cerr.str();
+        }
+        std::stringstream cout;
+        std::stringstream cerr;
+        std::string_view args[] = {
+            "monad-mpt",
+            "--chunk-capacity",
+            "23",
+            "--yes",
+            "--restore",
+            archive,
+            "--storage",
+            target};
+        int const retcode = std::async(std::launch::async, [&] {
+                                return main_impl(cout, cerr, args);
+                            }).get();
+        ASSERT_EQ(retcode, 0) << cerr.str();
+        EXPECT_NE(
+            std::string::npos,
+            cout.str().find("Database has been restored from"));
+    }
+
+    void make_temp_file(char *const path)
+    {
+        auto const fd = mkstemp(path);
+        ASSERT_NE(fd, -1);
+        ::close(fd);
+    }
+}
+
 struct cli_tool_restore_preserves_kind
     : public cli_tool_fixture<config{.chunks_to_fill = 8, .chunks_max = 16}>
 {
@@ -905,69 +970,15 @@ TEST_F(cli_tool_restore_preserves_kind, restore_preserves_state_machine_kind)
     this->state()->aux.metadata_ctx().set_state_machine_kind(
         monad::mpt::timeline_id::primary, synthetic_kind);
 
-    // These tests deliberately do not pass --root-offsets-chunk-count, so they
-    // are the only remaining coverage of the CLI's production default of 16 (+1
-    // for db_metadata). Adding the flag here would make this 17 a silent lie
-    // and undersize the restore target.
-    constexpr unsigned default_num_cnv_chunks = 17;
     char archivepath[] = "cli_tool_tmp_test_XXXXXX";
     char dbpath2[] = "cli_tool_tmp_test_XXXXXX";
-    {
-        auto const fd = mkstemp(archivepath);
-        ASSERT_NE(fd, -1);
-        ::close(fd);
-    }
-    {
-        auto const fd = mkstemp(dbpath2);
-        ASSERT_NE(fd, -1);
-        ::close(fd);
-    }
-    ASSERT_EQ(
-        0,
-        truncate(
-            dbpath2,
-            (default_num_cnv_chunks +
-             16) * MONAD_ASYNC_NAMESPACE::AsyncIO::MONAD_IO_BUFFERS_WRITE_SIZE +
-                24576));
+    ASSERT_NO_FATAL_FAILURE(make_temp_file(archivepath));
+    ASSERT_NO_FATAL_FAILURE(make_temp_file(dbpath2));
     auto const cleanup = monad::make_scope_exit([&]() noexcept {
         unlink(archivepath);
         unlink(dbpath2);
     });
-
-    {
-        std::stringstream cout;
-        std::stringstream cerr;
-        std::string_view args[] = {
-            "monad-mpt",
-            "--storage",
-            dbpath1.c_str(),
-            "--archive",
-            archivepath};
-        int const retcode = std::async(std::launch::async, [&] {
-                                return main_impl(cout, cerr, args);
-                            }).get();
-        ASSERT_EQ(retcode, 0) << cerr.str();
-    }
-    {
-        std::stringstream cout;
-        std::stringstream cerr;
-        std::string_view args[] = {
-            "monad-mpt",
-            "--chunk-capacity",
-            "23",
-            "--yes",
-            "--restore",
-            archivepath,
-            "--storage",
-            dbpath2};
-        int const retcode = std::async(std::launch::async, [&] {
-                                return main_impl(cout, cerr, args);
-                            }).get();
-        ASSERT_EQ(retcode, 0) << cerr.str();
-        EXPECT_NE(
-            std::string::npos,
-            cout.str().find("Database has been restored from"));
-    }
+    ASSERT_NO_FATAL_FAILURE(archive_and_restore(dbpath1, archivepath, dbpath2));
 
     // read_kind opens its own AsyncIO; the fixture already holds one on this
     // thread, so run it on a fresh thread (one AsyncIO per thread).
@@ -976,6 +987,32 @@ TEST_F(cli_tool_restore_preserves_kind, restore_preserves_state_machine_kind)
             return read_kind(dbpath2, monad::mpt::timeline_id::primary);
         }).get();
     EXPECT_EQ(restored_kind, synthetic_kind);
+}
+
+struct cli_tool_restore_drops_space_counters
+    : public cli_tool_fixture<config{.chunks_to_fill = 8, .chunks_max = 16}>
+{
+};
+
+// The target pool's own counters, from its creation, must not pass for the
+// restored pool's.
+TEST_F(
+    cli_tool_restore_drops_space_counters,
+    restore_leaves_space_counters_unrecorded)
+{
+    auto const dbpath1 = this->state()->pool.device().current_path().string();
+    char archivepath[] = "cli_tool_tmp_test_XXXXXX";
+    char dbpath2[] = "cli_tool_tmp_test_XXXXXX";
+    ASSERT_NO_FATAL_FAILURE(make_temp_file(archivepath));
+    ASSERT_NO_FATAL_FAILURE(make_temp_file(dbpath2));
+    auto const cleanup = monad::make_scope_exit([&]() noexcept {
+        unlink(archivepath);
+        unlink(dbpath2);
+    });
+    ASSERT_NO_FATAL_FAILURE(archive_and_restore(dbpath1, archivepath, dbpath2));
+    EXPECT_FALSE(std::async(std::launch::async, [&] {
+                     return space_counters_recorded(dbpath2);
+                 }).get());
 }
 
 // The archive carries the kind, so an explicit --state-machine alongside

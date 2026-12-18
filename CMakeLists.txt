@@ -55,6 +55,17 @@ set(THIRD_PARTY_DIR "${PROJECT_SOURCE_DIR}/third_party")
 
 include(cmake/compile_options.cmake)
 
+# Clang's -fsanitize=undefined includes -fsanitize=function, which reads a type
+# signature from the 8 bytes before the target of every indirect call. Code
+# emitted by the VM compiler and libffi trampolines (the OCaml spec VM's
+# callbacks in the compiler tests and fuzzer) have none, and when the target
+# starts a page with nothing readable before it, the check itself faults.
+# GCC has no such check.
+if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_CXX_FLAGS MATCHES
+                                                "-fsanitize=undefined")
+  add_compile_options(-fno-sanitize=function)
+endif()
+
 find_package(Boost REQUIRED COMPONENTS context json CONFIG)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(brotli REQUIRED IMPORTED_TARGET libbrotlienc libbrotlidec)

@@ -23,6 +23,9 @@
 #include <boost/fiber/context.hpp>
 
 #include <oneapi/tbb/concurrent_priority_queue.h>
+#include <oneapi/tbb/concurrent_queue.h>
+
+#include <atomic>
 
 MONAD_FIBER_NAMESPACE_BEGIN
 
@@ -30,31 +33,50 @@ using boost::fibers::context;
 
 class PriorityQueue final
 {
+    // A fiber is queued with a copy of its priority, which stays current
+    // because a queued fiber's priority does not change (see
+    // PriorityProperties), so comparisons need not load each fiber's
+    // properties.
+    struct Entry
+    {
+        uint64_t priority;
+        context *ctx;
+    };
+
     struct Compare
     {
-        static constexpr uint64_t get_priority(context const *const ctx)
+        constexpr bool operator()(Entry const &e1, Entry const &e2) const
         {
-            auto const *const properties =
-                static_cast<PriorityProperties const *>(ctx->get_properties());
-            MONAD_ASSERT(properties); // TODO debug assert
-            return properties->get_priority();
-        }
-
-        constexpr bool
-        operator()(context const *const ctx1, context const *const ctx2)
-        {
-            return get_priority(ctx1) > get_priority(ctx2);
+            return e1.priority > e2.priority;
         }
     };
 
-    oneapi::tbb::concurrent_priority_queue<context *, Compare> queue_;
+    alignas(64) oneapi::tbb::concurrent_priority_queue<Entry, Compare> queue_;
+
+    // Fibers at idle_priority, oldest first. In queue_ they would come out
+    // only when nothing else is queued; here pop() can take one first.
+    alignas(64) oneapi::tbb::concurrent_queue<context *> idle_;
+
+    // Fibers woken from threads that do not own them, linked through their
+    // properties. Pushing here costs the waking thread one CAS, where
+    // queue_.push() can make it wait while another thread runs queue_'s
+    // pending operations. pop() moves them into queue_ or idle_; until it
+    // has, other threads' pops do not see them, so a pop racing the move can
+    // return a less urgent fiber than one still being moved. Each member
+    // starts a cache line, so the CAS does not touch the others' lines.
+    alignas(64) std::atomic<context *> remote_{nullptr};
 
 public:
     bool empty() const;
 
-    context *pop();
+    // The most urgent fiber, but with idle_first the oldest at idle_priority
+    // if there is one
+    context *pop(bool idle_first);
 
     void push(context *);
+
+    // ctx must have PriorityProperties
+    void push_remote(context *) noexcept;
 };
 
 MONAD_FIBER_NAMESPACE_END

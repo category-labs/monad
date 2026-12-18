@@ -197,6 +197,7 @@ add_library(
   "ethereum/state3/account_state.hpp"
   "ethereum/state3/account_substate.hpp"
   "ethereum/state3/backend_operations.hpp"
+  "ethereum/state3/page_map_policy.hpp"
   "ethereum/state3/page_tracker.hpp"
   "ethereum/state3/state.cpp"
   "ethereum/state3/state.hpp"

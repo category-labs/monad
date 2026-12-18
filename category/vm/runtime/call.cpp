@@ -19,21 +19,22 @@
 #include <category/core/likely.h>
 #include <category/core/runtime/uint256.hpp>
 #include <category/vm/evm/access_status.hpp>
-#include <category/vm/evm/call_status.hpp>
 #include <category/vm/evm/explicit_traits.hpp>
 #include <category/vm/evm/message.hpp>
-#include <category/vm/evm/result.hpp>
 #include <category/vm/evm/revision.hpp>
 #include <category/vm/evm/traits.hpp>
 #include <category/vm/host.hpp>
 #include <category/vm/runtime/bin.hpp>
 #include <category/vm/runtime/call.hpp>
+#include <category/vm/runtime/host_calls.hpp>
+#include <category/vm/runtime/inline_policy.hpp>
 #include <category/vm/runtime/transmute.hpp>
 #include <category/vm/runtime/types.hpp>
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <utility>
 
 namespace monad::vm::runtime
@@ -57,7 +58,7 @@ namespace monad::vm::runtime
     }
 
     template <Traits traits>
-    uint256_t call_impl(
+    MONAD_VM_CALL_IMPL_INLINE uint256_t call_impl(
         Context *ctx, uint256_t const &gas_word, uint256_t const &address,
         bool const has_value, bytes32_t const &value,
         uint256_t const &args_offset_word, uint256_t const &args_size_word,
@@ -83,7 +84,8 @@ namespace monad::vm::runtime
 
         auto const dest_address = address_from_uint256(address);
 
-        auto const access_status = ctx->host->access_account(dest_address);
+        auto const access_status =
+            host_calls::access_account<traits>(*ctx, dest_address);
         if (access_status == AccessStatus::Cold) {
             ctx->deduct_gas(traits::cold_account_cost());
         }
@@ -105,32 +107,36 @@ namespace monad::vm::runtime
             }
         }
 
-        auto const code_address = [&]() -> Address {
+        // EIP-7702: if the code address starts with 0xEF0100, then treat it
+        // as a delegated call in the context of the current authority. Keep
+        // the delegate alive until the message copies its address.
+        auto const delegate_address = [&]() -> std::optional<Address> {
             if constexpr (traits::eip_7702_active()) {
-                // EIP-7702: if the code address starts with 0xEF0100, then
-                // treat it as a delegated call in the context of the
-                // current authority.
-                if (auto delegate_address =
-                        ctx->host->resolve_delegation(dest_address)) {
-                    auto const access_status =
-                        ctx->host->access_account(*delegate_address);
-                    ctx->gas_remaining -= (access_status == AccessStatus::Cold
-                                               ? traits::cold_account_cost()
-                                               : 0) +
-                                          100;
-                    return *delegate_address;
-                }
+                return host_calls::resolve_delegation<traits>(
+                    *ctx, dest_address);
             }
-            return dest_address;
+            return std::nullopt;
         }();
+        if (delegate_address) {
+            auto const access_status =
+                host_calls::access_account<traits>(*ctx, *delegate_address);
+            ctx->gas_remaining -= (access_status == AccessStatus::Cold
+                                       ? traits::cold_account_cost()
+                                       : 0) +
+                                  100;
+        }
 
-        auto const recipient = (call_kind == CallKind::Call || static_call)
-                                   ? dest_address
-                                   : ctx->env.recipient;
+        // The message copies these addresses; bind them by reference.
+        Address const &code_address =
+            delegate_address ? *delegate_address : dest_address;
 
-        auto const sender = (call_kind == CallKind::DelegateCall)
-                                ? ctx->env.sender
-                                : ctx->env.recipient;
+        Address const &recipient = (call_kind == CallKind::Call || static_call)
+                                       ? dest_address
+                                       : ctx->env.recipient;
+
+        Address const &sender = (call_kind == CallKind::DelegateCall)
+                                    ? ctx->env.sender
+                                    : ctx->env.recipient;
 
         if (call_kind == CallKind::Call) {
             if (has_value && !ctx->host->account_exists(dest_address)) {
@@ -163,7 +169,8 @@ namespace monad::vm::runtime
             .flags = message_flags(
                 static_cast<uint32_t>(ctx->env.flags),
                 static_call,
-                dest_address != code_address),
+                delegate_address.has_value() &&
+                    *delegate_address != dest_address),
             .depth = static_cast<int32_t>(ctx->env.depth + 1),
             .gas = gas,
             .recipient = recipient,
@@ -179,23 +186,21 @@ namespace monad::vm::runtime
             .memory_capacity = ctx->memory.capacity - ctx->memory.size,
         };
 
-        auto const result = ctx->host->call(message).release_raw();
-
-        ctx->env.set_return_data(result.output_data, result.output_size);
+        auto const outcome = host_calls::call<traits>(*ctx, message);
 
         // Unwind the stack after setting return data, so that return data
         // is deallocated by the `Environment` destructor.
         ctx->propagate_stack_unwind();
 
-        ctx->deduct_gas(gas - result.gas_left);
-        ctx->gas_refund += result.gas_refund;
+        ctx->deduct_gas(gas - outcome.gas_left);
+        ctx->gas_refund += outcome.gas_refund;
 
         auto const copy_size =
-            std::min(static_cast<size_t>(*ret_size), result.output_size);
+            std::min(static_cast<size_t>(*ret_size), outcome.output_size);
         std::copy_n(
-            result.output_data, copy_size, ctx->memory.data + *ret_offset);
+            outcome.output_data, copy_size, ctx->memory.data + *ret_offset);
 
-        return (result.status_code == CallStatus::Success) ? 1 : 0;
+        return outcome.success ? 1 : 0;
     }
 
     EXPLICIT_TRAITS(call_impl);

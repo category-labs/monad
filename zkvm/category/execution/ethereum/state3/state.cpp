@@ -34,6 +34,8 @@
 #include <category/execution/ethereum/state3/account_state.hpp>
 #include <category/execution/ethereum/types/incarnation.hpp>
 #include <category/vm/code.hpp>
+#include <category/vm/evm/delegation.hpp>
+#include <category/vm/evm/explicit_traits.hpp>
 #include <category/vm/vm.hpp>
 
 #include <immer/map_transient.hpp>
@@ -41,9 +43,12 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <memory>
 #include <optional>
+#include <span>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -119,10 +124,7 @@ AccountState const &State::recent_account_state(Address const &address)
 AccountState &State::current_account_state(Address const &address)
 {
     // Reuse the cached account.
-    if (current_memo_state_ != nullptr && __builtin_memcmp(
-                                              address.bytes,
-                                              current_memo_address_.bytes,
-                                              sizeof(address.bytes)) == 0) {
+    if (current_memo_state_ != nullptr && address == current_memo_address_) {
         return *current_memo_state_;
     }
 
@@ -150,7 +152,7 @@ void State::journal_created(Address const &address)
     if (!journalling()) {
         return;
     }
-    undo_.push_back(Undo{address, Undo::Kind::Created, 0});
+    undo_.emplace_back(address, Undo::Kind::Created, 0);
 }
 
 void State::journal_account(Address const &address, AccountState const &row)
@@ -158,10 +160,8 @@ void State::journal_account(Address const &address, AccountState const &row)
     if (!journalling()) {
         return;
     }
-    undo_.push_back(Undo{
-        address,
-        Undo::Kind::AccountWhole,
-        static_cast<std::uint32_t>(undo_accounts_.size())});
+    undo_.emplace_back(
+        address, Undo::Kind::AccountWhole, undo_accounts_.size());
     undo_accounts_.push_back(row.account_);
 }
 
@@ -176,10 +176,7 @@ void State::journal_balance(
     static_assert(sizeof(balance_bytes.bytes) == sizeof(previous_value));
     __builtin_memcpy(
         balance_bytes.bytes, &previous_value, sizeof(balance_bytes.bytes));
-    undo_.push_back(Undo{
-        address,
-        Undo::Kind::Balance,
-        static_cast<std::uint32_t>(undo_words_.size())});
+    undo_.emplace_back(address, Undo::Kind::Balance, undo_words_.size());
     undo_words_.push_back(balance_bytes);
 }
 
@@ -189,10 +186,7 @@ void State::journal_code_hash(
     if (!journalling()) {
         return;
     }
-    undo_.push_back(Undo{
-        address,
-        Undo::Kind::CodeHash,
-        static_cast<std::uint32_t>(undo_words_.size())});
+    undo_.emplace_back(address, Undo::Kind::CodeHash, undo_words_.size());
     undo_words_.push_back(previous_value);
 }
 
@@ -202,10 +196,7 @@ void State::journal_nonce(
     if (!journalling()) {
         return;
     }
-    undo_.push_back(Undo{
-        address,
-        Undo::Kind::Nonce,
-        static_cast<std::uint32_t>(undo_u64_.size())});
+    undo_.emplace_back(address, Undo::Kind::Nonce, undo_u64_.size());
     undo_u64_.push_back(previous_value);
 }
 
@@ -214,36 +205,35 @@ void State::journal_flag(Address const &address, Undo::Kind const kind)
     if (!journalling()) {
         return;
     }
-    undo_.push_back(Undo{address, kind, 0});
+    undo_.emplace_back(address, kind, 0);
 }
 
-void State::journal_warm_slot(Address const &address, bytes32_t const &key)
+// No key and no payload: the row's last warm slot is the one to remove (see
+// AccountSubstate::undo_warm_slot), and a constant payload_index keeps the
+// record from reading undo_words_'s size.
+void State::journal_warm_slot(Address const &address)
 {
     if (!journalling()) {
         return;
     }
-    undo_.push_back(Undo{
-        address,
-        Undo::Kind::WarmSlot,
-        static_cast<std::uint32_t>(undo_words_.size())});
-    undo_words_.push_back(key);
+    undo_.emplace_back(address, Undo::Kind::WarmSlot, 0);
 }
 
+// Reuse the caller's lookup to save the old value without another probe.
 void State::journal_slot(
-    Address const &address, AccountState const &row, bytes32_t const &key)
+    Address const &address, bytes32_t const &key,
+    bytes32_t const *const previous_value)
 {
     if (!journalling()) {
         return;
     }
-    bytes32_t const *const previous_value = row.storage_.find(key);
-    undo_.push_back(Undo{
-        address,
-        Undo::Kind::Slot,
-        static_cast<std::uint32_t>(undo_slots_.size())});
-    undo_slots_.push_back(SlotUndo{
+    undo_.emplace_back(address, Undo::Kind::Slot, undo_slots_.size());
+    // Both branches refer to existing objects, avoiding a temporary value.
+    static constexpr bytes32_t zero{};
+    undo_slots_.emplace_back(
         key,
-        previous_value ? *previous_value : bytes32_t{},
-        previous_value != nullptr});
+        previous_value ? *previous_value : zero,
+        previous_value != nullptr);
 }
 
 void State::journal_transient(
@@ -253,14 +243,13 @@ void State::journal_transient(
         return;
     }
     bytes32_t const *const previous_value = row.transient_storage_.find(key);
-    undo_.push_back(Undo{
-        address,
-        Undo::Kind::Transient,
-        static_cast<std::uint32_t>(undo_slots_.size())});
-    undo_slots_.push_back(SlotUndo{
+    undo_.emplace_back(address, Undo::Kind::Transient, undo_slots_.size());
+    // Borrow the prior value or a static zero, as in journal_slot.
+    static constexpr bytes32_t zero{};
+    undo_slots_.emplace_back(
         key,
-        previous_value ? *previous_value : bytes32_t{},
-        previous_value != nullptr});
+        previous_value ? *previous_value : zero,
+        previous_value != nullptr);
 }
 
 void State::journal_pages(Address const &address, AccountState const &row)
@@ -268,10 +257,7 @@ void State::journal_pages(Address const &address, AccountState const &row)
     if (!journalling()) {
         return;
     }
-    undo_.push_back(Undo{
-        address,
-        Undo::Kind::Pages,
-        static_cast<std::uint32_t>(undo_pages_.size())});
+    undo_.emplace_back(address, Undo::Kind::Pages, undo_pages_.size());
     undo_pages_.push_back(row.page_tracker_);
 }
 
@@ -304,7 +290,6 @@ State::State(
     undo_slots_.reserve(INITIAL_SLOT_CAPACITY);
     undo_marks_.reserve(INITIAL_CAPACITY);
     logs_.reserve(INITIAL_CAPACITY);
-    log_marks_.reserve(INITIAL_CAPACITY);
 }
 
 State::Map<Address, OriginalAccountState> const &State::original() const
@@ -322,23 +307,27 @@ State::Map<bytes32_t, vm::SharedVarcode> const &State::code() const
     return code_;
 }
 
+void State::push_after_growing()
+{
+    undo_marks_.reserve(2 * undo_marks_.capacity() + 1);
+    push();
+}
+
 void State::push()
 {
+    // Keep growth calls and their register saves out of the usual push path.
+    if (MONAD_UNLIKELY(undo_marks_.size() == undo_marks_.capacity())) {
+        return push_after_growing();
+    }
     MONAD_ASSERT(undo_marks_.size() == version_);
     MONAD_ASSERT(
         !rb_.tracking_enabled(), "reserve tracking requires dirty accounts");
 
     ++version_;
-    // Construct the mark in place to avoid copying a temporary.
-    // Save byte offsets; convert to element counts only when rolling back.
-    undo_marks_.emplace_back(
-        bytes_of(undo_),
-        bytes_of(undo_accounts_),
-        bytes_of(undo_words_),
-        bytes_of(undo_u64_),
-        bytes_of(undo_slots_),
-        bytes_of(undo_pages_));
-    log_marks_.push_back(bytes_of(logs_));
+    // Construct the frame mark in place.
+    // Save byte offsets without computing element counts on every push.
+    // Rollback recovers payload sizes from the undo records (see UndoMark).
+    undo_marks_.emplace_back(bytes_of(undo_), bytes_of(logs_));
 }
 
 void State::pop_accept()
@@ -359,8 +348,8 @@ void State::pop_accept()
         undo_pages_.clear();
     }
 
-    // Accepted: the frame's logs stay where they are, only its watermark goes.
-    log_marks_.pop_back();
+    // Accepted: the frame's logs stay where they are; their watermark went
+    // with the frame's UndoMark.
 
     --version_;
 }
@@ -373,8 +362,7 @@ void State::pop_reject()
         !rb_.tracking_enabled(), "reserve tracking requires dirty accounts");
 
     // Rejected: drop exactly what this frame appended.
-    logs_.resize(log_marks_.back() / sizeof(Receipt::Log));
-    log_marks_.pop_back();
+    logs_.resize(undo_marks_.back().log_position / sizeof(Receipt::Log));
 
     // Rollback may erase and move map entries, invalidating the cached
     // pointer.
@@ -383,6 +371,16 @@ void State::pop_reject()
     // Replay backwards to restore the earliest values last.
     UndoMark const mark = undo_marks_.back();
     undo_marks_.pop_back();
+    // Each payload vector's size at the mark: the payload_index of the frame's
+    // earliest record that appended to it, which the backward replay meets
+    // last. A vector's records index its entries in order: an accepted inner
+    // frame left its records in place, and a rejected one removed them with
+    // their entries. A vector the frame did not append to keeps its size.
+    size_t account_payload_count = undo_accounts_.size();
+    size_t word_payload_count = undo_words_.size();
+    size_t nonce_payload_count = undo_u64_.size();
+    size_t slot_payload_count = undo_slots_.size();
+    size_t page_payload_count = undo_pages_.size();
     while (bytes_of(undo_) > mark.undo_position) {
         Undo &undo_record = undo_.back();
         if (undo_record.kind == Undo::Kind::Created) {
@@ -401,6 +399,7 @@ void State::pop_reject()
 
         case Undo::Kind::AccountWhole:
             row.account_ = std::move(undo_accounts_[undo_record.payload_index]);
+            account_payload_count = undo_record.payload_index;
             break;
 
         case Undo::Kind::Balance:
@@ -411,16 +410,19 @@ void State::pop_reject()
                 &row.account_->balance,
                 undo_words_[undo_record.payload_index].bytes,
                 sizeof(undo_words_[undo_record.payload_index].bytes));
+            word_payload_count = undo_record.payload_index;
             break;
 
         case Undo::Kind::CodeHash:
             MONAD_ASSERT(row.account_.has_value());
             row.account_->code_hash = undo_words_[undo_record.payload_index];
+            word_payload_count = undo_record.payload_index;
             break;
 
         case Undo::Kind::Nonce:
             MONAD_ASSERT(row.account_.has_value());
             row.account_->nonce = undo_u64_[undo_record.payload_index];
+            nonce_payload_count = undo_record.payload_index;
             break;
 
         case Undo::Kind::FlagTouched:
@@ -436,7 +438,10 @@ void State::pop_reject()
             break;
 
         case Undo::Kind::WarmSlot:
-            row.undo_warm_slot(undo_words_[undo_record.payload_index]);
+            // No payload: see journal_warm_slot.
+            row.undo_warm_slot();
+            // Original values survive rollback; their warmth does not.
+            row.original_state_->cached_slots_may_be_cold_ = 1;
             break;
 
         case Undo::Kind::Slot: {
@@ -447,6 +452,7 @@ void State::pop_reject()
             else {
                 row.storage_.erase(slot_undo.key);
             }
+            slot_payload_count = undo_record.payload_index;
             break;
         }
 
@@ -458,22 +464,23 @@ void State::pop_reject()
             else {
                 row.transient_storage_.erase(slot_undo.key);
             }
+            slot_payload_count = undo_record.payload_index;
             break;
         }
 
         case Undo::Kind::Pages:
             row.page_tracker_ =
                 std::move(undo_pages_[undo_record.payload_index]);
+            page_payload_count = undo_record.payload_index;
             break;
         }
         undo_.pop_back();
     }
-    undo_accounts_.resize(
-        mark.account_position / sizeof(std::optional<Account>));
-    undo_words_.resize(mark.word_position / sizeof(bytes32_t));
-    undo_u64_.resize(mark.nonce_position / sizeof(std::uint64_t));
-    undo_slots_.resize(mark.slot_position / sizeof(SlotUndo));
-    undo_pages_.resize(mark.page_position / sizeof(PageTracker));
+    undo_accounts_.resize(account_payload_count);
+    undo_words_.resize(word_payload_count);
+    undo_u64_.resize(nonce_payload_count);
+    undo_slots_.resize(slot_payload_count);
+    undo_pages_.resize(page_payload_count);
     if (undo_marks_.empty()) {
         undo_.clear();
         undo_accounts_.clear();
@@ -491,6 +498,18 @@ vm::VM &State::vm()
     return block_state_.vm();
 }
 
+State::AccountReadRows State::rows_for_read(Address const &address)
+{
+    auto const it = current_.find(address);
+    if (it != current_.end()) {
+        MONAD_ASSERT(it->second.original_state_ != nullptr);
+        return {&it->second, it->second.original_state_};
+    }
+    // Without a current row, reads see the original state.
+    auto &original = original_account_state(address);
+    return {&original, &original};
+}
+
 std::optional<Account> const &State::recent_account(Address const &address)
 {
     return recent_account_state(address).account_;
@@ -506,15 +525,16 @@ void State::set_original_nonce(Address const &address, uint64_t const nonce)
     account->nonce = nonce;
 }
 
-void State::set_validate_exact_balance(Address const &address)
+void State::set_validate_exact_balance(Address const &)
 {
-    original_account_state(address).set_validate_exact_balance();
+    // Sequential execution needs no merge constraint: each transaction merges
+    // before the next starts.
 }
 
 uint256_t State::get_balance(Address const &address)
 {
+    // Sequential execution needs no merge constraint or original-row lookup.
     auto const &account = recent_account(address);
-    original_account_state(address).set_validate_exact_balance();
     if (MONAD_LIKELY(account.has_value())) {
         return account.value().balance;
     }
@@ -546,7 +566,53 @@ bool State::is_current_incarnation(Address const &address)
     return false;
 }
 
-bytes32_t State::get_storage(Address const &address, bytes32_t const &key)
+template <typename Output>
+inline void State::current_storage_into(
+    AccountState const &account_state, Address const &address,
+    bytes32_t const &key, Output &out)
+{
+    auto const write_value = [&out](bytes32_t const &value) {
+        if constexpr (std::is_same_v<Output, uint256_t>) {
+            out = load_be<uint256_t>(value);
+        }
+        else {
+            out = value;
+        }
+    };
+    auto const &account = account_state.account_;
+    MONAD_ASSERT(account.has_value());
+    auto const &storage = account_state.storage_;
+    if (auto const *const stored_value = storage.find(key); stored_value) {
+        write_value(*stored_value);
+        return;
+    }
+    MONAD_ASSERT(account_state.original_state_ != nullptr);
+    auto &original_account_state = *account_state.original_state_;
+    auto const &original_account = original_account_state.account_;
+    if (!original_account.has_value() ||
+        account.value().incarnation != original_account.value().incarnation) {
+        out = {};
+        return;
+    }
+    auto &original_storage = original_account_state.prestate_storage_;
+    if (auto const *const original_value = original_storage.find(key);
+        original_value) {
+        write_value(*original_value);
+    }
+    else {
+        bytes32_t const &value = block_state_.read_storage(
+            *original_account_state.block_delta_,
+            address,
+            account.value().incarnation,
+            key);
+        original_account_state.cached_slots_may_be_cold_ = 1;
+        original_storage.insert(key, value);
+        write_value(value);
+    }
+}
+
+void State::get_storage_into(
+    Address const &address, bytes32_t const &key, bytes32_t &out)
 {
     AccountState *current_state = cached_current_account(address);
     if (current_state == nullptr) {
@@ -563,7 +629,7 @@ bytes32_t State::get_storage(Address const &address, bytes32_t const &key)
         MONAD_ASSERT(account.has_value());
         auto &storage = account_state.prestate_storage_;
         if (auto const *const it3 = storage.find(key); it3) {
-            return *it3;
+            out = *it3;
         }
         else {
             bytes32_t const &value = block_state_.read_storage(
@@ -571,39 +637,13 @@ bytes32_t State::get_storage(Address const &address, bytes32_t const &key)
                 address,
                 account.value().incarnation,
                 key);
+            account_state.cached_slots_may_be_cold_ = 1;
             storage.insert(key, value);
-            return value;
+            out = value;
         }
     }
     else {
-        auto const &account_state = *current_state;
-        auto const &account = account_state.account_;
-        MONAD_ASSERT(account.has_value());
-        auto const &storage = account_state.storage_;
-        if (auto const *const it2 = storage.find(key); it2) {
-            return *it2;
-        }
-        MONAD_ASSERT(account_state.original_state_ != nullptr);
-        auto &original_account_state = *account_state.original_state_;
-        auto const &original_account = original_account_state.account_;
-        if (!original_account.has_value() ||
-            account.value().incarnation !=
-                original_account.value().incarnation) {
-            return {};
-        }
-        auto &original_storage = original_account_state.prestate_storage_;
-        if (auto const *const it3 = original_storage.find(key); it3) {
-            return *it3;
-        }
-        else {
-            bytes32_t const &value = block_state_.read_storage(
-                *original_account_state.block_delta_,
-                address,
-                account.value().incarnation,
-                key);
-            original_storage.insert(key, value);
-            return value;
-        }
+        current_storage_into(*current_state, address, key, out);
     }
 }
 
@@ -685,40 +725,68 @@ void State::subtract_from_balance(
 StorageStatus State::set_storage(
     Address const &address, bytes32_t const &key, bytes32_t const &value)
 {
-    bytes32_t original_value;
     auto &account_state = current_account_state(address);
+    // Written without being warmed, unlike an SSTORE's slot: see
+    // OriginalAccountState::cached_slots_may_be_cold_.
+    MONAD_ASSERT(account_state.original_state_ != nullptr);
+    account_state.original_state_->cached_slots_may_be_cold_ = 1;
+    return set_storage_of(account_state, address, key, value);
+}
+
+inline StorageStatus State::set_storage_of(
+    AccountState &account_state, Address const &address, bytes32_t const &key,
+    bytes32_t const &value)
+{
+    // Reuse cached values for journaling and storage-status computation.
+    MONAD_ASSERT(account_state.original_state_ != nullptr);
+    return set_storage_with_cached_values(
+        account_state,
+        address,
+        key,
+        value,
+        account_state.storage_.find(key),
+        account_state.original_state_->prestate_storage_.find(key));
+}
+
+inline StorageStatus State::set_storage_with_cached_values(
+    AccountState &account_state, Address const &address, bytes32_t const &key,
+    bytes32_t const &value, bytes32_t const *const stored_value,
+    bytes32_t const *const cached_original_value)
+{
     MONAD_ASSERT(account_state.account_);
-    // original
-    {
-        MONAD_ASSERT(account_state.original_state_ != nullptr);
+    // Borrow the original value from its cache or the block state.
+    bytes32_t const *original_value = cached_original_value;
+    if (original_value == nullptr) {
         auto &orig_account_state = *account_state.original_state_;
-        auto &storage = orig_account_state.prestate_storage_;
-        if (auto const *const it = storage.find(key); it) {
-            original_value = *it;
-        }
-        else {
-            Incarnation const incarnation = account_state.account_->incarnation;
-            bytes32_t const &value = block_state_.read_storage(
-                *orig_account_state.block_delta_, address, incarnation, key);
-            storage.insert(key, value);
-            original_value = value;
-        }
+        Incarnation const incarnation = account_state.account_->incarnation;
+        bytes32_t const &stored = block_state_.read_storage(
+            *orig_account_state.block_delta_, address, incarnation, key);
+        orig_account_state.prestate_storage_.insert(key, stored);
+        original_value = &stored;
     }
-    // state
-    {
-        journal_slot(address, account_state, key);
-        auto const result =
-            account_state.set_storage(key, value, original_value);
-        return result;
-    }
+    journal_slot(address, key, stored_value);
+    return account_state.set_storage(key, value, *original_value, stored_value);
 }
 
 void State::set_transient_storage(
     Address const &address, bytes32_t const &key, bytes32_t const &value)
 {
     auto &account_state = current_account_state(address);
-    journal_transient(address, account_state, key);
-    account_state.set_transient_storage(key, value);
+    // Find once, save the old value for rollback, then update the same slot.
+    auto &transient_storage = account_state.transient_storage_;
+    bytes32_t *const stored_value = transient_storage.find_mut(key);
+    if (journalling()) {
+        static constexpr bytes32_t zero{};
+        undo_.emplace_back(address, Undo::Kind::Transient, undo_slots_.size());
+        undo_slots_.emplace_back(
+            key, stored_value ? *stored_value : zero, stored_value != nullptr);
+    }
+    if (stored_value != nullptr) {
+        *stored_value = value;
+    }
+    else {
+        transient_storage.insert_absent(key, value);
+    }
 }
 
 void State::touch(Address const &address)
@@ -740,13 +808,12 @@ AccessStatus State::access_account(Address const &address)
 }
 
 template <bool page>
-AccessStatus
-State::access_storage_impl(Address const &address, bytes32_t const &key)
+[[gnu::always_inline]] inline AccessStatus State::access_storage_of(
+    AccountState &account_state, Address const &address, bytes32_t const &key)
 {
-    auto &account_state = current_account_state(address);
     auto const slot_status = account_state.access_storage(key);
     if (slot_status == AccessStatus::Cold) {
-        journal_warm_slot(address, key);
+        journal_warm_slot(address);
     }
     if constexpr (page) {
         journal_pages(address, account_state);
@@ -757,10 +824,205 @@ State::access_storage_impl(Address const &address, bytes32_t const &key)
     }
 }
 
+template <bool page>
+AccessStatus
+State::access_storage_impl(Address const &address, bytes32_t const &key)
+{
+    return access_storage_of<page>(
+        current_account_state(address), address, key);
+}
+
 template AccessStatus
 State::access_storage_impl<false>(Address const &, bytes32_t const &);
 template AccessStatus
 State::access_storage_impl<true>(Address const &, bytes32_t const &);
+
+// Warm and read the slot using the same account lookup.
+template <Traits traits>
+AccessStatus State::sload_full(
+    Address const &address, bytes32_t const &key,
+    bool const can_pay_cold_access, uint256_t &out)
+{
+    auto &account_state = current_account_state(address);
+    AccessStatus const status =
+        access_storage_of<traits::mip_8_active()>(account_state, address, key);
+    if (status == AccessStatus::Warm || can_pay_cold_access) {
+        current_storage_into(account_state, address, key, out);
+    }
+    return status;
+}
+
+AccessStatus State::sload_cold(
+    Address const &address, bytes32_t const &key,
+    bool const can_pay_cold_access, uint256_t &out, AccountState &account_state)
+{
+    account_state.add_accessed_storage(key);
+    journal_warm_slot(address);
+    if (can_pay_cold_access) {
+        current_storage_into(account_state, address, key, out);
+    }
+    return AccessStatus::Cold;
+}
+
+// Both value caches missed; warm the slot and read the block directly.
+AccessStatus State::sload_cold_uncached(
+    Address const &address, bytes32_t const &key,
+    bool const can_pay_cold_access, uint256_t &out, AccountState &account_state)
+{
+    account_state.add_accessed_storage(key);
+    journal_warm_slot(address);
+    if (can_pay_cold_access) {
+        OriginalAccountState &original_state = *account_state.original_state_;
+        bytes32_t const &value = block_state_.read_storage(
+            *original_state.block_delta_,
+            address,
+            original_state.account_.value().incarnation,
+            key);
+        original_state.prestate_storage_.insert(key, value);
+        out = load_be<uint256_t>(value);
+    }
+    return AccessStatus::Cold;
+}
+
+// The caller checked that the current and original incarnations match.
+AccessStatus State::sload_read(
+    Address const &address, bytes32_t const &key, uint256_t &out,
+    OriginalAccountState &original_state)
+{
+    bytes32_t const &value = block_state_.read_storage(
+        *original_state.block_delta_,
+        address,
+        original_state.account_.value().incarnation,
+        key);
+    original_state.prestate_storage_.insert(key, value);
+    out = load_be<uint256_t>(value);
+    return AccessStatus::Warm;
+}
+
+// Answer cached warm reads without calls. Keep slower paths out of line so
+// they can be tail-called without adding register saves to the fast path.
+template <Traits traits>
+AccessStatus State::sload_into(
+    Address const &address, bytes32_t const &key,
+    bool const can_pay_cold_access, uint256_t &out)
+{
+    if constexpr (!traits::mip_8_active()) {
+        AccountState *const current_state = cached_current_account(address);
+        if (MONAD_LIKELY(current_state != nullptr)) {
+            auto const &account = current_state->account_;
+            OriginalAccountState *const original_state =
+                current_state->original_state_;
+            // Missing accounts or original state use the general path below.
+            if (MONAD_LIKELY(
+                    account.has_value() && original_state != nullptr)) {
+                auto const &original_account = original_state->account_;
+                // Cached values prove warmth only while this invariant holds.
+                // Original storage also requires a matching incarnation.
+                if (MONAD_LIKELY(
+                        original_state->cached_slots_may_be_cold_ == 0)) {
+                    if (auto const *const cached_value =
+                            current_state->storage_.find(key);
+                        cached_value) {
+                        out = load_be<uint256_t>(*cached_value);
+                        return AccessStatus::Warm;
+                    }
+                    if (MONAD_LIKELY(
+                            original_account.has_value() &&
+                            account.value().incarnation ==
+                                original_account.value().incarnation)) {
+                        if (auto const *const cached_value =
+                                original_state->prestate_storage_.find(key);
+                            cached_value) {
+                            out = load_be<uint256_t>(*cached_value);
+                            return AccessStatus::Warm;
+                        }
+                        if (!current_state->is_accessed_storage(key)) {
+                            return sload_cold_uncached(
+                                address,
+                                key,
+                                can_pay_cold_access,
+                                out,
+                                *current_state);
+                        }
+                        return sload_read(address, key, out, *original_state);
+                    }
+                }
+                if (!current_state->is_accessed_storage(key)) {
+                    return sload_cold(
+                        address, key, can_pay_cold_access, out, *current_state);
+                }
+                // current_storage_into, up to a read of the block's state.
+                if (auto const *const cached_value =
+                        current_state->storage_.find(key);
+                    cached_value) {
+                    out = load_be<uint256_t>(*cached_value);
+                    return AccessStatus::Warm;
+                }
+                if (!original_account.has_value() ||
+                    account.value().incarnation !=
+                        original_account.value().incarnation) {
+                    out = uint256_t{};
+                    return AccessStatus::Warm;
+                }
+                if (auto const *const cached_value =
+                        original_state->prestate_storage_.find(key);
+                    cached_value) {
+                    out = load_be<uint256_t>(*cached_value);
+                    return AccessStatus::Warm;
+                }
+                return sload_read(address, key, out, *original_state);
+            }
+        }
+    }
+    return sload_full<traits>(address, key, can_pay_cold_access, out);
+}
+
+EXPLICIT_TRAITS_MEMBER(State::sload_into);
+
+template <Traits traits>
+vm::runtime::SstoreStatus State::sstore_into(
+    Address const &address, bytes32_t const &key, bytes32_t const &value,
+    bool const can_pay_cold_access)
+{
+    auto &account_state = current_account_state(address);
+    if constexpr (!traits::mip_8_active()) {
+        // Reuse the value lookups for both warmth and the eventual write.
+        MONAD_ASSERT(account_state.original_state_ != nullptr);
+        OriginalAccountState const &original_state =
+            *account_state.original_state_;
+        bytes32_t const *const stored_value = account_state.storage_.find(key);
+        bytes32_t const *const cached_original_value =
+            original_state.prestate_storage_.find(key);
+        AccessStatus access = AccessStatus::Warm;
+        if ((stored_value == nullptr && cached_original_value == nullptr) ||
+            original_state.cached_slots_may_be_cold_ != 0) {
+            access = access_storage_of<traits::mip_8_active()>(
+                account_state, address, key);
+            if (access == AccessStatus::Cold && !can_pay_cold_access) {
+                return {access, StorageStatus::Assigned};
+            }
+        }
+        return {
+            access,
+            set_storage_with_cached_values(
+                account_state,
+                address,
+                key,
+                value,
+                stored_value,
+                cached_original_value)};
+    }
+    else {
+        AccessStatus const access = access_storage_of<traits::mip_8_active()>(
+            account_state, address, key);
+        if (access == AccessStatus::Cold && !can_pay_cold_access) {
+            return {access, StorageStatus::Assigned};
+        }
+        return {access, set_storage_of(account_state, address, key, value)};
+    }
+}
+
+EXPLICIT_TRAITS_MEMBER(State::sstore_into);
 
 PageStorageStatus State::update_page_impl(
     Address const &address, bytes32_t const &key, StorageStatus const status)
@@ -895,7 +1157,7 @@ void State::destruct_touched_dead()
     }
 }
 
-vm::SharedVarcode State::read_code(bytes32_t const &code_hash)
+vm::SharedVarcode const &State::read_code_ref(bytes32_t const &code_hash)
 {
     {
         auto const it = code_.find(code_hash);
@@ -903,7 +1165,12 @@ vm::SharedVarcode State::read_code(bytes32_t const &code_hash)
             return it->second;
         }
     }
-    return block_state_.read_code(code_hash);
+    return block_state_.read_code_ref(code_hash);
+}
+
+vm::SharedVarcode State::read_code(bytes32_t const &code_hash)
+{
+    return read_code_ref(code_hash);
 }
 
 vm::SharedVarcode State::get_code(Address const &address)
@@ -915,22 +1182,38 @@ vm::SharedVarcode State::get_code(Address const &address)
     return read_code(account.value().code_hash);
 }
 
+State::AccountCode State::account_code(Address const &address)
+{
+    auto *const cached = cached_current_account(address);
+    auto const [visible, original] =
+        cached ? AccountReadRows{cached, cached->original_state_}
+               : rows_for_read(address);
+    if (MONAD_UNLIKELY(!visible->account_)) {
+        return {NULL_HASH, nullptr};
+    }
+    auto const &hash = visible->account_->code_hash;
+    // Keep the cache in the block entry, but match the currently visible hash.
+    // Rollback needs no cache undo: a different hash forces a fresh lookup.
+    StateDelta &entry = *original->block_delta_;
+    if (entry.cached_code && entry.cached_code_hash == hash) {
+        return {hash, entry.cached_code};
+    }
+    // Transaction-local entries cannot be borrowed by the block.
+    if (auto const it = code_.find(hash); it != code_.end()) {
+        return {hash, &it->second};
+    }
+    entry.cached_code = &block_state_.read_code_ref(hash);
+    entry.cached_code_hash = hash;
+    return {hash, entry.cached_code};
+}
+
 size_t State::get_code_size(Address const &address)
 {
-    auto const &account = recent_account(address);
-    if (MONAD_UNLIKELY(!account.has_value())) {
+    auto const lookup = account_code(address);
+    if (MONAD_UNLIKELY(lookup.code == nullptr)) {
         return 0;
     }
-    bytes32_t const &code_hash = account.value().code_hash;
-    {
-        auto const it = code_.find(code_hash);
-        if (it != code_.end()) {
-            auto const &vcode = it->second;
-            MONAD_ASSERT(vcode);
-            return vcode->intercode()->size();
-        }
-    }
-    auto const vcode = block_state_.read_code(code_hash);
+    auto const &vcode = *lookup.code;
     MONAD_ASSERT(vcode);
     return vcode->intercode()->size();
 }
@@ -939,13 +1222,33 @@ size_t State::copy_code(
     Address const &address, size_t const offset, uint8_t *const buffer,
     size_t const buffer_size)
 {
-    auto const &account = recent_account(address);
-    if (MONAD_UNLIKELY(!account.has_value())) {
+    auto const lookup = account_code(address);
+    if (MONAD_UNLIKELY(lookup.code == nullptr)) {
         return 0;
     }
-    vm::SharedVarcode const vcode = read_code(account.value().code_hash);
+    auto const &vcode = *lookup.code;
     MONAD_ASSERT(vcode);
     return vcode->intercode()->copy_code(offset, buffer, buffer_size);
+}
+
+std::optional<Address> State::delegate_of(Address const &address)
+{
+    auto const lookup = account_code(address);
+    if (MONAD_UNLIKELY(lookup.code == nullptr)) {
+        return std::nullopt;
+    }
+    auto const &vcode = *lookup.code;
+    MONAD_ASSERT(vcode);
+    std::span<uint8_t const> const code = vcode->intercode()->code_span();
+    if (!vm::evm::is_delegated(code)) {
+        return std::nullopt;
+    }
+    Address delegate;
+    std::memcpy(
+        delegate.bytes,
+        code.data() + vm::evm::delegation_indicator_prefix_bytes.size(),
+        sizeof(delegate.bytes));
+    return delegate;
 }
 
 void State::set_code(Address const &address, byte_string_view const code)
@@ -1105,33 +1408,14 @@ bool State::try_fix_account_mismatch(
 bool State::record_balance_constraint_for_debit(
     Address const &address, uint256_t const &debit)
 {
-    auto const &account = recent_account(address);
-    uint256_t const balance = account.has_value() ? account->balance : 0;
-
-    auto &original_state = original_account_state(address);
-    // RELAXED MERGE
-    // if current balance  >= `debit`, then:
-    // 1. compute the amount that current balance exceeds `debit`
-    // 2. require that the original balance at merge time is at least the
-    // original balance used during this execution less said excess
-    if (balance >= debit) {
-        uint256_t const diff = balance - debit;
-        auto const &original = original_state.account_;
-        uint256_t const original_balance =
-            original.has_value() ? original->balance : 0;
-        if (original_balance > diff) { // avoid underflow when <= diff
-            uint256_t const min_balance =
-                original_balance -
-                diff; // original balance - current balance + debit
-            original_state.set_min_balance(min_balance);
-        }
+    // Keep the balance check; sequential execution needs no merge constraints.
+    // Any balance covers a zero debit; skip the account lookup.
+    if (debit == 0) {
         return true;
     }
-
-    // otherwise require that original balance at merge time matches
-    // original balance used during this execution exactly
-    original_state.set_validate_exact_balance();
-    return false;
+    auto const &account = recent_account(address);
+    uint256_t const balance = account.has_value() ? account->balance : 0;
+    return balance >= debit;
 }
 
 MONAD_NAMESPACE_END

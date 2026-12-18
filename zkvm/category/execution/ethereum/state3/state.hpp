@@ -19,6 +19,7 @@
 #include <category/core/byte_string.hpp>
 #include <category/core/bytes.hpp>
 #include <category/core/config.hpp>
+#include <category/core/int.hpp>
 #include <category/execution/ethereum/core/account.hpp>
 #include <category/execution/ethereum/core/receipt.hpp>
 #include <category/execution/ethereum/reserve_balance.hpp>
@@ -30,6 +31,7 @@
 #include <category/vm/evm/page_storage_status.hpp>
 #include <category/vm/evm/storage_status.hpp>
 #include <category/vm/evm/traits.hpp>
+#include <category/vm/runtime/host_calls.hpp>
 #include <category/vm/vm.hpp>
 
 #include <ankerl/unordered_dense.h>
@@ -62,6 +64,11 @@ class State : public StateBase<State>
     // Replay mutations backward to the frame mark; acceptance retains them
     // for parent rollback. payload_index selects the previous-value vector.
     // Store addresses because erasing rows can invalidate pointers.
+    //
+    // Every append to a payload vector comes with its own record, whose
+    // payload_index is the vector's size before the append: pop_reject finds
+    // each vector's size at the frame mark in the payload_index of the
+    // frame's earliest record of a kind that uses it.
     struct Undo
     {
         enum class Kind : unsigned char
@@ -82,7 +89,8 @@ class State : public StateBase<State>
             FlagTouched,
             FlagDestructed,
             FlagAccessed,
-            // undo_words_[payload_index]: appended warm-slot key.
+            // No payload, and payload_index is 0: the warm slot to remove is
+            // the row's last.
             WarmSlot,
             // undo_slots_[payload_index]
             Slot,
@@ -93,8 +101,12 @@ class State : public StateBase<State>
 
         Address address;
         Kind kind;
-        std::uint32_t payload_index;
+        // A full-width payload index avoids zero-extension and keeps Undo
+        // at 32 bytes, so vector::size() can use a shift to count elements.
+        std::uint64_t payload_index;
     };
+
+    static_assert(sizeof(Undo) == 32);
 
     struct SlotUndo
     {
@@ -103,7 +115,25 @@ class State : public StateBase<State>
         // If absent before the write, erase the slot on rollback; keeping it
         // would incorrectly include it in the commit set.
         bool had_value;
+        // Power-of-two size for cheaper vector::size(), as in Undo.
+        // Padding is never read; leave it uninitialized to avoid zeroing
+        // the entire record before constructing its fields.
+        unsigned char pad_[63];
+
+        // vector::resize requires this even though we only use it to shrink.
+        SlotUndo() = default;
+
+        SlotUndo(
+            bytes32_t const &slot_key, bytes32_t const &previous_value,
+            bool const was_present)
+            : key{slot_key}
+            , value{previous_value}
+            , had_value{was_present}
+        {
+        }
     };
+
+    static_assert(sizeof(SlotUndo) == 128);
 
     // Record a new current_ entry so rollback can erase it.
     void journal_created(Address const &address);
@@ -115,9 +145,10 @@ class State : public StateBase<State>
     journal_code_hash(Address const &address, bytes32_t const &previous_value);
     void journal_nonce(Address const &address, std::uint64_t previous_value);
     void journal_flag(Address const &address, Undo::Kind kind);
-    void journal_warm_slot(Address const &address, bytes32_t const &key);
+    void journal_warm_slot(Address const &address);
     void journal_slot(
-        Address const &address, AccountState const &row, bytes32_t const &key);
+        Address const &address, bytes32_t const &key,
+        bytes32_t const *previous_value);
     void journal_transient(
         Address const &address, AccountState const &row, bytes32_t const &key);
     void journal_pages(Address const &address, AccountState const &row);
@@ -125,7 +156,10 @@ class State : public StateBase<State>
     // True when a frame is open, i.e. when anything could still roll back.
     [[nodiscard]] bool journalling() const
     {
-        return !undo_marks_.empty();
+        // One load where the vector test is two: push and both pops assert
+        // undo_marks_.size() == version_, and no journal is written between
+        // a pop's mark and its decrement.
+        return version_ != 0;
     }
 
     std::vector<Undo> undo_{};
@@ -135,25 +169,28 @@ class State : public StateBase<State>
     std::vector<SlotUndo> undo_slots_{};
     std::vector<PageTracker> undo_pages_{};
 
-    // Saved sizes of the journal vectors, in bytes; rollback converts them
-    // to element counts.
+    // Save undo_ and logs_ byte offsets for each frame. Rollback recovers
+    // payload-vector sizes from payload_index instead of saving them here.
     struct UndoMark
     {
         size_t undo_position;
-        size_t account_position;
-        size_t word_position;
-        size_t nonce_position;
-        size_t slot_position;
-        size_t page_position;
+        size_t log_position;
+
+        // Built through a constructor, as SlotUndo is: an aggregate mark would
+        // be zeroed whole before its fields are written.
+        UndoMark(size_t const undo_at, size_t const log_at)
+            : undo_position{undo_at}
+            , log_position{log_at}
+        {
+        }
     };
+
+    static_assert(sizeof(UndoMark) == 16);
 
     std::vector<UndoMark> undo_marks_{};
 
     // Append-only logs; frame marks let rollback discard the appended suffix.
     std::vector<Receipt::Log> logs_{};
-    // Saved log sizes in bytes; convert to counts only on rollback.
-    // log_marks_.size() == version_.
-    std::vector<size_t> log_marks_{};
 
     Map<bytes32_t, vm::SharedVarcode> code_{};
 
@@ -190,10 +227,8 @@ private:
     // current_account_state sets it.
     [[nodiscard]] AccountState *cached_current_account(Address const &address)
     {
-        if (current_memo_state_ != nullptr && __builtin_memcmp(
-                                                  address.bytes,
-                                                  current_memo_address_.bytes,
-                                                  sizeof(address.bytes)) == 0) {
+        if (current_memo_state_ != nullptr &&
+            address == current_memo_address_) {
             return current_memo_state_;
         }
         return nullptr;
@@ -201,9 +236,58 @@ private:
 
     AccountState const &recent_account_state(Address const &);
 
+    // Return the visible state and its original row without looking up
+    // the original again when a current row already exists.
+    struct AccountReadRows
+    {
+        AccountState const *visible;
+        OriginalAccountState *original;
+    };
+
+    AccountReadRows rows_for_read(Address const &);
+
     AccountState &current_account_state(Address const &);
 
     void zero_storage(Address const &, AccountState &);
+
+    // Warm a slot in an already located account.
+    template <bool page>
+    AccessStatus
+    access_storage_of(AccountState &, Address const &, bytes32_t const &key);
+
+    // Read a slot from an account already located in current_.
+    template <typename Output>
+    [[gnu::always_inline]] inline void current_storage_into(
+        AccountState const &, Address const &, bytes32_t const &key,
+        Output &out);
+
+    // Keep slow paths out of line. Account arguments come last to preserve
+    // sload_into's argument registers when tail-calling these helpers.
+    [[gnu::noinline]] AccessStatus sload_cold(
+        Address const &, bytes32_t const &key, bool can_pay_cold_access,
+        uint256_t &out, AccountState &);
+
+    [[gnu::noinline]] AccessStatus sload_cold_uncached(
+        Address const &, bytes32_t const &key, bool can_pay_cold_access,
+        uint256_t &out, AccountState &);
+
+    [[gnu::noinline]] AccessStatus sload_read(
+        Address const &, bytes32_t const &key, uint256_t &out,
+        OriginalAccountState &);
+
+    template <Traits traits>
+    [[gnu::noinline]] AccessStatus sload_full(
+        Address const &, bytes32_t const &key, bool can_pay_cold_access,
+        uint256_t &out);
+
+    [[gnu::always_inline]] inline StorageStatus set_storage_of(
+        AccountState &, Address const &, bytes32_t const &key,
+        bytes32_t const &value);
+    // Null pointers indicate values absent from the corresponding cache.
+    [[gnu::always_inline]] inline StorageStatus set_storage_with_cached_values(
+        AccountState &, Address const &, bytes32_t const &key,
+        bytes32_t const &value, bytes32_t const *stored_value,
+        bytes32_t const *cached_original_value);
 
     std::optional<Account> const &recent_account(Address const &);
 
@@ -237,6 +321,8 @@ public:
     Map<bytes32_t, vm::SharedVarcode> const &code() const;
 
     void push();
+    // Grow the mark vector, then retry push with enough capacity.
+    [[gnu::noinline, gnu::cold]] void push_after_growing();
 
     void pop_accept();
 
@@ -259,11 +345,26 @@ public:
 
     bytes32_t get_original_code_hash(Address const &);
 
+    bool has_code(Address const &address)
+    {
+        auto const &account = recent_account(address);
+        return account.has_value() && account->code_hash != NULL_HASH;
+    }
+
     bool is_destructed(Address const &);
 
     bool is_current_incarnation(Address const &);
 
-    bytes32_t get_storage(Address const &, bytes32_t const &key);
+    bytes32_t get_storage(Address const &address, bytes32_t const &key)
+    {
+        bytes32_t value;
+        get_storage_into(address, key, value);
+        return bytes32_t{value};
+    }
+
+    // Write into the caller's buffer to avoid copies between word types.
+    void
+    get_storage_into(Address const &, bytes32_t const &key, bytes32_t &out);
 
     bytes32_t get_transient_storage(Address const &, bytes32_t const &key);
 
@@ -287,6 +388,22 @@ public:
 
     AccessStatus access_account(Address const &);
 
+    // Warm a slot and return its previous access status, with one account
+    // lookup. Read the slot into out only if it was warm or
+    // can_pay_cold_access is true; the caller charges a cold access before
+    // using out.
+    template <Traits traits>
+    AccessStatus sload_into(
+        Address const &, bytes32_t const &key, bool can_pay_cold_access,
+        uint256_t &out);
+
+    // Warm a slot and write it, with one account lookup. Skip the write if
+    // the slot was cold and can_pay_cold_access is false.
+    template <Traits traits>
+    vm::runtime::SstoreStatus sstore_into(
+        Address const &, bytes32_t const &key, bytes32_t const &value,
+        bool can_pay_cold_access);
+
     ////////////////////////////////////////
 
     // YP (88)
@@ -296,12 +413,30 @@ public:
 
     vm::SharedVarcode read_code(bytes32_t const &code_hash);
 
+    // Borrow the cached shared_ptr without changing its reference count.
+    // Use it immediately: a later code lookup may replace the cached value.
+    vm::SharedVarcode const &read_code_ref(bytes32_t const &code_hash);
+
     vm::SharedVarcode get_code(Address const &);
 
     size_t get_code_size(Address const &);
 
     size_t copy_code(
         Address const &, size_t offset, uint8_t *buffer, size_t buffer_size);
+
+    struct AccountCode
+    {
+        bytes32_t const &hash;
+        // Null when the account does not exist.
+        vm::SharedVarcode const *code;
+    };
+
+    // The visible code hash and its code, cached in the account's block entry.
+    AccountCode account_code(Address const &);
+
+    // The EIP-7702 delegate, read in place from the cached code: the result of
+    // vm::Host::resolve_delegation without copying the code's prefix.
+    std::optional<Address> delegate_of(Address const &);
 
     void set_code(Address const &, byte_string_view code);
 

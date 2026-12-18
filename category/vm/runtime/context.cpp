@@ -27,6 +27,7 @@
 #include <category/vm/evm/traits.hpp>
 #include <category/vm/host.hpp>
 #include <category/vm/runtime/bin.hpp>
+#include <category/vm/runtime/host_calls.hpp>
 #include <category/vm/runtime/transmute.hpp>
 #include <category/vm/runtime/types.hpp>
 
@@ -101,7 +102,7 @@ namespace monad::vm::runtime
                     .input_data_size = msg->input_size,
                     .code_size = code.size(),
                     .return_data_size = 0,
-                    .tx_context = host.get_tx_context(),
+                    .tx_context = host_calls::get_tx_context(host),
                 },
             .result = {},
             .memory =

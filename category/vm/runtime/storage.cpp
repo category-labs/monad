@@ -23,6 +23,7 @@
 #include <category/vm/evm/revision.hpp>
 #include <category/vm/evm/traits.hpp>
 #include <category/vm/host.hpp>
+#include <category/vm/runtime/host_calls.hpp>
 #include <category/vm/runtime/storage.hpp>
 #include <category/vm/runtime/storage_costs.hpp>
 #include <category/vm/runtime/types.hpp>
@@ -40,17 +41,11 @@ namespace monad::vm::runtime
     {
         static_assert(traits::evm_rev() >= EvmRevision::Berlin);
 
+        // SLOAD replaces the key on the stack. Save it before writing the
+        // result.
         auto const key = store_be_as<bytes32_t>(*key_ptr);
 
-        auto const access_status =
-            ctx->host->access_storage(ctx->env.recipient, key);
-        if (access_status == AccessStatus::Cold) {
-            ctx->deduct_gas(traits::cold_storage_cost());
-        }
-
-        auto const value = ctx->host->get_storage(ctx->env.recipient, key);
-
-        *result_ptr = load_be<uint256_t>(value);
+        host_calls::load_storage<traits>(*ctx, key, *result_ptr);
     }
 
     EXPLICIT_TRAITS(sload);
@@ -102,14 +97,8 @@ namespace monad::vm::runtime
             ctx->deduct_gas(gas_used);
         }
         else {
-            auto const access_status =
-                ctx->host->access_storage(ctx->env.recipient, key);
-            if (access_status == AccessStatus::Cold) {
-                ctx->deduct_gas(traits::cold_storage_cost() + min_gas);
-            }
-
-            auto const storage_status =
-                ctx->host->set_storage(ctx->env.recipient, key, value);
+            auto const storage_status = host_calls::store_storage<traits>(
+                *ctx, key, value, traits::cold_storage_cost() + min_gas);
 
             auto [gas_used, gas_refund] = store_cost<traits>(storage_status);
 

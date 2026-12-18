@@ -81,6 +81,9 @@ public:
 
     vm::SharedVarcode read_code(bytes32_t const &);
 
+    // Borrow the cached shared_ptr; the VM must outlive the reference.
+    vm::SharedVarcode const &read_code_ref(bytes32_t const &);
+
     bool can_merge(State &) const;
 
     void merge(State const &);

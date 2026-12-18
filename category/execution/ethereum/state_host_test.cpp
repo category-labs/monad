@@ -29,6 +29,7 @@
 #include <category/execution/ethereum/db/trie_db.hpp>
 #include <category/execution/ethereum/db/trie_rodb.hpp>
 #include <category/execution/ethereum/db/util.hpp>
+#include <category/execution/ethereum/execution_header.hpp>
 #include <category/execution/ethereum/state2/block_state.hpp>
 #include <category/execution/ethereum/state2/state_deltas.hpp>
 #include <category/execution/ethereum/state3/state.hpp>
@@ -123,7 +124,11 @@ TYPED_TEST(TraitsTest, get_tx_context)
         .sc = {.chain_id = chain_id}, .max_fee_per_gas = base_fee_per_gas};
 
     auto const result = get_tx_context<typename TestFixture::Trait>(
-        tx, from, hdr, 1, default_blob_schedule<typename TestFixture::Trait>());
+        tx,
+        from,
+        ExecutionHeader{
+            hdr, default_blob_schedule<typename TestFixture::Trait>()},
+        1);
     vm::TxContext ctx{
         .tx_origin = from,
         .block_coinbase = bene,
@@ -139,7 +144,11 @@ TYPED_TEST(TraitsTest, get_tx_context)
 
     hdr.difficulty = 0;
     auto const pos_result = get_tx_context<typename TestFixture::Trait>(
-        tx, from, hdr, 1, default_blob_schedule<typename TestFixture::Trait>());
+        tx,
+        from,
+        ExecutionHeader{
+            hdr, default_blob_schedule<typename TestFixture::Trait>()},
+        1);
     std::memcpy(
         ctx.block_prev_randao.bytes,
         hdr.prev_randao.bytes,
@@ -153,9 +162,9 @@ TYPED_TEST(TraitsTest, get_tx_context)
         get_tx_context<typename TestFixture::Trait>(
             tx,
             from,
-            hdr,
-            1,
-            default_blob_schedule<typename TestFixture::Trait>())
+            ExecutionHeader{
+                hdr, default_blob_schedule<typename TestFixture::Trait>()},
+            1)
             .block_round,
         uint64_t{9'000'000'000});
 }

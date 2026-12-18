@@ -34,6 +34,7 @@
 #include <category/execution/ethereum/db/trie_db.hpp>
 #include <category/execution/ethereum/db/util.hpp>
 #include <category/execution/ethereum/execute_block.hpp>
+#include <category/execution/ethereum/execution_header.hpp>
 #include <category/execution/ethereum/execution_modalities.hpp>
 #include <category/execution/ethereum/metrics/block_metrics.hpp>
 #include <category/execution/ethereum/state2/block_state.hpp>
@@ -609,7 +610,7 @@ TYPED_TEST(TraitsTest, fibers_join_exception)
     auto result = std::async(std::launch::async, [&] {
         return execute_block_transactions<typename TestFixture::Trait>(
             chain,
-            header,
+            ExecutionHeader{header, chain},
             transactions,
             senders,
             authorities,
@@ -677,7 +678,7 @@ TYPED_TEST(TraitsTest, non_last_transaction_exception)
     EXPECT_THROW(
         (void)execute_block_transactions<typename TestFixture::Trait>(
             chain,
-            header,
+            ExecutionHeader{header, chain},
             transactions,
             senders,
             authorities,

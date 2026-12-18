@@ -19,7 +19,6 @@
 #include <category/core/int.hpp>
 #include <category/core/likely.h>
 #include <category/core/result.hpp>
-#include <category/execution/ethereum/chain/blob_schedule.hpp>
 #include <category/execution/ethereum/core/transaction.hpp>
 #include <category/execution/ethereum/execution_modalities.hpp>
 #include <category/execution/ethereum/state3/state.hpp>
@@ -47,9 +46,8 @@ using BOOST_OUTCOME_V2_NAMESPACE::success;
 template <Traits traits>
 Result<void> static_validate_transaction(
     Transaction const &tx, std::optional<uint256_t> const &base_fee_per_gas,
-    std::optional<uint64_t> const &excess_blob_gas, uint256_t const &chain_id,
-    BlobSchedule const &blob_schedule, ExecutionMode const &mode,
-    CalldataTokens const tokens)
+    uint256_t const &blob_base_fee, uint256_t const &chain_id,
+    ExecutionMode const &mode, CalldataTokens const tokens)
 {
     static_assert(traits::evm_rev() >= EvmRevision::Berlin);
 
@@ -151,10 +149,7 @@ Result<void> static_validate_transaction(
                 }
             }
 
-            if (MONAD_UNLIKELY(
-                    tx.max_fee_per_blob_gas <
-                    get_base_fee_per_blob_gas(
-                        excess_blob_gas.value_or(0), blob_schedule))) {
+            if (MONAD_UNLIKELY(tx.max_fee_per_blob_gas < blob_base_fee)) {
                 return TransactionError::GasLimitOverflow;
             }
         }

@@ -1384,7 +1384,7 @@ TYPED_TEST(TraitsTest, statediff_selfdestruct_same_tx_preserved)
         tx,
         from,
         {},
-        header,
+        ExecutionHeader{header, MonadTestnet{}},
         block_hash_buffer,
         bs,
         metrics,
@@ -2319,8 +2319,8 @@ TYPED_TEST(TraitsTest, code_tracer_records_system_contract_code)
         State state{bs, Incarnation{0, 0}};
 
         BlockHashBufferFinalized const block_hash_buffer;
-        BlockHeader const header{};
         EthereumMainnet const chain;
+        ExecutionHeader const header{BlockHeader{}, chain};
         auto const chain_ctx =
             ChainContext<typename TestFixture::Trait>::debug_empty();
         trace::StateTracer state_tracer = trace::CodeTracer{};
@@ -2468,8 +2468,11 @@ TYPED_TEST(EvmTraitsTest, code_tracer_records_authorization_code)
             chain_ctx};
 
         (void)ExecuteTransactionNoValidation<typename TestFixture::Trait>{
-            EthereumMainnet{}, tx, ADDR_A, authorities, BlockHeader{}}(
-            state, host);
+            EthereumMainnet{},
+            tx,
+            ADDR_A,
+            authorities,
+            ExecutionHeader{BlockHeader{}, EthereumMainnet{}}}(state, host);
 
         auto const &codes = std::get<trace::CodeTracer>(state_tracer).codes;
         auto const it = codes.find(B_CODE_HASH);

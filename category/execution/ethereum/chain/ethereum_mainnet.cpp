@@ -25,7 +25,6 @@
 #include <category/execution/ethereum/chain/ethereum_mainnet_alloc.hpp>
 #include <category/execution/ethereum/chain/genesis_state.hpp>
 #include <category/execution/ethereum/core/block.hpp>
-#include <category/execution/ethereum/execute_transaction.hpp>
 #include <category/execution/ethereum/validate_block.hpp>
 
 #include <boost/outcome/config.hpp>

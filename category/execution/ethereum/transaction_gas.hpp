@@ -98,7 +98,7 @@ target_blob_gas_per_block(BlobSchedule const &blob_schedule) noexcept
 }
 
 uint256_t
-calc_blob_fee(Transaction const &, uint64_t, BlobSchedule const &) noexcept;
+calc_blob_fee(Transaction const &, uint256_t const &blob_base_fee) noexcept;
 
 uint256_t get_base_fee_per_blob_gas(uint64_t, BlobSchedule const &) noexcept;
 

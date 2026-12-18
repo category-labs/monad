@@ -490,7 +490,9 @@ TYPED_TEST(TraitsTest, execute_success)
             tx,
             sender,
             authorities_empty,
-            BlockHeader{.beneficiary = beneficiary})(s, host);
+            ExecutionHeader{
+                BlockHeader{.beneficiary = beneficiary}, EthereumMainnet{}})(
+            s, host);
     EXPECT_TRUE(result.status_code == CallStatus::Success);
     ASSERT_TRUE(call_frames.size() == 1);
 
@@ -593,7 +595,9 @@ TYPED_TEST(TraitsTest, execute_reverted_insufficient_balance)
             tx,
             sender,
             authorities_empty,
-            BlockHeader{.beneficiary = beneficiary})(s, host);
+            ExecutionHeader{
+                BlockHeader{.beneficiary = beneficiary}, EthereumMainnet{}})(
+            s, host);
     EXPECT_TRUE(result.status_code == CallStatus::InsufficientBalance);
     ASSERT_TRUE(call_frames.size() == 1);
 
@@ -683,7 +687,9 @@ TYPED_TEST(TraitsTest, create_call_trace)
             tx,
             sender,
             authorities_empty,
-            BlockHeader{.beneficiary = beneficiary})(s, host);
+            ExecutionHeader{
+                BlockHeader{.beneficiary = beneficiary}, EthereumMainnet{}})(
+            s, host);
     EXPECT_TRUE(result.status_code == CallStatus::Success);
     ASSERT_TRUE(call_frames.size() == 2);
 
@@ -807,7 +813,9 @@ TYPED_TEST(TraitsTest, selfdestruct_logs)
             tx,
             sender,
             authorities_empty,
-            BlockHeader{.beneficiary = beneficiary})(s, host);
+            ExecutionHeader{
+                BlockHeader{.beneficiary = beneficiary}, EthereumMainnet{}})(
+            s, host);
     EXPECT_TRUE(result.status_code == CallStatus::Success);
 
     EXPECT_EQ(call_frames.size(), 4);
@@ -895,7 +903,9 @@ TYPED_TEST(TraitsTest, selfdestruct_logs_value)
             tx,
             sender,
             authorities_empty,
-            BlockHeader{.beneficiary = beneficiary})(s, host);
+            ExecutionHeader{
+                BlockHeader{.beneficiary = beneficiary}, EthereumMainnet{}})(
+            s, host);
 
     EXPECT_TRUE(result.status_code == CallStatus::Success);
 
@@ -993,7 +1003,9 @@ TYPED_TEST(TraitsTest, selfdestruct_depth)
             tx,
             sender,
             authorities_empty,
-            BlockHeader{.beneficiary = beneficiary})(s, host);
+            ExecutionHeader{
+                BlockHeader{.beneficiary = beneficiary}, EthereumMainnet{}})(
+            s, host);
     EXPECT_TRUE(result.status_code == CallStatus::Success);
 
     EXPECT_EQ(call_frames.size(), 4);
@@ -1078,7 +1090,9 @@ TYPED_TEST(TraitsTest, simulate_v1_trace)
             tx,
             sender,
             authorities_empty,
-            BlockHeader{.beneficiary = beneficiary})(s, host);
+            ExecutionHeader{
+                BlockHeader{.beneficiary = beneficiary}, EthereumMainnet{}})(
+            s, host);
 
     EXPECT_TRUE(result.status_code == CallStatus::Success);
     EXPECT_EQ(call_frames.size(), 1);
@@ -1191,7 +1205,9 @@ TYPED_TEST(TraitsTest, simulate_v1_trace_selfdestruct)
             tx,
             sender,
             authorities_empty,
-            BlockHeader{.beneficiary = beneficiary})(s, host);
+            ExecutionHeader{
+                BlockHeader{.beneficiary = beneficiary}, EthereumMainnet{}})(
+            s, host);
 
     EXPECT_TRUE(result.status_code == CallStatus::Success);
     ASSERT_EQ(call_frames.size(), 2);
@@ -1298,7 +1314,9 @@ TYPED_TEST(TraitsTest, simulate_v1_trace_selfdestruct_zero_balance)
             tx,
             sender,
             authorities_empty,
-            BlockHeader{.beneficiary = beneficiary})(s, host);
+            ExecutionHeader{
+                BlockHeader{.beneficiary = beneficiary}, EthereumMainnet{}})(
+            s, host);
 
     EXPECT_TRUE(result.status_code == CallStatus::Success);
     ASSERT_EQ(call_frames.size(), 2);
@@ -1442,7 +1460,7 @@ TYPED_TEST(TraitsTest, simulate_v1_trace_multiple_selfdestructs)
             tx,
             TX_SENDER_ADDR,
             authorities_empty,
-            BlockHeader{})(s, host);
+            ExecutionHeader{BlockHeader{}, EthereumMainnet{}})(s, host);
 
     EXPECT_EQ(result.status_code, CallStatus::Success);
 
@@ -1670,7 +1688,7 @@ TYPED_TEST(TraitsTest, simulate_v1_trace_multiple_selfdestructs_recursive)
             tx,
             TX_SENDER_ADDR,
             authorities_empty,
-            BlockHeader{})(s, host);
+            ExecutionHeader{BlockHeader{}, EthereumMainnet{}})(s, host);
 
     EXPECT_EQ(result.status_code, CallStatus::Success);
 
@@ -1843,7 +1861,7 @@ TYPED_TEST(TraitsTest, simulate_v1_trace_transfers)
                 tx,
                 ADDR_A,
                 authorities_empty,
-                BlockHeader{})(s, host);
+                ExecutionHeader{BlockHeader{}, EthereumMainnet{}})(s, host);
 
         EXPECT_EQ(result.status_code, CallStatus::Success);
 

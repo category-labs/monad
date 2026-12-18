@@ -17,12 +17,12 @@
 
 #include <category/core/address.hpp>
 #include <category/core/config.hpp>
+#include <category/execution/ethereum/execution_header.hpp>
 #include <category/vm/evm/traits.hpp>
 #include <category/vm/evm/tx_context.hpp>
 
 MONAD_NAMESPACE_BEGIN
 
-struct BlockHeader;
 struct BlobSchedule;
 struct Transaction;
 
@@ -43,7 +43,7 @@ inline constexpr vm::TxContext EMPTY_TX_CONTEXT{
 
 template <Traits traits>
 vm::TxContext get_tx_context(
-    Transaction const &, Address const &sender, BlockHeader const &,
-    uint256_t const &chain_id, BlobSchedule const &blob_schedule);
+    Transaction const &, Address const &sender, ExecutionHeader const &,
+    uint256_t const &chain_id);
 
 MONAD_NAMESPACE_END

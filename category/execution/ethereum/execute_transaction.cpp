@@ -21,11 +21,11 @@
 #include <category/core/result.hpp>
 #include <category/execution/ethereum/block_hash_buffer.hpp>
 #include <category/execution/ethereum/chain/chain.hpp>
-#include <category/execution/ethereum/core/block.hpp>
 #include <category/execution/ethereum/core/transaction.hpp>
 #include <category/execution/ethereum/event/record_txn_events.hpp>
 #include <category/execution/ethereum/execute_message.hpp>
 #include <category/execution/ethereum/execute_transaction.hpp>
+#include <category/execution/ethereum/execution_header.hpp>
 #include <category/execution/ethereum/metrics/block_metrics.hpp>
 #include <category/execution/ethereum/state2/block_state.hpp>
 #include <category/execution/ethereum/state3/state.hpp>
@@ -61,7 +61,7 @@ ExecuteTransaction<traits>::ExecuteTransaction(
     Chain const &chain, uint64_t const i, Transaction const &tx,
     Address const &sender,
     std::span<std::optional<Address> const> const authorities,
-    BlockHeader const &header, BlockHashBuffer const &block_hash_buffer,
+    ExecutionHeader const &header, BlockHashBuffer const &block_hash_buffer,
     BlockState &block_state, BlockMetrics &block_metrics,
     boost::fibers::future<void> &prev, CallTracerBase &call_tracer,
     trace::StateTracer &state_tracer, ChainContext<traits> const &chain_ctx,
@@ -90,7 +90,7 @@ Result<vm::Result> ExecuteTransaction<traits>::execute_impl2(State &state)
         tx_,
         sender_,
         state,
-        header_.base_fee_per_gas.value_or(0),
+        header_.block_header.base_fee_per_gas.value_or(0),
         authorities_,
         state_tracer_,
         chain_ctx_.mode);
@@ -102,12 +102,8 @@ Result<vm::Result> ExecuteTransaction<traits>::execute_impl2(State &state)
         return std::move(validation).as_failure();
     }
 
-    auto const tx_context = get_tx_context<traits>(
-        tx_,
-        sender_,
-        header_,
-        chain_.get_chain_id(),
-        chain_.get_blob_schedule(header_.timestamp));
+    auto const tx_context =
+        get_tx_context<traits>(tx_, sender_, header_, chain_.get_chain_id());
     StateHost<traits> host{
         call_tracer_,
         state_tracer_,
@@ -115,7 +111,7 @@ Result<vm::Result> ExecuteTransaction<traits>::execute_impl2(State &state)
         block_hash_buffer_,
         state,
         tx_,
-        header_.base_fee_per_gas,
+        header_.block_header.base_fee_per_gas,
         i_,
         chain_ctx_,
         trace_transfers_};
@@ -139,8 +135,8 @@ Receipt ExecuteTransaction<traits>::execute_final(
         tx_,
         static_cast<uint64_t>(result.gas_left),
         static_cast<uint64_t>(result.gas_refund));
-    auto const gas_cost =
-        gas_price<traits>(tx_, header_.base_fee_per_gas.value_or(0));
+    auto const gas_cost = gas_price<traits>(
+        tx_, header_.block_header.base_fee_per_gas.value_or(0));
     state.add_to_balance(sender_, gas_cost * gas_refund);
 
     auto gas_used = tx_.gas_limit - gas_refund;
@@ -156,12 +152,12 @@ Receipt ExecuteTransaction<traits>::execute_final(
     }
 
     uint256_t const reward = calculate_txn_award<traits>(
-        tx_, header_.base_fee_per_gas.value_or(0), gas_used);
+        tx_, header_.block_header.base_fee_per_gas.value_or(0), gas_used);
     if constexpr (traits::mip_11_active()) {
         staking::collect_priority_fee(state, reward);
     }
     else {
-        state.add_to_balance(header_.beneficiary, reward);
+        state.add_to_balance(header_.block_header.beneficiary, reward);
     }
 
     // finalize state, Eqn. 77-79
@@ -196,10 +192,9 @@ Result<Receipt> ExecuteTransaction<traits>::operator()()
     {
         auto validation_result = static_validate_transaction<traits>(
             tx_,
-            header_.base_fee_per_gas,
-            header_.excess_blob_gas,
+            header_.block_header.base_fee_per_gas,
+            header_.blob_base_fee,
             chain_.get_chain_id(),
-            chain_.get_blob_schedule(header_.timestamp),
             chain_ctx_.mode,
             calldata_tokens_);
         if (validation_result.has_error()) {
@@ -211,7 +206,8 @@ Result<Receipt> ExecuteTransaction<traits>::operator()()
     {
         TRACE_TXN_EVENT(StartExecution);
 
-        State state{block_state_, Incarnation{header_.number, i_ + 1}};
+        State state{
+            block_state_, Incarnation{header_.block_header.number, i_ + 1}};
         state.set_original_nonce(sender_, tx_.nonce);
 
         call_tracer_.reset();
@@ -237,7 +233,8 @@ Result<Receipt> ExecuteTransaction<traits>::operator()()
     {
         TRACE_TXN_EVENT(StartRetry);
 
-        State state{block_state_, Incarnation{header_.number, i_ + 1}};
+        State state{
+            block_state_, Incarnation{header_.block_header.number, i_ + 1}};
 
         call_tracer_.reset();
         trace::reset(state_tracer_);

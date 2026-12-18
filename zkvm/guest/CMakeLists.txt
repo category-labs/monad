@@ -400,6 +400,18 @@ if(DEFINED MONAD_ZKVM_GUEST_TARGET)
         "genesis_state.cpp"
         "hive_net.cpp"
     )
+    # The guest state backend: its zkvm/ headers shadow the host ones by
+    # include order, and its sources replace the host ones.
+    monad_zkvm_drop_sources(monad_execution_ethereum
+        "state3/state.cpp"
+        "state3/account_state.cpp"
+        "state2/block_state.cpp"
+    )
+    target_sources(monad_execution_ethereum PRIVATE
+        "${MONAD_ROOT}/zkvm/category/execution/ethereum/state3/state.cpp"
+        "${MONAD_ROOT}/zkvm/category/execution/ethereum/state3/account_state.cpp"
+        "${MONAD_ROOT}/zkvm/category/execution/ethereum/state2/block_state.cpp"
+    )
     # Host-only link deps — their targets don't exist (or aren't wanted) in
     # the bare-metal guest. The shared deps (immer, unordered_dense,
     # blst, nlohmann_json) are inherited as-is. monad_crypto (vendored
@@ -613,9 +625,14 @@ if(DEFINED MONAD_ZKVM_GUEST_TARGET)
         "Run the guest calldata counter tests instead of executing a witness" OFF)
     option(MONAD_ZKVM_MPT_SELFTEST
         "Run offset-trie lookup tests instead of executing a witness" OFF)
+    option(MONAD_ZKVM_STATE_SELFTEST
+        "Run the guest state rollback tests instead of executing a witness" OFF)
     if((MONAD_ZKVM_UINT256_SELFTEST AND MONAD_ZKVM_CALLDATA_SELFTEST)
        OR (MONAD_ZKVM_UINT256_SELFTEST AND MONAD_ZKVM_MPT_SELFTEST)
-       OR (MONAD_ZKVM_CALLDATA_SELFTEST AND MONAD_ZKVM_MPT_SELFTEST))
+       OR (MONAD_ZKVM_CALLDATA_SELFTEST AND MONAD_ZKVM_MPT_SELFTEST)
+       OR (MONAD_ZKVM_STATE_SELFTEST AND
+           (MONAD_ZKVM_UINT256_SELFTEST OR MONAD_ZKVM_CALLDATA_SELFTEST
+            OR MONAD_ZKVM_MPT_SELFTEST)))
         message(FATAL_ERROR "Select only one guest self-test entry point")
     endif()
     if(MONAD_ZKVM_CALLDATA_SELFTEST AND NOT MONAD_ZKVM_GUEST_TARGET STREQUAL "zisk")
@@ -632,6 +649,13 @@ if(DEFINED MONAD_ZKVM_GUEST_TARGET)
     if(MONAD_ZKVM_UINT256_SELFTEST)
         set(_guest_entry_source
             "${CMAKE_CURRENT_SOURCE_DIR}/test/uint256_zisk_test.cpp")
+    endif()
+    # The guest state backend replaces the host's only in the zkVM, so its
+    # rollback test replaces the entry point too. Run the resulting ELF with
+    # test/run_state_zisk_test.py.
+    if(MONAD_ZKVM_STATE_SELFTEST)
+        set(_guest_entry_source
+            "${CMAKE_CURRENT_SOURCE_DIR}/test/revert_semantics_test.cpp")
     endif()
 endif()
 add_library(monad-zkvm-guest OBJECT

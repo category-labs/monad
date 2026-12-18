@@ -31,6 +31,7 @@
 #include <category/execution/ethereum/execute_transaction.hpp>
 #include <category/execution/ethereum/metrics/block_metrics.hpp>
 #include <category/execution/ethereum/state2/block_state.hpp>
+#include <category/execution/ethereum/state3/backend_operations.hpp>
 #include <category/execution/ethereum/state3/state.hpp>
 #include <category/execution/ethereum/state_host.hpp>
 #include <category/execution/ethereum/trace/call_tracer.hpp>
@@ -419,9 +420,7 @@ Receipt ExecuteTransaction<traits>::execute_final(
         .status = result.status_code == CallStatus::Success ? 1u : 0u,
         .gas_used = gas_used,
         .type = tx_.type};
-    for (auto const &log : state.logs()) {
-        receipt.add_log(log);
-    }
+    add_logs_to_receipt(state, receipt);
 
     call_tracer_.on_finish(receipt.gas_used);
     trace::run_tracer<traits>(state_tracer_, state);
@@ -474,7 +473,7 @@ Result<Receipt> ExecuteTransaction<traits>::operator()()
             if (result.has_error()) {
                 return std::move(result.error());
             }
-            auto const receipt = execute_final(state, result.value());
+            auto receipt = execute_final(state, result.value());
             block_state_.merge(state);
             return receipt;
         }
@@ -495,7 +494,7 @@ Result<Receipt> ExecuteTransaction<traits>::operator()()
         if (result.has_error()) {
             return std::move(result.error());
         }
-        auto const receipt = execute_final(state, result.value());
+        auto receipt = execute_final(state, result.value());
         block_state_.merge(state);
         return receipt;
     }

@@ -27,6 +27,11 @@
 
 // Shared gas and stack checks; EXIT(status) selects how to leave on failure.
 #define MONAD_VM_CHECK_REQUIREMENTS(Instr, EXIT)                               \
+    MONAD_VM_CHECK_REQUIREMENTS_AT(Instr, 0, EXIT)
+
+// SHIFT is the net stack change from earlier fused opcodes; 0 checks the
+// stack at handler entry.
+#define MONAD_VM_CHECK_REQUIREMENTS_AT(Instr, SHIFT, EXIT)                     \
     do {                                                                       \
         static_assert(!compiler::has_operand_dependent_stack_effect(Instr));   \
         static constexpr auto info = compiler::opcode_table<traits>[Instr];    \
@@ -43,7 +48,8 @@
             break;                                                             \
         }                                                                      \
                                                                                \
-        auto const stack_size = stack_top.next_slot() - stack_bottom;          \
+        auto const stack_size =                                                \
+            (stack_top.next_slot() + (SHIFT)) - stack_bottom;                  \
         MONAD_DEBUG_ASSERT(stack_size <= 1024);                                \
                                                                                \
         if constexpr (info.min_stack > 0) {                                    \
@@ -74,6 +80,13 @@
 namespace monad::vm::interpreter
 {
     using enum runtime::StatusCode;
+
+    // stack_top + (-delta), for the fused handlers.
+    constexpr StackTop
+    operator-(StackTop const stack_top, std::ptrdiff_t const delta)
+    {
+        return stack_top + (-delta);
+    }
 
     template <uint8_t Instr, Traits traits>
     [[gnu::always_inline]] inline void check_requirements(

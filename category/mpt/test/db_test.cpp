@@ -70,8 +70,10 @@
 #include <initializer_list>
 #include <iostream>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <thread>
 #include <type_traits>
@@ -1170,6 +1172,7 @@ namespace
     {
         std::vector<Nibbles> &keys;
         std::function<void()> before_leaf;
+        size_t max_leaves{std::numeric_limits<size_t>::max()};
 
         explicit LeafKeyRecorder(
             std::vector<Nibbles> &keys, std::function<void()> before_leaf = {})
@@ -1183,18 +1186,20 @@ namespace
             : OrderedTraverseMachine(other, branch)
             , keys(other.keys)
             , before_leaf(other.before_leaf)
+            , max_leaves(other.max_leaves)
         {
         }
 
-        void visit(unsigned char, Node const &node) override
+        bool visit(unsigned char, Node const &node) override
         {
             if (node.mask != 0) {
-                return;
+                return true;
             }
             if (before_leaf) {
                 before_leaf();
             }
             keys.emplace_back(path());
+            return keys.size() < max_leaves;
         }
 
         std::unique_ptr<OrderedTraverseMachine>
@@ -1235,6 +1240,46 @@ TEST_F(
         ASSERT_TRUE(
             ro_db.traverse_ordered(root_cursor, machine, 0, concurrency_limit));
         EXPECT_EQ(keys, expected) << "concurrency_limit=" << concurrency_limit;
+    }
+}
+
+// A stop leaves reads pending and in flight; none of them may visit, and the
+// next traversal on the same Db must start clean.
+TEST_F(OnDiskDbWithFileFixture, read_only_db_traverse_ordered_stops_early)
+{
+    constexpr unsigned nkeys = 2000;
+    auto [bytes_alloc, updates_alloc] = prepare_random_updates(nkeys);
+    UpdateList ls;
+    for (auto &u : updates_alloc) {
+        ls.push_front(u);
+    }
+    root = db.upsert(std::move(root), std::move(ls), 0);
+
+    std::vector<Nibbles> expected;
+    for (auto const &key : bytes_alloc) {
+        expected.emplace_back(NibblesView{key});
+    }
+    std::ranges::sort(expected, [](NibblesView const a, NibblesView const b) {
+        return a < b;
+    });
+
+    AsyncIOContext io_ctx{ReadOnlyOnDiskDbConfig{.dbname_path = dbname}};
+    Db ro_db{io_ctx};
+    auto const root_cursor = ro_db.find({}, 0).value();
+    for (size_t const concurrency_limit : {1uz, 2uz, 16uz, 4096uz}) {
+        for (size_t const max_leaves :
+             {1uz, 7uz, size_t{nkeys / 2}, size_t{nkeys - 1}}) {
+            std::vector<Nibbles> keys;
+            LeafKeyRecorder machine{keys};
+            machine.max_leaves = max_leaves;
+            ASSERT_TRUE(ro_db.traverse_ordered(
+                root_cursor, machine, 0, concurrency_limit));
+            EXPECT_EQ(io_ctx.io.reads_in_flight(), 0u);
+            EXPECT_TRUE(
+                std::ranges::equal(keys, std::span{expected}.first(max_leaves)))
+                << "concurrency_limit=" << concurrency_limit
+                << " max_leaves=" << max_leaves;
+        }
     }
 }
 

@@ -57,6 +57,13 @@ void monad_statesync_client_handle_done(
 
 bool monad_statesync_client_finalize(struct monad_statesync_client_context *);
 
+// Whether a segment of pass `rq` requested at `from` that names `next` as its
+// successor moves the pass forward. The client must reject a segment that does
+// not, or a peer could keep it requesting the same segment forever.
+bool monad_statesync_client_cursor_advances(
+    struct monad_sync_request const *rq, struct monad_sync_cursor const *from,
+    struct monad_sync_cursor const *next);
+
 void monad_statesync_client_context_destroy(
     struct monad_statesync_client_context *);
 

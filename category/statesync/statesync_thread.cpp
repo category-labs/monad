@@ -33,7 +33,8 @@ StateSyncServer::StateSyncServer(StateSyncServerConfig const &config)
     , server{monad_statesync_server_create(
           ctx.get(), config.network, &monad::statesync_server_recv,
           &monad::statesync_server_send_upsert,
-          &monad::statesync_server_send_done)}
+          &monad::statesync_server_send_done,
+          &monad::statesync_server_send_segment_done)}
     , thread{[this, config](std::stop_token const token) {
         pthread_setname_np(pthread_self(), "statesync");
 

@@ -22,11 +22,11 @@
 #include <category/core/result.hpp>
 #include <category/execution/ethereum/block_hash_buffer.hpp>
 #include <category/execution/ethereum/chain/chain.hpp>
-#include <category/execution/ethereum/core/block.hpp>
 #include <category/execution/ethereum/core/contract/abi_decode.hpp>
 #include <category/execution/ethereum/core/contract/big_endian.hpp>
 #include <category/execution/ethereum/core/receipt.hpp>
 #include <category/execution/ethereum/core/transaction.hpp>
+#include <category/execution/ethereum/execution_header.hpp>
 #include <category/execution/ethereum/native_transfer_log.hpp>
 #include <category/execution/ethereum/process_requests.hpp>
 #include <category/execution/ethereum/state3/state.hpp>
@@ -64,7 +64,7 @@ constexpr uint8_t CONSOLIDATION_REQUEST_TYPE = 0x02;
 template <Traits traits>
 Result<byte_string> system_call(
     Chain const &chain, State &state, BlockHashBuffer const &block_hash_buffer,
-    BlockHeader const &header, Address const &contract_address,
+    ExecutionHeader const &header, Address const &contract_address,
     trace::StateTracer &state_tracer, ChainContext<traits> const &chain_ctx)
 {
     // Per EIP-7002/EIP-7251: if there is no code at the predeploy address,
@@ -75,26 +75,24 @@ Result<byte_string> system_call(
     }
     auto const code = state.read_code(hash);
     trace::on_read_code(state_tracer, hash, code->intercode());
-    auto const blob_schedule = chain.get_blob_schedule(header.timestamp);
-
     vm::TxContext const tx_context = {
         .tx_gas_price = {},
         .tx_origin = ETH_SYSTEM_ADDRESS,
-        .block_coinbase = header.beneficiary,
-        .block_number = static_cast<int64_t>(header.number),
-        .block_timestamp = static_cast<int64_t>(header.timestamp),
-        .block_gas_limit = static_cast<int64_t>(header.gas_limit),
-        .block_prev_randao = header.difficulty
-                                 ? store_be_as<bytes32_t>(header.difficulty)
-                                 : header.prev_randao,
+        .block_coinbase = header.block_header.beneficiary,
+        .block_number = static_cast<int64_t>(header.block_header.number),
+        .block_timestamp = static_cast<int64_t>(header.block_header.timestamp),
+        .block_gas_limit = static_cast<int64_t>(header.block_header.gas_limit),
+        .block_prev_randao =
+            header.block_header.difficulty
+                ? store_be_as<bytes32_t>(header.block_header.difficulty)
+                : header.block_header.prev_randao,
         .chain_id = store_be_as<bytes32_t>(chain.get_chain_id()),
-        .block_base_fee =
-            store_be_as<bytes32_t>(header.base_fee_per_gas.value_or(0)),
-        .blob_base_fee = store_be_as<bytes32_t>(get_base_fee_per_blob_gas(
-            header.excess_blob_gas.value_or(0), blob_schedule)),
+        .block_base_fee = store_be_as<bytes32_t>(
+            header.block_header.base_fee_per_gas.value_or(0)),
+        .blob_base_fee = store_be_as<bytes32_t>(header.blob_base_fee),
         .blob_hashes = nullptr,
         .blob_hashes_count = 0,
-        .block_round = header.slot_number.value_or(0),
+        .block_round = header.block_header.slot_number.value_or(0),
     };
 
     auto msg_memory = state.vm().message_memory_ref();
@@ -126,7 +124,7 @@ Result<byte_string> system_call(
         block_hash_buffer,
         state,
         empty_tx,
-        header.base_fee_per_gas,
+        header.block_header.base_fee_per_gas,
         0,
         chain_ctx};
 
@@ -259,7 +257,7 @@ bytes32_t compute_requests_hash(std::span<BlockRequest const> const requests)
 template <Traits traits>
 Result<bytes32_t> process_requests(
     Chain const &chain, State &state, BlockHashBuffer const &block_hash_buffer,
-    BlockHeader const &header, trace::StateTracer &state_tracer,
+    ExecutionHeader const &header, trace::StateTracer &state_tracer,
     ChainContext<traits> const &chain_ctx,
     std::span<Receipt const> const receipts)
 {

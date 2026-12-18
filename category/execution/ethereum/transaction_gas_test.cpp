@@ -17,14 +17,20 @@
 #include <category/core/byte_string.hpp>
 #include <category/core/bytes.hpp>
 #include <category/core/int.hpp>
+#include <category/execution/ethereum/chain/ethereum_mainnet.hpp>
 #include <category/execution/ethereum/core/transaction.hpp>
+#include <category/execution/ethereum/execution_header.hpp>
 #include <category/execution/ethereum/transaction_gas.hpp>
+#include <category/execution/ethereum/tx_context.hpp>
 #include <category/vm/evm/revision.hpp>
+#include <category/vm/evm/traits.hpp>
 #include <monad/test/traits_test.hpp>
 
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <type_traits>
+#include <utility>
 
 using namespace monad;
 
@@ -231,4 +237,66 @@ TYPED_TEST(TraitsTest, blob_schedule)
         EXPECT_EQ(blob_schedule.max_blobs_per_block, 6);
         EXPECT_EQ(blob_schedule.blob_base_fee_update_fraction, 3'338'477);
     }
+}
+
+TEST(ExecutionHeader, BlobFeeUsesScheduleAtForkBoundary)
+{
+    // Keep excess gas fixed so only the schedule can explain a fee change.
+    // Expected fees use the integer fake-exponential formula at 10M excess gas.
+    struct Boundary
+    {
+        uint64_t timestamp;
+        uint64_t before_fee;
+        uint64_t after_fee;
+    };
+
+    EthereumMainnet const chain;
+    for (auto const boundary :
+         {Boundary{eth_forks::PRAGUE_ACTIVATION_TIMESTAMP, 19, 7},
+          Boundary{eth_forks::BPO1_ACTIVATION_TIMESTAMP, 7, 3},
+          Boundary{eth_forks::BPO2_ACTIVATION_TIMESTAMP, 3, 2}}) {
+        SCOPED_TRACE(boundary.timestamp);
+        BlockHeader source{};
+        source.excess_blob_gas = 10'000'000;
+        source.timestamp = boundary.timestamp - 1;
+        ExecutionHeader const before{source, chain};
+        source.timestamp = boundary.timestamp;
+        ExecutionHeader const after{source, chain};
+        EXPECT_EQ(before.blob_base_fee, uint256_t{boundary.before_fee});
+        EXPECT_EQ(after.blob_base_fee, uint256_t{boundary.after_fee});
+
+        // Neither later source mutations nor another header can stale a
+        // snapshot.
+        source.excess_blob_gas = 0;
+        EXPECT_EQ(before.block_header.timestamp, boundary.timestamp - 1);
+        EXPECT_EQ(after.block_header.excess_blob_gas.value(), 10'000'000);
+        EXPECT_EQ(before.blob_base_fee, uint256_t{boundary.before_fee});
+
+        Transaction tx{};
+        tx.type = TransactionType::eip4844;
+        tx.blob_versioned_hashes.resize(1);
+        for (ExecutionHeader const *header : {&before, &after}) {
+            auto const context = get_tx_context<EvmTraits<EvmRevision::Prague>>(
+                tx, Address{}, *header, chain.get_chain_id());
+            EXPECT_EQ(
+                context.blob_base_fee,
+                store_be_as<bytes32_t>(header->blob_base_fee));
+            EXPECT_EQ(
+                calc_blob_fee(tx, header->blob_base_fee),
+                header->blob_base_fee * GAS_PER_BLOB);
+        }
+    }
+}
+
+TEST(ExecutionHeader, HeaderAndDerivedFeeAreReadOnly)
+{
+    static_assert(!std::is_assignable_v<
+                  decltype((std::declval<ExecutionHeader &>().block_header)),
+                  BlockHeader>);
+    static_assert(!std::is_assignable_v<
+                  decltype((std::declval<ExecutionHeader &>().blob_base_fee)),
+                  uint256_t>);
+    static_assert(
+        std::is_convertible_v<ExecutionHeader &, BlockHeader const &>);
+    static_assert(!std::is_convertible_v<ExecutionHeader &, BlockHeader &>);
 }

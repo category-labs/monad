@@ -60,24 +60,26 @@ bool PriorityAlgorithm::awakened_from_remote(
     // lqueue_ or recent_, which belong to the owning thread.
     MONAD_ASSERT(!ctx->is_context(boost::fibers::type::pinned_context));
     // A fiber started with launch::dispatch can block before awakened() has
-    // given it properties; rqueue_ orders by them, so let the owner's
-    // dispatcher schedule it.
-    auto *const props = ctx->get_properties();
-    if (!props) {
+    // given it properties, which rqueue_ orders by, or pointed them at the
+    // algorithm, which notify() needs. Let the owner's dispatcher schedule
+    // it: its awakened() sets both.
+    auto const *const props =
+        static_cast<PriorityProperties const *>(ctx->get_properties());
+    if (!props || !props->has_algorithm()) {
         return false;
     }
-    // notify() needs the properties to point at the algorithm, which
-    // Boost.Fiber arranges only on a local wake. Set it before the push,
-    // after which another thread may resume ctx and read it.
-    props->set_algorithm(this);
     ctx->detach();
-    rqueue_.push(ctx);
+    rqueue_.push_remote(ctx);
     return true;
 }
 
 context *PriorityAlgorithm::pick_next() noexcept
 {
-    context *ctx = rqueue_.pop();
+    bool const idle_first = ++picks_ == idle_pick_interval;
+    if (MONAD_UNLIKELY(idle_first)) {
+        picks_ = 0;
+    }
+    context *ctx = rqueue_.pop(idle_first);
     if (prevent_spin_ && !ctx) {
         if (!recent_) {
             if (idle_counter_ != nullptr) {

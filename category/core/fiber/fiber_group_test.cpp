@@ -15,6 +15,7 @@
 
 #include <category/core/fiber/fiber_group.hpp>
 #include <category/core/fiber/fiber_thread_pool.hpp>
+#include <category/core/fiber/priority_algorithm.hpp>
 
 #include <category/core/test_util/gtest_signal_stacktrace_printer.hpp> // NOLINT
 
@@ -24,6 +25,7 @@
     #pragma clang diagnostic push
     #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 #endif
+#include <boost/fiber/fiber.hpp>
 #include <boost/fiber/future.hpp>
 #include <boost/fiber/mutex.hpp>
 #include <boost/fiber/operations.hpp>
@@ -33,9 +35,13 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdint>
+#include <functional>
 #include <future>
+#include <latch>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <thread>
 #include <utility>
 
@@ -73,6 +79,10 @@ namespace
         }
     };
 }
+
+// Tasks that would keep a failing test from ending give up after this long,
+// far longer than the test takes when it passes
+constexpr std::chrono::seconds give_up_after{10};
 
 // Test that two fiber groups can share the same thread pool and submit work
 // between each other without deadlock.
@@ -233,7 +243,7 @@ TEST(FiberGroup, task_destroyed_after_it_runs)
 
 // A task whose destructor blocks must not stall other tasks. If a fiber
 // destroyed its previous task while dequeuing its next one, the destructor
-// would run under the task channel's lock, with the dequeued task in hand, and
+// would run under the group's lock, with the dequeued task in hand, and
 // neither that task nor any other could run until the destructor returned.
 TEST(FiberGroup, blocking_task_destructor_does_not_stall_other_tasks)
 {
@@ -282,4 +292,179 @@ TEST(FiberGroup, blocking_task_destructor_does_not_stall_other_tasks)
 
     gate.unlock();
     group.reset();
+}
+
+// Tasks queued in priority order while the pool's only thread is held run on
+// at most three workers. They wait for running workers, and the idle workers
+// they wake have idle_priority, so besides the worker that held the thread,
+// only the one its yield() lets in takes any of them, and at most one more
+// if PriorityAlgorithm's periodic idle-priority pick falls in these few picks.
+TEST(FiberGroup, idle_workers_wait_behind_busy_ones)
+{
+    auto thread_pool = std::make_unique<FiberThreadPool>(1, true);
+    auto group = thread_pool->create_fiber_group(16);
+
+    std::latch queued{1};
+    std::latch ran{8};
+    std::set<boost::fibers::fiber::id> ran_on;
+    group->submit(0, [&] { queued.wait(); });
+    for (uint64_t i = 1; i <= 8; ++i) {
+        group->submit(i, [&] {
+            ran_on.insert(boost::this_fiber::get_id());
+            ran.count_down();
+        });
+    }
+    queued.count_down();
+    ran.wait(); // before the destructor wakes the idle workers to exit
+    group.reset();
+
+    EXPECT_LE(ran_on.size(), 3u);
+}
+
+// A task more urgent than the running ones starts without waiting for them to
+// finish or block, also when a still more urgent one came and went before it.
+// Here they yield to each other until both have run, and give up after fewer
+// turns than a fiber at idle_priority can wait. Only turns taken once
+// submit() has returned count: until then this thread is still waking the
+// worker.
+TEST(FiberGroup, urgent_task_runs_while_less_urgent_ones_yield)
+{
+    auto thread_pool = std::make_unique<FiberThreadPool>(1, true);
+    auto group = thread_pool->create_fiber_group(4);
+
+    constexpr int max_turns = 100;
+    static_assert(
+        max_turns < static_cast<int>(PriorityAlgorithm::idle_pick_interval));
+    std::latch running{2};
+    std::atomic<int> submitted{0}; // urgent tasks whose submit() has returned
+    std::atomic<int> urgent_ran{0};
+    std::atomic<int> turns{0}; // taken while a submitted one has not run
+    auto const yield_until_urgent_ran = [&] {
+        running.count_down();
+        while (urgent_ran < 2 && turns < max_turns) {
+            if (urgent_ran < submitted) {
+                ++turns;
+            }
+            boost::this_fiber::yield();
+        }
+    };
+    group->submit(10, yield_until_urgent_ran);
+    group->submit(10, yield_until_urgent_ran);
+    running.wait();
+    for (uint64_t const priority : {uint64_t{0}, uint64_t{5}}) {
+        group->submit(priority, [&] { ++urgent_ran; });
+        ++submitted;
+        while (urgent_ran < submitted && turns < max_turns) {
+            std::this_thread::yield();
+        }
+    }
+    group.reset(); // runs every task to the end
+
+    EXPECT_EQ(urgent_ran.load(), 2);
+    EXPECT_LT(turns.load(), max_turns);
+}
+
+// Destroying a group waits for no other fibers, whether its workers wait for
+// a task or were woken at idle_priority for one that a running worker took
+// first. Here two tasks of another group yield to each other until the
+// destructor returns. They give up after a time, not a number of turns: they
+// take turns also while this thread, which runs the destructor, waits for a
+// CPU.
+TEST(FiberGroup, destruction_does_not_wait_behind_other_fibers)
+{
+    auto thread_pool = std::make_unique<FiberThreadPool>(1, true);
+    auto group = thread_pool->create_fiber_group(4);
+    auto other = thread_pool->create_fiber_group(2);
+
+    std::atomic<bool> destroyed{false};
+    std::atomic<bool> gave_up{false};
+    auto const yield_until_destroyed = [&] {
+        auto const deadline = std::chrono::steady_clock::now() + give_up_after;
+        while (!destroyed) {
+            if (std::chrono::steady_clock::now() > deadline) {
+                gave_up = true;
+                return;
+            }
+            boost::this_fiber::yield();
+        }
+    };
+    // The thread is held while two tasks are queued and the other group's
+    // tasks are submitted. So the worker that held it runs both queued tasks,
+    // while those the tasks woke wait behind the other group's, which keep
+    // the thread from going idle.
+    std::latch release{1};
+    std::latch ran{2};
+    group->submit(0, [&] { release.wait(); });
+    group->submit(1, [&] { ran.count_down(); });
+    group->submit(2, [&] { ran.count_down(); });
+    other->submit(10, yield_until_destroyed);
+    other->submit(10, yield_until_destroyed);
+    release.count_down();
+    ran.wait();
+    group.reset();
+    destroyed = true;
+    other.reset();
+
+    EXPECT_FALSE(gave_up);
+}
+
+// A task submitted after destruction began does not run, so tasks that each
+// submit a successor do not keep the destructor from returning.
+TEST(FiberGroup, destruction_takes_no_new_tasks)
+{
+    auto thread_pool = std::make_unique<FiberThreadPool>(1, true);
+    auto group = thread_pool->create_fiber_group(2);
+
+    // reset() clears the pointer before the destructor runs
+    FiberGroup *const same_group = group.get();
+    auto const deadline = std::chrono::steady_clock::now() + give_up_after;
+    std::atomic<bool> gave_up{false};
+    std::function<void()> const submit_successor = [&] {
+        if (std::chrono::steady_clock::now() > deadline) {
+            gave_up = true;
+            return;
+        }
+        same_group->submit(0, submit_successor);
+    };
+    group->submit(0, submit_successor);
+    group.reset();
+
+    EXPECT_FALSE(gave_up);
+}
+
+// The submit() that hands a task to an idle worker can still be waking that
+// worker when the task has run, so the destructor destroys no worker before
+// its wake has returned. One destroyed sooner shows only under
+// ThreadSanitizer, as a race with the wake. Here this thread wakes the worker
+// and a task of another group destroys the group once the task runs.
+TEST(FiberGroup, destruction_destroys_no_worker_being_woken)
+{
+    auto thread_pool = std::make_unique<FiberThreadPool>(1, true);
+    auto group = thread_pool->create_fiber_group(1);
+    auto other = thread_pool->create_fiber_group(1);
+    // The other group's worker has started, on the pool's only thread, so
+    // the group's worker waits for a task by now and submit() wakes it
+
+    boost::fibers::promise<void> task_started;
+    std::atomic<bool> destroying{false};
+    std::latch destroyed{1};
+    other->submit(0, [&] {
+        task_started.get_future().wait();
+        destroying = true;
+        group.reset();
+        destroyed.count_down();
+    });
+    group->submit(1, [&] {
+        task_started.set_value();
+        // To the more urgent task above. Destruction then begins while this
+        // task runs, so its worker finishes without waiting for a task
+        // again: to wait, it would need the wake to have returned.
+        boost::this_fiber::yield();
+        EXPECT_TRUE(destroying);
+    });
+    // Before the group is destroyed, this thread does nothing the pool's
+    // thread could see, such as destroying the other group: ThreadSanitizer
+    // would take it to order the wake before the worker's destruction
+    destroyed.wait();
+    other.reset();
 }

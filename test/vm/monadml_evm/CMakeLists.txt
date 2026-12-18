@@ -27,6 +27,9 @@ if(NOT DUNE_RESULT EQUAL 0)
 endif()
 
 set(LIBMONADML_WORKING_DIR "${CMAKE_SOURCE_DIR}/third_party/monad-execution-specs")
+if(NOT EXISTS "${LIBMONADML_WORKING_DIR}/dune-project" OR NOT EXISTS "${LIBMONADML_WORKING_DIR}/third_party/evmc/include")
+    message(FATAL_ERROR "third_party/monad-execution-specs is not checked out; run: git submodule update --init --checkout third_party/monad-execution-specs && git -C third_party/monad-execution-specs submodule update --init third_party/evmc")
+endif()
 set(LIBMONADML_BUILD_DIR "${LIBMONADML_WORKING_DIR}/_build")
 set(LIBMONADML_EVM "${LIBMONADML_BUILD_DIR}/default/bindings/vm/libmonadml_evm.so")
 

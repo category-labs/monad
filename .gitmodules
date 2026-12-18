@@ -7,6 +7,7 @@
 [submodule "third_party/ethereum-tests"]
 	path = third_party/ethereum-tests
 	url = https://github.com/ethereum/tests
+	update = none
 [submodule "third_party/intx"]
 	path = third_party/intx
 	url = https://github.com/chfast/intx.git
@@ -59,6 +60,7 @@
 [submodule "third_party/monad-execution-specs"]
 	path = third_party/monad-execution-specs
 	url = https://github.com/category-labs/monad-execution-specs.git
+	update = none
 [submodule "third_party/aws-lc"]
 	path = third_party/aws-lc
 	url = https://github.com/aws/aws-lc.git

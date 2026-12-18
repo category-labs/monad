@@ -27,7 +27,16 @@ Execution has two kinds of dependencies on third-party libraries:
    git submodule update --init --recursive
    ```
 
-   after checking out this repository.
+   after checking out this repository. To also run Ethereum spec tests,
+   `execution-benchmarks`, or `MONAD_COMPILER_TESTING`, check out the skipped
+   test submodules explicitly (and re-run these commands when their pinned
+   commits change):
+
+   ```shell
+   git submodule update --init --checkout third_party/ethereum-tests
+   git submodule update --init --checkout third_party/monad-execution-specs
+   git -C third_party/monad-execution-specs submodule update --init third_party/evmc
+   ```
 
 2. **System**: some dependencies are expected to already be part of the
    system in a default location, i.e., they are expected to come from the

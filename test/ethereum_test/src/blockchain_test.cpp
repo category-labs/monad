@@ -852,7 +852,11 @@ void register_blockchain_tests_path(
     monad_event_ring const *const exec_event_ring)
 {
     namespace fs = std::filesystem;
-    MONAD_ASSERT(fs::exists(root));
+    MONAD_ASSERT_PRINTF(
+        fs::exists(root),
+        "test path %s does not exist (if missing ethereum-tests, run: git "
+        "submodule update --init --checkout third_party/ethereum-tests)",
+        root.c_str());
 
     auto register_test =
         [&root, &revision, vm_mode, enable_tracing, exec_event_ring](

@@ -67,7 +67,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Checkout monad-execution-specs
-        run: git submodule update --init third_party/monad-execution-specs
+        run: git submodule update --init --checkout --depth=1 third_party/monad-execution-specs
 
       - name: Build and cache `base_vm_test` stage
         uses: ./.github/actions/docker-stage

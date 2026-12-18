@@ -15,6 +15,7 @@
 
 #include "category/execution/monad/graph_eval/references.hpp"
 #include "category/execution/monad/graph_eval/scalar.hpp"
+#include "category/execution/monad/graph_eval/simd.hpp"
 #include <boost/outcome/success_failure.hpp>
 #include <category/core/assert.h>
 #include <category/core/likely.h>
@@ -35,6 +36,7 @@
 #include <array>
 #include <bit>
 #include <cstring>
+#include <immintrin.h>
 
 MONAD_GRAPH_EVAL_ANONYMOUS_NAMESPACE_BEGIN
 
@@ -130,7 +132,8 @@ struct AxisSplit
 };
 
 // TODO: revisit this
-AxisSplit split_at(Shape const &shape, size_t const axis)
+[[gnu::always_inline]]
+inline AxisSplit split_at(Shape const &shape, size_t const axis)
 {
     AxisSplit split{1, shape.dimensions()[axis], 1};
     for (size_t d = 0; d < axis; d++) {
@@ -146,10 +149,12 @@ AxisSplit split_at(Shape const &shape, size_t const axis)
 Result<void>
 gather(Tensor const &x, Tensor const &indices, size_t const axis, Tensor &out)
 {
-    size_t const size = dtype_size(x.type().dtype());
+    size_t const elt_size = dtype_size(x.type().dtype());
     AxisSplit const xs = split_at(x.type().shape(), axis);
-    uint64_t const slice = xs.inner * size;
+    uint64_t const slice_width = xs.inner * elt_size;
     uint64_t const count = indices.type().shape().size();
+    uint8_t const *const x_data = x.data();
+    uint8_t *const out_data = out.data();
     return visit_dtype(
         indices.type().dtype(), [&]<typename I>() -> Result<void> {
             auto const *const index = as_elements<I>(indices.data());
@@ -164,10 +169,22 @@ gather(Tensor const &x, Tensor const &indices, size_t const axis, Tensor &out)
                     // Checked to be in [0, length) above
                     auto const i = static_cast<uint64_t>(
                         static_cast<std::make_unsigned_t<I>>(I{index[k]}));
-                    std::memcpy(
-                        out.data() + (o * count + k) * slice,
-                        x.data() + (o * xs.length + i) * slice,
-                        slice);
+
+                    size_t j = 0;
+                    uint8_t const *const src =
+                        x_data + (o * xs.length + i) * slice_width;
+                    uint8_t *const dst =
+                        out_data + (o * count + k) * slice_width;
+                    // GCC won't inline a call to std::memcpy here
+                    while (j + VECTOR_WIDTH <= slice_width) {
+                        __m512i vec = _mm512_loadu_si512(src + j);
+                        _mm512_storeu_si512(dst + j, vec);
+                        j += VECTOR_WIDTH;
+                    }
+                    while (j < slice_width) {
+                        dst[j] = src[j];
+                        j += 1;
+                    }
                 }
             }
             return outcome::success();

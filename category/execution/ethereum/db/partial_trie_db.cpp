@@ -65,13 +65,21 @@ MONAD_NAMESPACE_BEGIN
 std::optional<Account> PartialTrieDb::read_account(Address const &addr)
 {
     auto const key = keccak256(addr.bytes);
+    // Reuse the storage root found by this account lookup for later slot reads.
     return match(
         trie_.find_original(trie_.root, mpt::NibblesView{key}),
         Cases{
-            [](mpt::NullView) -> std::optional<Account> {
+            [&](mpt::NullView) -> std::optional<Account> {
+                // Cache absence too, so slot reads need not repeat this lookup.
+                storage_memo_address_ = addr;
+                storage_memo_root_ = mpt::NULL_ID;
+                storage_memo_valid_ = true;
                 return std::nullopt;
             },
-            [](mpt::AccountLeafView l) -> std::optional<Account> {
+            [&](mpt::AccountLeafView l) -> std::optional<Account> {
+                storage_memo_address_ = addr;
+                storage_memo_root_ = l.storage();
+                storage_memo_valid_ = true;
                 return l.account();
             },
             [](auto) -> std::optional<Account> {
@@ -82,15 +90,24 @@ std::optional<Account> PartialTrieDb::read_account(Address const &addr)
 bytes32_t PartialTrieDb::read_storage(
     Address const &addr, Incarnation, bytes32_t const &slot)
 {
-    auto const akey = keccak256(addr.bytes);
-    auto const sroot = match(
-        trie_.find_original(trie_.root, mpt::NibblesView{akey}),
-        Cases{
-            [](mpt::NullView) { return mpt::NULL_ID; },
-            [](mpt::AccountLeafView l) { return l.storage(); },
-            [](auto) -> mpt::NodeId {
-                MONAD_ABORT("incorrect node type returned in read_storage");
-            }});
+    mpt::NodeId sroot;
+    if (storage_memo_valid_ && storage_memo_address_ == addr) {
+        sroot = storage_memo_root_;
+    }
+    else {
+        auto const akey = keccak256(addr.bytes);
+        sroot = match(
+            trie_.find_original(trie_.root, mpt::NibblesView{akey}),
+            Cases{
+                [](mpt::NullView) { return mpt::NULL_ID; },
+                [](mpt::AccountLeafView l) { return l.storage(); },
+                [](auto) -> mpt::NodeId {
+                    MONAD_ABORT("incorrect node type returned in read_storage");
+                }});
+        storage_memo_address_ = addr;
+        storage_memo_root_ = sroot;
+        storage_memo_valid_ = true;
+    }
 
     if (sroot == mpt::NULL_ID) {
         return bytes32_t{};

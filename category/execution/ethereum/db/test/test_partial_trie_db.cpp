@@ -183,6 +183,45 @@ TEST(PartialTrieDb, Read_LeafWitness_FoundAndAbsent)
     EXPECT_EQ(db->read_storage(ADDR_X, Incarnation{0, 0}, SLOT_1), bytes32_t{});
 }
 
+TEST(PartialTrieDb, Read_StorageAfterAccountReads)
+{
+    // Account and slot reads remember the last account's storage root. A slot
+    // read must use the root of the account it names, whichever account was
+    // read before it.
+    Account const x{.balance = 1, .nonce = 1};
+    Account const y{.balance = 2, .nonce = 2};
+    byte_string buf = empty_blob();
+    mpt::NodeId const storage = append_branch_over(
+        buf,
+        {{keccak256(SLOT_1.bytes),
+          [&](mpt::NibblesView const path) {
+              mpt::append_storage(buf, path, VAL_1);
+          }},
+         {keccak256(SLOT_2.bytes), [&](mpt::NibblesView const path) {
+              mpt::append_storage(buf, path, VAL_2);
+          }}});
+    mpt::NodeId const root = append_branch_over(
+        buf,
+        {{keccak256(ADDR_X.bytes),
+          [&](mpt::NibblesView const path) {
+              mpt::append_acct(buf, storage, x, path);
+          }},
+         {keccak256(ADDR_Y.bytes), [&](mpt::NibblesView const path) {
+              mpt::append_acct(buf, mpt::NULL_ID, y, path);
+          }}});
+    TestDb db{with_root(std::move(buf), root)};
+
+    ASSERT_TRUE(db->read_account(ADDR_X).has_value());
+    EXPECT_EQ(db->read_storage(ADDR_X, Incarnation{0, 0}, SLOT_1), VAL_1);
+    EXPECT_EQ(db->read_storage(ADDR_X, Incarnation{0, 0}, SLOT_2), VAL_2);
+    ASSERT_TRUE(db->read_account(ADDR_Y).has_value());
+    EXPECT_EQ(db->read_storage(ADDR_X, Incarnation{0, 0}, SLOT_1), VAL_1);
+    EXPECT_EQ(db->read_storage(ADDR_Y, Incarnation{0, 0}, SLOT_1), bytes32_t{});
+    EXPECT_EQ(db->read_account(ADDR_Z), std::nullopt);
+    EXPECT_EQ(db->read_storage(ADDR_Z, Incarnation{0, 0}, SLOT_1), bytes32_t{});
+    EXPECT_EQ(db->read_storage(ADDR_X, Incarnation{0, 0}, SLOT_2), VAL_2);
+}
+
 TEST(PartialTrieDb, ReadCode_PresentAndMissing)
 {
     byte_string const code1{

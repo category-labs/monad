@@ -588,3 +588,51 @@ TEST(OffsetTrie, UpdateBelowBlobExtensionMatchesBlob)
     byte_string const after = blob(v2);
     EXPECT_EQ(store.state_root(), OffsetTrie{after}.state_root());
 }
+
+TEST(OffsetTrie, UpdateBelowBlobBranchesMatchesBlob)
+{
+    // Root: a branch whose child 1 is a branch over storage leaves at 2 and
+    // 3, and whose child 5 is a storage leaf. Descending through original
+    // branches, the upserts cross two levels to a leaf, one level to a leaf,
+    // then one level to a missing child. Each branch they cross must drop its
+    // primed hash, which the root after each upsert checks.
+    bytes32_t const ka = make_key(0x12, 0x34);
+    bytes32_t const kb = make_key(0x13, 0x56);
+    bytes32_t const kc = make_key(0x50, 0x78);
+    bytes32_t const kd = make_key(0x14, 0x9a);
+    bytes32_t v1{};
+    v1.bytes[31] = 0x11;
+    bytes32_t v2{};
+    v2.bytes[31] = 0x22;
+    // The blob after the first `updated` upserts.
+    auto const blob = [&](unsigned const updated) {
+        std::vector<uint8_t> const na = key_nibbles(ka);
+        std::vector<uint8_t> const nb = key_nibbles(kb);
+        std::vector<uint8_t> const nc = key_nibbles(kc);
+        std::vector<uint8_t> const nd = key_nibbles(kd);
+        BlobBuilder bb;
+        std::array<uint32_t, 16> inner{};
+        inner[2] =
+            bb.storage_leaf({na.begin() + 2, na.end()}, updated > 0 ? v2 : v1);
+        inner[3] = bb.storage_leaf({nb.begin() + 2, nb.end()}, v1);
+        if (updated > 2) {
+            inner[4] = bb.storage_leaf({nd.begin() + 2, nd.end()}, v2);
+        }
+        std::array<uint32_t, 16> root{};
+        root[1] = bb.branch(inner);
+        root[5] =
+            bb.storage_leaf({nc.begin() + 1, nc.end()}, updated > 1 ? v2 : v1);
+        return bb.finalize(bb.branch(root));
+    };
+
+    byte_string const before = blob(0);
+    OffsetTrie store{before};
+    std::array<bytes32_t, 3> const keys{ka, kc, kd};
+    for (unsigned i = 0; i < keys.size(); ++i) {
+        auto const [leaf, path] =
+            store.upsert_node(store.root, key_view(keys[i]));
+        store.put_storage(leaf, mpt::NibblesView{path}, v2);
+        byte_string const after = blob(i + 1);
+        EXPECT_EQ(store.state_root(), OffsetTrie{after}.state_root()) << i;
+    }
+}

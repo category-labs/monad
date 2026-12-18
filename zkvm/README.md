@@ -18,6 +18,7 @@ zkvm/
 │   ├── build_identity.cpp  # the ELF's commit marker
 │   ├── execute_block.cpp
 │   ├── keccak_accel.hpp    # Keccak-256 over a backend's Keccak-f
+│   ├── witness_codes.hpp   # where a backend keeps the witness bytecodes
 │   ├── x86/                # x86 backend: test runner, Keccak entry points, tests
 │   ├── zisk/               # ZisK backend: Keccak entry points
 │   ├── test/               # tests of the shadow headers, run on the host and in ZisK

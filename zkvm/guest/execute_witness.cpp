@@ -18,6 +18,7 @@
 #include <zkvm/guest/keccak_accel.hpp>
 #include <zkvm/guest/map_hash.hpp>
 #include <zkvm/guest/witness_block_hash_buffer.hpp>
+#include <zkvm/guest/witness_codes.hpp>
 
 #include <category/core/assert.h>
 #include <category/core/byte_string.hpp>
@@ -71,9 +72,8 @@ extern "C" void monad_zkvm_execute_witness(void)
         monad::keccak256(monad::rlp::encode_block_header(block.header));
     monad::seed_map_hash(block_hash.bytes);
 
+    monad::vm::VM vm;
     monad::CodeIndex code_index;
-    // Reserve initial capacity to avoid rehashes while indexing bytecodes.
-    code_index.reserve(512);
     {
         monad::byte_string_view codes = witness.value().encoded_codes;
         while (!codes.empty()) {
@@ -82,7 +82,7 @@ extern "C" void monad_zkvm_execute_witness(void)
             // Hash the intercode's existing aligned copy: witness slices may
             // be misaligned. Keccak's 136-byte blocks keep word loads aligned,
             // and no additional copy is needed.
-            auto const code = monad::vm::make_shared_intercode(bytes.value());
+            auto code = monad::vm::make_shared_intercode(bytes.value());
             // Check alignment and, in debug builds, unchanged bytecode.
             // The hash excludes the surrounding padding.
             MONAD_ASSERT((reinterpret_cast<uintptr_t>(code->code()) & 7) == 0);
@@ -93,7 +93,7 @@ extern "C" void monad_zkvm_execute_witness(void)
             monad::bytes32_t code_hash;
             monad_keccak256_nomemo(
                 code->code(), bytes.value().size(), code_hash.bytes);
-            code_index.emplace(code_hash, code);
+            monad::add_witness_code(vm, code_index, code_hash, std::move(code));
         }
     }
 
@@ -145,7 +145,6 @@ extern "C" void monad_zkvm_execute_witness(void)
     }
 
     monad::EthereumMainnet const chain;
-    monad::vm::VM vm;
     pdb.set_block_and_prefix(block.header.number, monad::bytes32_t{});
 
     monad::EvmRevision const rev =

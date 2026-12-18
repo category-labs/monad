@@ -581,7 +581,8 @@ else()
     # guest objects and the tests.
     add_library(monad-zkvm-x86-backend OBJECT
         "${CMAKE_CURRENT_SOURCE_DIR}/x86/keccak.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/x86/map_hash.cpp")
+        "${CMAKE_CURRENT_SOURCE_DIR}/x86/map_hash.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/x86/witness_codes.cpp")
     monad_compile_options(monad-zkvm-x86-backend)
     target_link_libraries(monad-zkvm-x86-backend PRIVATE monad_execution)
 
@@ -645,12 +646,14 @@ add_library(monad-zkvm-guest OBJECT
 monad_compile_options(monad-zkvm-guest)
 target_link_libraries(monad-zkvm-guest PRIVATE zkevm-standards)
 # Each backend's keccak.cpp instantiates keccak_accel.hpp with its Keccak-f,
-# and its map_hash.cpp defines seed_map_hash. On x86 they are the
-# monad-zkvm-x86-backend objects, which the runner links alongside.
+# its map_hash.cpp defines seed_map_hash, and its witness_codes.cpp defines
+# add_witness_code. On x86 they are the monad-zkvm-x86-backend objects, which
+# the runner links alongside.
 if(DEFINED MONAD_ZKVM_GUEST_TARGET)
     target_sources(monad-zkvm-guest PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/${MONAD_ZKVM_GUEST_TARGET}/keccak.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/${MONAD_ZKVM_GUEST_TARGET}/map_hash.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/${MONAD_ZKVM_GUEST_TARGET}/witness_codes.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/build_identity.cpp")
     if(MONAD_ZKVM_UINT256_SELFTEST)
         target_compile_definitions(monad-zkvm-guest

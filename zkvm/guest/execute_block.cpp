@@ -38,6 +38,7 @@
 #include <category/execution/ethereum/db/ordered_trie.hpp>
 #include <category/execution/ethereum/execute_block_header.hpp>
 #include <category/execution/ethereum/execute_transaction.hpp>
+#include <category/execution/ethereum/execution_header.hpp>
 #include <category/execution/ethereum/metrics/block_metrics.hpp>
 #include <category/execution/ethereum/process_requests.hpp>
 #include <category/execution/ethereum/state2/block_state.hpp>
@@ -204,6 +205,8 @@ Result<bytes32_t> execute_block_zkvm(
     // block_gas_used stays within the block limit and subtraction cannot wrap.
     uint64_t block_gas_used = 0;
 
+    ExecutionHeader const header{block.header, chain};
+
     for (uint64_t i = 0; i < block.transactions.size(); ++i) {
         if (MONAD_UNLIKELY(
                 block.transactions[i].gas_limit >
@@ -219,7 +222,7 @@ Result<bytes32_t> execute_block_zkvm(
             block.transactions[i],
             senders[i],
             authorities[i],
-            block.header,
+            header,
             block_hash_buffer,
             block_state,
             metrics,
@@ -250,7 +253,7 @@ Result<bytes32_t> execute_block_zkvm(
                 chain,
                 state,
                 block_hash_buffer,
-                block.header,
+                header,
                 state_tracer,
                 chain_ctx,
                 receipts));

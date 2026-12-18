@@ -96,7 +96,7 @@ TYPED_TEST(MonadTraitsTest, mip11_fork)
         tx,
         from,
         {},
-        header,
+        ExecutionHeader{header, chain},
         block_hash_buffer,
         bs,
         metrics,

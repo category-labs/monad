@@ -51,62 +51,22 @@ struct CompactionTest
     : public monad::test::FillDBWithChunksGTest<
           monad::test::FillDBWithChunksConfig{.chunks_to_fill = CHUNKS_TO_FILL}>
 {
-};
-
-TEST_F(CompactionTest, first_chunk_is_compacted)
-{
-    std::vector<Update> updates;
-    auto const fast_list_ids = state()->fast_list_ids();
-    for (auto const &i : state()->keys) {
-        if (i.second > fast_list_ids[0].first) {
-            break;
-        }
-        updates.push_back(make_update(i.first, UpdateList{}));
-    }
-    std::cout << "Erasing the first " << updates.size()
-              << " inserted keys, which should enable the whole of the "
-                 "first block to be compacted away."
-              << std::endl;
-    UpdateList update_ls;
-    for (auto &i : updates) {
-        update_ls.push_front(i);
-    }
-    state()->root = state()->aux.do_update(
-        std::move(state()->root),
-        state()->sm,
-        std::move(update_ls),
-        state()->version++,
-        /*compaction=*/false,
-        /*can_write_to_fast=*/true,
-        /*write_root=*/true,
-        timeline_id::primary);
-    std::cout << "\nBefore compaction:";
-    state()->print(std::cout);
-    // TODO DO COMPACTION
-    // TODO CHECK POOL'S FIRST CHUNK WAS DEFINITELY RELEASED
-}
-
-TEST_F(CompactionTest, last_upsert_stats_isolates_the_latest_upsert)
-{
-    auto &aux = state()->aux;
-    // The fixture has already run many upserts, so the lifetime totals start
-    // well above zero, which is what makes the isolation checks meaningful.
-    ASSERT_GT(aux.stats_snapshot().nodes_created_or_updated, 0u);
-
-    auto const erase_keys = [&](size_t const first, size_t const count) {
+    // Erases the first `count` keys in one upsert that does not compact. The
+    // suite shares one trie and an erase must name a key the trie holds, so
+    // the erased keys also leave the fixture's list.
+    static void erase_first_keys(size_t const count)
+    {
+        auto &keys = state()->keys;
         std::vector<Update> updates;
         updates.reserve(count);
         for (size_t i = 0; i < count; ++i) {
-            updates.push_back(
-                make_update(state()->keys[first + i].first, UpdateList{}));
+            updates.push_back(make_update(keys[i].first, UpdateList{}));
         }
         UpdateList ls;
         for (auto &update : updates) {
             ls.push_front(update);
         }
-        // compaction=false also pins that the per-upsert delta advances on
-        // upserts that never reach the compaction code.
-        state()->root = aux.do_update(
+        state()->root = state()->aux.do_update(
             std::move(state()->root),
             state()->sm,
             std::move(ls),
@@ -115,13 +75,46 @@ TEST_F(CompactionTest, last_upsert_stats_isolates_the_latest_upsert)
             /*can_write_to_fast=*/true,
             /*write_root=*/true,
             timeline_id::primary);
-    };
+        keys.erase(
+            keys.begin(), keys.begin() + static_cast<std::ptrdiff_t>(count));
+    }
+};
 
+TEST_F(CompactionTest, first_chunk_is_compacted)
+{
+    auto const fast_list_ids = state()->fast_list_ids();
+    size_t count = 0;
+    for (auto const &i : state()->keys) {
+        if (i.second > fast_list_ids[0].first) {
+            break;
+        }
+        ++count;
+    }
+    std::cout << "Erasing the first " << count
+              << " inserted keys, which should enable the whole of the "
+                 "first block to be compacted away."
+              << std::endl;
+    erase_first_keys(count);
+    std::cout << "\nBefore compaction:";
+    state()->print(std::cout);
+    // TODO DO COMPACTION
+    // TODO CHECK POOL'S FIRST CHUNK WAS DEFINITELY RELEASED
+}
+
+TEST_F(CompactionTest, last_upsert_stats_isolates_the_latest_upsert)
+{
+    auto const &aux = state()->aux;
+    // The fixture has already run many upserts, so the lifetime totals start
+    // well above zero, which is what makes the isolation checks meaningful.
+    ASSERT_GT(aux.stats_snapshot().nodes_created_or_updated, 0u);
+
+    // Erasing without compaction also pins that the per-upsert delta advances
+    // on upserts that never reach the compaction code.
     auto const lifetime_before = aux.stats_snapshot();
-    erase_keys(0, 4);
+    erase_first_keys(4);
     auto const lifetime_first = aux.stats_snapshot();
     auto const delta_first = aux.last_upsert_stats();
-    erase_keys(4, 4);
+    erase_first_keys(4);
     auto const lifetime_second = aux.stats_snapshot();
     auto const delta_second = aux.last_upsert_stats();
 
@@ -164,20 +157,9 @@ TEST_F(CompactionTest, an_upsert_publishes_lifetime_totals_to_the_sidecar)
     auto const clear_publisher = monad::make_scope_exit(
         [&]() noexcept { aux.set_stats_publisher(nullptr); });
 
-    auto erase = make_update(state()->keys[0].first, UpdateList{});
-    UpdateList ls;
-    ls.push_front(erase);
-    // compaction=false: the sidecar has to be written by every upsert, not
-    // only by those that reach the compaction code.
-    state()->root = aux.do_update(
-        std::move(state()->root),
-        state()->sm,
-        std::move(ls),
-        state()->version++,
-        /*compaction=*/false,
-        /*can_write_to_fast=*/true,
-        /*write_root=*/true,
-        timeline_id::primary);
+    // Erasing without compaction: the sidecar has to be written by every
+    // upsert, not only by those that reach the compaction code.
+    erase_first_keys(1);
 
     auto const reader = DbStatsReader::open(path);
     ASSERT_TRUE(reader.has_value());

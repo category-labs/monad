@@ -477,6 +477,49 @@ TEST(OffsetTrie, HashSingleStorageLeaf)
     EXPECT_EQ(store.state_root(), oracle_hash(oracle_storage_leaf(nibs, v)));
 }
 
+// Compare the optimized word scan with the oracle's byte-at-a-time
+// zeroless_view, through the complete storage-leaf RLP encoding.
+TEST(OffsetTrie, StorageLeadingZerosMatchIndependentEncoding)
+{
+    std::vector<uint8_t> const path = key_nibbles(make_key(0x12, 0x34));
+    mpt::Nibbles const packed_path = nibs_to_path(path);
+    auto const check_value = [&](bytes32_t const &value) {
+        bytes32_t const expected =
+            oracle_hash(oracle_storage_leaf(path, value));
+        BlobBuilder builder;
+        uint32_t const leaf = builder.storage_leaf(path, value);
+        byte_string const blob = builder.finalize(leaf);
+        OffsetTrie store{blob};
+        EXPECT_EQ(store.state_root(), expected); // constructor priming
+        NodeId const fresh =
+            store.put_storage(NULL_ID, mpt::NibblesView{packed_path}, value);
+        EXPECT_EQ(store.hash(fresh), expected); // uncached mutation path
+    };
+
+    check_value(bytes32_t{}); // all four words are zero
+    for (unsigned first_byte = 0; first_byte < 32; ++first_byte) {
+        SCOPED_TRACE(first_byte);
+        // Every possible number of leading zero bits inside the first
+        // nonzero byte: division by eight must never discard that byte.
+        for (unsigned first_bit = 0; first_bit < 8; ++first_bit) {
+            SCOPED_TRACE(first_bit);
+            for (bool const patterned_tail : {false, true}) {
+                SCOPED_TRACE(patterned_tail);
+                bytes32_t value{};
+                value.bytes[first_byte] =
+                    static_cast<unsigned char>(1u << first_bit);
+                if (patterned_tail) {
+                    for (unsigned i = first_byte + 1; i < 32; ++i) {
+                        value.bytes[i] =
+                            static_cast<unsigned char>(i * 37 + 11);
+                    }
+                }
+                check_value(value);
+            }
+        }
+    }
+}
+
 TEST(OffsetTrie, HashBranchWithDigest)
 {
     bytes32_t v1{};
@@ -561,6 +604,64 @@ TEST(OffsetTrie, HashBranchWithAdjacentDigests)
     bytes32_t const want = oracle_hash(rlp::encode_list2(body));
 
     EXPECT_EQ(store.state_root(), want);
+}
+
+// Exercise both priming and recomputation: state_root() alone would reuse
+// the root hash computed by the constructor and miss the non-priming path.
+TEST(OffsetTrie, DigestRunBoundariesMatchIndependentEncoding)
+{
+    // D = digest, L = ordinary storage leaf, . = absent child.
+    // The first digest starts at HEADER_LEN, below HASH_RLP_LEN: subtracting
+    // the expected preceding offset wraps, but must still copy one digest.
+    for (char const *const layout :
+         {"D...............", // single digest at the array boundary
+          "...............D", // single digest at the other boundary
+          "DDD.............", // run reaches child zero
+          ".............DDD", // run reaches child fifteen
+          "DD.DD...........", // absent child interrupts a run
+          "DDLDD...........", // ordinary child interrupts a run
+          "DDDDDDDDDDDDDDDD"}) {
+        SCOPED_TRACE(layout);
+        BlobBuilder builder;
+        std::array<uint32_t, 16> children{};
+        std::array<byte_string, 16> references;
+        bytes32_t value{};
+        value.bytes[31] = 0x11;
+        for (unsigned i = 0; i < children.size(); ++i) {
+            if (layout[i] == 'D') {
+                bytes32_t digest{};
+                // Distinct bytes detect skipped, reversed or duplicated refs.
+                std::memset(digest.bytes, static_cast<int>(i + 1), 32);
+                children[i] = builder.digest(digest);
+                references[i] = rlp::encode_string2({digest.bytes, 32});
+            }
+            else if (layout[i] == 'L') {
+                children[i] = builder.storage_leaf({0xa}, value);
+                references[i] = oracle_ref(oracle_storage_leaf({0xa}, value));
+            }
+            else {
+                references[i] = rlp::EMPTY_STRING;
+            }
+        }
+        uint32_t const root = builder.branch(children);
+        byte_string const blob = builder.finalize(root);
+        byte_string body;
+        for (auto const &reference : references) {
+            body += reference;
+        }
+        body += rlp::EMPTY_STRING;
+        bytes32_t const expected = oracle_hash(rlp::encode_list2(body));
+
+        OffsetTrie store{blob};
+        EXPECT_EQ(store.state_root(), expected); // priming_pass = true
+
+        std::array<node_id_wire_t, 16> wire_children{};
+        for (unsigned i = 0; i < children.size(); ++i) {
+            wire_children[i] = children[i];
+        }
+        NodeId const uncached = store.put_branch(NULL_ID, wire_children);
+        EXPECT_EQ(store.hash(uncached), expected); // priming_pass = false
+    }
 }
 
 // ── mutation: build the trie from scratch via upsert/erase, check state_root

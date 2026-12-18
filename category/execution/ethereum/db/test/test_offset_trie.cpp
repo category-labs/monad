@@ -42,6 +42,65 @@ using namespace monad::mpt;
 
 namespace
 {
+    // Independent traversal: consume one nibble and compare leaves nibble by
+    // nibble.
+    NodeViewBase reference_find_storage(OffsetTrie const &trie, NibblesView key)
+    {
+        NodeId id = trie.root;
+        while (id != NULL_ID) {
+            auto const node = trie.get_original(id);
+            // Typed views are only handed out by match. Each case returns the
+            // answer, or moves to the next node and returns nullopt.
+            std::optional<NodeViewBase> const found = match(
+                node,
+                Cases{
+                    [&](BranchView const branch)
+                        -> std::optional<NodeViewBase> {
+                        if (key.nibble_size() == 0) {
+                            return trie.empty();
+                        }
+                        id = branch.child(key.get(0));
+                        key = key.substr(1);
+                        return std::nullopt;
+                    },
+                    [&](ExtView const ext) -> std::optional<NodeViewBase> {
+                        auto const path = ext.path();
+                        if (path.nibble_size() > key.nibble_size()) {
+                            return trie.empty();
+                        }
+                        for (unsigned i = 0; i < path.nibble_size(); ++i) {
+                            if (path.get(i) != key.get(i)) {
+                                return trie.empty();
+                            }
+                        }
+                        key = key.substr(path.nibble_size());
+                        id = ext.child();
+                        return std::nullopt;
+                    },
+                    [&](StorageLeafView const leaf)
+                        -> std::optional<NodeViewBase> {
+                        auto const path = leaf.path();
+                        if (path.nibble_size() != key.nibble_size()) {
+                            return trie.empty();
+                        }
+                        for (unsigned i = 0; i < path.nibble_size(); ++i) {
+                            if (path.get(i) != key.get(i)) {
+                                return trie.empty();
+                            }
+                        }
+                        return node;
+                    },
+                    // The tests build no other node kind.
+                    [&](auto) -> std::optional<NodeViewBase> {
+                        return trie.empty();
+                    }});
+            if (found) {
+                return *found;
+            }
+        }
+        return trie.empty();
+    }
+
     mpt::Nibbles nibs_to_path(std::vector<uint8_t> const &nibs)
     {
         mpt::Nibbles p{nibs.size()};
@@ -602,4 +661,122 @@ TEST(OffsetTrie, UpsertAccountWithStorage)
     EXPECT_EQ(
         store.state_root(),
         oracle_hash(oracle_account_leaf(key_view(akey), arlp)));
+}
+
+// Compare lookups with an independent nibble-by-nibble traversal.
+TEST(OffsetTrie, FindOriginalMatchesScalarTraversal)
+{
+    for (unsigned const depth : {1u, 2u, 3u, 4u}) {
+        for (unsigned const extension_length : {0u, 1u, 2u}) {
+            SCOPED_TRACE(
+                ::testing::Message()
+                << "depth=" << depth
+                << " extension_length=" << extension_length);
+            byte_string blob{'M', 'Z', 'W', 1, 0, 0, 0, 0};
+            alignas(8) unsigned char key_bytes[32];
+            std::memset(key_bytes, 0x12, sizeof(key_bytes));
+            NibblesView const key{0, 64, key_bytes};
+            Nibbles leaf_path{64 - depth - extension_length};
+            for (unsigned i = 0; i < leaf_path.nibble_size(); ++i) {
+                leaf_path.set(i, key.get(depth + extension_length + i));
+            }
+            auto root = static_cast<node_id_wire_t>(blob.size());
+            append_storage(blob, NibblesView{leaf_path}, bytes32_t{});
+            // The high padding nibble of an odd path's first byte is not part
+            // of the authenticated path. The byte follows the tag, the 32-byte
+            // value and the nibble count.
+            if (leaf_path.nibble_size() % 2 != 0) {
+                blob[static_cast<uint32_t>(root) + 34] |= 0xf0;
+            }
+            if (extension_length != 0) {
+                node_id_wire_t const child = root;
+                root = static_cast<node_id_wire_t>(blob.size());
+                append_ext(blob, key.substr(depth, extension_length), child);
+            }
+            for (unsigned level = depth; level-- > 0;) {
+                std::array<node_id_wire_t, 16> children{};
+                children[key.get(level)] = root;
+                root = static_cast<node_id_wire_t>(blob.size());
+                append_branch(blob, children);
+            }
+            auto const root_offset = static_cast<uint32_t>(root);
+            std::memcpy(blob.data() + 4, &root_offset, sizeof(root_offset));
+            OffsetTrie const trie{blob};
+            // One mismatch at every position, then an exact match.
+            // Branch mismatches cover missing high- and low-nibble children.
+            for (unsigned mismatch = 0; mismatch <= 64; ++mismatch) {
+                SCOPED_TRACE(mismatch);
+                alignas(8) unsigned char query_bytes[32];
+                std::memcpy(query_bytes, key_bytes, sizeof(key_bytes));
+                if (mismatch < 64) {
+                    set_nibble(
+                        query_bytes, mismatch, (key.get(mismatch) + 1) % 16);
+                }
+                NibblesView const query{0, 64, query_bytes};
+                auto const expected = reference_find_storage(trie, query);
+                auto const actual = trie.find_original(trie.root, query);
+                EXPECT_EQ(actual.bytes(), expected.bytes());
+                EXPECT_EQ(actual.tag(), mismatch == 64 ? LEAF_STORAGE : EMPTY);
+            }
+        }
+    }
+}
+
+TEST(OffsetTrie, UpsertExactMatchAtOddDepth)
+{
+    byte_string const blob = empty_blob();
+    OffsetTrie trie{blob};
+    bytes32_t const first_key = make_key(0x12, 0x34);
+    bytes32_t const other_key = make_key(0x32, 0x34);
+    auto const insert = [&](bytes32_t const &key, Account const &account) {
+        auto const [leaf, path] = upsert_account(trie, key_view(key));
+        trie.put_acct(leaf, NibblesView{path}, account, NULL_ID);
+        return leaf;
+    };
+    Account first_account{};
+    first_account.balance = 5;
+    insert(first_key, first_account);
+    Account other_account{};
+    other_account.balance = 9;
+    insert(other_key, other_account);
+
+    // The root branch consumes one nibble, leaving an odd-depth leaf match.
+    // Typed views are only handed out by match, so read through it.
+    NodeId const original_leaf = match(
+        trie.get_current(trie.root),
+        Cases{
+            [](BranchView const branch) { return branch.child(1); },
+            [](auto) { return NULL_ID; }});
+    EXPECT_EQ(
+        match(
+            trie.get_current(original_leaf),
+            Cases{
+                [](AccountLeafView const leaf) -> unsigned {
+                    return leaf.path().nibble_size();
+                },
+                [](auto) -> unsigned { return 0; }}),
+        63);
+    auto const [leaf, path] = upsert_account(trie, key_view(first_key));
+    EXPECT_EQ(leaf, original_leaf);
+    EXPECT_EQ(NibblesView{path}, key_view(first_key).substr(1));
+    first_account.balance = 7;
+    trie.put_acct(leaf, NibblesView{path}, first_account, NULL_ID);
+
+    // Compare against independent account/branch RLP encodings after overwrite.
+    byte_string branch_payload;
+    for (unsigned child = 0; child < 16; ++child) {
+        if (child == 1 || child == 3) {
+            auto const &key = child == 1 ? first_key : other_key;
+            auto const &account = child == 1 ? first_account : other_account;
+            branch_payload += oracle_ref(oracle_account_leaf(
+                key_view(key).substr(1),
+                rlp::encode_account(account, NULL_ROOT)));
+        }
+        else {
+            branch_payload += rlp::EMPTY_STRING;
+        }
+    }
+    branch_payload += rlp::EMPTY_STRING;
+    EXPECT_EQ(
+        trie.state_root(), oracle_hash(rlp::encode_list2(branch_payload)));
 }

@@ -193,6 +193,42 @@ OffsetTrie::try_find_original(NodeId id, KeyCursor key) const
     // from a blob node, so it is a blob offset.
     MONAD_ASSERT(!is_overlay_id(id));
     NodeViewBase node = get_original(id);
+    // Walk consecutive branches using both nibbles of each key byte, then
+    // advance the cursor once and let the general loop handle other nodes.
+    if (key.position() == 0 && key.end() == MAX_PATH_NIBBLES) {
+        unsigned char const *const key_bytes = key.data();
+        unsigned char const *key_byte_cursor = key_bytes;
+        // Set if we stop after consuming only the current byte's high nibble.
+        unsigned consumed_high_nibble = 0;
+        while (id != NULL_ID) {
+            if (node.tag() != BRANCH) {
+                break;
+            }
+            if (key_byte_cursor ==
+                key_bytes + MAX_PATH_NIBBLES / 2) { // no value at a branch
+                return found;
+            }
+            unsigned const key_byte = *key_byte_cursor;
+            // The high nibble selects the first child.
+            id = BranchView{node}.child(key_byte >> 4);
+            if (id == NULL_ID) {
+                return found;
+            }
+            node = get_original(id);
+            if (node.tag() != BRANCH) {
+                consumed_high_nibble = 1;
+                break;
+            }
+            // If that child is also a branch, use the same byte's low nibble.
+            id = BranchView{node}.child(key_byte & 0xf);
+            node = get_original(id);
+            ++key_byte_cursor;
+        }
+        // Skip two nibbles per consumed byte, plus the high nibble if needed.
+        key.skip(
+            2 * static_cast<unsigned>(key_byte_cursor - key_bytes) +
+            consumed_high_nibble);
+    }
     while (id != NULL_ID) {
         // Test the common branch case before the general tag dispatch.
         if (MONAD_LIKELY(node.tag() == BRANCH)) {

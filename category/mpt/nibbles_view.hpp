@@ -22,6 +22,7 @@
 #include <category/mpt/config.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <compare>
 #include <concepts>
 #include <cstdint>
@@ -374,7 +375,8 @@ operator<=>(NibblesView const &a, NibblesView const &b)
 
 // Writes `src` into `dest` starting at nibble `dest_nibble`. The half-byte
 // before an odd `dest_nibble` is preserved; if the write ends mid-byte, the
-// rest of that byte is zeroed. The caller guarantees the room.
+// rest of that byte is zeroed. The caller guarantees the room; `src` and
+// `dest` must not overlap.
 constexpr void copy_nibbles(
     unsigned char *const dest, unsigned const dest_nibble,
     NibblesView const src) noexcept
@@ -398,10 +400,36 @@ constexpr void copy_nibbles(
         i += 2 * bytes;
     }
     else {
-        for (; i + 1 < end; i += 2) {
-            *out++ = static_cast<unsigned char>(
-                (in[i / 2] << 4) | (in[i / 2 + 1] >> 4));
+        // Each output byte takes the low nibble of one input byte and the
+        // high nibble of the next. From eight output bytes on, a big-endian
+        // word of eight input bytes, shifted by a nibble, takes the next
+        // byte's high nibble; the last word may overlap the previous one,
+        // whose bytes it rewrites unchanged.
+        unsigned const bytes = (end - i) / 2;
+        unsigned char const *const from = in + i / 2;
+        if (bytes >= 8) {
+            static_assert(std::endian::native == std::endian::little);
+            unsigned const last = bytes - 8;
+            for (unsigned k = 0;; k = std::min(k + 8, last)) {
+                uint64_t word;
+                std::memcpy(&word, from + k, sizeof(word));
+                word = std::byteswap(
+                    (std::byteswap(word) << 4) |
+                    (static_cast<uint64_t>(from[k + 8]) >> 4));
+                std::memcpy(out + k, &word, sizeof(word));
+                if (k == last) {
+                    break;
+                }
+            }
         }
+        else {
+            for (unsigned k = 0; k < bytes; ++k) {
+                out[k] = static_cast<unsigned char>(
+                    (from[k] << 4) | (from[k + 1] >> 4));
+            }
+        }
+        out += bytes;
+        i += 2 * bytes;
     }
     if (i < end) {
         *out = static_cast<unsigned char>(get_nibble(in, i) << 4);

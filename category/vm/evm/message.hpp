@@ -53,6 +53,6 @@ namespace monad::vm
         Address code_address;
         uint8_t *memory_handle;
         uint8_t *memory;
-        uint32_t memory_capacity;
+        uint64_t memory_capacity;
     };
 }

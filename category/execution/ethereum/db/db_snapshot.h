@@ -125,6 +125,8 @@ enum monad_snapshot_format
     MONAD_SNAPSHOT_FORMAT_V2 = 2
 };
 
+// written_format may be null; otherwise it receives the layout the dump wrote,
+// which differs from format when a slot-encoded db is asked for V2.
 bool monad_db_dump_snapshot(
     char const *dbname_path, unsigned sq_thread_cpu, uint64_t block,
     uint64_t (*write)(
@@ -132,7 +134,8 @@ bool monad_db_dump_snapshot(
         size_t len, void *user),
     void *user, unsigned dump_concurrency_limit, uint64_t total_shards,
     uint64_t shard_number, bool dump_from_secondary,
-    enum monad_snapshot_format format);
+    enum monad_snapshot_format format,
+    enum monad_snapshot_format *written_format);
 
 struct monad_db_snapshot_loader *monad_db_snapshot_loader_create(
     uint64_t block, char const *dbname_path, unsigned sq_thread_cpu,

@@ -1068,6 +1068,7 @@ int main(int const argc, char *argv[])
             monad_db_snapshot_filesystem_write_user_context_create(
                 dump_binary_snapshot.value().c_str(), resolved_version);
         [[maybe_unused]] auto const begin = std::chrono::steady_clock::now();
+        monad_snapshot_format written_format = snapshot_format;
         bool const success = monad_db_dump_snapshot(
             dbname_path.c_str(),
             sq_thread_cpu.value_or(std::numeric_limits<unsigned>::max()),
@@ -1078,7 +1079,8 @@ int main(int const argc, char *argv[])
             total_shards,
             shard_number,
             use_secondary,
-            snapshot_format);
+            snapshot_format,
+            &written_format);
         // Finalize (flush/close the data files and write the checksums) before
         // logging success: destroy asserts on a write/checksum failure, so
         // doing it first keeps a late failure from being preceded by a
@@ -1091,7 +1093,7 @@ int main(int const argc, char *argv[])
             resolved_version,
             dump_binary_snapshot.value(),
             use_secondary,
-            snapshot_format_name(snapshot_format),
+            snapshot_format_name(written_format),
             std::chrono::steady_clock::now() - begin);
         return success == false;
     }

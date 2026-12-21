@@ -796,7 +796,8 @@ bool monad_db_dump_snapshot(
         size_t len, void *user),
     void *const user, unsigned const dump_concurrency_limit,
     uint64_t const total_shards, uint64_t const shard_number,
-    bool const dump_from_secondary, monad_snapshot_format const format)
+    bool const dump_from_secondary, monad_snapshot_format const format,
+    monad_snapshot_format *const written_format)
 {
     using namespace monad;
     using namespace monad::mpt;
@@ -829,7 +830,11 @@ bool monad_db_dump_snapshot(
 
     bool const page_encoded =
         db.state_machine_type() == state_machine_kind::monad;
-    SnapshotStreamWriter writer{write, user, dump_format(format, page_encoded)};
+    monad_snapshot_format const written = dump_format(format, page_encoded);
+    if (written_format != nullptr) {
+        *written_format = written;
+    }
+    SnapshotStreamWriter writer{write, user, written};
     for (uint64_t b = block < 256 ? 0 : block - 255; b <= block; ++b) {
         uint64_t const header_shard = block - b;
         if (header_shard % total_shards != shard_number) {

@@ -17,6 +17,8 @@
 
 #include <category/core/config.hpp>
 
+#include <chrono>
+#include <optional>
 #include <type_traits>
 #include <variant>
 
@@ -42,10 +44,16 @@ struct LiveExecution
     {
         return true;
     }
+
+    static constexpr std::optional<std::chrono::steady_clock::time_point>
+    execution_deadline()
+    {
+        return std::nullopt;
+    }
 };
 
 // The simulation execution modality allows for relaxed validation, which can be
-// configured by the user.
+// configured by the user, and may bound its execution time by a deadline.
 class Simulation
 {
     // Only RPC is allowed to instantiate the execution client in simulation
@@ -54,9 +62,14 @@ class Simulation
     friend struct test::SimulationTestAccess;
 
     bool strict_validation_;
+    std::optional<std::chrono::steady_clock::time_point> execution_deadline_;
 
-    constexpr explicit Simulation(bool const strict_validation)
+    constexpr explicit Simulation(
+        bool const strict_validation,
+        std::optional<std::chrono::steady_clock::time_point> const
+            execution_deadline = std::nullopt)
         : strict_validation_{strict_validation}
+        , execution_deadline_{execution_deadline}
     {
     }
 
@@ -64,6 +77,12 @@ public:
     constexpr bool strict_validation() const
     {
         return strict_validation_;
+    }
+
+    constexpr std::optional<std::chrono::steady_clock::time_point>
+    execution_deadline() const
+    {
+        return execution_deadline_;
     }
 };
 
@@ -135,6 +154,17 @@ constexpr bool skip_requests_hash_validation(ExecutionMode const &mode)
     return std::holds_alternative<Simulation>(mode);
 }
 
+// Returns the deadline, if any, after which the VM aborts a transaction's
+// execution with `CallStatus::Timeout` (see
+// `vm::Host::set_execution_deadline`). Only a simulation can have one.
+constexpr std::optional<std::chrono::steady_clock::time_point>
+execution_deadline(ExecutionMode const &execution_mode)
+{
+    return std::visit(
+        [](auto const &mode) { return mode.execution_deadline(); },
+        execution_mode);
+}
+
 //
 // Safety checks
 //
@@ -143,6 +173,9 @@ constexpr bool skip_requests_hash_validation(ExecutionMode const &mode)
 // constructed outside of the monad executor.
 static_assert(!std::is_default_constructible_v<Simulation>);
 static_assert(!std::is_constructible_v<Simulation, bool>);
+static_assert(!std::is_constructible_v<
+              Simulation, bool,
+              std::optional<std::chrono::steady_clock::time_point>>);
 // Ensure that execution mode defaults to the live execution modality, and that
 // strict validation is enforced. It would be catastrophic if live execution
 // somehow ended up with strict validation disabled. This check and this comment
@@ -160,5 +193,8 @@ static_assert(
 // Live execution must validate the requests hash in the block header (Ethereum
 // only).
 static_assert(!skip_requests_hash_validation(ExecutionMode{}));
+// Live execution must never time out: a block's transactions must run to
+// completion regardless of how long they take.
+static_assert(!execution_deadline(ExecutionMode{}).has_value());
 
 MONAD_NAMESPACE_END

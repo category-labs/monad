@@ -173,6 +173,9 @@ struct monad_eth_simulate_config
     // Maximum size in bytes of the CBOR response, enforced approximately via
     // the size of the in-memory result.
     size_t max_output_size;
+    // Maximum execution time budget in milliseconds per request, measured
+    // from when it starts executing.
+    uint32_t timeout_ms;
     // eth_simulateV1's `validation`: whether transactions are validated
     // strictly. Without it, a block without a base fee override has a zero
     // base fee rather than its parent's.

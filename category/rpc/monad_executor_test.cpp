@@ -161,6 +161,7 @@ namespace
             .gas_limit = simulate_gas_limit,
             .max_blocks = simulate_max_blocks,
             .max_output_size = simulate_max_output_size,
+            .timeout_ms = max_timeout,
             .validation = true,
             .emit_native_transfer_logs = false,
             .event_record_opts = {
@@ -1747,6 +1748,44 @@ namespace
         monad_state_override_destroy(state_override);
         return ctx.result;
     }
+
+    // Simulates a single block holding `tx`, sent by `ADDR_A`, on top of the
+    // block `header`.
+    monad_executor_result const *simulate_and_wait(
+        monad_executor *const executor, monad_eth_simulate_config const &config,
+        Transaction const &tx, BlockHeader const &header, callback_context &ctx)
+    {
+        auto const rlp_senders = to_vec(rlp::encode_list2(rlp::encode_list2(
+            rlp::encode_address(std::make_optional(ADDR_A)))));
+        auto const encoded_tx = rlp::encode_transaction(tx);
+        auto const rlp_calls = to_vec(rlp::encode_list2(rlp::encode_list2(
+            rlp::encode_string2(byte_string_view(encoded_tx)))));
+        auto const rlp_header = to_vec(rlp::encode_block_header(header));
+        auto const rlp_block_id = to_vec(rlp_finalized_id);
+
+        auto *const state_overrides = monad_state_override_vec_create(1);
+        auto *const block_overrides = monad_block_override_vec_create(1);
+        boost::fibers::future<void> f = ctx.promise.get_future();
+
+        monad_executor_eth_simulate_submit(
+            executor,
+            &config,
+            to_byte_view(rlp_senders),
+            to_byte_view(rlp_calls),
+            header.number,
+            to_byte_view(rlp_header),
+            to_byte_view(rlp_block_id),
+            to_byte_view(rlp_finalized_id),
+            state_overrides,
+            block_overrides,
+            complete_callback,
+            (void *)&ctx);
+        f.get();
+
+        monad_block_override_vec_destroy(block_overrides);
+        monad_state_override_vec_destroy(state_overrides);
+        return ctx.result;
+    }
 }
 
 TEST_F(EthCallFixture, queue_timeout_reported_when_expired_at_pickup)
@@ -1834,6 +1873,75 @@ TEST_F(EthCallFixture, execution_cancelled_by_deadline_mid_run)
 
     callback_context ctx;
     auto const *result = submit_and_wait(executor, tx, header, ctx);
+
+    EXPECT_EQ(result->status_code, std::to_underlying(CallStatus::Rejected));
+    ASSERT_NE(result->message, nullptr);
+    EXPECT_STREQ(result->message, "execution timeout");
+
+    monad_executor_destroy(executor);
+}
+
+TEST_F(EthCallFixture, eth_simulate_v1_timeout_before_first_block)
+{
+    auto const header = commit_timeout_test_state(*this);
+    auto *executor = create_executor(dbname.string());
+
+    Transaction const tx{
+        .gas_limit = 21'000,
+        .value = 1,
+        .to = ADDR_B,
+    };
+    BlockHeader simulate_header = header;
+    simulate_header.gas_limit = tx.gas_limit;
+
+    // The transfer succeeds within an ample execution budget...
+    auto config = default_simulate_config(CHAIN_CONFIG_MONAD_DEVNET);
+    {
+        callback_context ctx;
+        auto const *result =
+            simulate_and_wait(executor, config, tx, simulate_header, ctx);
+        EXPECT_EQ(result->status_code, std::to_underlying(CallStatus::Success));
+    }
+
+    // ...but a zero budget expires at pickup. A plain transfer runs no EVM
+    // code, so the timeout must be caught by the check before each block.
+    config.timeout_ms = 0;
+    {
+        callback_context ctx;
+        auto const *result =
+            simulate_and_wait(executor, config, tx, simulate_header, ctx);
+        EXPECT_EQ(
+            result->status_code, std::to_underlying(CallStatus::Rejected));
+        ASSERT_NE(result->message, nullptr);
+        EXPECT_STREQ(result->message, "execution timeout");
+    }
+
+    monad_executor_destroy(executor);
+}
+
+TEST_F(EthCallFixture, eth_simulate_v1_execution_cancelled_by_deadline_mid_run)
+{
+    auto const header = commit_timeout_test_state(*this);
+    auto *executor = create_executor(dbname.string());
+
+    // 150ms execution budget against a contract that loops for far longer
+    // than that if not cancelled: the VM's deadline check must abort the
+    // simulated transaction mid-run and fail the request with the timeout.
+    // The test completing at all (in well under a second, not minutes)
+    // demonstrates the mid-execution cancellation.
+    auto config = default_simulate_config(CHAIN_CONFIG_MONAD_DEVNET);
+    config.timeout_ms = 150;
+
+    Transaction const tx{
+        .gas_limit = 50'000'000'000u,
+        .to = TIMEOUT_LOOP_ADDR,
+    };
+    BlockHeader simulate_header = header;
+    simulate_header.gas_limit = tx.gas_limit;
+
+    callback_context ctx;
+    auto const *result =
+        simulate_and_wait(executor, config, tx, simulate_header, ctx);
 
     EXPECT_EQ(result->status_code, std::to_underlying(CallStatus::Rejected));
     ASSERT_NE(result->message, nullptr);
@@ -8770,6 +8878,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_native_transfer_logs)
         .gas_limit = simulate_gas_limit,
         .max_blocks = simulate_max_blocks,
         .max_output_size = simulate_max_output_size,
+        .timeout_ms = max_timeout,
         .validation = true,
         .emit_native_transfer_logs = true};
     monad_executor_eth_simulate_submit(
@@ -8917,6 +9026,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_trace_transfers_across_amsterdam)
             .gas_limit = simulate_gas_limit,
             .max_blocks = simulate_max_blocks,
             .max_output_size = simulate_max_output_size,
+            .timeout_ms = max_timeout,
             .validation = true,
             .emit_native_transfer_logs = true};
         monad_executor_eth_simulate_submit(
@@ -9089,6 +9199,7 @@ TYPED_TEST(EthCallEncodingFixture, eth_simulate_v1_time_travel)
         .gas_limit = simulate_gas_limit,
         .max_blocks = simulate_max_blocks,
         .max_output_size = simulate_max_output_size,
+        .timeout_ms = max_timeout,
         .validation = true,
         .emit_native_transfer_logs = true};
     monad_executor_eth_simulate_submit(
@@ -9956,6 +10067,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_gas_limit_enforcement)
         .gas_limit = total_gas_limit,
         .max_blocks = simulate_max_blocks,
         .max_output_size = simulate_max_output_size,
+        .timeout_ms = max_timeout,
         .validation = true,
         .emit_native_transfer_logs = false};
     monad_executor_eth_simulate_submit(
@@ -10702,6 +10814,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_output_size_enforcement)
             .max_blocks = simulate_max_blocks,
             // Virtually unlimited.
             .max_output_size = std::numeric_limits<size_t>::max(),
+            .timeout_ms = max_timeout,
             .validation = true,
             .emit_native_transfer_logs = false};
         monad_executor_eth_simulate_submit(
@@ -10738,6 +10851,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_output_size_enforcement)
             .gas_limit = simulate_gas_limit,
             .max_blocks = simulate_max_blocks,
             .max_output_size = actual_cbor_output_size,
+            .timeout_ms = max_timeout,
             .validation = true,
             .emit_native_transfer_logs = false};
         monad_executor_eth_simulate_submit(
@@ -10777,6 +10891,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_output_size_enforcement)
             .gas_limit = simulate_gas_limit,
             .max_blocks = simulate_max_blocks,
             .max_output_size = max_output_size,
+            .timeout_ms = max_timeout,
             .validation = true,
             .emit_native_transfer_logs = false};
         monad_executor_eth_simulate_submit(
@@ -10823,6 +10938,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_output_size_enforcement)
             .gas_limit = simulate_gas_limit,
             .max_blocks = simulate_max_blocks,
             .max_output_size = output_max_size,
+            .timeout_ms = max_timeout,
             .validation = true,
             .emit_native_transfer_logs = false};
         monad_executor_eth_simulate_submit(
@@ -10874,6 +10990,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_output_size_enforcement)
             .gas_limit = simulate_gas_limit,
             .max_blocks = simulate_max_blocks,
             .max_output_size = mixed_max_size,
+            .timeout_ms = max_timeout,
             .validation = true,
             .emit_native_transfer_logs = false};
         monad_executor_eth_simulate_submit(
@@ -12078,6 +12195,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_validation_modes_match_for_eoa)
             .gas_limit = simulate_gas_limit,
             .max_blocks = simulate_max_blocks,
             .max_output_size = simulate_max_output_size,
+            .timeout_ms = max_timeout,
             .validation = validation,
             .emit_native_transfer_logs = false};
         monad_executor_eth_simulate_submit(
@@ -12229,6 +12347,7 @@ TEST_F(
                 .gas_limit = simulate_gas_limit,
                 .max_blocks = simulate_max_blocks,
                 .max_output_size = simulate_max_output_size,
+                .timeout_ms = max_timeout,
                 .validation = validation,
                 .emit_native_transfer_logs = false};
             monad_executor_eth_simulate_submit(
@@ -12358,6 +12477,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_relaxed_sender_validation)
             .gas_limit = simulate_gas_limit,
             .max_blocks = simulate_max_blocks,
             .max_output_size = simulate_max_output_size,
+            .timeout_ms = max_timeout,
             .validation = test_case.validation,
             .emit_native_transfer_logs = false};
         monad_executor_eth_simulate_submit(
@@ -12579,6 +12699,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_validation_false_matches_eth_call)
             .gas_limit = simulate_gas_limit,
             .max_blocks = simulate_max_blocks,
             .max_output_size = simulate_max_output_size,
+            .timeout_ms = max_timeout,
             .validation = false,
             .emit_native_transfer_logs = false};
         monad_executor_eth_simulate_submit(
@@ -12752,6 +12873,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_max_sender_nonce_differs_from_eth_call)
         .gas_limit = simulate_gas_limit,
         .max_blocks = simulate_max_blocks,
         .max_output_size = simulate_max_output_size,
+        .timeout_ms = max_timeout,
         .validation = false,
         .emit_native_transfer_logs = false};
     monad_executor_eth_simulate_submit(
@@ -12866,6 +12988,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_validation_false_bounds_sender_nonce)
             .gas_limit = simulate_gas_limit,
             .max_blocks = simulate_max_blocks,
             .max_output_size = simulate_max_output_size,
+            .timeout_ms = max_timeout,
             .validation = false,
             .emit_native_transfer_logs = false};
         monad_executor_eth_simulate_submit(
@@ -12974,6 +13097,7 @@ TEST_F(
         .gas_limit = simulate_gas_limit,
         .max_blocks = simulate_max_blocks,
         .max_output_size = simulate_max_output_size,
+        .timeout_ms = max_timeout,
         .validation = false,
         .emit_native_transfer_logs = false};
     monad_executor_eth_simulate_submit(
@@ -13097,6 +13221,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_nonce_moved_by_earlier_authorization)
             .gas_limit = simulate_gas_limit,
             .max_blocks = simulate_max_blocks,
             .max_output_size = simulate_max_output_size,
+            .timeout_ms = max_timeout,
             .validation = validation,
             .emit_native_transfer_logs = false};
         monad_executor_eth_simulate_submit(
@@ -13210,6 +13335,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_authorization_raises_sender_nonce_to_max)
             .gas_limit = simulate_gas_limit,
             .max_blocks = simulate_max_blocks,
             .max_output_size = simulate_max_output_size,
+            .timeout_ms = max_timeout,
             .validation = validation,
             .emit_native_transfer_logs = false};
         monad_executor_eth_simulate_submit(
@@ -13382,6 +13508,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_validation_controls_base_fee)
             .gas_limit = simulate_gas_limit,
             .max_blocks = simulate_max_blocks,
             .max_output_size = simulate_max_output_size,
+            .timeout_ms = max_timeout,
             .validation = test_case.validation,
             .emit_native_transfer_logs = false};
         monad_executor_eth_simulate_submit(
@@ -13539,6 +13666,7 @@ TEST(EthCallFixtureNoDb, eth_simulate_v1_chain_id)
         .gas_limit = simulate_gas_limit,
         .max_blocks = simulate_max_blocks,
         .max_output_size = simulate_max_output_size,
+        .timeout_ms = max_timeout,
         .validation = true,
         .emit_native_transfer_logs = false};
     monad_executor_eth_simulate_submit(
@@ -13661,6 +13789,7 @@ TEST(EthCallFixtureNoDb, eth_simulate_v1_pinned_revision_validation)
             .gas_limit = simulate_gas_limit,
             .max_blocks = simulate_max_blocks,
             .max_output_size = simulate_max_output_size,
+            .timeout_ms = max_timeout,
             .validation = true,
             .emit_native_transfer_logs = false};
         monad_executor_eth_simulate_submit(

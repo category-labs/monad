@@ -26,6 +26,7 @@
 #include <category/execution/ethereum/event/record_txn_events.hpp>
 #include <category/execution/ethereum/execute_message.hpp>
 #include <category/execution/ethereum/execute_transaction.hpp>
+#include <category/execution/ethereum/execution_modalities.hpp>
 #include <category/execution/ethereum/metrics/block_metrics.hpp>
 #include <category/execution/ethereum/state2/block_state.hpp>
 #include <category/execution/ethereum/state3/state.hpp>
@@ -37,6 +38,7 @@
 #include <category/execution/ethereum/tx_context.hpp>
 #include <category/execution/ethereum/types/incarnation.hpp>
 #include <category/execution/ethereum/validate_transaction.hpp>
+#include <category/execution/ethereum/validate_transaction_error.hpp>
 #include <category/execution/monad/chain/monad_chain.hpp>
 #include <category/execution/monad/staking/priority_fee.hpp>
 #include <category/vm/evm/call_status.hpp>
@@ -119,12 +121,21 @@ Result<vm::Result> ExecuteTransaction<traits>::execute_impl2(State &state)
         i_,
         chain_ctx_,
         trace_transfers_};
+    if (auto const deadline = execution_deadline(chain_ctx_.mode)) {
+        host.set_execution_deadline(*deadline);
+    }
 
     auto result =
         ExecuteTransactionNoValidation<traits>::operator()(state, host);
 
-    MONAD_ASSERT_THROW(
-        result.status_code != CallStatus::Timeout, "transaction timeout");
+    if (MONAD_UNLIKELY(result.status_code == CallStatus::Timeout)) {
+        // The VM aborted the transaction on its execution deadline, which
+        // only a simulation can have.
+        MONAD_ASSERT_THROW(
+            execution_deadline(chain_ctx_.mode).has_value(),
+            "transaction timeout");
+        return TransactionError::ExecutionTimeout;
+    }
 
     return result;
 }

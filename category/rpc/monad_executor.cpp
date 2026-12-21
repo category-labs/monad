@@ -981,6 +981,16 @@ namespace
         ExecutionEventRecorder *const exec_recorder,
         Simulation const &execution_mode)
     {
+        // The VM only observes the deadline while running EVM code, so also
+        // check it per block: neither a synthetic block nor a block of plain
+        // transfers runs any.
+        if (auto const deadline = execution_mode.execution_deadline();
+            MONAD_UNLIKELY(
+                deadline.has_value() &&
+                std::chrono::steady_clock::now() >= *deadline)) {
+            return TransactionError::ExecutionTimeout;
+        }
+
         // Populate fork-dependent header fields.
         BOOST_OUTCOME_TRY(prepare_block_header<traits>(chain, parent, block));
 
@@ -2373,13 +2383,18 @@ struct monad_executor
              grandparent_id = grandparent_id,
              config = *config,
              db = select_db(block_number),
-             execution_mode = Simulation{config->validation},
              fiber_group = &trace_block_group_,
              tx_exec_group = &trace_tx_exec_group_,
              &vm = vm_,
              complete = complete,
              result = result,
              user = user]() {
+                // The execution time budget starts at pickup.
+                Simulation const execution_mode{
+                    config.validation,
+                    std::chrono::steady_clock::now() +
+                        std::chrono::milliseconds{config.timeout_ms}};
+
                 // Do the fiber accounting immediately, so we are free to exit
                 // along any path
                 fiber_group->queued_count.fetch_sub(

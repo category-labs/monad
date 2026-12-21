@@ -161,3 +161,36 @@ TEST(PriorityAlgorithm, remote_wake_of_dispatched_fiber_without_properties)
     owner.join();
     EXPECT_EQ(got, 42);
 }
+
+// Fibers at idle_priority are resumed after every other ready fiber, in the
+// order they became ready.
+TEST(PriorityAlgorithm, idle_priority_fibers_run_last_oldest_first)
+{
+    using monad::fiber::PriorityProperties;
+    monad::fiber::PriorityQueue queue;
+    std::vector<int> order;
+
+    std::thread thread([&] {
+        boost::fibers::use_scheduling_algorithm<
+            monad::fiber::PriorityAlgorithm>(queue);
+        std::vector<boost::fibers::fiber> fibers;
+        auto const start = [&](int i, uint64_t priority) {
+            auto *const props = new PriorityProperties{nullptr, priority};
+            fibers.emplace_back(
+                static_cast<boost::fibers::fiber_properties *>(props),
+                [&order, i] { order.push_back(i); });
+        };
+        for (int i = 0; i < 4; ++i) {
+            start(i, monad::fiber::idle_priority);
+        }
+        EXPECT_FALSE(queue.empty());
+        start(4, 7);
+        for (auto &fiber : fibers) {
+            fiber.join();
+        }
+    });
+    thread.join();
+
+    EXPECT_EQ(order, (std::vector<int>{4, 0, 1, 2, 3}));
+    EXPECT_TRUE(queue.empty());
+}

@@ -77,7 +77,11 @@ bool PriorityAlgorithm::awakened_from_remote(
 
 context *PriorityAlgorithm::pick_next() noexcept
 {
-    context *ctx = rqueue_.pop();
+    bool const idle_first = ++picks_ == idle_pick_interval;
+    if (MONAD_UNLIKELY(idle_first)) {
+        picks_ = 0;
+    }
+    context *ctx = rqueue_.pop(idle_first);
     if (prevent_spin_ && !ctx) {
         if (!recent_) {
             if (idle_counter_ != nullptr) {

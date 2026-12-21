@@ -35,6 +35,9 @@ class PriorityAlgorithm final
     // if set true, threads do not spin when no fiber available
     bool prevent_spin_{false};
 
+    // Picks since the last that took an idle_priority fiber first
+    unsigned picks_{0};
+
     PriorityQueue &rqueue_;
     ThreadIdleCounter *idle_counter_; // null when uninstrumented
 
@@ -43,6 +46,10 @@ class PriorityAlgorithm final
     lqueue_type lqueue_{};
 
 public:
+    // Every this many picks, a thread takes a fiber at idle_priority, if one
+    // is ready, ahead of more urgent ones
+    static constexpr unsigned idle_pick_interval = 256;
+
     explicit PriorityAlgorithm(
         PriorityQueue &, bool prevent_spin = false,
         ThreadIdleCounter *idle_counter = nullptr);

@@ -23,6 +23,7 @@
 #include <boost/fiber/context.hpp>
 
 #include <oneapi/tbb/concurrent_priority_queue.h>
+#include <oneapi/tbb/concurrent_queue.h>
 
 MONAD_FIBER_NAMESPACE_BEGIN
 
@@ -49,10 +50,18 @@ class PriorityQueue final
 
     oneapi::tbb::concurrent_priority_queue<context *, Compare> queue_;
 
+    // Fibers at idle_priority, oldest first. They are due when queue_ is
+    // empty, or when pop() is told to take one first, so they need no place
+    // in queue_'s order, and a push here does not wait for queue_'s pending
+    // operations, as queue_.push() can while pool threads poll queue_.
+    oneapi::tbb::concurrent_queue<context *> idle_;
+
 public:
     bool empty() const;
 
-    context *pop();
+    // The most urgent fiber, but with idle_first the oldest at idle_priority
+    // if there is one
+    context *pop(bool idle_first);
 
     void push(context *);
 };

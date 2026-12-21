@@ -438,15 +438,6 @@ GraphEvalError ScalarValidator::validate(Dtype &out)
 
 class GraphcodeValidator
 {
-    // A node of the LOOP body being validated: the node whose data it is,
-    // itself or, for a Reshape, its input's, and whether that's a node that
-    // gets arena memory of its own
-    struct BodyNode
-    {
-        uint32_t root;
-        bool allocates;
-    };
-
     std::span<uint8_t const> code_;
     // The arena memory the nodes that can still be read take, each rounded
     // up to TENSOR_DATA_ALIGNMENT: always a multiple of it, as is ARENA_SIZE
@@ -454,16 +445,12 @@ class GraphcodeValidator
     // The top-level ops and every LOOP body's ops validated so far, which
     // MAX_GRAPH_OPS bounds together
     size_t total_ops_ = 0;
-    // Set by validate_op<Reshape>: its input, whose data it views
-    node_id_t view_input_ = 0;
     // One byte per node, set for each finished LOOP's body nodes, which can't
     // be read. A node past its end can be: it stays empty for a graph without
     // a LOOP
     std::vector<uint8_t> unreadable_;
-    // The LOOP body being validated: its first op's id, its nodes from there,
-    // and the arena memory of those that get memory of their own
-    size_t first_body_ = 0;
-    std::vector<BodyNode> body_nodes_;
+    // The arena memory of the nodes of the LOOP body being validated that get
+    // memory of their own
     uint64_t body_bytes_ = 0;
     Graphcode graphcode_;
 
@@ -567,11 +554,10 @@ public:
         if (error == GraphEvalError::Success) {
             Graphcode &graphcode = validator.graphcode_;
             // A LOOP's body nodes aren't in the room validate() reserves, so
-            // the tables may have grown past what they hold, and byte_size
-            // counts their capacity. Without a LOOP, tensor_types_ is full
-            // and stays where it is
+            // tensor_types_ may have grown past what it holds, and byte_size
+            // counts its capacity. Without a LOOP, it's full and stays where
+            // it is
             graphcode.tensor_types_.shrink_to_fit();
-            graphcode.loop_slots_.shrink_to_fit();
             graphcode.validation_result_ = GraphEvalError::Success;
             return std::move(graphcode);
         }
@@ -645,9 +631,6 @@ GraphEvalError GraphcodeValidator::validate_op<Opcode::Reshape>(TensorType &out)
     if (input->shape().size() != shape.size()) {
         return GraphEvalError::ShapeError;
     }
-    // A view of its input's data
-    view_input_ =
-        static_cast<node_id_t>(input - graphcode_.tensor_types_.data());
     out = TensorType(input->dtype(), shape);
     return GraphEvalError::Success;
 }
@@ -855,14 +838,12 @@ GraphEvalError GraphcodeValidator::validate_op<Opcode::Gather>(TensorType &out)
 // carried output j, which must have exactly its type. The body can read any
 // earlier node that can still be read, outer ones included, but can't contain
 // a LOOP. The return list may name any node that can be read at the end of
-// the body, and is checked once the body is validated, except that a carried
-// output mustn't be the index tensor or a Reshape of it, which the next
-// iteration overwrites. The LOOP's value is the extra output's in the last
-// iteration, at the id after the body's last op.
+// the body, and is checked once the body is validated. The LOOP's value is the
+// extra output's in the last iteration, at the id after the body's last op.
 //
 // While it runs, the LOOP takes, after the memory of the nodes before it, 64
-// bytes for its index tensor, two regions for each carried slot (LoopSlot),
-// and memory for each of the body's other nodes that gets memory of its own.
+// bytes for its index tensor, two buffers of each carried slot's size, rounded
+// up, and memory for each of the body's nodes that gets memory of its own.
 // Afterwards it takes only its value's.
 //
 // TODO (TODO.md, "Replace validate_op<Loop>'s second lookup of its type
@@ -906,8 +887,6 @@ GraphEvalError GraphcodeValidator::validate_op<Opcode::Loop>(TensorType &out)
         return GraphEvalError::GraphValidationError;
     }
 
-    first_body_ = k + 1 + n_inputs;
-    body_nodes_.clear();
     body_bytes_ = 0;
     MONAD_GRAPH_EVAL_TRY(validate_ops<true>(n_ops));
 
@@ -924,64 +903,18 @@ GraphEvalError GraphcodeValidator::validate_op<Opcode::Loop>(TensorType &out)
         }
     }
 
-    // Each carried slot's rounded size, which two of the regions have
-    std::array<uint64_t, MAX_LOOP_INPUTS> sizes;
-    uint64_t regions_bytes = 0;
+    // Each carried slot's two buffers
+    uint64_t buffers_bytes = 0;
     for (size_t j = 0; j < n_inputs; j++) {
-        sizes[j] = arena_bytes(types[j].size_bytes());
-        regions_bytes += 2 * sizes[j];
-    }
-    size_t const first_slot = graphcode_.loop_slots_.size();
-    for (size_t j = 0; j < n_inputs; j++) {
-        node_id_t const id = output_ids[j];
-        if (graphcode_.tensor_types_[id] != types[j]) {
+        if (graphcode_.tensor_types_[output_ids[j]] != types[j]) {
             return GraphEvalError::TypeError;
         }
-        LoopSlot slot{};
-        // Data moves only between slots of the same byte size, so a size's
-        // 2m regions are enough for its m slots: their inputs point into at
-        // most m, and an iteration computes at most m more
-        for (size_t a = 0; a < n_inputs; a++) {
-            if (sizes[a] == sizes[j]) {
-                slot.fits |= uint32_t{3} << (2 * a);
-            }
-        }
-        size_t const root =
-            id >= first_body_ ? body_nodes_[id - first_body_].root : id;
-        if (root == k) {
-            return GraphEvalError::GraphValidationError;
-        }
-        if (root > k && root < first_body_) {
-            slot.kind = LoopSlotKind::Pass;
-            slot.from = static_cast<uint8_t>(root - k - 1);
-        }
-        else if (
-            root >= first_body_ && body_nodes_[root - first_body_].allocates) {
-            slot.kind = LoopSlotKind::Op;
-            slot.node = static_cast<node_id_t>(root);
-            slot.from = static_cast<uint8_t>(j);
-            for (size_t a = 0; a < j; a++) {
-                LoopSlot const &other = graphcode_.loop_slots_[first_slot + a];
-                if (other.kind == LoopSlotKind::Op && other.node == root) {
-                    slot.from = static_cast<uint8_t>(a);
-                    break;
-                }
-            }
-            // Its data is in a region, not in the body's other memory
-            if (slot.from == j) {
-                body_bytes_ -= sizes[j];
-            }
-        }
-        else {
-            slot.kind = LoopSlotKind::Fixed;
-            slot.node = id;
-        }
-        graphcode_.loop_slots_.push_back(slot);
+        buffers_bytes += 2 * arena_bytes(types[j].size_bytes());
     }
 
     // The loop's memory, after that of the nodes before it
     uint64_t const loop_bytes =
-        arena_bytes(dtype_size(Dtype::uint16)) + regions_bytes + body_bytes_;
+        arena_bytes(dtype_size(Dtype::uint16)) + buffers_bytes + body_bytes_;
     if (ARENA_SIZE - memory_usage_ < loop_bytes) {
         return GraphEvalError::OutOfMemory;
     }
@@ -1024,17 +957,7 @@ GraphEvalError GraphcodeValidator::validate_ops(size_t const n_ops)
                     MONAD_GRAPH_EVAL_TRY(validate_op<Op>(type));
                     if constexpr (InBody) {
                         // Checked against the arena at the end of the body,
-                        // once it's known which nodes feed carried outputs,
-                        // whose data is in regions instead
-                        auto root = static_cast<uint32_t>(
-                            graphcode_.tensor_types_.size() - 1);
-                        if constexpr (Op == Opcode::Reshape) {
-                            root = view_input_ >= first_body_
-                                       ? body_nodes_[view_input_ - first_body_]
-                                             .root
-                                       : view_input_;
-                        }
-                        body_nodes_.push_back({root, op_allocates<Op>});
+                        // with the LOOP's other memory
                         if constexpr (op_allocates<Op>) {
                             body_bytes_ += arena_bytes(type.size_bytes());
                         }

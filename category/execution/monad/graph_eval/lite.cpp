@@ -34,7 +34,6 @@
 
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <cstring>
 #include <immintrin.h>
 
@@ -653,8 +652,7 @@ Lite::run_ops(uint8_t const *&code, size_t id, size_t const n_ops)
                 }
                 else {
                     // A node gets memory the first time it runs, which in a
-                    // body is the first iteration, and keeps it, unless it
-                    // feeds a carried output and run_loop gave it a region
+                    // body is the first iteration, and keeps it
                     if constexpr (op_allocates<Op>) {
                         if (addresses_[output_id] == nullptr) {
                             addresses_[output_id] = allocate(
@@ -683,13 +681,13 @@ Lite::run_ops(uint8_t const *&code, size_t id, size_t const n_ops)
     return GraphEvalError::Success;
 }
 
-// The loop's memory, from the top of the arena: its index tensor, its
-// regions, then the memory its body's other nodes get in the first iteration
-// and keep. Each iteration, every carried slot fed by a body op gets a region
-// of its size that no carried input points into, and each carried input then
-// points to its slot's data, which no op copies. Afterwards, the extra
-// output's data is moved down to where the loop's memory started, as the
-// LOOP's value
+// The loop's memory, from the top of the arena: its index tensor, two buffers
+// for each carried slot, then the memory its body's nodes get in the first
+// iteration and keep. After each iteration but the last, each carried
+// output's data is copied into the buffer of its slot that the iteration
+// didn't read, and the next iteration's carried input points there.
+// Afterwards, the extra output's data is moved down to where the loop's memory
+// started, as the LOOP's value
 GraphEvalError Lite::run_loop(uint8_t const *&code, size_t &id)
 {
     size_t const k = id;
@@ -697,73 +695,34 @@ GraphEvalError Lite::run_loop(uint8_t const *&code, size_t &id)
     size_t const n_inputs = take<uint8_t>(code);
     MONAD_DEBUG_ASSERT(n > 0);
 
-    // Where each carried input points, and the region that's in, or -1. In
-    // iteration 0, the LOOP's inputs, which aren't in one
+    // Where each carried input points: in iteration 0, the LOOP's inputs
     std::array<uint8_t *, MAX_LOOP_INPUTS> data{};
-    std::array<int8_t, MAX_LOOP_INPUTS> region{};
     for (size_t j = 0; j < n_inputs; j++) {
         data[j] = addresses_[take<node_id_t>(code)];
-        region[j] = -1;
     }
-    // The carried outputs, which the loop's slots describe
-    skip_bytes(code, n_inputs * sizeof(node_id_t));
+    std::array<node_id_t, MAX_LOOP_INPUTS> output_ids{};
+    for (size_t j = 0; j < n_inputs; j++) {
+        output_ids[j] = take<node_id_t>(code);
+    }
     auto const extra_id = take<node_id_t>(code);
     size_t const n_ops = take<uint16_t>(code);
     uint8_t const *const body = code;
     size_t const first_body = k + 1 + n_inputs;
     size_t const value_id = first_body + n_ops;
-    LoopSlot const *const slots = graphcode_.loop_slots() + loop_slot_;
-    loop_slot_ += n_inputs;
 
     uint8_t *const loop_start = top_;
     uint8_t *const index = allocate(sizeof(uint16_t));
     addresses_[k] = index;
-    // Regions 2j and 2j + 1 have slot j's rounded size
-    std::array<uint64_t, 2 * MAX_LOOP_INPUTS> region_offsets{};
-    uint64_t regions_bytes = 0;
+    std::array<uint64_t, MAX_LOOP_INPUTS> sizes{};
+    std::array<std::array<uint8_t *, 2>, MAX_LOOP_INPUTS> buffers{};
     for (size_t j = 0; j < n_inputs; j++) {
-        uint64_t const bytes =
-            arena_bytes(graphcode_.node_type(k + 1 + j).size_bytes());
-        region_offsets[2 * j] = regions_bytes;
-        region_offsets[2 * j + 1] = regions_bytes + bytes;
-        regions_bytes += 2 * bytes;
+        sizes[j] = graphcode_.node_type(k + 1 + j).size_bytes();
+        buffers[j][0] = allocate(sizes[j]);
+        buffers[j][1] = allocate(sizes[j]);
     }
-    uint8_t *const regions = allocate(regions_bytes);
 
     for (uint16_t i = 0; i < n; i++) {
         std::memcpy(index, &i, sizeof(i));
-
-        // The regions this iteration's carried inputs point into, which it
-        // reads, so mustn't write
-        uint32_t busy = 0;
-        for (size_t j = 0; j < n_inputs; j++) {
-            if (region[j] >= 0) {
-                busy |= uint32_t{1} << region[j];
-            }
-        }
-        // The next iteration's carried inputs: first, a free region for each
-        // slot fed by a body op, which that op writes. The slots `node`
-        // feeds share the region of the first of them
-        std::array<uint8_t *, MAX_LOOP_INPUTS> next_data{};
-        std::array<int8_t, MAX_LOOP_INPUTS> next_region{};
-        for (size_t j = 0; j < n_inputs; j++) {
-            LoopSlot const &slot = slots[j];
-            if (slot.kind != LoopSlotKind::Op) {
-                continue;
-            }
-            if (slot.from != j) {
-                next_region[j] = next_region[slot.from];
-                next_data[j] = next_data[slot.from];
-                continue;
-            }
-            uint32_t const free = slot.fits & ~busy;
-            MONAD_DEBUG_ASSERT(free != 0);
-            auto const r = std::countr_zero(free);
-            busy |= uint32_t{1} << r;
-            next_region[j] = static_cast<int8_t>(r);
-            next_data[j] = regions + region_offsets[static_cast<size_t>(r)];
-            addresses_[slot.node] = next_data[j];
-        }
         for (size_t j = 0; j < n_inputs; j++) {
             addresses_[k + 1 + j] = data[j];
         }
@@ -774,27 +733,22 @@ GraphEvalError Lite::run_loop(uint8_t const *&code, size_t &id)
             return result;
         }
 
-        // Then the slots that take a carried input's data or a fixed node's,
-        // from this iteration's arrays, all at once, since a slot may take
-        // the input another slot replaces
-        for (size_t j = 0; j < n_inputs; j++) {
-            LoopSlot const &slot = slots[j];
-            if (slot.kind == LoopSlotKind::Pass) {
-                next_region[j] = region[slot.from];
-                next_data[j] = data[slot.from];
-            }
-            else if (slot.kind == LoopSlotKind::Fixed) {
-                next_region[j] = -1;
-                next_data[j] = addresses_[slot.node];
-            }
+        if (i + 1 == n) {
+            break;
         }
-        data = next_data;
-        region = next_region;
+        // Iteration i's carried inputs are in buffers (i + 1) % 2, or outside
+        // the loop in iteration 0. Nothing points into buffers i % 2, which
+        // hold iteration i - 1's, so no copy overlaps its source or another
+        // copy's
+        for (size_t j = 0; j < n_inputs; j++) {
+            uint8_t *const next = buffers[j][i % 2];
+            std::memcpy(next, addresses_[output_ids[j]], sizes[j]);
+            data[j] = next;
+        }
     }
 
     // The extra output's data from the last iteration, which may overlap
-    // where it moves to. The slots' updates after the last iteration changed
-    // no address in addresses_
+    // where it moves to
     uint64_t const bytes = graphcode_.node_type(value_id).size_bytes();
     std::memmove(loop_start, addresses_[extra_id], bytes);
     top_ = loop_start;

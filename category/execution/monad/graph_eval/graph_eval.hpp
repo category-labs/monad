@@ -24,9 +24,15 @@
 #include <category/vm/evm/monad/revision.h>
 #include <category/vm/evm/traits.hpp>
 
+#include <cstdint>
+
 MONAD_GRAPH_EVAL_NAMESPACE_BEGIN
 
 inline constexpr Address GRAPH_EVAL_CA = Address{0x1004};
+
+// Memory for an arena: ARENA_SIZE bytes, aligned to 2 MiB and advised as huge
+// pages, so that the kernel can back it with 2 MiB pages. Freed with std::free
+uint8_t *allocate_arena();
 
 // How the precompile was called. Like the other Monad precompiles, it takes
 // plain calls only

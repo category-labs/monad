@@ -518,42 +518,6 @@ inline auto visit_fn(ScalarFn const fn, F &&f)
     MONAD_ABORT();
 }
 
-// What a LOOP's carried slot gets for its next iteration, which the validator
-// works out once from the LOOP's return list, following Reshapes back to the
-// node whose data they view
-enum class LoopSlotKind : uint8_t
-{
-    // Data a body op computes: the slot's node, which gets a region of the
-    // slot's size each iteration, one no carried input points into
-    Op,
-    // Whatever carried input `from` points to: that input returned as it is,
-    // or a Reshape of it
-    Pass,
-    // Data never in a region: the slot's node, an outer node, a Literal or
-    // a Reshape of one, whose address is the same every iteration
-    Fixed,
-};
-
-// One of a LOOP's carried slots, in Graphcode::loop_slots in the order of the
-// LOOPs, then of their slots. A LOOP's regions take 2C bytes of the arena, for
-// carried slots of C bytes in all, each rounded: regions 2j and 2j + 1 have
-// slot j's rounded size, and are shared by every slot of that size
-struct LoopSlot
-{
-    // The regions of this slot's rounded size, a bit each
-    uint32_t fits;
-    // Op: the body node computed into a region; Fixed: the node the slot
-    // gets
-    node_id_t node;
-    LoopSlotKind kind;
-    // Pass: the carried input it gets; Op: the first slot fed by the same
-    // node, whose region every slot `node` feeds shares
-    uint8_t from;
-};
-
-static_assert(sizeof(LoopSlot) == 8);
-static_assert(2 * MAX_LOOP_INPUTS <= 32);
-
 // A validated graph. Its nodes are numbered in the order of the code: the
 // inputs, then each top-level op. A LOOP at id k numbers its own: its index
 // tensor is k, its carried inputs k + 1 to k + n_inputs, its body ops follow,
@@ -575,7 +539,6 @@ class Graphcode
     size_t n_ops_{0};
 
     std::vector<TensorType> tensor_types_;
-    std::vector<LoopSlot> loop_slots_;
     size_t n_inputs_{0};
     std::vector<node_id_t> output_ids_;
 
@@ -619,22 +582,14 @@ public:
         return tensor_types_[node_id];
     }
 
-    // Every LOOP's carried slots, as LoopSlot describes
-    constexpr LoopSlot const *loop_slots() const
-    {
-        return loop_slots_.data();
-    }
-
     // Approximate in-memory footprint in bytes, which the VM's code cache
     // counts in an entry's weight, as storage_page_t::byte_size is for the
     // storage cache: this object and its tables' capacity. The tables take 28
-    // bytes for each node and 8 for each of a LOOP's carried slots, many times
-    // the code's own size
+    // bytes for each node, many times the code's own size
     constexpr size_t byte_size() const noexcept
     {
         return sizeof(Graphcode) +
                tensor_types_.capacity() * sizeof(TensorType) +
-               loop_slots_.capacity() * sizeof(LoopSlot) +
                output_ids_.capacity() * sizeof(node_id_t);
     }
 };

@@ -50,6 +50,8 @@
 #include <utility>
 #include <vector>
 
+#include <sys/mman.h>
+
 MONAD_GRAPH_EVAL_ANONYMOUS_NAMESPACE_BEGIN
 
 //
@@ -163,11 +165,9 @@ struct ThreadArena
     std::vector<uint8_t *> addresses;
 
     ThreadArena()
-        : data(static_cast<uint8_t *>(
-              std::aligned_alloc(TENSOR_DATA_ALIGNMENT, ARENA_SIZE)))
+        : data(allocate_arena())
         , registers(std::make_unique<ScalarRegisterFile>())
     {
-        MONAD_ASSERT(data != nullptr);
     }
 
     ~ThreadArena()
@@ -256,6 +256,21 @@ byte_string abi_encode_tensors(std::span<Tensor const> const tensors)
 MONAD_GRAPH_EVAL_ANONYMOUS_NAMESPACE_END
 
 MONAD_GRAPH_EVAL_NAMESPACE_BEGIN
+
+uint8_t *allocate_arena()
+{
+    // The x86-64 huge page size
+    constexpr size_t HUGE_PAGE_SIZE = size_t{2} << 20;
+    static_assert(ARENA_SIZE % HUGE_PAGE_SIZE == 0);
+    static_assert(HUGE_PAGE_SIZE % TENSOR_DATA_ALIGNMENT == 0);
+    auto *const data =
+        static_cast<uint8_t *>(std::aligned_alloc(HUGE_PAGE_SIZE, ARENA_SIZE));
+    MONAD_ASSERT(data != nullptr);
+    // Only a hint: if it fails, or transparent huge pages are off, the arena
+    // keeps 4 KiB pages
+    (void)madvise(data, ARENA_SIZE, MADV_HUGEPAGE);
+    return data;
+}
 
 GraphEvalContract::GraphEvalContract(State &state, CallTracerBase &tracer)
     : state_{state}

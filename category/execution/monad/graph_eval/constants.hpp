@@ -36,8 +36,8 @@ constexpr std::size_t MAX_GRAPH_OUTPUTS = 8;
 // Bounds the graph's top-level ops and every LOOP's body ops together
 constexpr std::size_t MAX_GRAPH_OPS = 16 * 1024; /* Arbitrary. */
 
-// A LOOP's carried inputs, each of which takes two regions of the arena, so
-// that a LOOP's regions fit in a uint32_t mask
+// A LOOP's carried inputs, each of which takes two buffers of the arena while
+// the LOOP runs
 constexpr std::size_t MAX_LOOP_INPUTS = 16;
 
 constexpr std::size_t MAX_CONCAT_INPUTS = 16;

@@ -44,9 +44,6 @@ class Lite
     // The arena memory after the nodes that can still be read: the next
     // node's, as the validator counts it
     uint8_t *top_;
-    // The first of the next LOOP's slots in graphcode_.loop_slots(): LOOPs
-    // run once each, in the order of the code
-    size_t loop_slot_{0};
 
     Tensor node(node_id_t) const;
 

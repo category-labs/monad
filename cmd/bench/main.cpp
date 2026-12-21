@@ -39,10 +39,24 @@
 // decoded, in memory, to the outputs written, in the same way for each engine:
 // it copies the inputs into its arena, as the precompile does.
 //
+// With --precompile, the graph runs in the precompile, called as the EVM calls
+// it, with the calldata as its input, under a Monad revision (--revision).
+// The graph's account, at the address in the calldata, with the graphcode as
+// its code, and --accounts' accounts are committed as block 0 to a TrieDb in
+// memory, and with --db-file, to one on disk in that file. Each call has a
+// BlockState and a State of its own, as the first transaction of a block
+// does, so it reads the accounts from the database. In the warm mode the calls
+// share a VM, whose code cache keeps the accounts' code between calls, as a
+// node's does; in the cold mode each call has a VM of its own, so it also
+// reads the code from the database and builds its Intercode, which validates
+// the graph.
+//
 // Each mode's results are checked before and after it's timed: a graph's
-// outputs against the interpreter's, and bytecode's status, gas and output
-// against the first call's, and its output against the one in --expect's
-// file, if given. Each mode is timed in batches of calls of about a
+// outputs against the interpreter's, or without --interpreted, lite's first
+// call's; the precompile's status and output against its first call's; and
+// bytecode's status, gas and output against the first call's, and its output
+// against the one in --expect's file, if given. Each mode is timed in batches
+// of calls of about a
 // millisecond, after a warm-up, for a set time, and the time per call is
 // reported as the minimum, median, 90th percentile and maximum over the
 // batches. Compiling is timed apart, once.
@@ -53,6 +67,7 @@
 #include <category/core/bytes.hpp>
 #include <category/core/hex.hpp>
 #include <category/core/keccak.hpp>
+#include <category/core/log.hpp>
 #include <category/execution/ethereum/core/contract/abi_decode.hpp>
 #include <category/execution/ethereum/core/contract/abi_signatures.hpp>
 #include <category/execution/ethereum/core/contract/big_endian.hpp>
@@ -61,14 +76,18 @@
 #include <category/execution/ethereum/db/util.hpp>
 #include <category/execution/ethereum/state2/block_state.hpp>
 #include <category/execution/ethereum/state3/state.hpp>
+#include <category/execution/ethereum/trace/call_tracer.hpp>
 #include <category/execution/monad/chain/monad_devnet.hpp>
 #include <category/execution/monad/graph_eval/constants.hpp>
+#include <category/execution/monad/graph_eval/graph_eval.hpp>
 #include <category/execution/monad/graph_eval/graphcode.hpp>
 #include <category/execution/monad/graph_eval/interpreter.hpp>
 #include <category/execution/monad/graph_eval/lite.hpp>
 #include <category/execution/monad/graph_eval/scalar.hpp>
 #include <category/execution/monad/graph_eval/tensor.hpp>
+#include <category/execution/monad/monad_precompiles.hpp>
 #include <category/mpt/db.hpp>
+#include <category/mpt/ondisk_db_config.hpp>
 #include <category/vm/code.hpp>
 #include <category/vm/evm/monad/revision.h>
 #include <category/vm/evm/switch_traits.hpp>
@@ -465,9 +484,8 @@ namespace
         std::vector<TensorInput> const tensor_inputs =
             read_calldata_inputs(calldata, fc);
 
-        auto *const arena = static_cast<uint8_t *>(
-            std::aligned_alloc(TENSOR_DATA_ALIGNMENT, ARENA_SIZE));
-        MONAD_ASSERT(arena);
+        // As the precompile's: in huge pages where the kernel gives them
+        uint8_t *const arena = allocate_arena();
         // Lite's register file for Scalar nodes and its table of node
         // addresses, an entry per node, allocated with the arena
         auto const registers = std::make_unique<ScalarRegisterFile>();
@@ -493,13 +511,24 @@ namespace
             return std::move(result.value());
         };
 
-        // The outputs to check every mode's against: the interpreter's
+        // The outputs to check every mode's against: the interpreter's, or
+        // without --interpreted, lite's first call's
+        std::string const reference =
+            modes.interpreted ? "the interpreter's" : "lite's first call's";
         std::vector<byte_string> expected;
-        for (Tensor const &output :
-             run.template operator()<Interpreter>("interpreted")) {
-            expected.emplace_back(output.data(), output.type().size_bytes());
+        auto const keep = [&](GraphOutputs const &outputs) {
+            for (Tensor const &output : outputs) {
+                expected.emplace_back(
+                    output.data(), output.type().size_bytes());
+            }
+        };
+        if (modes.interpreted) {
+            keep(run.template operator()<Interpreter>("interpreted"));
         }
-        // --outputs: the interpreter's outputs, a line each, in hex, their
+        else {
+            keep(run.template operator()<Lite>("lite"));
+        }
+        // --outputs: the reference outputs, a line each, in hex, their
         // elements little-endian, as they are in memory
         if (outputs_path) {
             std::ofstream file{*outputs_path};
@@ -512,11 +541,12 @@ namespace
         }
         std::printf(
             "graph %s: %zu ops, %zu inputs, %zu outputs; outputs checked "
-            "against the interpreter's\n\n",
+            "against %s\n\n",
             path.filename().c_str(),
             fc.n_ops(),
             fc.n_inputs(),
-            fc.output_ids().size());
+            fc.output_ids().size(),
+            reference.c_str());
 
         auto const check = [&](std::string const &name,
                                GraphOutputs const &outputs) {
@@ -524,8 +554,8 @@ namespace
                 byte_string_view const output{
                     outputs[i].data(), outputs[i].type().size_bytes()};
                 if (output != byte_string_view{expected[i]}) {
-                    die(name + ": output " + std::to_string(i) +
-                        " doesn't match the interpreter's");
+                    die(std::format(
+                        "{}: output {} doesn't match {}", name, i, reference));
                 }
             }
         };
@@ -916,6 +946,271 @@ namespace
         }
         return std::nullopt;
     }
+
+    //
+    // The precompile
+    //
+
+    // A graph, the calldata of an evalGraph call to it, and the data accounts
+    // its TensorRefs read
+    struct PrecompileCase
+    {
+        byte_string graphcode;
+        byte_string calldata;
+        std::vector<std::pair<Address, byte_string>> accounts;
+        // With a file, the calls are also timed on a TrieDb on disk in it
+        std::optional<std::filesystem::path> db_file;
+        int64_t gas;
+    };
+
+    Address const PRECOMPILE_SENDER_ADDRESS{0x5e4de4};
+
+    // The bytes this process has read from storage, as /proc/self/io counts
+    // them: reads the page cache served aren't counted
+    uint64_t storage_read_bytes()
+    {
+        std::ifstream in{"/proc/self/io"};
+        for (std::string line; std::getline(in, line);) {
+            if (line.starts_with("read_bytes:")) {
+                return std::stoull(line.substr(sizeof("read_bytes:") - 1));
+            }
+        }
+        return 0;
+    }
+
+    // Calls `make` with this thread allowed on every CPU, so that the threads
+    // it starts aren't pinned to --cpu's, then restores this thread's affinity
+    template <typename Make>
+    auto unpinned(Make const &make)
+    {
+        cpu_set_t pinned;
+        if (sched_getaffinity(0, sizeof pinned, &pinned) != 0) {
+            die("can't read the CPU affinity");
+        }
+        cpu_set_t all;
+        std::memset(&all, 0xff, sizeof all);
+        if (sched_setaffinity(0, sizeof all, &all) != 0) {
+            die("can't unpin from the CPU");
+        }
+        auto made = make();
+        if (sched_setaffinity(0, sizeof pinned, &pinned) != 0) {
+            die("can't pin back to the CPU");
+        }
+        return made;
+    }
+
+    // The trie's state machine, page-encoded from MIP-8, as a node's is
+    template <Traits traits>
+    std::unique_ptr<mpt::StateMachine> state_machine(bool const on_disk)
+    {
+        if constexpr (traits::mip_8_active()) {
+            if (on_disk) {
+                return std::make_unique<MonadOnDiskMachine>();
+            }
+            return std::make_unique<MonadInMemoryMachine>();
+        }
+        else {
+            if (on_disk) {
+                return std::make_unique<OnDiskMachine>();
+            }
+            return std::make_unique<InMemoryMachine>();
+        }
+    }
+
+    // The graph's account, with the graphcode as its code, and the case's
+    // accounts, committed to `tdb` as block 0, as a deployed graph and its
+    // data accounts are in a node's database
+    void commit_graph_accounts(
+        TrieDb &tdb, Address const &graph_address, PrecompileCase const &c)
+    {
+        vm::VM setup_vm{vm::VM::InterpreterOnly};
+        BlockState setup{tdb, setup_vm};
+        State state{setup, Incarnation{0, 0}};
+        auto const deploy = [&](Address const &address,
+                                byte_string const &code) {
+            state.create_contract(address);
+            state.set_code(address, code);
+            state.set_nonce(address, 1);
+        };
+        deploy(graph_address, c.graphcode);
+        for (auto const &[address, code] : c.accounts) {
+            deploy(address, code);
+        }
+        setup.merge(state);
+        auto [released_state, released_code, _] = std::move(setup).release();
+        monad::test::commit_simple(
+            tdb,
+            *released_state,
+            released_code,
+            NULL_HASH_BLAKE3,
+            BlockHeader{.number = 0});
+    }
+
+    // A call to the precompile, with a BlockState and a State of its own, and
+    // in the cold mode, a VM of its own, whose code cache is empty
+    struct PrecompileCall
+    {
+        std::unique_ptr<vm::VM> vm;
+        std::unique_ptr<BlockState> block_state;
+        std::unique_ptr<State> state;
+        std::optional<evmc::Result> result;
+    };
+
+    template <Traits traits>
+    void bench_precompile(PrecompileCase const &c, Timing const &timing)
+    {
+        // The graph's address, the calldata's first argument
+        byte_string_view arguments{c.calldata};
+        if (arguments.size() < 4) {
+            die("the calldata has no selector");
+        }
+        arguments.remove_prefix(4);
+        auto const graph_address = abi_decode_fixed<Address>(arguments);
+        if (graph_address.has_error()) {
+            die("the calldata has no graph address");
+        }
+
+        // A call from a transaction, as the EVM makes it
+        evmc_message const message{
+            .kind = EVMC_CALL,
+            .flags = 0,
+            .depth = 0,
+            .gas = c.gas,
+            .recipient = GRAPH_EVAL_CA,
+            .sender = PRECOMPILE_SENDER_ADDRESS,
+            .input_data = c.calldata.data(),
+            .input_size = c.calldata.size(),
+            .value = {},
+            .create2_salt = {},
+            .code_address = GRAPH_EVAL_CA};
+        NoopCallTracer call_tracer;
+
+        size_t code_bytes = c.graphcode.size();
+        for (auto const &account : c.accounts) {
+            code_bytes += account.second.size();
+        }
+        std::printf(
+            "precompile: graph at 0x%s, %zu bytes of graphcode, %zu other "
+            "accounts, %zu bytes of code in all, calldata %zu bytes, %s\n",
+            to_hex(graph_address.value()).c_str(),
+            c.graphcode.size(),
+            c.accounts.size(),
+            code_bytes,
+            c.calldata.size(),
+            monad_revision_to_string(traits::monad_rev()));
+        std::optional<byte_string> first;
+
+        // The warm and cold modes on a database
+        auto const run_db = [&](std::string const &db_name, TrieDb &tdb) {
+            commit_graph_accounts(tdb, graph_address.value(), c);
+            vm::VM shared_vm{vm::VM::InterpreterOnly};
+            for (bool const cold : {false, true}) {
+                std::string const name =
+                    "precompile " + db_name + (cold ? " cold" : " warm");
+                std::vector<PrecompileCall> calls;
+                size_t n_calls = 0;
+                auto const prepare = [&](size_t const n) {
+                    calls.clear();
+                    calls.resize(n);
+                    for (PrecompileCall &call : calls) {
+                        if (cold) {
+                            call.vm = std::make_unique<vm::VM>(
+                                vm::VM::InterpreterOnly);
+                        }
+                        call.block_state = std::make_unique<BlockState>(
+                            tdb, cold ? *call.vm : shared_vm);
+                        call.state = std::make_unique<State>(
+                            *call.block_state, Incarnation{1, 0});
+                    }
+                };
+                auto const call = [&](size_t const i) {
+                    PrecompileCall &p = calls[i];
+                    p.result = check_call_precompile<traits>(
+                        *p.state, call_tracer, message);
+                    n_calls++;
+                };
+                auto const check = [&] {
+                    for (PrecompileCall const &p : calls) {
+                        if (!p.result) {
+                            die(name + ": the revision has no graph-eval "
+                                       "precompile");
+                        }
+                        byte_string const output{
+                            p.result->output_data, p.result->output_size};
+                        if (p.result->status_code != EVMC_SUCCESS) {
+                            die(std::format(
+                                "{}: the call failed, with status {} and "
+                                "output \"{}\"",
+                                name,
+                                static_cast<int>(p.result->status_code),
+                                std::string{output.begin(), output.end()}));
+                        }
+                        if (!first) {
+                            first = output;
+                            std::printf(
+                                "first call: gas used %lld, output %s\n\n",
+                                static_cast<long long>(
+                                    c.gas - p.result->gas_left),
+                                describe_output(output).c_str());
+                            print_header();
+                        }
+                        else if (output != *first) {
+                            die(name + ": a call's output differs from the "
+                                       "first call's");
+                        }
+                    }
+                };
+                prepare(1);
+                call(0);
+                check();
+                uint64_t const read_before = storage_read_bytes();
+                size_t const calls_before = n_calls;
+                // A cold call's VM holds all the code, so its batches are
+                // kept small
+                measure(name, timing, cold ? 4 : 32, prepare, call);
+                double const read_per_call =
+                    static_cast<double>(storage_read_bytes() - read_before) /
+                    static_cast<double>(n_calls - calls_before);
+                check();
+                std::printf(
+                    "%-22s storage reads %.0f bytes per call\n",
+                    "",
+                    read_per_call);
+                std::fflush(stdout);
+            }
+        };
+
+        {
+            mpt::Db db{state_machine<traits>(false)};
+            TrieDb tdb{db};
+            run_db("memory", tdb);
+        }
+        if (c.db_file) {
+            // The database's own threads aren't pinned to --cpu's, as in a
+            // node, where they run beside execution's. It logs, so it needs
+            // the root logger, whose thread isn't pinned either
+            auto const db = unpinned([&] {
+                init_root_logger(quill::LogLevel::Warning);
+                return std::make_unique<mpt::Db>(
+                    state_machine<traits>(true),
+                    mpt::OnDiskDbConfig{
+                        .append = false,
+                        .sq_thread_cpu = std::nullopt,
+                        .dbname_path = *c.db_file,
+                        .file_size_db = 8,
+                        .chunk_capacity = 24});
+            });
+            TrieDb tdb{*db};
+            run_db("disk", tdb);
+        }
+    }
+
+    void bench_precompile_at(
+        monad_revision const rev, PrecompileCase const &c, Timing const &timing)
+    {
+        SWITCH_MONAD_TRAITS(bench_precompile, c, timing);
+        MONAD_ABORT();
+    }
 }
 
 int main(int argc, char **argv)
@@ -940,6 +1235,8 @@ int main(int argc, char **argv)
     std::optional<std::filesystem::path> accounts;
     std::optional<std::filesystem::path> outputs;
     bool deploy = false;
+    bool precompile = false;
+    std::optional<std::filesystem::path> db_file;
 
     app.add_option(
            "input",
@@ -960,6 +1257,18 @@ int main(int argc, char **argv)
         "--lite",
         graph_modes.lite,
         "Graph: run in the lite interpreter");
+    app.add_flag(
+        "--precompile",
+        precompile,
+        "Graph: call the precompile, with the graph and the accounts in a "
+        "TrieDb in memory, and with --db-file, in one on disk; each call has "
+        "a State of its own, with the VM's code cache warm, then cold");
+    app.add_option(
+        "--db-file",
+        db_file,
+        "Graph: with --precompile, also time the calls on a TrieDb on disk "
+        "in this file, which is created, sparse, if it doesn't exist, and "
+        "overwritten");
 
     app.add_option("--cpu", cpu, "Pin to this CPU");
     app.add_option("--time", timing.seconds, "Seconds to time each mode for")
@@ -970,9 +1279,12 @@ int main(int argc, char **argv)
     app.add_option(
            "--min-batches", timing.min_batches, "Fewest batches to time")
         ->capture_default_str();
-    app.add_option("--revision", revision_name, "Bytecode: the Monad revision")
+    app.add_option(
+           "--revision",
+           revision_name,
+           "Bytecode and --precompile: the Monad revision")
         ->capture_default_str();
-    app.add_option("--gas", gas, "Bytecode: the call's gas")
+    app.add_option("--gas", gas, "Bytecode and --precompile: the call's gas")
         ->capture_default_str();
     app.add_option(
            "--storage",
@@ -996,8 +1308,9 @@ int main(int argc, char **argv)
     app.add_option(
         "--outputs",
         outputs,
-        "Graph: a file to write the interpreter's outputs to, a line each, in "
-        "hex, their elements little-endian");
+        "Graph: a file to write the interpreter's outputs to, or without "
+        "--interpreted, lite's, a line each, in hex, their elements "
+        "little-endian");
     app.add_flag(
         "--deploy",
         deploy,
@@ -1020,6 +1333,9 @@ int main(int argc, char **argv)
         }
         if (outputs) {
             die("--outputs is for .gc files");
+        }
+        if (precompile || db_file) {
+            die("--precompile and --db-file are for .gc files");
         }
         if (!interpreted && !compiled) {
             die("give --interpreted, --compiled, or both");
@@ -1060,13 +1376,35 @@ int main(int argc, char **argv)
         }
         if (compiled) {
             die("--compiled is for .bc files; give --interpreted, --lite or "
-                "both");
+                "--precompile");
         }
-        if (!interpreted && !graph_modes.lite) {
-            die("give --interpreted, --lite, or both");
+        if (!interpreted && !graph_modes.lite && !precompile) {
+            die("give --interpreted, --lite, --precompile, or several");
+        }
+        if (db_file && !precompile) {
+            die("--db-file is for --precompile");
+        }
+        auto const rev = parse_revision(revision_name);
+        if (precompile && !rev) {
+            die("no Monad revision " + revision_name);
         }
         print_environment(cpu);
-        bench_graph(input, *calldata, accounts, outputs, graph_modes, timing);
+        if (interpreted || graph_modes.lite) {
+            bench_graph(
+                input, *calldata, accounts, outputs, graph_modes, timing);
+            std::printf("\n");
+        }
+        if (precompile) {
+            PrecompileCase const c{
+                .graphcode = read_hex(input),
+                .calldata = read_hex(*calldata),
+                .accounts =
+                    accounts ? read_accounts(*accounts)
+                             : std::vector<std::pair<Address, byte_string>>{},
+                .db_file = db_file,
+                .gas = gas};
+            bench_precompile_at(*rev, c, timing);
+        }
     }
     else {
         die("the input must be a .gc or .bc file");

@@ -19,6 +19,7 @@
 #include <category/vm/runtime/output_buffer.hpp>
 #include <test/vm/utils/return_data_scenarios.hpp>
 #include <zkvm/core/zisk_alloc.hpp>
+#include <zkvm/guest/test/heap_attack_cases.hpp>
 
 #include <io-interface/zkvm_io.h>
 
@@ -139,6 +140,11 @@ extern "C" void monad_zkvm_execute_witness()
         test::return_data::check_empty_and_failed_outputs(vm) &&
         runtime::call_output_buffer.data == before.data &&
         runtime::call_output_buffer.capacity == before.capacity);
+    // Block-scale attacks last: the heap must stop moving after one message.
+    check(test::heap_attacks::check_block_identity_calls(vm));
+    check(test::heap_attacks::check_block_return_calls(vm));
+    check(test::heap_attacks::check_block_memory_growth(vm));
+    check(test::heap_attacks::check_block_rising_memory_growth(vm));
     // Marker distinguishes a completed self-test from an empty guest output.
     unsigned char output[32]{};
     __builtin_memcpy(output, &failures, sizeof(failures));

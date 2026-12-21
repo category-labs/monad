@@ -186,11 +186,18 @@ python3 ../guest/test/run_output_buffer_selftest.py \
     --ziskemu "$HOME/.zisk-1.4/bin/ziskemu"
 ```
 
-The ELF runs seventeen case groups with the guest VM and its no-op `free`: nested
+The ELF runs twenty-one case groups with the guest VM and its no-op `free`: nested
 IDENTITY and RETURN/REVERT, CREATE/CREATE2, sequential copies of results,
 output-buffer growth/zero fill, mixed producer size boundaries and invalid
 output requests. Heap checks verify that 4,096 warm producer alternations do
-not advance the bump allocator. Two separate negative runs must halt on
+not advance the bump allocator. The last four groups are block-scale attacks
+that would need more than the guest heap without reuse: 128 KiB IDENTITY
+outputs and 8 KiB RETURN outputs over 60 M gas, and 28 transactions that each
+grow a full 8 MiB transaction memory, by the same amount or by one more word
+each time. Calls go through the guest's precompile dispatch; after the first
+message the heap must not move. Each message is a transaction of one 60 M gas
+block: its limit is at most 2^24 gas and at most what earlier transactions
+left, counted from the gas they used. Two separate negative runs must halt on
 capacity overflow and on a request larger than the available heap. Shared
 buffer capacities retain less than twice their largest capacity (plus
 alignment); this does not bound the guest's other allocations. The test host models the CREATE boundary

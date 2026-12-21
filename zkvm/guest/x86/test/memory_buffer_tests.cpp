@@ -146,6 +146,21 @@ TEST_F(GuestMemoryBuffer, reuse_preserves_physical_capacity_and_alignment)
     EXPECT_EQ(allocate(256), large);
 }
 
+TEST_F(GuestMemoryBuffer, rising_requests_reuse_their_power_of_two_class)
+{
+    // Each transaction's growth asks for a word more than the last; all fall
+    // in the 256-byte class, so the first buffer serves them all.
+    auto *const first = allocate(160);
+    for (std::size_t request = 192; request <= 256; request += 32) {
+        release_memory_buffer(first);
+        EXPECT_EQ(allocate(request), first);
+    }
+    release_memory_buffer(first);
+    auto *const next_class = allocate(288);
+    EXPECT_NE(next_class, first);
+    EXPECT_TRUE(is_spare(first));
+}
+
 TEST_F(GuestMemoryBuffer, full_cache_keeps_larger_buffers)
 {
     std::array<uint8_t *, 8> buffers;

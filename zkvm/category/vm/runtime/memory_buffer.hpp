@@ -19,10 +19,12 @@
 
 #include <category/core/assert.h>
 
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 
 namespace monad::vm::runtime
 {
@@ -39,11 +41,24 @@ namespace monad::vm::runtime
     // The preceding header stores the physical capacity, even when a caller
     // requests less. The caller copies live bytes and zeroes its requested
     // tail.
+    //
+    // New buffers are rounded up to a power of two, so a released buffer
+    // serves every later request of its class: transactions whose memory
+    // rises by a word each would otherwise allocate a new buffer apiece.
+    // Within a transaction, a growth asks for twice a total that already
+    // exceeds the previous request, so it lands in a larger class; every
+    // buffer returns to the cache when its transaction ends. While at most
+    // eight classes are in use, each is allocated once and the retained
+    // buffers sum to less than twice the largest.
     inline SpareMemoryBuffer spare_memory_buffers[8]{};
 
     [[nodiscard]] inline uint8_t *
-    allocate_memory_buffer(std::size_t const capacity)
+    allocate_memory_buffer(std::size_t const requested)
     {
+        // bit_ceil is defined only when the class is representable.
+        MONAD_ASSERT(
+            requested <= (std::numeric_limits<std::size_t>::max() >> 1) + 1);
+        std::size_t const capacity = std::bit_ceil(requested);
         SpareMemoryBuffer *best_fit = nullptr;
         for (auto &spare : spare_memory_buffers) {
             if (spare.data != nullptr && spare.capacity >= capacity &&

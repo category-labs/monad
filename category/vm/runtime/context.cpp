@@ -32,7 +32,9 @@
 #include <category/vm/runtime/transmute.hpp>
 #include <category/vm/runtime/types.hpp>
 
+#include <algorithm>
 #include <bit>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <span>
@@ -62,6 +64,25 @@ extern "C" void monad_vm_runtime_increase_capacity(
     Bin<32> const new_total_capacity = shl<1>(new_total_size);
 
     MONAD_DEBUG_ASSERT((*new_total_capacity & 31) == 0);
+
+    // Only the bytes up to the frame's capacity are known to be zero: a
+    // returning child zeroes what it used, and a reused buffer is zeroed up to
+    // the capacity requested. When the buffer already holds the new total,
+    // extend the capacity in place and zero just the part it adds.
+    std::size_t const physical =
+        memory_buffer_capacity(ctx->memory.data_handle);
+    if (MONAD_UNLIKELY(physical >= *new_total_size)) {
+        std::size_t const zeroed_end =
+            *parent_total_size + ctx->memory.capacity;
+        std::size_t const new_end =
+            std::min<std::size_t>(physical, *new_total_capacity);
+        MONAD_DEBUG_ASSERT(zeroed_end < *new_total_size);
+        non_temporal_bzero(
+            ctx->memory.data_handle + zeroed_end, new_end - zeroed_end);
+        ctx->memory.capacity =
+            static_cast<uint32_t>(new_end - *parent_total_size);
+        return;
+    }
 
     auto *const new_handle = allocate_memory_buffer(*new_total_capacity);
     MONAD_ASSERT(new_handle);

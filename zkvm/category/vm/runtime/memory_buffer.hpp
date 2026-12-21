@@ -50,7 +50,21 @@ namespace monad::vm::runtime
     // buffer returns to the cache when its transaction ends. While at most
     // eight classes are in use, each is allocated once and the retained
     // buffers sum to less than twice the largest.
+    //
+    // A growth that still fits its buffer's class extends it in place
+    // instead: the caller zeroes only the new part, and the frame's capacity
+    // stays the zeroed part. A transaction then allocates again only when its
+    // total exceeds the class.
     inline SpareMemoryBuffer spare_memory_buffers[8]{};
+
+    // Buffers made here, so that a growth can tell them from the pool's
+    // message buffer, which has no header. The 8 MiB message buffer must be
+    // exceeded before a growth allocates here. Its request is twice the new
+    // total, so rounding makes every new buffer at least 32 MiB. Sixteen
+    // such buffers exceed the guest's 512 MiB RAM; a full table can only be
+    // reached by tests with a smaller initial buffer. If it fills, a buffer
+    // without an entry simply cannot be extended in place.
+    inline uint8_t *allocated_memory_buffers[16]{};
 
     [[nodiscard]] inline uint8_t *
     allocate_memory_buffer(std::size_t const requested)
@@ -77,7 +91,29 @@ namespace monad::vm::runtime
         // Reserve 32 bytes for metadata while preserving payload alignment.
         auto *const data = base + 32;
         std::memcpy(data - sizeof(std::size_t), &capacity, sizeof(std::size_t));
+        for (auto *&allocated : allocated_memory_buffers) {
+            if (allocated == nullptr) {
+                allocated = data;
+                break;
+            }
+        }
         return data;
+    }
+
+    // The physical capacity of a buffer made by allocate_memory_buffer, or
+    // zero for any other buffer.
+    [[nodiscard]] inline std::size_t
+    memory_buffer_capacity(uint8_t const *const data) noexcept
+    {
+        for (auto const *const allocated : allocated_memory_buffers) {
+            if (allocated != nullptr && allocated == data) {
+                std::size_t capacity;
+                std::memcpy(
+                    &capacity, data - sizeof(std::size_t), sizeof(std::size_t));
+                return capacity;
+            }
+        }
+        return 0;
     }
 
     inline void release_memory_buffer(uint8_t *const data) noexcept

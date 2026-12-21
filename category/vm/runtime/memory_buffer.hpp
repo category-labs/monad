@@ -34,4 +34,13 @@ namespace monad::vm::runtime
     {
         std::free(data);
     }
+
+    // Bytes a growth may use in place in a buffer that holds data, beyond
+    // what it requested; zero when it must allocate. Buffers here are exactly
+    // the requested size.
+    [[nodiscard]] inline std::size_t
+    memory_buffer_capacity(uint8_t const *) noexcept
+    {
+        return 0;
+    }
 }

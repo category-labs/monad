@@ -412,7 +412,8 @@ namespace monad::vm::test::heap_attacks
     // memory starts after its parent's. The callee reads five words of
     // calldata (mode, depth, size, bottom, leaves):
     //   mode != 0, depth > 0: copy the words to the end of `size` bytes of
-    //     memory with depth - 1, and call the callee with them;
+    //     memory with depth - 1 (and size - shrink, for a callee built with a
+    //     shrink), and call the callee with them;
     //   mode != 0, depth == 0: grow memory to `bottom` bytes, the last word
     //     zero, and call the callee `leaves` times with that word;
     //   mode == 0: MSTORE(0, 1).
@@ -426,7 +427,7 @@ namespace monad::vm::test::heap_attacks
     constexpr uint64_t memory_bottom =
         8 * 1024 * 1024 - memory_main_size - memory_depth * memory_frame_size;
 
-    inline Bytecode memory_callee()
+    inline Bytecode memory_callee(uint64_t const shrink = 0)
     {
         Program p;
         auto const node = p.new_label();
@@ -491,25 +492,34 @@ namespace monad::vm::test::heap_attacks
         p.ops({SWAP1, SUB, DUP2});
         p.push(32);
         p.ops({ADD, MSTORE});
+        if (shrink != 0) {
+            // size - shrink at size - 96
+            p.push(64);
+            p.ops({CALLDATALOAD});
+            p.push(shrink);
+            p.ops({SWAP1, SUB, DUP2});
+            p.push(64);
+            p.ops({ADD, MSTORE});
+        }
         call(DUP4, 160);
         p.ops({STOP});
         return p.finish();
     }
 
-    // Main writes the five words (1, 127, 64 KiB, bottom, one leaf) and
-    // calls the callee with them. With main_words above five, main first
-    // extends its own memory to that many words: the bottom then grows past
-    // the 8 MiB buffer itself, asking for 64 bytes more per extra word.
-    inline Bytecode memory_code(uint64_t const main_words)
+    // Main writes the five words (1, depth, frame size, bottom, one leaf;
+    // by default 127 frames of 64 KiB) and calls the callee with them. With
+    // main_words above five, main first extends its own memory to that many
+    // words: the bottom then grows past the 8 MiB buffer itself, asking for
+    // 64 bytes more per extra word.
+    inline Bytecode memory_code(
+        uint64_t const main_words, uint64_t const depth = memory_depth,
+        uint64_t const frame_size = memory_frame_size,
+        uint64_t const bottom = memory_bottom)
     {
         Program p;
         unsigned slot = 0;
         for (uint64_t const word :
-             {uint64_t{1},
-              memory_depth,
-              memory_frame_size,
-              memory_bottom,
-              uint64_t{1}}) {
+             {uint64_t{1}, depth, frame_size, bottom, uint64_t{1}}) {
             p.push(word);
             p.push(32 * slot++);
             p.ops({MSTORE});
@@ -575,5 +585,42 @@ namespace monad::vm::test::heap_attacks
             mains.push_back(insert_code(vm, code));
         }
         return run_memory_transactions(vm, mains);
+    }
+
+    // Two transactions at EIP-7825's cap, each holding 100 frames that shrink
+    // from 296 KiB by 2,432 bytes a level, 18,272,000 bytes in all. The 32nd
+    // frame passes the 8 MiB buffer at a total of 8,493,216 bytes and asks for
+    // twice that, which the allocator rounds up to 32 MiB; the 85th passes
+    // that request. Frames of one size could not: a gas model puts their
+    // most under the cap near 16 MiB, short of the request. A growth that the
+    // 32 MiB buffer still holds must stay in it: the first transaction grows
+    // the heap by that buffer and the EVM stacks of its 103 frames, the second
+    // not at all.
+    constexpr uint64_t class_memory_depth = 100;
+    constexpr uint64_t class_memory_frame_size = 296 * 1024;
+    constexpr uint64_t class_memory_shrink = 2'432;
+    constexpr uint64_t class_memory_bottom = 64;
+    constexpr uint64_t class_memory_transactions = 2;
+
+    inline bool check_transaction_memory_within_class(VM &vm)
+    {
+        auto const code = memory_code(
+            5,
+            class_memory_depth,
+            class_memory_frame_size,
+            class_memory_bottom);
+        SharedVarcode const main = insert_code(vm, code);
+        auto const callee = memory_callee(class_memory_shrink);
+        AttackHost host{vm, callee};
+        return run_messages(
+                   vm,
+                   host,
+                   {&main, 1},
+                   class_memory_transactions * message_gas_cap,
+                   message_gas_cap,
+                   memory_warm_up_growth,
+                   CallStatus::Success) &&
+               host.calls ==
+                   class_memory_transactions * (1 + class_memory_depth + 1);
     }
 }

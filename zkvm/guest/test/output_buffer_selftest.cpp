@@ -145,6 +145,7 @@ extern "C" void monad_zkvm_execute_witness()
     check(test::heap_attacks::check_block_return_calls(vm));
     check(test::heap_attacks::check_block_memory_growth(vm));
     check(test::heap_attacks::check_block_rising_memory_growth(vm));
+    check(test::heap_attacks::check_transaction_memory_within_class(vm));
     // Marker distinguishes a completed self-test from an empty guest output.
     unsigned char output[32]{};
     __builtin_memcpy(output, &failures, sizeof(failures));

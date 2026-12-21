@@ -62,6 +62,10 @@ namespace
                 std::begin(spare_memory_buffers),
                 std::end(spare_memory_buffers),
                 SpareMemoryBuffer{});
+            std::fill(
+                std::begin(allocated_memory_buffers),
+                std::end(allocated_memory_buffers),
+                nullptr);
         }
 
         uint8_t *allocate(std::size_t const capacity)
@@ -101,6 +105,10 @@ namespace
                 std::begin(spare_memory_buffers),
                 std::end(spare_memory_buffers),
                 SpareMemoryBuffer{});
+            std::fill(
+                std::begin(allocated_memory_buffers),
+                std::end(allocated_memory_buffers),
+                nullptr);
             // Guest free is a no-op. Host tests reclaim all allocations,
             // including buffers discarded when the spare cache was full.
             for (auto *data : allocations_) {
@@ -207,13 +215,20 @@ TEST_F(
     child.memory.release();
     EXPECT_FALSE(is_spare(parent_growth));
 
+    // The parent's 512-byte buffer still holds the child's first growth: the
+    // child extends it in place, zeroing the stale bytes it adds.
+    std::memset(parent_growth + 320, 0xa5, 192);
     grow(child, 256);
-    auto *const first_child_growth = child.memory.data_handle;
+    EXPECT_EQ(child.memory.data_handle, parent_growth);
+    EXPECT_EQ(child.memory.capacity, 352u);
     EXPECT_FALSE(is_spare(parent_growth));
-    EXPECT_FALSE(is_spare(first_child_growth));
+    EXPECT_TRUE(std::all_of(
+        child.memory.data + 32, parent_growth + 512, [](uint8_t byte) {
+            return byte == 0;
+        }));
     grow(child, 1024);
     auto *const second_child_growth = child.memory.data_handle;
-    EXPECT_TRUE(is_spare(first_child_growth));
+    EXPECT_NE(second_child_growth, parent_growth);
     EXPECT_FALSE(is_spare(parent_growth));
     EXPECT_TRUE(std::all_of(
         call_data, call_data + 160, [](uint8_t byte) { return byte == 0x44; }));
@@ -259,4 +274,47 @@ TEST_F(
             return byte == 0;
         }));
     next.return_to<Traits>(nullptr);
+}
+
+TEST_F(GuestMemoryBuffer, growth_within_the_class_extends_in_place)
+{
+    // The pool starts 32 bytes into its storage: GCC 15 cannot see that
+    // memory_buffer_capacity reads no header before a buffer it did not
+    // record, and rejects such a read before a lone array (-Warray-bounds).
+    alignas(32) std::array<uint8_t, 32 + 128> storage{};
+    auto *const pool = storage.data() + 32;
+    Context context = make_context(pool, pool, 128);
+    // The pool's buffer is not the allocator's: growing past it allocates.
+    grow(context, 160);
+    auto *const buffer = context.memory.data_handle;
+    EXPECT_NE(buffer, pool);
+    EXPECT_EQ(memory_buffer_capacity(pool), 0u);
+    EXPECT_EQ(memory_buffer_capacity(buffer), 512u);
+    EXPECT_EQ(context.memory.capacity, 320u);
+    std::memset(buffer, 0x44, 160);
+    // Stale bytes past the capacity, as a reused buffer may hold.
+    std::memset(buffer + 320, 0xa5, 192);
+
+    grow(context, 384);
+    EXPECT_EQ(context.memory.data_handle, buffer);
+    EXPECT_EQ(context.memory.capacity, 512u);
+    EXPECT_TRUE(std::all_of(
+        buffer, buffer + 160, [](uint8_t byte) { return byte == 0x44; }));
+    EXPECT_TRUE(std::all_of(
+        buffer + 160, buffer + 512, [](uint8_t byte) { return byte == 0; }));
+
+    // Past its class, the frame allocates again and releases its buffer.
+    grow(context, 640);
+    auto *const larger = context.memory.data_handle;
+    EXPECT_NE(larger, buffer);
+    EXPECT_TRUE(is_spare(buffer));
+    EXPECT_EQ(memory_buffer_capacity(larger), 2048u);
+    EXPECT_EQ(context.memory.capacity, 1280u);
+    EXPECT_TRUE(std::all_of(
+        larger, larger + 160, [](uint8_t byte) { return byte == 0x44; }));
+    EXPECT_TRUE(std::all_of(
+        larger + 160, larger + 1280, [](uint8_t byte) { return byte == 0; }));
+
+    context.return_to<Traits>(nullptr);
+    EXPECT_TRUE(is_spare(larger));
 }

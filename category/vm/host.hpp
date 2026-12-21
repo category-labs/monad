@@ -102,7 +102,7 @@ namespace monad::vm
             std::chrono::steady_clock::time_point const deadline) noexcept
         {
             if (deadline == std::chrono::steady_clock::time_point::max()) {
-                deadline_ns_ = runtime::Context::no_deadline;
+                deadline_ns_ = runtime::Deadline::no_deadline;
                 return;
             }
             deadline_ns_ = std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -191,6 +191,6 @@ namespace monad::vm
 
         runtime::Context *runtime_context_{nullptr};
         mutable std::exception_ptr active_exception_;
-        int64_t deadline_ns_{runtime::Context::no_deadline};
+        int64_t deadline_ns_{runtime::Deadline::no_deadline};
     };
 }

@@ -73,7 +73,7 @@ namespace monad::vm
         }
 
         auto rt_ctx = runtime::Context::from(host, msg, icode->code_span());
-        rt_ctx.deadline_ns = host.execution_deadline();
+        rt_ctx.deadline.set(host.execution_deadline());
 
         // Install new runtime context:
         auto *const prev_rt_ctx = host.set_runtime_context(&rt_ctx);
@@ -104,7 +104,7 @@ namespace monad::vm
         }
 
         auto rt_ctx = runtime::Context::from(host, msg, code);
-        rt_ctx.deadline_ns = host.execution_deadline();
+        rt_ctx.deadline.set(host.execution_deadline());
 
         // Install new runtime context:
         auto *const prev_rt_ctx = host.set_runtime_context(&rt_ctx);

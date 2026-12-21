@@ -26,11 +26,10 @@
 #include <category/vm/evm/traits.hpp>
 #include <category/vm/evm/tx_context.hpp>
 #include <category/vm/runtime/bin.hpp>
+#include <category/vm/runtime/deadline.hpp>
 #include <category/vm/runtime/exit.hpp>
 #include <category/vm/runtime/transmute.hpp>
 
-#include <chrono>
-#include <limits>
 #include <span>
 #include <type_traits>
 #include <variant>
@@ -256,37 +255,12 @@ namespace monad::vm::runtime
         exit_stack_ptr_t exit_stack_ptr = nullptr;
         bool is_stack_unwinding_active = false;
 
-        static constexpr int64_t no_deadline =
-            std::numeric_limits<int64_t>::max();
-
-        /// Read the clock every this many gas checks rather than on each
-        /// one, to reduce the overhead of clock reads. Execution can overshoot
-        /// the deadline by up to this many gas checks.
-        static constexpr uint32_t deadline_check_interval = 256;
-
-        /// Absolute execution deadline as a steady-clock timestamp in
-        /// nanoseconds (see `steady_clock_now_ns`), or `no_deadline`.
-        int64_t deadline_ns = no_deadline;
-        uint32_t deadline_countdown = deadline_check_interval;
-
-        static int64_t steady_clock_now_ns() noexcept
-        {
-            return std::chrono::duration_cast<std::chrono::nanoseconds>(
-                       std::chrono::steady_clock::now().time_since_epoch())
-                .count();
-        }
+        Deadline deadline{};
 
         [[gnu::always_inline]]
         constexpr void check_deadline() noexcept
         {
-            if (MONAD_LIKELY(deadline_ns == no_deadline)) {
-                return;
-            }
-            if (--deadline_countdown != 0) {
-                return;
-            }
-            deadline_countdown = deadline_check_interval;
-            if (steady_clock_now_ns() >= deadline_ns) {
+            if (MONAD_UNLIKELY(deadline.poll())) {
                 exit(StatusCode::Timeout);
             }
         }

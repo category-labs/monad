@@ -167,7 +167,7 @@ dump_format(monad_snapshot_format const requested, bool const page_encoded)
     if (page_encoded || requested < MONAD_SNAPSHOT_FORMAT_V2) {
         return requested;
     }
-    LOG_WARNING(
+    LOG_INFO(
         "snapshot format v{} groups storage by page, which a slot-encoded db "
         "does not have; writing v1",
         static_cast<int>(requested));

@@ -21,19 +21,28 @@
 #include <boost/fiber/properties.hpp>
 
 #include <cstdint>
+#include <limits>
 
 MONAD_FIBER_NAMESPACE_BEGIN
 
 using boost::fibers::context;
 using boost::fibers::fiber_properties;
 
+// The least urgent priority. A fiber at it runs when its thread has nothing
+// more urgent ready, or sooner: PriorityAlgorithm takes one ahead of the rest
+// every so many picks, so it never waits indefinitely behind fibers that keep
+// becoming ready.
+inline constexpr uint64_t idle_priority = std::numeric_limits<uint64_t>::max();
+
 class PriorityProperties final : public fiber_properties
 {
     uint64_t priority_ = 0;
 
 public:
-    explicit PriorityProperties(context *const ctx) noexcept
+    explicit PriorityProperties(
+        context *const ctx, uint64_t const priority = 0) noexcept
         : fiber_properties{ctx}
+        , priority_{priority}
     {
     }
 

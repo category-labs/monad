@@ -45,7 +45,12 @@ FiberGroup::FiberGroup(FiberThreadPool &pool, unsigned const n_fibers)
     // the proper scheduler configured.
     pool_.submit_bootstrap_task([this, n_fibers] {
         for (unsigned i = 0; i < n_fibers; ++i) {
-            auto *const properties = new PriorityProperties{nullptr};
+            // A worker without a task has the least urgent priority: the
+            // scheduler resumes the one a submit() wakes when no fiber with a
+            // task is ready, and otherwise only every so many picks. The
+            // workers already running then take most of a burst of tasks.
+            auto *const properties =
+                new PriorityProperties{nullptr, idle_priority};
             boost::fibers::fiber fiber{
                 static_cast<boost::fibers::fiber_properties *>(properties),
                 std::allocator_arg,
@@ -64,9 +69,9 @@ FiberGroup::FiberGroup(FiberThreadPool &pool, unsigned const n_fibers)
                         // `~boost::fibers::promise`) would stall every fiber in
                         // the group. Do it before resetting the priority, so a
                         // destructor that suspends resumes at the task's
-                        // priority rather than ahead of queued work.
+                        // priority.
                         task = PriorityTask{};
-                        properties->set_priority(0);
+                        properties->set_priority(idle_priority);
                     }
                 }};
             fibers_.push_back(std::move(fiber));

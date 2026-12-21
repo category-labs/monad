@@ -16,24 +16,35 @@
 #include <category/core/fiber/priority_queue.hpp>
 
 #include <category/core/fiber/config.hpp>
+#include <category/core/fiber/priority_properties.hpp>
 
 MONAD_FIBER_NAMESPACE_BEGIN
 
 bool PriorityQueue::empty() const
 {
-    return queue_.empty();
+    return queue_.empty() && idle_.empty();
 }
 
-context *PriorityQueue::pop()
+context *PriorityQueue::pop(bool const idle_first)
 {
     context *ctx = nullptr;
-    queue_.try_pop(ctx);
+    if (idle_first && idle_.try_pop(ctx)) {
+        return ctx;
+    }
+    if (!queue_.try_pop(ctx)) {
+        idle_.try_pop(ctx);
+    }
     return ctx;
 }
 
 void PriorityQueue::push(context *const ctx)
 {
-    queue_.push(ctx);
+    if (Compare::get_priority(ctx) == idle_priority) {
+        idle_.push(ctx);
+    }
+    else {
+        queue_.push(ctx);
+    }
 }
 
 MONAD_FIBER_NAMESPACE_END

@@ -26,6 +26,7 @@
 #include <category/core/result.hpp>
 #include <category/mpt/config.hpp>
 #include <category/mpt/find_request_sender.hpp>
+#include <category/mpt/nibbles_buffer.hpp>
 #include <category/mpt/nibbles_view.hpp>
 #include <category/mpt/node.hpp>
 #include <category/mpt/state_machine_kind.hpp>
@@ -33,8 +34,11 @@
 #include <category/mpt/trie.hpp>
 #include <category/mpt/update.hpp>
 
+#include <boost/fiber/future.hpp>
+
 #include <memory>
 #include <optional>
+#include <vector>
 
 MONAD_MPT_NAMESPACE_BEGIN
 
@@ -120,6 +124,12 @@ public:
     Result<NodeCursor>
     find(NodeCursor const &, NibblesView, uint64_t block_id) const;
     Result<NodeCursor> find(NibblesView prefix, uint64_t block_id) const;
+
+    // Starts a find for every key and returns without waiting for them. The
+    // future holds one result per key, in order. Each key must be non-empty.
+    ::boost::fibers::future<std::vector<find_cursor_result_type>> find_many(
+        NodeCursor const &, std::vector<NibblesBuffer> keys,
+        uint64_t block_id) const;
 
     Node::SharedPtr load_root_for_version(uint64_t block_id) const;
 

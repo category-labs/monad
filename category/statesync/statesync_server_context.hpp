@@ -17,6 +17,7 @@
 
 #include <category/core/byte_string.hpp>
 #include <category/core/config.hpp>
+#include <category/execution/ethereum/core/transaction.hpp>
 #include <category/execution/ethereum/db/db.hpp>
 #include <category/mpt/db.hpp>
 
@@ -24,6 +25,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <vector>
 
 MONAD_NAMESPACE_BEGIN
@@ -99,6 +101,9 @@ struct monad_statesync_server_context final : public monad::Db
 
     virtual monad::vm::SharedIntercode
     read_code(monad::bytes32_t const &hash) override;
+
+    virtual std::vector<monad::PrefetchedAccount>
+        prefetch(std::span<monad::AccessEntry const>) override;
 
     virtual monad::BlockHeader read_eth_header() override;
 

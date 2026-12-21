@@ -21,6 +21,7 @@
 #include <category/core/tl_tid.h>
 #include <category/mpt/config.hpp>
 #include <category/mpt/detail/timeline.hpp>
+#include <category/mpt/nibbles_buffer.hpp>
 #include <category/mpt/nibbles_view.hpp>
 #include <category/mpt/node.hpp>
 #include <category/mpt/node_cache.hpp>
@@ -28,14 +29,17 @@
 #include <category/mpt/trie.hpp>
 #include <category/mpt/util.hpp>
 
+#include <ankerl/unordered_dense.h>
 #include <boost/fiber/future.hpp>
 
 #include <algorithm>
 #include <cassert>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <utility>
+#include <vector>
 
 #include "deserialize_node_from_receiver_result.hpp"
 
@@ -45,22 +49,57 @@ using namespace MONAD_ASYNC_NAMESPACE;
 
 namespace
 {
+    using find_continuation =
+        std::move_only_function<result<void>(NodeCursor const &)>;
+
+    // The in-memory parent a pending read will attach its node to, and the
+    // child's index. Keying by the parent rather than by disk offset means
+    // only walks under the same in-memory node share a read, so a walk never
+    // receives what was read for another version.
+    struct pending_read_key
+    {
+        Node const *parent;
+        unsigned child_index;
+
+        bool operator==(pending_read_key const &) const = default;
+    };
+
+    struct pending_read_key_hash
+    {
+        using is_avalanching = void;
+
+        uint64_t operator()(pending_read_key const &k) const noexcept
+        {
+            using ankerl::unordered_dense::hash;
+            return hash<Node const *>{}(k.parent) ^
+                   hash<unsigned>{}(k.child_index);
+        }
+    };
+
+    // Walks waiting on a node another walk is reading. Only the triedb thread
+    // touches it.
+    thread_local ankerl::unordered_dense::map<
+        pending_read_key, std::vector<find_continuation>, pending_read_key_hash>
+        pending_reads;
+
     struct find_receiver
     {
         static constexpr bool lifetime_managed_internally = true;
 
-        std::move_only_function<result<void>(NodeCursor const &)> cont;
+        find_continuation cont;
         Node::SharedPtr parent;
+        pending_read_key pending_key;
         chunk_offset_t rd_offset; // required for sender
         unsigned bytes_to_read; // required for sender too
         uint16_t buffer_off;
         unsigned const branch_index;
 
         find_receiver(
-            std::move_only_function<result<void>(NodeCursor const &)> cont_,
-            Node::SharedPtr parent_, unsigned char const branch)
+            find_continuation cont_, Node::SharedPtr parent_,
+            unsigned char const branch, pending_read_key const pending_key_)
             : cont(std::move(cont_))
             , parent(std::move(parent_))
+            , pending_key(pending_key_)
             , rd_offset(0, 0)
             , branch_index(parent->to_child_index(branch))
         {
@@ -88,7 +127,14 @@ namespace
                     std::move(buffer_), buffer_off, io_state);
                 parent->set_next(branch_index, node);
             }
+            auto const it = pending_reads.find(pending_key);
+            MONAD_ASSERT(it != pending_reads.end());
+            std::vector<find_continuation> waiters = std::move(it->second);
+            pending_reads.erase(it);
             MONAD_ASSERT(cont(NodeCursor{node}));
+            for (auto &waiter : waiters) {
+                MONAD_ASSERT(waiter(NodeCursor{node}));
+            }
         }
     };
 
@@ -182,68 +228,150 @@ namespace
     }
 }
 
+namespace
+{
+    template <class Done>
+    void find_notify(
+        UpdateAux &aux, Done done, NodeCursor const &root,
+        NibblesView const key)
+    {
+        if (!root.is_valid()) {
+            done({NodeCursor{}, find_result::root_node_is_null_failure});
+            return;
+        }
+        unsigned prefix_index = 0;
+        unsigned node_prefix_index = root.prefix_index;
+        auto node = root.node;
+        for (; node_prefix_index < node->path_nibbles_len();
+             ++node_prefix_index, ++prefix_index) {
+            if (prefix_index >= key.nibble_size()) {
+                done(
+                    {NodeCursor{node, node_prefix_index},
+                     find_result::key_ends_earlier_than_node_failure});
+                return;
+            }
+            if (key.get(prefix_index) !=
+                node->path_nibble_view().get(node_prefix_index)) {
+                done(
+                    {NodeCursor{node, node_prefix_index},
+                     find_result::key_mismatch_failure});
+                return;
+            }
+        }
+        if (prefix_index == key.nibble_size()) {
+            done({NodeCursor{node, node_prefix_index}, find_result::success});
+            return;
+        }
+        MONAD_ASSERT(prefix_index < key.nibble_size());
+        if (unsigned char const branch = key.get(prefix_index);
+            node->mask & (1u << branch)) {
+            auto const next_key =
+                key.substr(static_cast<unsigned char>(prefix_index) + 1u);
+            auto const child_index = node->to_child_index(branch);
+            if (auto const &next = node->next(child_index); next != nullptr) {
+                find_notify(aux, std::move(done), next, next_key);
+                return;
+            }
+            if (aux.io->owning_thread_id() != get_tl_tid()) {
+                done(
+                    {NodeCursor{node, node_prefix_index},
+                     find_result::need_to_continue_in_io_thread});
+                return;
+            }
+            find_continuation cont =
+                [&aux, d = std::move(done), next_key](
+                    NodeCursor const &node_cursor) mutable -> result<void> {
+                find_notify(aux, std::move(d), node_cursor, next_key);
+                return success();
+            };
+            pending_read_key const pending_key{node.get(), child_index};
+            auto const [it, inserted] = pending_reads.try_emplace(pending_key);
+            if (!inserted) {
+                it->second.push_back(std::move(cont));
+                return;
+            }
+            find_receiver receiver(
+                std::move(cont), std::move(node), branch, pending_key);
+            detail::initiate_async_read_update(
+                *aux.io, std::move(receiver), receiver.bytes_to_read);
+        }
+        else {
+            done(
+                {NodeCursor{node, node_prefix_index},
+                 find_result::branch_not_exist_failure});
+        }
+    }
+
+#ifdef __clang__
+    #pragma clang diagnostic push
+    #pragma clang diagnostic ignored "-Wdeprecated-declarations"
+#endif
+#ifdef __GNUC__
+    #pragma GCC diagnostic push
+    #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
+    struct promise_done
+    {
+        ::boost::fibers::promise<find_cursor_result_type> promise;
+
+        void operator()(find_cursor_result_type result)
+        {
+            promise.set_value(std::move(result));
+        }
+    };
+
+    struct find_many_state
+    {
+        ::boost::fibers::promise<std::vector<find_cursor_result_type>> promise;
+        std::vector<NibblesBuffer> keys; // the walks hold views into these
+        std::vector<find_cursor_result_type> results;
+        size_t remaining; // only the triedb thread touches it
+    };
+#ifdef __GNUC__
+    #pragma GCC diagnostic pop
+#endif
+#ifdef __clang__
+    #pragma clang diagnostic pop
+#endif
+
+    struct find_many_slot_done
+    {
+        std::shared_ptr<find_many_state> state;
+        size_t index;
+
+        void operator()(find_cursor_result_type result)
+        {
+            state->results[index] = std::move(result);
+            if (--state->remaining == 0) {
+                state->promise.set_value(std::move(state->results));
+            }
+        }
+    };
+}
+
 void find_notify_fiber_future(
     UpdateAux &aux, ::boost::fibers::promise<find_cursor_result_type> promise,
     NodeCursor const &root, NibblesView const key)
 {
-    if (!root.is_valid()) {
-        promise.set_value(
-            {NodeCursor{}, find_result::root_node_is_null_failure});
+    find_notify(aux, promise_done{std::move(promise)}, root, key);
+}
+
+void find_many_notify_fiber_future(
+    UpdateAux &aux, fiber_find_many_request_t request)
+{
+    size_t const count = request.keys.size();
+    if (count == 0) {
+        request.promise.set_value({});
         return;
     }
-    unsigned prefix_index = 0;
-    unsigned node_prefix_index = root.prefix_index;
-    auto node = root.node;
-    for (; node_prefix_index < node->path_nibbles_len();
-         ++node_prefix_index, ++prefix_index) {
-        if (prefix_index >= key.nibble_size()) {
-            promise.set_value(
-                {NodeCursor{node, node_prefix_index},
-                 find_result::key_ends_earlier_than_node_failure});
-            return;
-        }
-        if (key.get(prefix_index) !=
-            node->path_nibble_view().get(node_prefix_index)) {
-            promise.set_value(
-                {NodeCursor{node, node_prefix_index},
-                 find_result::key_mismatch_failure});
-            return;
-        }
-    }
-    if (prefix_index == key.nibble_size()) {
-        promise.set_value(
-            {NodeCursor{node, node_prefix_index}, find_result::success});
-        return;
-    }
-    MONAD_ASSERT(prefix_index < key.nibble_size());
-    if (unsigned char const branch = key.get(prefix_index);
-        node->mask & (1u << branch)) {
-        auto const next_key =
-            key.substr(static_cast<unsigned char>(prefix_index) + 1u);
-        auto const child_index = node->to_child_index(branch);
-        if (auto const &next = node->next(child_index); next != nullptr) {
-            find_notify_fiber_future(aux, std::move(promise), next, next_key);
-            return;
-        }
-        if (aux.io->owning_thread_id() != get_tl_tid()) {
-            promise.set_value(
-                {NodeCursor{node, node_prefix_index},
-                 find_result::need_to_continue_in_io_thread});
-            return;
-        }
-        auto cont = [&aux, p = std::move(promise), next_key](
-                        NodeCursor const &node_cursor) mutable -> result<void> {
-            find_notify_fiber_future(aux, std::move(p), node_cursor, next_key);
-            return success();
-        };
-        find_receiver receiver(std::move(cont), std::move(node), branch);
-        detail::initiate_async_read_update(
-            *aux.io, std::move(receiver), receiver.bytes_to_read);
-    }
-    else {
-        promise.set_value(
-            {NodeCursor{node, node_prefix_index},
-             find_result::branch_not_exist_failure});
+    auto const state = std::make_shared<find_many_state>(find_many_state{
+        .promise = std::move(request.promise),
+        .keys = std::move(request.keys),
+        .results = std::vector<find_cursor_result_type>(count),
+        .remaining = count});
+    for (size_t i = 0; i < count; ++i) {
+        find_notify(
+            aux, find_many_slot_done{state, i}, request.start, state->keys[i]);
     }
 }
 

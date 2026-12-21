@@ -29,6 +29,7 @@
 #include <ankerl/unordered_dense.h>
 
 #include <memory>
+#include <span>
 #include <vector>
 
 MONAD_NAMESPACE_BEGIN
@@ -67,6 +68,10 @@ public:
     std::optional<Account> read_account(Address const &);
 
     bytes32_t read_storage(Address const &, Incarnation, bytes32_t const &key);
+
+    // Reads ahead what the listed entries' first reads would load from the
+    // database. Each address and each of its keys is listed once.
+    void prefetch(std::span<AccessEntry const>);
 
     vm::SharedVarcode read_code(bytes32_t const &);
 

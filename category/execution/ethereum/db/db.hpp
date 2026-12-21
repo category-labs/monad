@@ -33,10 +33,20 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
+#include <utility>
+#include <vector>
 
 MONAD_NAMESPACE_BEGIN
 
 class CommitBuilder;
+
+struct PrefetchedAccount
+{
+    Address address;
+    std::optional<Account> account;
+    std::vector<std::pair<bytes32_t, bytes32_t>> storage; // (key, value)
+};
 
 struct Db
 {
@@ -76,6 +86,16 @@ struct Db
         std::function<void(BlockHeader &)> populate_header_fn) = 0;
 
     virtual std::string print_stats()
+    {
+        return {};
+    }
+
+    // Reads the listed accounts and slots ahead of the transactions that will
+    // read them. The result may leave out any of them, and the default reads
+    // none; an account that does not exist comes without slots. `entries`
+    // lists each address and each of its keys once.
+    virtual std::vector<PrefetchedAccount>
+    prefetch(std::span<AccessEntry const>)
     {
         return {};
     }

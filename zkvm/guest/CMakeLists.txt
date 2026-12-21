@@ -42,6 +42,7 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/zkvm.cmake")
 # Execution sources the guest does not compile: host-only paths, and the native
 # State stack that zkvm/state/ replaces.
 set(MONAD_ZKVM_DROPPED_EXECUTION_SOURCES
+    "access_list_prefetch.cpp"
     "dispatch_transaction.cpp"
     "execute_block.cpp"
     "execute_block_header.cpp"

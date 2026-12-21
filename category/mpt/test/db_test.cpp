@@ -20,6 +20,7 @@
 #include <category/async/connected_operation.hpp>
 #include <category/async/detail/scope_polyfill.hpp>
 #include <category/async/erased_connected_operation.hpp>
+#include <category/async/io.hpp>
 #include <category/async/util.hpp>
 #include <category/core/assert.h>
 #include <category/core/byte_string.hpp>
@@ -39,6 +40,7 @@
 #include <category/mpt/db_stats_shm.hpp>
 #include <category/mpt/detail/timeline.hpp>
 #include <category/mpt/find_request_sender.hpp>
+#include <category/mpt/nibbles_buffer.hpp>
 #include <category/mpt/nibbles_view.hpp>
 #include <category/mpt/node.hpp>
 #include <category/mpt/node_cursor.hpp>
@@ -2295,6 +2297,57 @@ TEST_F(OnDiskDbFixture, rw_query_old_version)
     auto bad_read = this->db.find(prefix + kv[0].first, block_id);
     ASSERT_TRUE(bad_read.has_error());
     EXPECT_EQ(bad_read.error(), DbError::version_no_longer_exist);
+}
+
+TEST_F(OnDiskDbFixture, find_many_matches_find)
+{
+    constexpr unsigned nkeys = 200;
+    auto [present, updates] = prepare_random_updates(nkeys);
+    auto const [absent, unused] = prepare_random_updates(20, nkeys);
+    UpdateList ls;
+    for (auto &u : updates) {
+        ls.push_front(u);
+    }
+    root = db.upsert(std::move(root), std::move(ls), 0);
+
+    std::vector<NibblesBuffer> keys;
+    for (auto const &key : present) {
+        keys.emplace_back(NibblesView{key});
+    }
+    for (auto const &key : absent) {
+        keys.emplace_back(NibblesView{key});
+    }
+
+    // Roots fresh from disk, so every node below them has to be read.
+    NodeCursor const batched_root{db.load_root_for_version(0)};
+    NodeCursor const sequential_root{db.load_root_for_version(0)};
+    auto const &io = *test::DbAccessor::aux(db).io;
+
+    auto const batched_begin = io.total_reads_submitted();
+    auto const results = db.find_many(batched_root, keys, 0).get();
+    auto const batched_reads = io.total_reads_submitted() - batched_begin;
+
+    auto const sequential_begin = io.total_reads_submitted();
+    ASSERT_EQ(results.size(), keys.size());
+    for (size_t i = 0; i < keys.size(); ++i) {
+        auto const expected = db.find(sequential_root, keys[i], 0);
+        auto const &[cursor, result] = results[i];
+        if (i < present.size()) {
+            ASSERT_TRUE(expected.has_value());
+            ASSERT_EQ(result, find_result::success);
+            EXPECT_EQ(cursor.node->value(), present[i]);
+        }
+        else {
+            EXPECT_FALSE(expected.has_value());
+            EXPECT_NE(result, find_result::success);
+        }
+    }
+    auto const sequential_reads = io.total_reads_submitted() - sequential_begin;
+
+    // All walks of a batch start together, so they reach shared nodes at the
+    // same time; each node must still be read once.
+    EXPECT_GT(batched_reads, 0u);
+    EXPECT_EQ(batched_reads, sequential_reads);
 }
 
 TEST(DbTest, auto_expire_large_set)

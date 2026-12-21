@@ -39,6 +39,10 @@ CASES = (
     "RETURN / IDENTITY alternation at size boundaries",
     "REVERT / IDENTITY alternation at size boundaries",
     "empty outputs, invalid offsets/sizes and unpaid expansion",
+    "IDENTITY calls over a 60 M gas block, heap still after one message",
+    "RETURN calls over a 60 M gas block, heap still after one message",
+    "grown EVM memory over 28 transactions, heap still after the first",
+    "EVM memory rising a word per transaction, heap still after the first",
 )
 
 

@@ -317,7 +317,8 @@ TEST(DbBinarySnapshot, Basic)
             1, // total_shards
             0, // shard_number
             /*dump_from_secondary=*/false,
-            MONAD_SNAPSHOT_FORMAT_V0));
+            MONAD_SNAPSHOT_FORMAT_V0,
+            nullptr));
 
         monad_db_snapshot_filesystem_write_user_context_destroy(context);
 
@@ -449,7 +450,8 @@ TEST(DbBinarySnapshot, MultipleShards)
                 NUM_SHARDS,
                 shard,
                 /*dump_from_secondary=*/false,
-                MONAD_SNAPSHOT_FORMAT_V1));
+                MONAD_SNAPSHOT_FORMAT_V1,
+                nullptr));
 
             monad_db_snapshot_filesystem_write_user_context_destroy(context);
         }
@@ -651,7 +653,8 @@ TEST(DbBinarySnapshot, LoadPageModeOnSecondaryDb)
             1,
             0,
             /*dump_from_secondary=*/false,
-            MONAD_SNAPSHOT_FORMAT_V1));
+            MONAD_SNAPSHOT_FORMAT_V1,
+            nullptr));
         monad_db_snapshot_filesystem_write_user_context_destroy(context);
 
         // The loader opens (does not activate) the secondary, so activate it
@@ -910,7 +913,7 @@ namespace
         tdb.finalize(PAGE_BLOCK, bytes32_t{PAGE_BLOCK});
     }
 
-    void dump_source(
+    monad_snapshot_format dump_source(
         std::string const &dbname, std::filesystem::path const &root,
         bool const from_secondary, monad_snapshot_format const format)
     {
@@ -918,6 +921,7 @@ namespace
             monad_db_snapshot_filesystem_write_user_context_create(
                 root.c_str(), PAGE_BLOCK);
         char const *const path = dbname.c_str();
+        monad_snapshot_format written_format = format;
         EXPECT_TRUE(monad_db_dump_snapshot(
             path,
             static_cast<unsigned>(-1),
@@ -928,22 +932,24 @@ namespace
             1,
             0,
             from_secondary,
-            format));
+            format,
+            &written_format));
         monad_db_snapshot_filesystem_write_user_context_destroy(context);
+        return written_format;
     }
 
-    void dump_page_source(
+    monad_snapshot_format dump_page_source(
         std::string const &dbname, std::filesystem::path const &root,
         monad_snapshot_format const format)
     {
-        dump_source(dbname, root, /*from_secondary=*/true, format);
+        return dump_source(dbname, root, /*from_secondary=*/true, format);
     }
 
-    void dump_slot_source(
+    monad_snapshot_format dump_slot_source(
         std::string const &dbname, std::filesystem::path const &root,
         monad_snapshot_format const format)
     {
-        dump_source(dbname, root, /*from_secondary=*/false, format);
+        return dump_source(dbname, root, /*from_secondary=*/false, format);
     }
 
     void activate_page_secondary(std::string const &dbname)
@@ -1078,7 +1084,10 @@ TEST(DbBinarySnapshot, SnapshotStreamHeaders)
     TempDir const snapshot_dir;
 
     build_page_source(src_db.path);
-    dump_page_source(src_db.path, snapshot_dir.path, MONAD_SNAPSHOT_FORMAT_V2);
+    EXPECT_EQ(
+        dump_page_source(
+            src_db.path, snapshot_dir.path, MONAD_SNAPSHOT_FORMAT_V2),
+        MONAD_SNAPSHOT_FORMAT_V2);
     expect_stream_headers(snapshot_dir.path, MONAD_SNAPSHOT_STREAM_VERSION);
 }
 
@@ -1090,7 +1099,10 @@ TEST(DbBinarySnapshot, SlotSourceWritesVersion1ForVersion2)
     TempDir const snapshot_dir;
 
     build_slot_source(src_db.path);
-    dump_slot_source(src_db.path, snapshot_dir.path, MONAD_SNAPSHOT_FORMAT_V2);
+    EXPECT_EQ(
+        dump_slot_source(
+            src_db.path, snapshot_dir.path, MONAD_SNAPSHOT_FORMAT_V2),
+        MONAD_SNAPSHOT_FORMAT_V1);
     expect_stream_headers(
         snapshot_dir.path, MONAD_SNAPSHOT_STREAM_VERSION_UNGROUPED);
 }
@@ -1469,7 +1481,8 @@ TEST(DbBinarySnapshot, DumpFromSecondaryPageDb)
             1,
             0,
             /*dump_from_secondary=*/true,
-            MONAD_SNAPSHOT_FORMAT_V2));
+            MONAD_SNAPSHOT_FORMAT_V2,
+            nullptr));
         monad_db_snapshot_filesystem_write_user_context_destroy(context);
 
         stamp_slot_target(dest_db.path);

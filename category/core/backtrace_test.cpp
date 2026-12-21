@@ -72,14 +72,64 @@ namespace
         }
         trace.print(fileno(output), 0, symbolize);
         EXPECT_EQ(std::fseek(output, 0, SEEK_SET), 0);
+        // Read raw bytes: a NUL in the output must stay visible.
         std::string result;
-        char line[1024];
-        while (std::fgets(line, sizeof(line), output)) {
-            result += line;
+        char chunk[1024];
+        while (true) {
+            size_t const n = std::fread(chunk, 1, sizeof(chunk), output);
+            result.append(chunk, n);
+            if (n < sizeof(chunk)) {
+                break;
+            }
         }
         EXPECT_EQ(std::ferror(output), 0);
         std::fclose(output);
         return result;
+    }
+
+    // A type whose demangled name is far longer than the 1024-byte buffer
+    // the printer formats each line into.
+    template <typename T>
+    struct frame_name_padding_to_exceed_the_backtrace_line_buffer
+    {
+    };
+
+    template <typename T, unsigned N>
+    struct nest_padding
+    {
+        using type = frame_name_padding_to_exceed_the_backtrace_line_buffer<
+            typename nest_padding<T, N - 1>::type>;
+    };
+
+    template <typename T>
+    struct nest_padding<T, 0>
+    {
+        using type = T;
+    };
+
+    using long_name_type = nest_padding<int, 24>::type;
+
+    template <typename T>
+    __attribute__((noinline)) monad::stack_backtrace::ptr
+    capture_in_long_named_frame(std::span<std::byte> const storage)
+    {
+        auto trace = monad::stack_backtrace::capture(storage);
+        // No tail call: keep this frame in the trace.
+        asm volatile("" : : : "memory");
+        return trace;
+    }
+
+    __attribute__((noinline)) void assert_after_long_named_frame(bool const ok)
+    {
+        MONAD_ASSERT(ok, "message after a long frame name");
+    }
+
+    template <typename T>
+    __attribute__((noinline)) void fail_in_long_named_frame(bool const ok)
+    {
+        assert_after_long_named_frame(ok);
+        // No tail call: keep this frame in the trace.
+        asm volatile("" : : : "memory");
     }
 
     TEST(BacktraceTest, unaligned_storage)
@@ -143,6 +193,34 @@ namespace
                 EXPECT_EQ(storage[i], std::byte{0x5a});
             }
         }
+    }
+
+    TEST(BacktraceTest, long_frame_name_is_truncated_without_nul)
+    {
+        std::array<std::byte, 16384> storage;
+        auto const trace = capture_in_long_named_frame<long_name_type>(storage);
+        ASSERT_NE(trace, nullptr);
+        auto const output = print_trace(*trace, true);
+        ASSERT_NE(
+            output.find(
+                "frame_name_padding_to_exceed_the_backtrace_line_buffer"),
+            std::string::npos);
+        EXPECT_EQ(output.find('\0'), std::string::npos);
+        EXPECT_NE(output.find("...\n"), std::string::npos);
+    }
+
+    TEST(BacktraceDeathTest, long_frame_name_keeps_the_message_visible)
+    {
+        // A constant would let the compiler see that the calls never return:
+        // the return addresses would then fall past the end of their
+        // functions and the frames would print without a name.
+        bool const volatile ok = false;
+        // The long name must be printed, and the message found after it.
+        // gtest's regex engines disagree on whether '.' matches a newline.
+        EXPECT_DEATH(
+            fail_in_long_named_frame<long_name_type>(ok),
+            "frame_name_padding_to_exceed_the_backtrace_line_buffer(.|\n)*"
+            "message after a long frame name");
     }
 
     TEST(BacktraceTest, works)

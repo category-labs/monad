@@ -193,20 +193,39 @@ OffsetTrie::try_find_original(NodeId id, KeyCursor key) const
     // from a blob node, so it is a blob offset.
     MONAD_ASSERT(!is_overlay_id(id));
     NodeViewBase node = get_original(id);
-    while (id != NULL_ID) {
-        // Test the common branch case before the general tag dispatch.
-        if (MONAD_LIKELY(node.tag() == BRANCH)) {
-            if (key.remaining() == 0) { // no value at a branch
+    // Descend through branches a key byte at a time, so one load yields both
+    // nibbles. The loop is counted so that it unrolls and, for a whole key,
+    // the cursor arithmetic folds away. The general loop below takes over at
+    // any other node, at a missing child, and for a nibble that does not
+    // start a whole byte.
+    if (key.position() % 2 == 0) {
+        auto const branch_descend = [&](unsigned const nibble) {
+            if (id == NULL_ID || node.tag() != BRANCH) {
+                return false;
+            }
+            id = BranchView{node}.child(nibble);
+            node = get_original(id);
+            key.skip(1);
+            return true;
+        };
+#pragma GCC unroll 8
+        for (unsigned bytes = key.remaining() / 2; bytes != 0; --bytes) {
+            unsigned const byte = key.peek_byte();
+            if (!branch_descend(byte >> 4) || !branch_descend(byte & 0xf)) {
                 break;
             }
-            id = BranchView{node}.child(key.next());
-            node = get_original(id);
-            continue;
         }
+    }
+    while (id != NULL_ID) {
         id = match(
             node,
             Cases{
-                [](BranchView) -> NodeId { std::unreachable(); },
+                [&](BranchView b) -> NodeId {
+                    if (key.remaining() == 0) { // no value at a branch
+                        return NULL_ID;
+                    }
+                    return b.child(key.next());
+                },
                 [&](ExtView e) -> NodeId {
                     NibblesView const extension_path = e.path();
                     if (!key.rest().starts_with(extension_path)) {

@@ -170,6 +170,13 @@ public:
         return NibblesView{position_, end_, data_};
     }
 
+    // The byte holding the next nibble.
+    unsigned peek_byte() const
+    {
+        MONAD_DEBUG_ASSERT(position_ < end_);
+        return data_[position_ / 2];
+    }
+
     // Consume one nibble.
     unsigned next()
     {

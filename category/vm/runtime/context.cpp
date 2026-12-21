@@ -63,6 +63,15 @@ extern "C" void monad_vm_runtime_increase_capacity(
 
     MONAD_DEBUG_ASSERT((*new_total_capacity & 31) == 0);
 
+    if (MONAD_UNLIKELY(try_grow_memory_buffer_in_place(
+            ctx->memory.data_handle,
+            *parent_total_size,
+            ctx->memory.capacity,
+            *new_total_size,
+            *new_total_capacity))) {
+        return;
+    }
+
     auto *const new_handle = allocate_memory_buffer(*new_total_capacity);
     MONAD_ASSERT(new_handle);
 

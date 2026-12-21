@@ -43,6 +43,7 @@ CASES = (
     "RETURN calls over a 60 M gas block, heap still after one message",
     "grown EVM memory over 28 transactions, heap still after the first",
     "EVM memory rising a word per transaction, heap still after the first",
+    "17.4 MiB in one capped transaction, second growth within the first buffer",
 )
 
 

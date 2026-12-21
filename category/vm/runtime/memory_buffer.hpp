@@ -34,4 +34,13 @@ namespace monad::vm::runtime
     {
         std::free(data);
     }
+
+    // Host buffers have exactly their requested capacity; growth allocates.
+    // A version that returns true leaves the parents' bytes and the frame's
+    // capacity covering the new total, with the bytes it added zeroed.
+    [[nodiscard]] inline bool try_grow_memory_buffer_in_place(
+        uint8_t *, std::size_t, uint32_t &, std::size_t, std::size_t) noexcept
+    {
+        return false;
+    }
 }

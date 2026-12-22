@@ -13,7 +13,7 @@ created: 2026-11-23
 
 Add a precompile at address `0x1004` that evaluates a graph of tensor operations. A graph is stored
 as the code of an ordinary account, in a compact binary format. Graphs support a fixed set of tensor
-operations on signed and unsigned integer types at most 64 bits wide, with no support for control
+operations on signed and unsigned integer types at most 64 bits wide, with no support for dynamic control
 flow, side effects, floating point or dynamic shapes. Callers pass the graph's inputs by value or by
 reference to an account's code, and receive the outputs.
 
@@ -41,23 +41,24 @@ The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "S
 
 ### Constants
 
-| Name                       | Value                        |
-|----------------------------|------------------------------|
-| `GRAPH_EVAL_ADDRESS`       | `0x1004`                     |
-| `GRAPH_MAGIC`              | the bytes `0xef 0x7f`        |
-| `GRAPH_VERSION`            | `1`                          |
-| `MAX_GRAPH_INPUTS`         | `8`                          |
-| `MAX_GRAPH_OUTPUTS`        | `8`                          |
-| `MAX_GRAPH_OPS`            | `16 * 1024`                  |
-| `MAX_RANK`                 | `8`                          |
-| `MAX_DIM`                  | `65535`                      |
-| `MAX_CONCAT_INPUTS`        | `16`                         |
-| `MAX_SCALAR_INPUTS`        | `8`                          |
-| `MAX_SCALAR_REGISTERS`     | `14`                         |
-| `MAX_SCALAR_FNS`           | `255`                        |
-| `ARENA_SIZE`               | 64 MiB                       |
-| `ARENA_ALIGNMENT`          | `64`                         |
-| `SELECTOR_EVAL_GRAPH`      | `0x7b1da75f`                 |
+| Name                     | Value                 |
+|--------------------------|-----------------------|
+| `GRAPH_EVAL_ADDRESS`     | `0x1004`              |
+| `GRAPH_MAGIC`            | the bytes `0xef 0x7f` |
+| `GRAPH_VERSION`          | `1`                   |
+| `MAX_GRAPH_INPUTS`       | `8`                   |
+| `MAX_GRAPH_OUTPUTS`      | `8`                   |
+| `MAX_GRAPH_NODES`        | `16 * 1024`           |
+| `MAX_RANK`               | `8`                   |
+| `MAX_DIM`                | `65535`               |
+| `MAX_CONCAT_INPUTS`      | `16`                  |
+| `MAX_SCALAR_INPUTS`      | `8`                   |
+| `MAX_LOOP_INTERMEDIATES` | `16`                  |
+| `MAX_SCALAR_REGISTERS`   | `14`                  |
+| `MAX_SCALAR_FNS`         | `255`                 |
+| `ARENA_SIZE`             | 64 MiB                |
+| `ARENA_ALIGNMENT`        | `64`                  |
+| `SELECTOR_EVAL_GRAPH`    | `0x7b1da75f`          |
 
 ### Graphcode
 
@@ -124,25 +125,26 @@ struct Graph {
     inputs: [Type:n_inputs];
     n_outputs: uint8;            // 0 <= n_outputs <= MAX_GRAPH_OUTPUTS
     outputs: [NodeId:n_outputs];
-    n_ops: uint16;               // 0 <= n_ops <= MAX_GRAPH_OPS
+    n_ops: uint16;
     ops: [Op:n_ops];
 }
 ```
 
 Graphcode encodes a computation graph as a list of topologically ordered nodes, numbered from 0 to
-`n_inputs + n_ops - 1`. Nodes 0 to `n_inputs - 1` are the graph's inputs, and node `n_inputs + i`
-is `ops[i]`.
+`n_inputs + n_ops - 1` (or more if the graph includes `Loop` ops, see [Loop Definition](#loop-definition)).
+Nodes 0 to `n_inputs - 1` are the graph's inputs, and node `n_inputs + i` corresponds to the result of the `i`-th
+operation (taking into account operations that appear inside `Loop` bodies).
 
-Each entry in `outputs` MUST be a node id below `n_inputs + n_ops`. An output may be a graph input, and the
-same node may appear more than once in `outputs`.
+Each entry in `outputs` MUST correspond to either a graph input or a top-level graph op (as opposed to a graph
+op present in the body of a `Loop` node, see [Loop Definition](#loop-definition)). The same entry may appear
+more than once in `outputs`.
 
 #### Operation Definition
 
-The `ops` list in a graph definition contains the operation nodes.
-Each operation node consists of an opcode, a list of operation-specific parameters and a list of inputs whose
-length MUST equal the arity of the operation. Each input is provided as a node id, and
-MUST refer only to previous nodes (either inputs or operations). That is, the inputs of `ops[i]` MUST
-be in the range `[0, n_inputs + i)`.
+The `ops` list in a graph definition contains the operation nodes. Each operation node consists of an opcode,
+a list of operation-specific parameters and a list of inputs whose length MUST equal the arity of the
+operation. Each input is provided as a node id, and MUST refer only to an active node (either an input or an
+op in the current or enclosing node, see [Loop Definition](#loop-definition) for a discussion of scopes).
 
 ```
 struct Op {
@@ -164,7 +166,8 @@ enum Opcode: uint8 {
     ArgMax,
     ReduceSum,
     ReduceMax,
-    Gather
+    Gather,
+    Loop
 }
 ```
 
@@ -230,7 +233,7 @@ ARITY(Concat) = n_inputs
 
 ```
 struct PARAMETERS(QMatMul) {
-    frac_bits: uint8; // 0 <= frac_bits <= 64
+    frac_bits: uint8; // 0 <= frac_bits <= bit_width(out_dtype)
     out_dtype: Dtype;
 }
 
@@ -320,21 +323,31 @@ enum FnId: uint8 {
     QDiv,
     QExp,
     QInvSqrt,
-    ISqrt
+    ISqrt,
+    BAnd,
+    BOr,
+    BXor,
+    BNot,
+    Shr,
+    Shl,
 }
 ```
 
 Any other function id is invalid. The parameters and arity of each function are as follows:
 
-| Fn                                                         | `FN_PARAMETERS`              | `FN_ARITY` |
-|------------------------------------------------------------|------------------------------|------------|
-| `Add`, `Sub`, `Mul`, `Div`, `Lt`, `Le`, `Eq`, `Min`, `Max` | none                         | 2          |
-| `Divc`                                                     | `divisor: uint64` (not 0)    | 1          |
-| `Where`                                                    | none                         | 3          |
-| `Saturate`                                                 | `dtype: Dtype`               | 1          |
-| `QMul`, `QDiv`                                             | `frac_bits: uint8`           | 2          |
-| `QExp`, `QInvSqrt`                                         | `frac_bits: uint8`           | 1          |
-| `ISqrt`                                                    | none                         | 1          |
+| Fn                             | `FN_PARAMETERS`           | `FN_ARITY` |
+|--------------------------------|---------------------------|------------|
+| `Add`, `Sub`, `Mul`, `Div`     | none                      | 2          |
+| `Lt`, `Le`, `Eq`, `Min`, `Max` | none                      | 2          |
+| `BAnd`, `BOr`, `BXor`          | none                      | 2          |
+| `BNot`                         | none                      | 1          |
+| `Shr`, `Shl`                   | `shift: uint8`            | 1          |
+| `Divc`                         | `divisor: uint64` (not 0) | 1          |
+| `Where`                        | none                      | 3          |
+| `Saturate`                     | `dtype: Dtype`            | 1          |
+| `QMul`, `QDiv`                 | `frac_bits: uint8`        | 2          |
+| `QExp`, `QInvSqrt`             | `frac_bits: uint8`        | 1          |
+| `ISqrt`                        | none                      | 1          |
 
 A `Scalar` node MUST also satisfy the following conditions:
 
@@ -347,23 +360,62 @@ A `Scalar` node MUST also satisfy the following conditions:
 - Every function's operands have a dtype combination listed for it in [Scalar Evaluation](#scalar-evaluation).
   Input and constant registers inherit their values' dtypes. Any other register has the dtype of the most
   recent result written to it.
+- For `Shr` and `Shl`, `shift` MUST be at most $\mathrm{bit\_width](T)$, where $T$ is the dtype of the
+  function's input.
 - For `QMul`, `QDiv`, `QExp` and `QInvSqrt`, `frac_bits` MUST be at most $\mathrm{bit\_width}(T)$,
   where $T$ is the dtype of the function's operands.
 
 The output of the `Scalar` node has shape `output_shape` and the dtype of the last function's result.
+
+
+#### Loop Definition
+
+A `Loop` node contains a sub-graph that is executed a fixed number of times. Instead of having a fixed arity
+and input list, a `Loop` node stores its inputs in its parameters. Its "outer" input list as an operation is
+empty, so `ARITY(Loop) = 0`.
+
+```
+struct PARAMETERS(Loop) {
+    n_iterations: uint16;                              // 0 < n_iterations
+    n_loop_intermediates: uint8;                       // 0 <= n_loop_inputs <= MAX_LOOP_INTERMEDIATES
+    loop_inputs: [NodeId:n_loop_intermediates];
+    loop_intermediates: [NodeId:n_loop_intermediates];
+    loop_output: NodeId;
+    n_loop_ops: uint16;
+    loop_ops: [Op:n_loop_ops];
+}
+
+ARITY(Loop) = 0
+```
+
+The intended semantics for a `Loop` node is that it introduces a subgraph with `n_loop_intermediates` inputs
+and outputs, and an additional implicit scalar input to receive the iteration number. During the first
+iteration, the value of the intermediate inputs to the subgraph is set to `loop_inputs`. In subsequent
+iterations, the value of the intermediate inputs is set to the value of the intermediate outputs of each
+previous iteration.
+
+
+
+A `Loop` node introduces a sub-graph MUST also satisfy the following conditions (assuming the previous node :
+
+- Each node id in `loop_inputs` MUST refer only to an earlier node in the graph.
+- Each node id in `loop_intermediates` MUST refer to either an earlier node in the graph or one of the
+  operations declared in `loop_ops`.
+
 
 #### Memory
 
 Each graph input, and the output of each operation other than a `Literal` or a `Reshape`,
 consumes an amount of arena memory equal to its tensor's byte size, rounded up to a multiple of
 `ARENA_ALIGNMENT`. The sum of these rounded sizes MUST be at most `ARENA_SIZE`. Conceptually, execution
-proceeds as if memory were never freed even if a tensor is no longer used, but implementations
-are free to reuse memory internally.
+proceeds as if memory was allocated in scoped arenas: one arena for top-level tensors, which is only deallocated
+at the end of the call, and one arena for each `Loop` node, which is deallocated after executing the loop.
+Implementations are free to reuse memory internally.
 
 A `Literal`'s elements are read in-place from the graph's code and a `Reshape`'s output shares its
 input's element storage, so neither allocates arena memory. A `Scalar` node's registers are
-not part of the arena. The "Allocates" line of each operation in [Operation Evaluation](#operation-evaluation)
-says whether its output consumes memory.
+not part of the arena. Whether the output of a node consumes arena memory or not is specified
+in [Operation Evaluation](#operation-evaluation).
 
 ### Deploying Graphcode
 
@@ -468,9 +520,10 @@ evaluation step that caused the call to revert.
 #### Operation Evaluation
 
 $\mathrm{wrap}_T(v)$ is the value of dtype $T$ that is congruent to the integer $v$ modulo
-$2^{\mathrm{bit\_width}(T)}$. Sums and products below are of exact integers, and wrap only where
-stated. $T$ stands for any dtype. "Allocates" says whether the operation's output consumes arena
-memory (see [Memory](#memory)).
+$2^{\mathrm{bit\_width}(T)}$. Sums and products below are of exact integers, and wrap only where stated. $T$
+stands for any dtype. "Allocates" says whether the operation's output consumes arena memory (see
+[Memory](#memory)). Unless explicitly stated otherwise, the amount of memory consumed by an allocating
+operation is equal to the byte size of its output tensor, rounded up to a multiple of `ARENA_ALIGNMENT`.
 
 * `Literal`
 
@@ -584,11 +637,17 @@ each sum right by `frac_bits`, rounding toward negative infinity, and wraps it t
 
 $$\mathrm{Out}[i, j] = \mathrm{wrap}_{\mathrm{out\_dtype}}\left( \left\lfloor \frac{1}{2^{\mathrm{frac\_bits}}} \sum_{l=0}^{k-1} X[i, l] \cdot Y[j, l] \right\rfloor \right)$$
 
-Valid dtype combinations:
+Valid dtype combinations (`X`, `Y` and `Out` must have the same signedness):
 
-| X   | Y   | Out         |
-|-----|-----|-------------|
-| `T` | `T` | `out_dtype` |
+| X          | Y          | Out        |
+|------------|------------|------------|
+| `{u}int8`  | `{u}int8`  | `{u}int8`  |
+| `{u}int8`  | `{u}int8`  | `{u}int32` |
+| `{u}int16` | `{u}int16` | `{u}int16` |
+| `{u}int16` | `{u}int16` | `{u}int64` |
+| `{u}int32` | `{u}int32` | `{u}int32` |
+| `{u}int32` | `{u}int32` | `{u}int64` |
+| `{u}int64` | `{u}int64` | `{u}int64` |
 
 Valid shape combinations:
 
@@ -694,6 +753,12 @@ See [Scalar Evaluation](#scalar-evaluation).
 
 Allocates: yes.
 
+* `Loop`
+
+See [Loop Evaluation](#loop-evaluation).
+
+Allocates: yes.
+
 #### Scalar Evaluation
 
 A `Scalar` node computes each element of its output independently:
@@ -769,6 +834,8 @@ The gas schedule is not yet set, but we outline a general structure here.
     $$G_{opcode} + G_{inputbroadcasting} + (\sum_i G_{fns[i]}) \times \mathrm{size}(\texttt{output\_shape})$$
     An efficient pricing scheme will likely need fractional gas costs for cheap functions.
   - A `TensorRef` node is priced as a MIP-20 code load.
+- The gas cost of a `Loop` node is the product $$n_iterations \times (G_{ops} + G_{intermediates\_overhead})$$.
+  costs proportional to the size of the intermediate tensors.
 - Arena memory, per byte of the graph's allocated memory size (see [Memory](#memory)).
 
 Apart from code-loading charges (which may change, for example if new contracts are deployed at the addresses
@@ -818,16 +885,16 @@ at most $65535 \cdot 2^{14} < 2^{31}$ in magnitude. Multiplying by the transpose
 element the dot product of two rows, both contiguous in memory, and matches the layout in which PyTorch
 stores a linear layer's weights (output features by input features).
 
-### Static shapes and a bounded, never-reused arena
+### Static shapes and arena-based allocations
 
 Static shapes let implementations determine every tensor's type, the arena layout and most
 evaluation costs from the graphcode before a call. They are then free to use this information to
 optimize evaluation.
 
-Because memory is never reused, graphcode authors can calculate arena usage by summing up the rounded
-sizes of all graph inputs and the outputs that allocate arena memory. Implementations are free to
-reuse freed memory internally, for example to improve cache locality, but this is not exposed to the user
-as it would make changes to the allocator visible at the consensus level.
+Because memory allocation is never reused within a scope, graphcode authors can calculate arena usage by
+summing up the rounded sizes of all graph inputs and the outputs that allocate arena memory. Implementations
+are free to reuse freed memory internally, for example to improve cache locality, but this is not exposed to
+the user as it would make changes to the allocator visible at the consensus level.
 
 ### Scalar nodes
 
@@ -846,6 +913,14 @@ intermediate tensors, which reduces memory use. Grouping chains of elementwise o
   allocation. A prototype
   template compiler built this way on asmjit took about 0.5 µs per node plus 9 to 11 ns per
   instruction emitted.
+
+### Loop nodes
+
+Popular machine learning architectures such as RNNs, LSTMs, GRUs, transformers or Mamba models are naturally
+expressed as a fixed-depth loop. Without a scoped `Loop` construct, implementations would be forced to unroll
+these loops into separate nodes which would be allocated at the top scope and never released. A partial
+solution would be to introduce a `Scope` node, which can currently be represented as a `Loop` node with an
+iteration count of zero.
 
 ### No storage access
 
@@ -878,13 +953,13 @@ longer fails because of EIP-3541.
 
 ### Bounded work
 
-The cost of validation is linear in the length of the graph's code. The
-code deposit cost for graphcode should be chosen so that repeatedly deploying
-large graphs cannot be used for a denial-of-service attack.
+The cost of validation is linear in the length of the graph's code. The code deposit cost for graphcode should
+be chosen so that repeatedly deploying large graphs cannot be used for a denial-of-service attack.
 
-Graphs have no control flow operators and no way to make calls, so execution time is always bounded.
-The amount of memory a call uses is also bounded by `ARENA_SIZE`, plus the code of the
-accounts the call references (which are in turn limited by MIP-20 gas costs).
+Graphs have limited control flow operators (only loops with a fixed number of iterations are allowed) and no
+way to make calls, so execution time is always bounded. The amount of memory a call uses is also bounded by
+`ARENA_SIZE`, plus the code of the accounts the call references (which are in turn limited by MIP-20 gas
+costs).
 
 ### Pricing must cover the worst case
 

@@ -98,6 +98,8 @@ namespace zkvm
         // Aborts on an unproven account.
         std::optional<Account> const &recent_account(Address const &);
 
+        bool check_max_balance(Address const &, uint256_t const &amount);
+
         vm::SharedVarcode const &code_of(AccountState &, Account const &);
 
         // MIP-8 does not apply to the guest: the `page` instantiation aborts.
@@ -202,13 +204,13 @@ namespace zkvm
 
         void store_log(Receipt::Log const &);
 
-        bool record_balance_constraint_for_debit(
-            Address const &, uint256_t const &debit);
+        bool check_min_balance(Address const &, uint256_t const &amount);
 
         // Original state: not implemented, all four abort.
         void set_original_nonce(Address const &, uint64_t nonce);
 
-        void set_validate_exact_balance(Address const &);
+        bool
+        check_min_original_balance(Address const &, uint256_t const &amount);
 
         uint256_t get_original_balance(Address const &);
 

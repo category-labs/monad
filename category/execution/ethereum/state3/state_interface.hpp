@@ -34,6 +34,7 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <ranges>
 #include <utility>
 
@@ -91,9 +92,7 @@ concept StateInterface = requires(
     { s.is_destructed(address) } -> std::same_as<bool>;
     { s.is_current_incarnation(address) } -> std::same_as<bool>;
     { s.is_touched(address) } -> std::same_as<bool>;
-    {
-        s.record_balance_constraint_for_debit(address, amount)
-    } -> std::same_as<bool>;
+    { s.check_min_balance(address, amount) } -> std::same_as<bool>;
 
     // account writes
     { s.set_nonce(address, nonce) } -> std::same_as<void>;
@@ -121,8 +120,8 @@ concept StateInterface = requires(
 
     // original state
     { s.set_original_nonce(address, nonce) } -> std::same_as<void>;
-    { s.set_validate_exact_balance(address) } -> std::same_as<void>;
     { s.get_original_balance(address) } -> std::same_as<uint256_t>;
+    { s.check_min_original_balance(address, amount) } -> std::same_as<bool>;
     { s.get_original_code_hash(address) } -> std::same_as<bytes32_t>;
 
     // logs
@@ -167,7 +166,15 @@ public:
 
     bool account_is_dead(Address const &address)
     {
-        return is_dead(derived().recent_account(address));
+        std::optional<Account> const &account =
+            derived().recent_account(address);
+        if (!account.has_value()) {
+            return true;
+        }
+        return is_empty(
+            account->code_hash, account->nonce, [&](uint256_t const &v) {
+                return derived().check_max_balance(address, v);
+            });
     }
 
     bool account_has_code_or_nonce(Address const &address)

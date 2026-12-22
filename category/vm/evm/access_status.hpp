@@ -19,11 +19,14 @@
 
 MONAD_NAMESPACE_BEGIN
 
-// EIP-2929 access status.
+// EIP-2929 access status. Cached is the first access in a transaction to a
+// storage page that the page cache holds, only when
+// traits::page_cache_active().
 enum class AccessStatus
 {
     Cold = 0,
-    Warm = 1
+    Warm = 1,
+    Cached = 2
 };
 
 MONAD_NAMESPACE_END

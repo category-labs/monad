@@ -27,6 +27,7 @@
 #include <category/execution/ethereum/core/receipt.hpp>
 #include <category/execution/ethereum/types/incarnation.hpp>
 #include <zkvm/state/account_state.hpp>
+#include <zkvm/state/block_stack.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -42,7 +43,8 @@ namespace zkvm
     class Journal
     {
         // `aux` is the old value or an index into the payload vector of the
-        // kind. Flags are recorded on the false-to-true transition only.
+        // kind; slot payloads pop with their records and need none. Flags are
+        // recorded on the false-to-true transition only.
         enum class UndoKind : uint8_t
         {
             Created,
@@ -61,9 +63,9 @@ namespace zkvm
             SlotWarm,
             // aux: the slot's position; the write set `written`.
             SlotCreated,
-            // slots_[aux]: the slot's previous value, tx_start and stamp.
+            // Top of slots_: the slot's previous value, tx_start and stamp.
             SlotValue,
-            // slots_[aux]: the transient slot's previous value.
+            // Top of slots_: the transient slot's previous value.
             Transient,
         };
 
@@ -98,22 +100,23 @@ namespace zkvm
             size_t undo;
             size_t accounts;
             size_t words;
-            size_t slots;
             size_t logs;
-            size_t pad_[3]{};
+            size_t pad_[4]{};
         };
 
         static_assert(sizeof(Mark) == 64);
 
         // The guest's arena never frees, so growth leaks the old buffer.
-        static constexpr size_t UNDO_RESERVE = 256;
+        static constexpr size_t UNDO_BLOCK = 256;
+        static constexpr size_t WORDS_RESERVE = 256;
         static constexpr size_t MARKS_RESERVE = 64;
         static constexpr size_t LOGS_RESERVE = 64;
 
-        std::vector<Undo> undo_;
+        BlockStack<Undo, UNDO_BLOCK> undo_;
         std::vector<std::optional<Account>> accounts_;
         std::vector<bytes32_t> words_;
-        std::vector<SlotUndo> slots_;
+        // One record per SlotValue or Transient of undo_, in the same order.
+        BlockStack<SlotUndo, UNDO_BLOCK> slots_;
         std::vector<Mark> marks_;
         std::vector<Receipt::Log> logs_;
 
@@ -142,26 +145,24 @@ namespace zkvm
             SlotUndo const &slot)
         {
             if (open()) {
-                record(account_state, kind, slots_.size());
+                record(account_state, kind);
                 slots_.push_back(slot);
             }
         }
 
         void clear()
         {
-            undo_.clear();
+            undo_.truncate(0);
             accounts_.clear();
             words_.clear();
-            slots_.clear();
+            slots_.truncate(0);
         }
 
     public:
         Journal()
         {
-            undo_.reserve(UNDO_RESERVE);
             accounts_.reserve(MARKS_RESERVE);
-            words_.reserve(UNDO_RESERVE);
-            slots_.reserve(UNDO_RESERVE);
+            words_.reserve(WORDS_RESERVE);
             marks_.reserve(MARKS_RESERVE);
             logs_.reserve(LOGS_RESERVE);
         }
@@ -185,7 +186,6 @@ namespace zkvm
                 .undo = undo_.size(),
                 .accounts = accounts_.size(),
                 .words = words_.size(),
-                .slots = slots_.size(),
                 .logs = logs_.size()});
         }
 
@@ -249,17 +249,19 @@ namespace zkvm
                     account_state.storage.at(u.aux).tx_written = false;
                     break;
                 case UndoKind::SlotValue: {
-                    SlotUndo const &su = slots_[u.aux];
+                    SlotUndo const &su = slots_.back();
                     SlotState &s = account_state.storage.at(su.pos);
                     s.current = su.value;
                     s.tx_start = su.tx_start;
                     s.incarnation = su.incarnation;
                     s.tx_written = su.tx_written;
+                    slots_.pop_back();
                     break;
                 }
                 case UndoKind::Transient: {
-                    SlotUndo const &su = slots_[u.aux];
+                    SlotUndo const &su = slots_.back();
                     account_state.transient_storage.at(su.pos).value = su.value;
+                    slots_.pop_back();
                     break;
                 }
                 }
@@ -267,7 +269,6 @@ namespace zkvm
             }
             accounts_.resize(mark.accounts);
             words_.resize(mark.words);
-            slots_.resize(mark.slots);
             logs_.resize(mark.logs);
             if (!open()) {
                 clear();

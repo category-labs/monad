@@ -17,6 +17,7 @@
 // present, proves absent, or cannot prove.
 
 #include <zkvm/state/account_state.hpp>
+#include <zkvm/state/block_stack.hpp>
 #include <zkvm/state/slot_map.hpp>
 #include <zkvm/state/state.hpp>
 #include <zkvm/state/test_witness.hpp>
@@ -36,6 +37,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <optional>
@@ -489,4 +491,74 @@ TEST(ZkvmState, RejectedRecreationRestoresSlots)
     // The original is still the witness value (zero), so this is a plain
     // assignment of an added slot.
     EXPECT_EQ(st.set_storage(ADDR, word(5), word(8)), StorageStatus::Assigned);
+}
+
+// ---------------------------------------------------------------------------
+// Journal blocks
+// ---------------------------------------------------------------------------
+
+TEST(ZkvmBlockStack, MatchesAVectorAcrossBlocks)
+{
+    zkvm::BlockStack<uint64_t, 4> stack;
+    std::vector<uint64_t> model;
+    uint64_t next = 0;
+    auto const check = [&] {
+        ASSERT_EQ(stack.size(), model.size());
+        if (!model.empty()) {
+            ASSERT_EQ(stack.back(), model.back());
+        }
+    };
+    // From every size to every smaller one, then growth over used blocks.
+    for (size_t from = 0; from <= 17; ++from) {
+        for (size_t to = 0; to <= from; ++to) {
+            while (model.size() < from) {
+                stack.push_back(next);
+                model.push_back(next++);
+                check();
+            }
+            stack.truncate(to);
+            model.resize(to);
+            check();
+        }
+    }
+    for (size_t i = 0; i < 17; ++i) {
+        stack.push_back(next);
+        model.push_back(next++);
+    }
+    while (!model.empty()) {
+        stack.pop_back();
+        model.pop_back();
+        check();
+    }
+}
+
+TEST(ZkvmState, RejectedFramesRestoreWritesAcrossJournalBlocks)
+{
+    Fixture f{account_blob(ADDR, Account{.nonce = 1})};
+    auto &st = f.state;
+    st.begin_transaction(0);
+    // Each frame's writes span several blocks of the journal.
+    constexpr unsigned WRITES = 700;
+    auto const write = [&](unsigned const base) {
+        for (unsigned i = 0; i < WRITES; ++i) {
+            auto const v = word(static_cast<uint8_t>((base + i) % 251 + 1));
+            st.set_transient_storage(ADDR, word(1), v);
+            st.set_storage(ADDR, word(2), v);
+        }
+    };
+    st.push();
+    write(0);
+    auto const transient = st.get_transient_storage(ADDR, word(1));
+    auto const stored = st.get_storage(ADDR, word(2));
+    for (unsigned round = 1; round <= 3; ++round) {
+        st.push();
+        write(round * 17);
+        EXPECT_NE(st.get_transient_storage(ADDR, word(1)), transient);
+        st.pop_reject();
+        EXPECT_EQ(st.get_transient_storage(ADDR, word(1)), transient);
+        EXPECT_EQ(st.get_storage(ADDR, word(2)), stored);
+    }
+    st.pop_reject();
+    EXPECT_EQ(st.get_transient_storage(ADDR, word(1)), bytes32_t{});
+    EXPECT_EQ(st.get_storage(ADDR, word(2)), bytes32_t{});
 }

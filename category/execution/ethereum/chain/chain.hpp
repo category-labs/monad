@@ -77,4 +77,10 @@ template <Traits traits>
 bool is_domain_system_relayer(
     ChainContext<traits> const &, Address const &sender);
 
+// The spoke whose access policies every call frame is checked against if the
+// context is a private domain's, or null if it is the public chain's, whose
+// frames are not checked.
+template <Traits traits>
+Address const *domain_access_spoke(ChainContext<traits> const &);
+
 MONAD_NAMESPACE_END

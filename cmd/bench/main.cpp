@@ -89,7 +89,10 @@
 #include <category/mpt/db.hpp>
 #include <category/mpt/ondisk_db_config.hpp>
 #include <category/vm/code.hpp>
+#include <category/vm/evm/call_status.hpp>
+#include <category/vm/evm/message.hpp>
 #include <category/vm/evm/monad/revision.h>
+#include <category/vm/evm/result.hpp>
 #include <category/vm/evm/switch_traits.hpp>
 #include <category/vm/evm/traits.hpp>
 #include <category/vm/runtime/types.hpp>
@@ -100,9 +103,6 @@
 #include <test/vm/utils/test_host.hpp>
 
 #include <CLI/CLI.hpp>
-
-#include <evmc/evmc.h>
-#include <evmc/evmc.hpp>
 
 #include <sched.h>
 
@@ -652,7 +652,7 @@ namespace
     // What a call returned, to check every call's against the first's
     struct EvmOutcome
     {
-        evmc_status_code status;
+        CallStatus status;
         int64_t gas_left;
         int64_t gas_refund;
         byte_string output;
@@ -660,7 +660,7 @@ namespace
         bool operator==(EvmOutcome const &) const = default;
     };
 
-    EvmOutcome outcome_of(evmc::Result const &result)
+    EvmOutcome outcome_of(vm::Result const &result)
     {
         return EvmOutcome{
             result.status_code,
@@ -732,9 +732,9 @@ namespace
         vm::MemoryPool::Ref memory;
         State state;
         monad::test::TestHost<traits> host;
-        evmc_message message;
+        vm::Message message;
         vm::runtime::Context context;
-        std::optional<evmc::Result> result;
+        std::optional<vm::Result> result;
 
         EvmCall(
             vm::VM &vm, BlockState &block_state,
@@ -748,7 +748,7 @@ namespace
             , state{block_state, Incarnation{2, 1}}
             , host{block_hash_buffer, state, tx, sender, base_fee, authorities, header, chain}
             , message{
-                  .kind = EVMC_CALL,
+                  .kind = vm::CallKind::Call,
                   .flags = 0,
                   .depth = 0,
                   .gas = gas,
@@ -763,10 +763,7 @@ namespace
                   .memory = memory.get(),
                   .memory_capacity = vm.message_memory_capacity()}
             , context{vm::runtime::Context::from(
-                  &host.get_evmc_host().get_interface(),
-                  host.get_evmc_host().to_context(),
-                  &message,
-                  {code.data(), code.size()})}
+                  host.get_state_host(), &message, {code.data(), code.size()})}
         {
         }
     };
@@ -802,7 +799,7 @@ namespace
             c.gas};
         call.result = vm.execute_intercode_raw<traits>(call.context, icode);
         call.context.template return_to<traits>(nullptr);
-        if (call.result->status_code != EVMC_SUCCESS) {
+        if (call.result->status_code != CallStatus::Success) {
             die(std::format(
                 "the creation code failed, with status {}",
                 static_cast<int>(call.result->status_code)));
@@ -938,7 +935,7 @@ namespace
 
     std::optional<monad_revision> parse_revision(std::string const &name)
     {
-        for (int r = MONAD_ZERO; r <= MONAD_NEXT; r++) {
+        for (int r = MONAD_ZERO; r <= MONAD_MAX_REVISION; r++) {
             auto const rev = static_cast<monad_revision>(r);
             if (name == monad_revision_to_string(rev)) {
                 return rev;
@@ -1053,7 +1050,7 @@ namespace
         std::unique_ptr<vm::VM> vm;
         std::unique_ptr<BlockState> block_state;
         std::unique_ptr<State> state;
-        std::optional<evmc::Result> result;
+        std::optional<vm::Result> result;
     };
 
     template <Traits traits>
@@ -1071,8 +1068,8 @@ namespace
         }
 
         // A call from a transaction, as the EVM makes it
-        evmc_message const message{
-            .kind = EVMC_CALL,
+        vm::Message const message{
+            .kind = vm::CallKind::Call,
             .flags = 0,
             .depth = 0,
             .gas = c.gas,
@@ -1126,7 +1123,7 @@ namespace
                 auto const call = [&](size_t const i) {
                     PrecompileCall &p = calls[i];
                     p.result = check_call_precompile<traits>(
-                        *p.state, call_tracer, message);
+                        *p.state, call_tracer, message, false);
                     n_calls++;
                 };
                 auto const check = [&] {
@@ -1137,7 +1134,7 @@ namespace
                         }
                         byte_string const output{
                             p.result->output_data, p.result->output_size};
-                        if (p.result->status_code != EVMC_SUCCESS) {
+                        if (p.result->status_code != CallStatus::Success) {
                             die(std::format(
                                 "{}: the call failed, with status {} and "
                                 "output \"{}\"",

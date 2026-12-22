@@ -16,26 +16,25 @@
 #include <category/execution/ethereum/chain/chain.hpp>
 #include <category/execution/ethereum/state3/state.hpp>
 #include <category/execution/ethereum/trace/call_tracer.hpp>
+#include <category/execution/monad/graph_eval/graph_eval.hpp>
 #include <category/execution/monad/monad_precompiles.hpp>
 #include <category/execution/monad/reserve_balance/reserve_balance_contract.hpp>
 #include <category/execution/monad/staking/staking_contract.hpp>
 #include <category/execution/monad/staking/util/constants.hpp>
 #include <category/vm/evm/call_status.hpp>
-#include <category/execution/monad/graph_eval/graph_eval.hpp>
 #include <category/vm/evm/explicit_traits.hpp>
 #include <category/vm/evm/message.hpp>
 #include <category/vm/evm/result.hpp>
-#include <category/execution/monad/graph_eval/graph_eval.hpp>
+
 #include <array>
 #include <chrono>
 #include <cstdint>
 #include <format>
 #include <iostream>
-#include <type_traits>
-
 #include <linux/perf_event.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
+#include <type_traits>
 #include <unistd.h>
 
 MONAD_ANONYMOUS_NAMESPACE_BEGIN
@@ -84,6 +83,7 @@ public:
             uint64_t n;
             std::array<uint64_t, N> values;
         } data{};
+
         if (leader_ < 0 || ::read(leader_, &data, sizeof(data)) < 0) {
             return {};
         }
@@ -145,12 +145,13 @@ std::optional<vm::Result> check_call_monad_precompile(
         int64_t const gas_refund = 0;
         // auto const end = std::chrono::high_resolution_clock::now();
         // evmc::Result copies the output into memory of its own
-        evmc::Result result(
-            EVMC_SUCCESS,
+        vm::Result result(
+            CallStatus::Success,
             gas_left,
             gas_refund,
             res.value().data(),
             res.value().size());
+        return result;
     }
     return vm::Result(
         CallStatus::Revert,

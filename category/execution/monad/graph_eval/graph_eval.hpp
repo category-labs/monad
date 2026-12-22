@@ -48,7 +48,9 @@ class GraphEvalContract
     CallTracerBase &call_tracer_;
 
 public:
-    GraphEvalContract(State &state, CallTracerBase &tracer);
+    GraphEvalContract(
+        State &state, CallTracerBase &tracer,
+        bool log_native_transfers = false);
 
     using PrecompileFunc = Result<byte_string> (GraphEvalContract::*)(
         byte_string_view, CallContext const &);

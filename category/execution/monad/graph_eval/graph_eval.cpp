@@ -272,7 +272,7 @@ uint8_t *allocate_arena()
     return data;
 }
 
-GraphEvalContract::GraphEvalContract(State &state, CallTracerBase &tracer)
+GraphEvalContract::GraphEvalContract(State &state, CallTracerBase &tracer, bool)
     : state_{state}
     , call_tracer_{tracer}
 {

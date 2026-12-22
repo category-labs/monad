@@ -144,6 +144,27 @@ inline AxisSplit split_at(Shape const &shape, size_t const axis)
     return split;
 }
 
+// gather() for one element per index, as in a lookup into a 1-D table: a
+// typed load and store per element. The indices are checked to be in
+// [0, xs.length) before
+template <typename E, typename I>
+void gather_elements(
+    uint8_t const *const x_data, unaligned_t<I> const *const index,
+    uint64_t const count, AxisSplit const &xs, uint8_t *const out_data)
+{
+    auto const *const x = as_elements<E>(x_data);
+    auto *const out = as_elements<E>(out_data);
+    for (uint64_t o = 0; o < xs.outer; o++) {
+        auto const *const row = x + o * xs.length;
+        auto *const dst = out + o * count;
+        for (uint64_t k = 0; k < count; k++) {
+            auto const i = static_cast<uint64_t>(
+                static_cast<std::make_unsigned_t<I>>(I{index[k]}));
+            dst[k] = E{row[i]};
+        }
+    }
+}
+
 // TODO: revisit this
 Result<void>
 gather(Tensor const &x, Tensor const &indices, size_t const axis, Tensor &out)
@@ -162,6 +183,29 @@ gather(Tensor const &x, Tensor const &indices, size_t const axis, Tensor &out)
                     std::cmp_greater_equal(I{index[k]}, xs.length)) {
                     return GraphEvalError::IndexError;
                 }
+            }
+            if (xs.inner == 1) {
+                switch (elt_size) {
+                case 1:
+                    gather_elements<uint8_t, I>(
+                        x_data, index, count, xs, out_data);
+                    break;
+                case 2:
+                    gather_elements<uint16_t, I>(
+                        x_data, index, count, xs, out_data);
+                    break;
+                case 4:
+                    gather_elements<uint32_t, I>(
+                        x_data, index, count, xs, out_data);
+                    break;
+                case 8:
+                    gather_elements<uint64_t, I>(
+                        x_data, index, count, xs, out_data);
+                    break;
+                default:
+                    MONAD_ABORT();
+                }
+                return outcome::success();
             }
             for (uint64_t o = 0; o < xs.outer; o++) {
                 for (uint64_t k = 0; k < count; k++) {

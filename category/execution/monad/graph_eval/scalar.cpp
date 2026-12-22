@@ -60,11 +60,11 @@ template <dtype_t T, dtype_t R = T, typename F>
         }
         else if constexpr (in_bytes == 32) {
             v_x = _mm512_castsi256_si512(
-                _mm256_loadu_si256(reinterpret_cast<__m256i const *>(p)));
+                _mm256_loadu_si256(reinterpret_cast<__m256i_u const *>(p)));
         }
         else if constexpr (in_bytes == 16) {
             v_x = _mm512_castsi128_si512(
-                _mm_loadu_si128(reinterpret_cast<__m128i const *>(p)));
+                _mm_loadu_si128(reinterpret_cast<__m128i_u const *>(p)));
         }
         else if constexpr (in_bytes == 8) {
             v_x = _mm512_castsi128_si512(_mm_loadu_si64(p));

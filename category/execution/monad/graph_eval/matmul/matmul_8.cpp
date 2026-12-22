@@ -114,7 +114,7 @@ template <Signedness S, size_t R>
     }
     if constexpr (R == 4) {
         if (out_width == 4) {
-            _mm_storeu_si128(reinterpret_cast<__m128i *>(out), x);
+            _mm_storeu_si128(reinterpret_cast<__m128i_u *>(out), x);
         }
         else {
             _mm_storeu_si32(out, _mm_cvtepi32_epi8(x));

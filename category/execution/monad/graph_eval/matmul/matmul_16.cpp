@@ -512,11 +512,11 @@ store_wide(__m256i const x, uint8_t const shift, uint8_t *const out)
 {
     __m256i const y = shift_sums<S>(x, shift);
     if constexpr (R == 4) {
-        _mm256_storeu_si256(reinterpret_cast<__m256i *>(out), y);
+        _mm256_storeu_si256(reinterpret_cast<__m256i_u *>(out), y);
     }
     else if constexpr (R == 2) {
         _mm_storeu_si128(
-            reinterpret_cast<__m128i *>(out), _mm256_castsi256_si128(y));
+            reinterpret_cast<__m128i_u *>(out), _mm256_castsi256_si128(y));
     }
     else {
         static_assert(R == 1);
@@ -682,10 +682,10 @@ template <Signedness S, size_t R, size_t C>
                     vt),
                 shift);
             _mm_storeu_si128(
-                reinterpret_cast<__m128i *>(out + 8 * r * n),
+                reinterpret_cast<__m128i_u *>(out + 8 * r * n),
                 _mm256_castsi256_si128(sums));
             _mm_storeu_si128(
-                reinterpret_cast<__m128i *>(out + 8 * (r + 1) * n),
+                reinterpret_cast<__m128i_u *>(out + 8 * (r + 1) * n),
                 _mm256_extracti128_si256(sums, 1));
         }
     }

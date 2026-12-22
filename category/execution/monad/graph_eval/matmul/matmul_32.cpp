@@ -420,7 +420,7 @@ struct Exact
 [[gnu::always_inline]] inline void
 store4(__m128i x, size_t, uint8_t *const p, bool const accumulate)
 {
-    auto *const q = reinterpret_cast<__m128i *>(p);
+    auto *const q = reinterpret_cast<__m128i_u *>(p);
     if (accumulate) {
         x = _mm_add_epi32(x, _mm_loadu_si128(q));
     }
@@ -433,11 +433,11 @@ store4(__m128i x, size_t, uint8_t *const p, bool const accumulate)
 store4(__m256i const x, size_t const width, uint8_t *const p, bool)
 {
     if (width == 8) {
-        _mm256_storeu_si256(reinterpret_cast<__m256i *>(p), x);
+        _mm256_storeu_si256(reinterpret_cast<__m256i_u *>(p), x);
     }
     else {
         _mm_storeu_si128(
-            reinterpret_cast<__m128i *>(p), _mm256_cvtepi64_epi32(x));
+            reinterpret_cast<__m128i_u *>(p), _mm256_cvtepi64_epi32(x));
     }
 }
 
@@ -447,7 +447,7 @@ template <size_t C>
 store_strided(__m128i const x, size_t, uint8_t *const p, size_t const stride)
 {
     uint32_t values[4];
-    _mm_storeu_si128(reinterpret_cast<__m128i *>(values), x);
+    _mm_storeu_si128(reinterpret_cast<__m128i_u *>(values), x);
 #pragma GCC unroll 4
     for (size_t c = 0; c < C; c++) {
         std::memcpy(p + c * stride, &values[c], 4);
@@ -461,7 +461,7 @@ template <size_t C>
     __m256i const x, size_t const width, uint8_t *const p, size_t const stride)
 {
     uint64_t values[4];
-    _mm256_storeu_si256(reinterpret_cast<__m256i *>(values), x);
+    _mm256_storeu_si256(reinterpret_cast<__m256i_u *>(values), x);
 #pragma GCC unroll 4
     for (size_t c = 0; c < C; c++) {
         std::memcpy(p + c * stride, &values[c], width);
@@ -538,9 +538,10 @@ template <class Kernel>
                     acc[r][0], acc[r][1], acc[r + 1][0], acc[r + 1][1]);
                 uint8_t *const q = p + width * (r * n + 2 * half);
                 _mm_storeu_si128(
-                    reinterpret_cast<__m128i *>(q), _mm256_castsi256_si128(x));
+                    reinterpret_cast<__m128i_u *>(q),
+                    _mm256_castsi256_si128(x));
                 _mm_storeu_si128(
-                    reinterpret_cast<__m128i *>(q + width * n),
+                    reinterpret_cast<__m128i_u *>(q + width * n),
                     _mm256_extracti128_si256(x, 1));
             }
         }

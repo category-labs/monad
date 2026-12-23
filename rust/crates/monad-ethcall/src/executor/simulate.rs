@@ -30,7 +30,7 @@ use crate::{
 };
 
 pub struct EthSimulateV1SenderContext {
-    sender: futures::channel::oneshot::Sender<*mut ffi::monad_executor_result>,
+    sender: futures::channel::oneshot::Sender<Option<MonadExecutorResult>>,
     state_override_vec_ctx: *mut std::ffi::c_void,
     block_override_vec_ctx: *mut std::ffi::c_void,
 }
@@ -46,11 +46,10 @@ pub unsafe extern "C" fn eth_simulate_v1_submit_callback(
 ) {
     let user = unsafe { Box::from_raw(user as *mut EthSimulateV1SenderContext) };
 
-    // If the receiver has been dropped, we need to release the result here to avoid a memory leak.
-    // Otherwise, the receiver will take ownership of the result and release it when done.
-    if user.sender.send(result).is_err() && !result.is_null() {
-        unsafe { ffi::monad_executor_result_release(result) };
-    }
+    // Take ownership before sending. If the request has been cancelled, the result is released
+    // here when the failed send drops it, or later with the channel. Otherwise the receiver
+    // releases it when done.
+    let _ = user.sender.send(MonadExecutorResult::from_c_handle(result));
 
     if !user.state_override_vec_ctx.is_null() {
         unsafe { ffi::monad_state_override_vec_destroy(user.state_override_vec_ctx as *mut _) };
@@ -249,12 +248,12 @@ impl MonadExecutor {
         std::mem::forget(state_overrides);
         std::mem::forget(block_overrides);
 
-        let result_raw = recv.await.map_err(|e| {
+        let maybe_result = recv.await.map_err(|e| {
             warn!("callback from `eth_simulate_v1` failed: {:?}", e);
             EthSimulateError::InternalError
         })?;
 
-        let Some(result) = MonadExecutorResult::from_c_handle(result_raw) else {
+        let Some(result) = maybe_result else {
             warn!("execution error `eth_simulate_v1` failed: result pointer is null");
             return Err(EthSimulateError::InternalError);
         };

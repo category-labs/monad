@@ -19,6 +19,11 @@ add_library(
   monad_domain_execution OBJECT
   # domain
   "config.hpp"
+  "derivation_error.cpp"
+  "derivation_error.hpp"
+  "derive_domain_block.cpp"
+  "derive_domain_block.hpp"
+  "domain_block.hpp"
   "hpke.cpp"
   "hpke.hpp"
   "inputs.hpp"

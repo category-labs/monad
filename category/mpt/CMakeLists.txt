@@ -61,6 +61,7 @@ add_library(
   "read_node_blocking.cpp"
   "recent_nodes.cpp"
   "recent_nodes.hpp"
+  "trie_root.hpp"
   "state_machine.hpp"
   "state_machine_kind.cpp"
   "state_machine_kind.hpp"

@@ -29,8 +29,8 @@
 #include <category/mpt/compute.hpp>
 #include <category/mpt/db.hpp>
 #include <category/mpt/ondisk_db_config.hpp>
-#include <category/mpt/recent_nodes.hpp>
 #include <category/mpt/state_machine.hpp>
+#include <category/mpt/trie_root.hpp>
 #include <category/vm/vm.hpp>
 
 #include <nlohmann/json_fwd.hpp>
@@ -48,7 +48,9 @@ class TrieDb final : public ::monad::Db
 {
     ::monad::mpt::Db &db_;
     // Invariants (on-disk mode):
-    //   curr_root_         whole root trie at version block_number_
+    //   curr_root_         whole root trie at version block_number_, with
+    //                      its recent nodes when those are kept. Reset as a
+    //                      whole whenever the root is reloaded from disk.
     //   prefix_            path to the proposal trie under
     //                      proposal_block_id_, or finalized_nibbles when
     //                      proposal_block_id_ is bytes32_t{}
@@ -56,7 +58,7 @@ class TrieDb final : public ::monad::Db
     // bytes32_t{} represent finalized
     bytes32_t proposal_block_id_;
     ::monad::mpt::Nibbles prefix_;
-    ::monad::mpt::Node::SharedPtr curr_root_;
+    ::monad::mpt::TrieRoot curr_root_;
     // DbCache default constructor initializes two massive mempools.
     // We only want to pay that price when the cache is enabled, hence
     // the need for unique_ptr.
@@ -64,15 +66,6 @@ class TrieDb final : public ::monad::Db
     // True iff this trie reads / writes page-encoded storage (MIP-8).
     // Set at construction; immutable. Exposed via is_page_encoded().
     bool const page_encoded_;
-    // Of the trie under curr_root_: passed with it to every find and upsert,
-    // and reset whenever curr_root_ is replaced by a root loaded from disk.
-    // Finds are logically const but touch the nodes they reach.
-    mutable ::monad::mpt::RecentNodes recent_nodes_;
-
-    ::monad::mpt::RecentNodes *recent_nodes() const noexcept
-    {
-        return recent_nodes_.enabled() ? &recent_nodes_ : nullptr;
-    }
 
 public:
     explicit TrieDb(

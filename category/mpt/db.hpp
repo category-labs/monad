@@ -31,6 +31,7 @@
 #include <category/mpt/state_machine_kind.hpp>
 #include <category/mpt/traverse.hpp>
 #include <category/mpt/trie.hpp>
+#include <category/mpt/trie_root.hpp>
 #include <category/mpt/update.hpp>
 
 #include <memory>
@@ -123,14 +124,13 @@ public:
     // bound timeline. An empty key returns the start cursor as is.
     Result<NodeCursor>
     find(NodeCursor const &, NibblesView, uint64_t block_id) const;
-    // For a trie whose owner keeps a RecentNodes: `root` must be that trie's
-    // root, as only a find that walks down from it can mark the path
-    // RecentNodes follows to the nodes the find attaches. Only an on-disk RW
-    // Db tracks nodes; the others ignore `recent_nodes`. nullptr finds as
-    // above.
-    Result<NodeCursor> find(
-        Node::SharedPtr const &root, NibblesView, uint64_t block_id,
-        RecentNodes *recent_nodes) const;
+    // Finds from the root of the trie. If `root` has a RecentNodes, the nodes
+    // the find reaches or attaches are touched at its version. Only a find
+    // that walks down from the root can mark the path RecentNodes follows to
+    // them, which is why this takes the TrieRoot and not a cursor. Only an
+    // on-disk RW Db tracks nodes; the others find as above.
+    Result<NodeCursor>
+    find(TrieRoot const &root, NibblesView, uint64_t block_id) const;
     Result<NodeCursor> find(NibblesView prefix, uint64_t block_id) const;
 
     Node::SharedPtr load_root_for_version(uint64_t block_id) const;
@@ -140,14 +140,18 @@ public:
         Node::SharedPtr dest_root, NibblesView dest_prefix,
         uint64_t dest_version, bool write_root = true);
 
-    // `recent_nodes`: of the trie under `root`, if its owner keeps one, to
-    // keep the nodes this writes at StateMachine::cache_recent() positions
-    // in memory and to free those that left its window. Only an on-disk RW
-    // Db tracks nodes.
     Node::SharedPtr upsert(
         Node::SharedPtr root, UpdateList, uint64_t block_id,
         bool enable_compaction = true, bool can_write_to_fast = true,
-        bool write_root = true, RecentNodes *recent_nodes = nullptr);
+        bool write_root = true);
+    // Replaces `root.root` with the root of the updated trie. If `root` has
+    // a RecentNodes, keeps the nodes this writes at
+    // StateMachine::cache_recent() positions in memory and frees those that
+    // left its window. Only an on-disk RW Db tracks nodes.
+    void upsert(
+        TrieRoot &root, UpdateList, uint64_t block_id,
+        bool enable_compaction = true, bool can_write_to_fast = true,
+        bool write_root = true);
 
     void update_finalized_version(uint64_t version);
     void update_verified_version(uint64_t version);

@@ -1279,10 +1279,10 @@ Result<NodeCursor> Db::find(
 }
 
 Result<NodeCursor> Db::find(
-    Node::SharedPtr const &root, NibblesView const key, uint64_t const block_id,
-    RecentNodes *const recent_nodes) const
+    TrieRoot const &root, NibblesView const key, uint64_t const block_id) const
 {
-    return find_from(NodeCursor{root}, key, block_id, recent_nodes);
+    return find_from(
+        NodeCursor{root.root}, key, block_id, root.recent_nodes.get());
 }
 
 Result<NodeCursor>
@@ -1303,7 +1303,7 @@ Node::SharedPtr Db::load_root_for_version(uint64_t const block_id) const
 Node::SharedPtr Db::upsert(
     Node::SharedPtr root, UpdateList list, uint64_t const block_id,
     bool const enable_compaction, bool const can_write_to_fast,
-    bool const write_root, RecentNodes *const recent_nodes)
+    bool const write_root)
 {
     MONAD_ASSERT(impl_);
     return impl_->upsert_fiber_blocking(
@@ -1313,7 +1313,23 @@ Node::SharedPtr Db::upsert(
         enable_compaction,
         can_write_to_fast,
         write_root,
-        recent_nodes);
+        nullptr);
+}
+
+void Db::upsert(
+    TrieRoot &root, UpdateList list, uint64_t const block_id,
+    bool const enable_compaction, bool const can_write_to_fast,
+    bool const write_root)
+{
+    MONAD_ASSERT(impl_);
+    root.root = impl_->upsert_fiber_blocking(
+        std::move(root.root),
+        std::move(list),
+        block_id,
+        enable_compaction,
+        can_write_to_fast,
+        write_root,
+        root.recent_nodes.get());
 }
 
 Node::SharedPtr Db::copy_trie(

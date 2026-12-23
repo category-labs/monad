@@ -26,6 +26,7 @@
 #include <category/mpt/ondisk_db_config.hpp>
 #include <category/mpt/recent_nodes.hpp>
 #include <category/mpt/state_machine.hpp>
+#include <category/mpt/trie_root.hpp>
 #include <category/mpt/update.hpp>
 
 #include <gtest/gtest.h>
@@ -106,43 +107,36 @@ namespace
     auto const k11 = 0x11000000_bytes;
     auto const k12 = 0x12000000_bytes;
 
-    // A trie with the RecentNodes its owner keeps for it.
+    // A trie with the TrieRoot its owner keeps for it.
     struct RecentDb
     {
         Db db;
-        Node::SharedPtr root;
-        RecentNodes recent;
+        TrieRoot trie;
+        Node::SharedPtr &root{trie.root};
 
         explicit RecentDb(
             RecentNodesConfig const &config, size_t const prefix_len = 0)
             : db{std::make_unique<RecentMachine>(prefix_len),
                  OnDiskDbConfig{
                      .fixed_history_length = MPT_TEST_HISTORY_LENGTH}}
-            , recent{config}
+            , trie{nullptr, config, 0}
         {
         }
 
         RecentDb(Db &&other, RecentNodesConfig const &config)
             : db{std::move(other)}
-            , recent{config}
+            , trie{nullptr, config, 0}
         {
         }
 
         void upsert(UpdateList &&updates, uint64_t const version)
         {
-            root = db.upsert(
-                std::move(root),
-                std::move(updates),
-                version,
-                true,
-                true,
-                true,
-                &recent);
+            db.upsert(trie, std::move(updates), version);
         }
 
         Result<NodeCursor> find(byte_string const &key, uint64_t const version)
         {
-            return db.find(root, key, version, &recent);
+            return db.find(trie, key, version);
         }
 
         // The keys must outlive the call: the updates point into them.
@@ -476,13 +470,13 @@ TEST(RecentNodes, find_from_a_subtrie_attaches_an_untracked_node)
     auto const account = t.find(a1, 3);
     ASSERT_TRUE(account.has_value());
     ASSERT_EQ(account.value().prefix_index, 0);
-    uint64_t const bytes = t.recent.bytes();
+    uint64_t const bytes = t.trie.recent_nodes->bytes();
     ASSERT_TRUE(t.db.find(account.value(), k1, 3).has_value());
     Node const &node = *account.value().node;
     Node::SharedPtr const &slot = node.next(node.to_child_index(1));
     ASSERT_NE(slot, nullptr);
     EXPECT_EQ(slot->touched(), Node::untracked);
-    EXPECT_EQ(t.recent.bytes(), bytes);
+    EXPECT_EQ(t.trie.recent_nodes->bytes(), bytes);
 
     t.write(4, {&k3});
     t.write(5, {&k3});
@@ -525,7 +519,7 @@ TEST(RecentNodes, trie_without_recent_nodes_keeps_what_finds_attach)
     EXPECT_FALSE(t.resident(k1));
     ASSERT_TRUE(t.db.find(t.root, k1, 1).has_value());
     EXPECT_TRUE(t.resident(k1));
-    EXPECT_EQ(t.recent.bytes(), 0);
+    EXPECT_EQ(t.trie.recent_nodes->bytes(), 0);
 }
 
 // A node finds keep reaching stays counted, at the version of the last find.
@@ -533,7 +527,7 @@ TEST(RecentNodes, bytes_follow_a_node_that_finds_refresh)
 {
     RecentDb t{{.window_versions = 2}};
     t.write(1, {&k1, &k2});
-    uint64_t const both = t.recent.bytes();
+    uint64_t const both = t.trie.recent_nodes->bytes();
     EXPECT_EQ(both, 2 * leaf_bytes());
     for (uint64_t v = 2; v <= 6; ++v) {
         t.write(v, {});
@@ -541,7 +535,7 @@ TEST(RecentNodes, bytes_follow_a_node_that_finds_refresh)
     }
     EXPECT_TRUE(t.resident(k1));
     EXPECT_FALSE(t.resident(k2));
-    EXPECT_EQ(t.recent.bytes(), leaf_bytes());
+    EXPECT_EQ(t.trie.recent_nodes->bytes(), leaf_bytes());
 }
 
 // Each version's copy of a node written again and again replaces the last.
@@ -551,7 +545,7 @@ TEST(RecentNodes, rewritten_node_counts_once)
     for (uint64_t v = 1; v <= 5; ++v) {
         t.write(v, {&k1, &k2});
     }
-    EXPECT_EQ(t.recent.bytes(), 2 * leaf_bytes());
+    EXPECT_EQ(t.trie.recent_nodes->bytes(), 2 * leaf_bytes());
 }
 
 // After a reopen, a find loads the branch above k11, which is in cache(),
@@ -571,11 +565,10 @@ TEST(RecentNodes, node_a_find_attaches_inside_cache_stops_counting)
     }
     config.append = true;
     RecentDb t{Db{std::make_unique<RecentMachine>(1), config}, recent};
-    t.root = t.db.load_root_for_version(1);
-    t.recent.reset(1);
+    t.trie.reset(t.db.load_root_for_version(1), 1);
     ASSERT_TRUE(t.reads_back(k11, 1));
     ASSERT_TRUE(t.resident(k11));
-    EXPECT_GT(t.recent.bytes(), leaf_bytes());
+    EXPECT_GT(t.trie.recent_nodes->bytes(), leaf_bytes());
 
     t.write(2, {&k3});
     t.write(3, {&k3});
@@ -583,7 +576,7 @@ TEST(RecentNodes, node_a_find_attaches_inside_cache_stops_counting)
     Node::SharedPtr const &branch = t.root->next(t.root->to_child_index(1));
     ASSERT_NE(branch, nullptr);
     EXPECT_EQ(branch->touched(), Node::untracked);
-    EXPECT_EQ(t.recent.bytes(), leaf_bytes());
+    EXPECT_EQ(t.trie.recent_nodes->bytes(), leaf_bytes());
 }
 
 // Each leaf's path starts inside cache() and ends below it.

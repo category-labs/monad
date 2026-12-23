@@ -54,8 +54,8 @@ struct StateMachine
     virtual Compute &get_compute() const = 0;
     virtual bool cache() const = 0;
 
-    // Outside cache(), a node written here stays in memory for the
-    // RecentNodeCache window.
+    // Outside cache(), a node written here stays in memory for the window
+    // of the RecentNodes passed to the upsert, if any.
     virtual bool cache_recent() const
     {
         return false;

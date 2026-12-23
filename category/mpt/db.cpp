@@ -106,13 +106,13 @@ struct Db::Impl
 
     virtual Node::SharedPtr upsert_fiber_blocking(
         Node::SharedPtr, UpdateList &&, uint64_t, bool enable_compaction,
-        bool can_write_to_fast, bool write_root) = 0;
+        bool can_write_to_fast, bool write_root, RecentNodes *) = 0;
     virtual Node::SharedPtr copy_trie_fiber_blocking(
         Node::SharedPtr src_root, NibblesView src, Node::SharedPtr dest_root,
         NibblesView dest, uint64_t dest_version, bool write_root = true) = 0;
     virtual find_cursor_result_type find_fiber_blocking(
         NodeCursor const &start, NibblesView const &key, uint64_t version,
-        bool start_is_root) = 0;
+        RecentNodes *) = 0;
     virtual size_t prefetch_fiber_blocking(Node::SharedPtr const &) = 0;
     virtual Node::SharedPtr load_root_for_version(uint64_t version) = 0;
 
@@ -218,14 +218,15 @@ public:
     }
 
     virtual Node::SharedPtr upsert_fiber_blocking(
-        Node::SharedPtr, UpdateList &&, uint64_t, bool, bool, bool) override
+        Node::SharedPtr, UpdateList &&, uint64_t, bool, bool, bool,
+        RecentNodes *) override
     {
         MONAD_ABORT();
     }
 
     virtual find_cursor_result_type find_fiber_blocking(
         NodeCursor const &root, NibblesView const &key, uint64_t const version,
-        bool) override
+        RecentNodes *) override
     {
         if (!root.is_valid()) {
             return {NodeCursor{}, find_result::root_node_is_null_failure};
@@ -316,7 +317,7 @@ public:
 
     virtual Node::SharedPtr upsert_fiber_blocking(
         Node::SharedPtr root, UpdateList &&list, uint64_t const version, bool,
-        bool, bool) override
+        bool, bool, RecentNodes *) override
     {
         return aux_.do_update(
             std::move(root),
@@ -338,7 +339,7 @@ public:
 
     virtual find_cursor_result_type find_fiber_blocking(
         NodeCursor const &root, NibblesView const &key, uint64_t const version,
-        bool) override
+        RecentNodes *) override
     {
         return find_blocking(aux(), root, key, version, timeline_id::primary);
     }
@@ -396,6 +397,7 @@ public:
         bool can_write_to_fast;
         bool write_root;
         timeline_id tid;
+        RecentNodes *recent_nodes;
     };
 
     struct FiberCopyTrieRequest
@@ -521,7 +523,6 @@ private:
             if (stats_publisher.has_value()) {
                 aux.set_stats_publisher(&stats_publisher.value());
             }
-            aux.configure_recent_node_cache(options.recent_node_cache);
             if (options.rewind_to_latest_finalized) {
                 auto const latest_block_id =
                     aux.metadata_ctx().get_latest_finalized_version();
@@ -632,14 +633,12 @@ private:
                 bool dequeued = false;
                 if (Comms request; parent->comms_.try_dequeue(request)) {
                     if (auto *req = std::get_if<1>(&request); req != nullptr) {
-                        FindRecording const recording =
-                            aux.record_recent_find(req->start_is_primary_root);
                         find_notify_fiber_future(
                             aux,
                             std::move(req->promise),
                             req->start,
                             req->key,
-                            recording);
+                            req->recent_nodes);
                     }
                     else if (auto *req = std::get_if<2>(&request);
                              req != nullptr) {
@@ -651,7 +650,8 @@ private:
                             req->enable_compaction,
                             req->can_write_to_fast,
                             req->write_root,
-                            req->tid));
+                            req->tid,
+                            req->recent_nodes));
                     }
                     else if (auto *req = std::get_if<3>(&request);
                              req != nullptr) {
@@ -891,7 +891,7 @@ public:
     // threadsafe
     virtual find_cursor_result_type find_fiber_blocking(
         NodeCursor const &start, NibblesView const &key, uint64_t const version,
-        bool const start_is_root) override
+        RecentNodes *const recent_nodes) override
     {
         // Validating once suffices — RWDb does not interleave upserts and
         // reads. An unflushed-version hit on this timeline bypasses the
@@ -906,8 +906,9 @@ public:
             .promise = std::move(promise),
             .start = start,
             .key = key,
-            .start_is_primary_root =
-                start_is_root && tid_ == timeline_id::primary});
+            .recent_nodes = recent_nodes != nullptr && recent_nodes->enabled()
+                                ? recent_nodes
+                                : nullptr});
         return fut.get();
     }
 
@@ -915,7 +916,7 @@ public:
     virtual Node::SharedPtr upsert_fiber_blocking(
         Node::SharedPtr root, UpdateList &&updates, uint64_t const version,
         bool const enable_compaction, bool const can_write_to_fast,
-        bool const write_root) override
+        bool const write_root, RecentNodes *const recent_nodes) override
     {
         MONAD_ASSERT(machine_ != nullptr);
         if (unflushed_version_ != INVALID_BLOCK_NUM &&
@@ -939,7 +940,8 @@ public:
             .enable_compaction = enable_compaction && compaction_,
             .can_write_to_fast = can_write_to_fast,
             .write_root = write_root,
-            .tid = tid_});
+            .tid = tid_,
+            .recent_nodes = recent_nodes});
         return fut.get();
     }
 
@@ -1080,7 +1082,8 @@ public:
     }
 
     virtual Node::SharedPtr upsert_fiber_blocking(
-        Node::SharedPtr, UpdateList &&, uint64_t, bool, bool, bool) override
+        Node::SharedPtr, UpdateList &&, uint64_t, bool, bool, bool,
+        RecentNodes *) override
     {
         MONAD_ABORT();
     }
@@ -1105,7 +1108,7 @@ public:
     // threadsafe
     virtual find_cursor_result_type find_fiber_blocking(
         NodeCursor const &start, NibblesView const &key, uint64_t const version,
-        bool) override
+        RecentNodes *) override
     {
         ::boost::fibers::promise<find_cursor_result_type> promise;
         auto fut = promise.get_future();
@@ -1127,7 +1130,7 @@ public:
             INVALID_OFFSET) {
             return nullptr;
         }
-        auto [cursor, result] = find_fiber_blocking({}, {}, version, false);
+        auto [cursor, result] = find_fiber_blocking({}, {}, version, nullptr);
         if (result != find_result::success) {
             return nullptr;
         }
@@ -1249,7 +1252,7 @@ Db::~Db() = default;
 
 Result<NodeCursor> Db::find_from(
     NodeCursor const &start, NibblesView const key, uint64_t const block_id,
-    bool const start_is_root) const
+    RecentNodes *const recent_nodes) const
 {
     MONAD_ASSERT(impl_);
     if (!start.is_valid()) {
@@ -1259,11 +1262,11 @@ Result<NodeCursor> Db::find_from(
         return start;
     }
     auto const [it, result] =
-        impl_->find_fiber_blocking(start, key, block_id, start_is_root);
+        impl_->find_fiber_blocking(start, key, block_id, recent_nodes);
     if (result != find_result::success) {
         return find_result_to_db_error(result);
     }
-    MONAD_ASSERT(it.node != nullptr);
+    MONAD_ASSERT(it.is_valid());
     MONAD_ASSERT(it.node->has_value());
     return it;
 }
@@ -1272,14 +1275,14 @@ Result<NodeCursor> Db::find(
     NodeCursor const &start, NibblesView const key,
     uint64_t const block_id) const
 {
-    return find_from(start, key, block_id, false);
+    return find_from(start, key, block_id, nullptr);
 }
 
 Result<NodeCursor> Db::find(
-    Node::SharedPtr const &root, NibblesView const key,
-    uint64_t const block_id) const
+    Node::SharedPtr const &root, NibblesView const key, uint64_t const block_id,
+    RecentNodes *const recent_nodes) const
 {
-    return find_from(NodeCursor{root}, key, block_id, true);
+    return find_from(NodeCursor{root}, key, block_id, recent_nodes);
 }
 
 Result<NodeCursor>
@@ -1287,10 +1290,8 @@ Db::find(NibblesView const key, uint64_t const block_id) const
 {
     MONAD_ASSERT(impl_);
     MONAD_ASSERT(impl_->aux().is_on_disk());
-    // A root loaded for one find is freed with it, so nothing it attaches
-    // would stay.
     auto const root = impl_->load_root_for_version(block_id);
-    return find_from(NodeCursor{root}, key, block_id, false);
+    return find(NodeCursor{root}, key, block_id);
 }
 
 Node::SharedPtr Db::load_root_for_version(uint64_t const block_id) const
@@ -1302,7 +1303,7 @@ Node::SharedPtr Db::load_root_for_version(uint64_t const block_id) const
 Node::SharedPtr Db::upsert(
     Node::SharedPtr root, UpdateList list, uint64_t const block_id,
     bool const enable_compaction, bool const can_write_to_fast,
-    bool const write_root)
+    bool const write_root, RecentNodes *const recent_nodes)
 {
     MONAD_ASSERT(impl_);
     return impl_->upsert_fiber_blocking(
@@ -1311,7 +1312,8 @@ Node::SharedPtr Db::upsert(
         block_id,
         enable_compaction,
         can_write_to_fast,
-        write_root);
+        write_root,
+        recent_nodes);
 }
 
 Node::SharedPtr Db::copy_trie(

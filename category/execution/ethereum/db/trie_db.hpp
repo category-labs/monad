@@ -29,6 +29,7 @@
 #include <category/mpt/compute.hpp>
 #include <category/mpt/db.hpp>
 #include <category/mpt/ondisk_db_config.hpp>
+#include <category/mpt/recent_nodes.hpp>
 #include <category/mpt/state_machine.hpp>
 #include <category/vm/vm.hpp>
 
@@ -63,9 +64,20 @@ class TrieDb final : public ::monad::Db
     // True iff this trie reads / writes page-encoded storage (MIP-8).
     // Set at construction; immutable. Exposed via is_page_encoded().
     bool const page_encoded_;
+    // Of the trie under curr_root_: passed with it to every find and upsert,
+    // and reset whenever curr_root_ is replaced by a root loaded from disk.
+    // Finds are logically const but touch the nodes they reach.
+    mutable ::monad::mpt::RecentNodes recent_nodes_;
+
+    ::monad::mpt::RecentNodes *recent_nodes() const noexcept
+    {
+        return recent_nodes_.enabled() ? &recent_nodes_ : nullptr;
+    }
 
 public:
-    explicit TrieDb(mpt::Db &, bool enable_multiblock_cache = false);
+    explicit TrieDb(
+        mpt::Db &, bool enable_multiblock_cache = false,
+        mpt::RecentNodesConfig const &recent_nodes = {});
     ~TrieDb();
 
     bool is_page_encoded() const override

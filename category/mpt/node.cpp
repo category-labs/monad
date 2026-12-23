@@ -512,7 +512,7 @@ void Node::init_in_memory_fields() noexcept
     for (SharedPtr &sp : child_next_data()) {
         new (&sp) SharedPtr();
     }
-    set_touched(0);
+    set_touched(untracked);
     std::ranges::fill(child_min_touched_data(), never_touched);
 }
 

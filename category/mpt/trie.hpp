@@ -26,7 +26,7 @@
 #include <category/mpt/detail/timeline.hpp>
 #include <category/mpt/node.hpp>
 #include <category/mpt/node_cursor.hpp>
-#include <category/mpt/recent_node_cache.hpp>
+#include <category/mpt/recent_nodes.hpp>
 #include <category/mpt/state_machine.hpp>
 #include <category/mpt/update.hpp>
 #include <category/mpt/upward_tnode.hpp>
@@ -175,14 +175,6 @@ write_new_root_node(UpdateAux &, Node &root, uint64_t version, timeline_id tid);
 node_writer_unique_ptr_type
 replace_node_writer(UpdateAux &, node_writer_unique_ptr_type const &);
 
-// What a find does with the nodes it reaches.
-struct FindRecording
-{
-    bool attach{true};
-    // The version the find touches the nodes it reaches at.
-    std::optional<int64_t> touch{};
-};
-
 // \class Auxiliaries for triedb update
 class UpdateAux
 {
@@ -251,19 +243,10 @@ class UpdateAux
     // Not owned; outlives this aux when set.
     DbStatsPublisher *stats_publisher_{nullptr};
 
-    RecentNodeCache recent_node_cache_;
-
-    // Upsert keeps a node's only child in memory whatever its position, so
-    // keeping the node keeps that child too; a child also kept in its own
-    // right counts twice.
-    static size_t kept_bytes(Node const &node)
-    {
-        size_t bytes = node.get_mem_size();
-        if (node.number_of_children() == 1 && node.next(0)) {
-            bytes += node.next(0)->get_mem_size();
-        }
-        return bytes;
-    }
+    // Of the trie that the do_update() in flight updates, if its owner keeps
+    // one; nullptr at any other time. do_update() runs one upsert to
+    // completion, so there is never more than one. Not owned.
+    RecentNodes *upsert_recent_nodes_{nullptr};
 
 public:
     // Allocate the first cnv chunk for db metadata copies
@@ -303,10 +286,12 @@ public:
         MONAD_ASYNC_NAMESPACE::AsyncIO &io_,
         std::optional<uint64_t> history_length = {});
 
+    // `recent_nodes`: of the trie under `prev_root`, if its owner keeps
+    // one; see RecentNodes.
     Node::SharedPtr do_update(
         Node::SharedPtr prev_root, StateMachine &, UpdateList &&,
         uint64_t version, bool compaction, bool can_write_to_fast,
-        bool write_root, timeline_id tid);
+        bool write_root, timeline_id tid, RecentNodes *recent_nodes = nullptr);
 
     void adjust_history_length_based_on_disk_usage();
     void move_trie_version_forward(
@@ -329,65 +314,41 @@ public:
         stats_publisher_ = publisher;
     }
 
-    void configure_recent_node_cache(RecentNodeCacheConfig const &config)
-    {
-        uint64_t const latest =
-            metadata_ctx().db_history_max_version(timeline_id::primary);
-        recent_node_cache_.configure(
-            config, latest == INVALID_BLOCK_NUM ? 0 : latest);
-    }
-
     // Whether `node`, just written at sm's position, stays in memory.
-    bool
-    keep_written_node(StateMachine const &sm, Node &node, timeline_id const tid)
+    [[nodiscard]] bool keep_written_node(StateMachine const &sm, Node &node)
     {
-        node.set_touched(recent_node_cache_.version());
+        RecentNodes *const recent = upsert_recent_nodes_;
         if (sm.cache()) {
+            if (recent != nullptr) {
+                recent->untrack(node);
+            }
             return true;
         }
-        // Only the primary timeline's upserts free nodes that leave the
-        // window.
-        return tid == timeline_id::primary && sm.cache_recent() &&
-               recent_node_cache_.keep(kept_bytes(node));
+        return recent != nullptr && sm.cache_recent() && recent->keep(node);
     }
 
     // Whether `node`, a copy of an existing node that the upsert moved below
-    // a new branch, stays in memory. It keeps the original's touched
-    // version, so it stays for what is left of the original's window.
-    bool keep_moved_node(
-        StateMachine const &sm, Node const &node, timeline_id const tid)
+    // a new branch, stays in memory.
+    [[nodiscard]] bool keep_moved_node(StateMachine const &sm, Node &node)
     {
+        RecentNodes *const recent = upsert_recent_nodes_;
         if (sm.cache()) {
+            if (recent != nullptr) {
+                recent->untrack(node);
+            }
             return true;
         }
-        return tid == timeline_id::primary && sm.cache_recent() &&
-               recent_node_cache_.in_window(node.touched()) &&
-               recent_node_cache_.keep(kept_bytes(node));
+        return recent != nullptr && sm.cache_recent() &&
+               recent->keep_moved(node);
     }
 
-    // Only a find from a primary-timeline version's root touches the nodes
-    // it reaches, as only that root's descendants are swept; with the window
-    // on, other finds attach nothing.
-    FindRecording record_recent_find(bool const start_is_primary_root) const
+    // The upsert in flight took `node` out of the trie to replace it.
+    void replaced_node(Node const &node) noexcept
     {
-        if (!recent_node_cache_.enabled()) {
-            return {};
+        if (RecentNodes *const recent = upsert_recent_nodes_;
+            recent != nullptr) {
+            recent->replaced(node);
         }
-        if (!start_is_primary_root) {
-            return {.attach = false};
-        }
-        return {.attach = true, .touch = recent_node_cache_.version()};
-    }
-
-    // Whether a find recorded as `recording` attaches `node`, which it
-    // loaded.
-    bool attach_found_node(Node &node, FindRecording const &recording)
-    {
-        if (recording.touch.has_value()) {
-            node.set_touched(*recording.touch);
-            recent_node_cache_.charge(node.get_mem_size());
-        }
-        return recording.attach;
     }
 
     // collect and print trie update stats
@@ -488,8 +449,8 @@ public:
 };
 
 static_assert(
-    sizeof(UpdateAux) == 128 + sizeof(RecentNodeCache) +
-                             3 * sizeof(detail::TrieUpdateCollectedStats));
+    sizeof(UpdateAux) ==
+    128 + sizeof(RecentNodes *) + 3 * sizeof(detail::TrieUpdateCollectedStats));
 static_assert(alignof(UpdateAux) == 8);
 
 template <receiver Receiver>
@@ -590,8 +551,8 @@ struct fiber_find_request_t
     ::boost::fibers::promise<find_cursor_result_type> promise{};
     NodeCursor start{};
     NibblesView key{};
-    // `start` is a primary-timeline version's root.
-    bool start_is_primary_root{false};
+    // Of the trie `start` is the root of, if its owner keeps one.
+    RecentNodes *recent_nodes{nullptr};
 };
 #ifdef __GNUC__
     #pragma GCC diagnostic pop
@@ -618,7 +579,7 @@ is not race-free.
 void find_notify_fiber_future(
     UpdateAux &, ::boost::fibers::promise<find_cursor_result_type>,
     NodeCursor const &start, NibblesView key,
-    FindRecording const &recording = {});
+    RecentNodes *recent_nodes = nullptr);
 
 // rodb
 void find_owning_notify_fiber_future(

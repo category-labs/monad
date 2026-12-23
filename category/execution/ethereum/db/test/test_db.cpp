@@ -467,6 +467,50 @@ TEST_F(OnDiskTrieDbFixture, finalize_earlier_block_preserves_in_memory_trie)
     EXPECT_EQ(tdb.read_account(ADDR_A).value().balance, 200);
 }
 
+// With a window of two blocks, the nodes of an account that is not written
+// again leave memory and are read back, while those of one written in every
+// block are kept. State must match a TrieDb that keeps no recent nodes.
+TEST_F(OnDiskTrieDbFixture, recent_nodes_window_matches_no_window)
+{
+    mpt::Db control_db{
+        std::make_unique<OnDiskMachine>(), mpt::OnDiskDbConfig{}};
+    TrieDb control{control_db};
+    TrieDb tdb{db, false, mpt::RecentNodesConfig{.window_versions = 2}};
+
+    Account const idle{.balance = 7, .nonce = 1};
+    std::optional<Account> prev;
+    bytes32_t prev_value{};
+    for (uint64_t n = 0; n < 12; ++n) {
+        Account const busy{.balance = 1000 + n, .nonce = n};
+        bytes32_t const value{n + 1};
+        StateDeltas deltas{
+            {ADDR_A,
+             StateDelta{
+                 .account = {prev, busy},
+                 .storage = {{key1, {prev_value, value}}}}}};
+        if (n == 0) {
+            deltas.emplace(
+                ADDR_B,
+                StateDelta{
+                    .account = {std::nullopt, idle},
+                    .storage = {{key2, {bytes32_t{}, value2}}}});
+        }
+        for (TrieDb *const t : {&tdb, &control}) {
+            commit_sequential(*t, deltas, Code{}, BlockHeader{.number = n});
+        }
+        EXPECT_EQ(tdb.state_root(), control.state_root());
+        EXPECT_EQ(tdb.read_account(ADDR_A).value().balance, 1000 + n);
+        EXPECT_EQ(tdb.read_storage(ADDR_A, Incarnation{0, 0}, key1), value);
+        if (n % 4 == 3) {
+            EXPECT_EQ(tdb.read_account(ADDR_B).value().balance, 7);
+            EXPECT_EQ(
+                tdb.read_storage(ADDR_B, Incarnation{0, 0}, key2), value2);
+        }
+        prev = busy;
+        prev_value = value;
+    }
+}
+
 TYPED_TEST(DBTest, ModifyStorageOfAccount)
 {
     Account acct{.balance = 1'000'000, .code_hash = {}, .nonce = 1337};

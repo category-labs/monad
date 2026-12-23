@@ -317,14 +317,15 @@ public:
 
     static constexpr int64_t never_touched =
         std::numeric_limits<int64_t>::max();
+    static constexpr int64_t untracked = -1;
 
-    // The last version an upsert wrote this node or a find from a version's
-    // root reached it, as RecentNodeCache records it; 0 when unknown.
+    // The last version an upsert wrote this node or a find reached it, if a
+    // RecentNodes tracks it; `untracked` otherwise.
     int64_t touched() const noexcept;
     void set_touched(int64_t version) noexcept;
 
     // A lower bound on the touched() of every in-memory node in the subtrie
-    // of child `index` that RecentNodeCache may free, never_touched if none.
+    // of child `index` that RecentNodes may free, never_touched if none.
     std::span<int64_t> child_min_touched_data() noexcept;
     std::span<int64_t const> child_min_touched_data() const noexcept;
     int64_t child_min_touched(unsigned index) const noexcept;
@@ -375,7 +376,7 @@ struct ChildData
     unsigned char data[32] = {0};
     int64_t subtrie_min_version{std::numeric_limits<int64_t>::max()};
     // Node::child_min_touched() for `ptr`; the lowest value until known, so
-    // that RecentNodeCache visits the child rather than missing it.
+    // that RecentNodes visits the child rather than missing it.
     int64_t min_touched{std::numeric_limits<int64_t>::min()};
     compact_offset_pair min_offsets{};
 
@@ -386,7 +387,7 @@ struct ChildData
     bool is_valid() const;
     void erase();
     // `cached`: the node is at a StateMachine::cache() position, where
-    // RecentNodeCache never frees it.
+    // RecentNodes never frees it.
     void finalize(Node::SharedPtr, Compute &, bool cache, bool cached);
     void copy_old_child(Node *old, unsigned i);
 };

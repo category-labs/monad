@@ -92,7 +92,7 @@ private:
 
     Result<NodeCursor> find_from(
         NodeCursor const &, NibblesView, uint64_t block_id,
-        bool start_is_root) const;
+        RecentNodes *) const;
 
 public:
     explicit Db(std::unique_ptr<StateMachine>); // in-memory
@@ -123,12 +123,14 @@ public:
     // bound timeline. An empty key returns the start cursor as is.
     Result<NodeCursor>
     find(NodeCursor const &, NibblesView, uint64_t block_id) const;
-    // `root` must be a version's root. With the recent-node window on, only
-    // these finds, and only on the primary timeline, attach the nodes they
-    // load: a find that starts below a root cannot mark the path the sweep
-    // follows from the root, and only primary-timeline upserts sweep.
-    Result<NodeCursor>
-    find(Node::SharedPtr const &root, NibblesView, uint64_t block_id) const;
+    // For a trie whose owner keeps a RecentNodes: `root` must be that trie's
+    // root, as only a find that walks down from it can mark the path
+    // RecentNodes follows to the nodes the find attaches. Only an on-disk RW
+    // Db tracks nodes; the others ignore `recent_nodes`. nullptr finds as
+    // above.
+    Result<NodeCursor> find(
+        Node::SharedPtr const &root, NibblesView, uint64_t block_id,
+        RecentNodes *recent_nodes) const;
     Result<NodeCursor> find(NibblesView prefix, uint64_t block_id) const;
 
     Node::SharedPtr load_root_for_version(uint64_t block_id) const;
@@ -138,10 +140,14 @@ public:
         Node::SharedPtr dest_root, NibblesView dest_prefix,
         uint64_t dest_version, bool write_root = true);
 
+    // `recent_nodes`: of the trie under `root`, if its owner keeps one, to
+    // keep the nodes this writes at StateMachine::cache_recent() positions
+    // in memory and to free those that left its window. Only an on-disk RW
+    // Db tracks nodes.
     Node::SharedPtr upsert(
         Node::SharedPtr root, UpdateList, uint64_t block_id,
         bool enable_compaction = true, bool can_write_to_fast = true,
-        bool write_root = true);
+        bool write_root = true, RecentNodes *recent_nodes = nullptr);
 
     void update_finalized_version(uint64_t version);
     void update_verified_version(uint64_t version);

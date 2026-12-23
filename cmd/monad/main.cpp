@@ -50,7 +50,7 @@
 #include <category/execution/runloop/runloop_monad.hpp>
 #include <category/execution/runloop/runloop_monad_ethblocks.hpp>
 #include <category/mpt/ondisk_db_config.hpp>
-#include <category/mpt/recent_node_cache.hpp>
+#include <category/mpt/recent_nodes.hpp>
 #include <category/statesync/statesync_server_network.hpp>
 #include <category/statesync/statesync_thread.hpp>
 #include <category/vm/evm/traits.hpp>
@@ -145,8 +145,8 @@ try {
     unsigned nthreads = 4;
     unsigned nfibers = 256;
     bool no_compaction = false;
-    mpt::RecentNodeCacheConfig recent_node_cache{.window_versions = 100};
-    uint64_t recent_node_cache_mb = 1024;
+    mpt::RecentNodesConfig recent_nodes{.window_versions = 100};
+    uint64_t recent_nodes_mb = 1024;
     bool trace_calls = false;
     std::string vm_mode_name = vm::VM::mode_to_string(vm::VM::Dual);
     vm::VM::Mode vm_mode = vm::VM::Dual;
@@ -185,13 +185,13 @@ try {
     cli.add_flag("--no-compaction", no_compaction, "disable compaction");
     cli.add_option(
         "--trie-recent-blocks",
-        recent_node_cache.window_versions,
+        recent_nodes.window_versions,
         "keep state trie nodes a commit writes, and trie nodes a read loads, "
         "in memory for this many blocks (0: written nodes are freed at once "
         "and loaded nodes stay)");
     cli.add_option(
         "--trie-recent-mb",
-        recent_node_cache_mb,
+        recent_nodes_mb,
         "bound on the bytes of trie nodes kept for --trie-recent-blocks "
         "(0 = none)");
     cli.add_option(
@@ -290,8 +290,8 @@ try {
     catch (CLI::ParseError const &e) {
         return cli.exit(e);
     }
-    if (recent_node_cache_mb != 0) {
-        recent_node_cache.max_bytes = recent_node_cache_mb << 20;
+    if (recent_nodes_mb != 0) {
+        recent_nodes.max_bytes = recent_nodes_mb << 20;
     }
 
     init_root_logger(log_level);
@@ -370,10 +370,10 @@ try {
                                      ? std::optional<unsigned>{}
                                      : std::optional<unsigned>{sq_thread_cpu},
                 .dbname_path = dbname_path,
-                .stats_file_path = db_stats_file.empty()
-                                       ? std::optional<fs::path>{}
-                                       : std::optional<fs::path>{db_stats_file},
-                .recent_node_cache = recent_node_cache}};
+                .stats_file_path =
+                    db_stats_file.empty()
+                        ? std::optional<fs::path>{}
+                        : std::optional<fs::path>{db_stats_file}}};
         }
         // In memory db: initialize state machine based on chain revision
         auto const *const monad_chain =
@@ -389,9 +389,7 @@ try {
         }
     }();
 
-    TrieDb triedb{
-        raw_db,
-        /*enable_multiblock_cache=*/true};
+    TrieDb triedb{raw_db, /*enable_multiblock_cache=*/true, recent_nodes};
 
     // Only the primary timeline is opened. A secondary timeline left over
     // from the dual-db migration is ignored by every runloop.

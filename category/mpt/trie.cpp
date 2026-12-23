@@ -655,7 +655,7 @@ void create_node_compute_data_possibly_async(
     MONAD_ASSERT(entry.branch < 16);
     if (node) {
         parent.version = std::max(parent.version, node->version);
-        bool const keep = aux.keep_written_node(sm, *node, tid);
+        bool const keep = aux.keep_written_node(sm, *node);
         entry.finalize(std::move(node), sm.get_compute(), keep, sm.cache());
         if (sm.auto_expire()) {
             MONAD_ASSERT(
@@ -823,7 +823,7 @@ void create_new_trie_from_requests_(
         aux, sm, mask, mask, children, path, opt_leaf_data, version, tid);
     MONAD_ASSERT(node);
     parent_version = std::max(parent_version, node->version);
-    bool const keep = aux.keep_written_node(sm, *node, tid);
+    bool const keep = aux.keep_written_node(sm, *node);
     entry.finalize(std::move(node), sm.get_compute(), keep, sm.cache());
     if (sm.auto_expire()) {
         MONAD_ASSERT(
@@ -876,6 +876,10 @@ void upsert_(
         return;
     }
     MONAD_ASSERT(old_prefix_index != INVALID_PATH_INDEX);
+    if (old_prefix_index == 0) {
+        // Not a re-entry from mismatch_handler_ with the same node.
+        aux.replaced_node(*old);
+    }
     auto const old_prefix_index_start = old_prefix_index;
     auto const prefix_index_start = prefix_index;
     Requests requests;
@@ -1096,7 +1100,7 @@ void mismatch_handler_(
             // Updated node inherits the version number directly from old node
             auto moved =
                 make_node(old, path_suffix, old.opt_value(), old.version);
-            bool const keep = aux.keep_moved_node(sm, *moved, tid);
+            bool const keep = aux.keep_moved_node(sm, *moved);
             child.finalize(
                 std::move(moved), sm.get_compute(), keep, sm.cache());
             MONAD_ASSERT(child.offset == INVALID_OFFSET);

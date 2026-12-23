@@ -24,7 +24,7 @@
 #include <category/mpt/nibbles_view.hpp>
 #include <category/mpt/node.hpp>
 #include <category/mpt/ondisk_db_config.hpp>
-#include <category/mpt/recent_node_cache.hpp>
+#include <category/mpt/recent_nodes.hpp>
 #include <category/mpt/state_machine.hpp>
 #include <category/mpt/update.hpp>
 
@@ -106,23 +106,43 @@ namespace
     auto const k11 = 0x11000000_bytes;
     auto const k12 = 0x12000000_bytes;
 
+    // A trie with the RecentNodes its owner keeps for it.
     struct RecentDb
     {
         Db db;
         Node::SharedPtr root;
+        RecentNodes recent;
 
         explicit RecentDb(
-            RecentNodeCacheConfig const &config, size_t const prefix_len = 0)
+            RecentNodesConfig const &config, size_t const prefix_len = 0)
             : db{std::make_unique<RecentMachine>(prefix_len),
                  OnDiskDbConfig{
-                     .fixed_history_length = MPT_TEST_HISTORY_LENGTH,
-                     .recent_node_cache = config}}
+                     .fixed_history_length = MPT_TEST_HISTORY_LENGTH}}
+            , recent{config}
         {
         }
 
-        explicit RecentDb(Db &&other)
+        RecentDb(Db &&other, RecentNodesConfig const &config)
             : db{std::move(other)}
+            , recent{config}
         {
+        }
+
+        void upsert(UpdateList &&updates, uint64_t const version)
+        {
+            root = db.upsert(
+                std::move(root),
+                std::move(updates),
+                version,
+                true,
+                true,
+                true,
+                &recent);
+        }
+
+        Result<NodeCursor> find(byte_string const &key, uint64_t const version)
+        {
+            return db.find(root, key, version, &recent);
         }
 
         // The keys must outlive the call: the updates point into them.
@@ -142,7 +162,7 @@ namespace
                     *key, values.back(), false, UpdateList{}, version));
                 updates.push_front(storage.back());
             }
-            root = db.upsert(std::move(root), std::move(updates), version);
+            upsert(std::move(updates), version);
         }
 
         void erase(uint64_t const version, byte_string const &key)
@@ -150,7 +170,7 @@ namespace
             UpdateList updates;
             Update e = make_erase(key);
             updates.push_front(e);
-            root = db.upsert(std::move(root), std::move(updates), version);
+            upsert(std::move(updates), version);
         }
 
         // Whether every node down to `key` is in memory.
@@ -178,7 +198,7 @@ namespace
         bool reads_back(byte_string const &key, uint64_t const version)
         {
             // The first byte may name the section the value was written in.
-            auto const res = db.find(root, key, version);
+            auto const res = find(key, version);
             return res.has_value() && res.value().node->value().substr(
                                           1, key.size() - 1) == key.substr(1);
         }
@@ -202,7 +222,7 @@ namespace
         updates.push_front(u1);
         updates.push_front(u2);
         updates.push_front(u3);
-        t.root = t.db.upsert(std::move(t.root), std::move(updates), 1);
+        t.upsert(std::move(updates), 1);
     }
 
     // Of the account's node and of its storage node, as write_accounts
@@ -229,7 +249,7 @@ namespace
         Update a =
             make_update(account, value, false, std::move(storage), version);
         updates.push_front(a);
-        t.root = t.db.upsert(std::move(t.root), std::move(updates), version);
+        t.upsert(std::move(updates), version);
     }
 
     // Of a leaf the tests write; all of them are the same size.
@@ -241,7 +261,7 @@ namespace
     }
 }
 
-TEST(RecentNodeCache, disabled_frees_written_nodes)
+TEST(RecentNodes, disabled_frees_written_nodes)
 {
     RecentDb t{{}};
     t.write(1, {&k1, &k2});
@@ -249,7 +269,7 @@ TEST(RecentNodeCache, disabled_frees_written_nodes)
     EXPECT_FALSE(t.resident(k2));
 }
 
-TEST(RecentNodeCache, keeps_written_nodes_for_the_window)
+TEST(RecentNodes, keeps_written_nodes_for_the_window)
 {
     RecentDb t{{.window_versions = 4}};
     t.write(1, {&k1, &k2});
@@ -267,7 +287,7 @@ TEST(RecentNodeCache, keeps_written_nodes_for_the_window)
     EXPECT_TRUE(t.reads_back(k2, 5));
 }
 
-TEST(RecentNodeCache, rewritten_node_stays_for_its_later_version)
+TEST(RecentNodes, rewritten_node_stays_for_its_later_version)
 {
     RecentDb t{{.window_versions = 2}};
     t.write(1, {&k1});
@@ -280,7 +300,7 @@ TEST(RecentNodeCache, rewritten_node_stays_for_its_later_version)
     EXPECT_TRUE(t.reads_back(k1, 4));
 }
 
-TEST(RecentNodeCache, old_sibling_under_rewritten_parent_leaves_on_time)
+TEST(RecentNodes, old_sibling_under_rewritten_parent_leaves_on_time)
 {
     RecentDb t{{.window_versions = 2}};
     t.write(1, {&k11, &k12});
@@ -291,7 +311,7 @@ TEST(RecentNodeCache, old_sibling_under_rewritten_parent_leaves_on_time)
     EXPECT_TRUE(t.reads_back(k12, 3));
 }
 
-TEST(RecentNodeCache, evicts_nodes_a_find_attached)
+TEST(RecentNodes, evicts_nodes_a_find_attached)
 {
     RecentDb t{{.window_versions = 2}};
     t.write(1, {&k1, &k2});
@@ -309,7 +329,7 @@ TEST(RecentNodeCache, evicts_nodes_a_find_attached)
 }
 
 // k11 is moved below a new branch when k12 splits its path.
-TEST(RecentNodeCache, node_moved_by_a_split_stays_for_its_version)
+TEST(RecentNodes, node_moved_by_a_split_stays_for_its_version)
 {
     RecentDb t{{.window_versions = 4}};
     t.write(1, {&k11, &k3});
@@ -327,21 +347,20 @@ TEST(RecentNodeCache, node_moved_by_a_split_stays_for_its_version)
 
 // After a reopen, writing k12 at version 1 again reads k11 from disk and
 // moves it below a new branch in cache().
-TEST(RecentNodeCache, node_a_split_moves_after_a_reopen_leaves_on_time)
+TEST(RecentNodes, node_a_split_moves_after_a_reopen_leaves_on_time)
 {
     std::filesystem::path const dbname = create_temp_file(8);
     auto const unfile =
         make_scope_exit([&]() noexcept { std::filesystem::remove(dbname); });
     OnDiskDbConfig config{
-        .dbname_path = dbname,
-        .fixed_history_length = MPT_TEST_HISTORY_LENGTH,
-        .recent_node_cache = {.window_versions = 2}};
+        .dbname_path = dbname, .fixed_history_length = MPT_TEST_HISTORY_LENGTH};
+    RecentNodesConfig const recent{.window_versions = 2};
     {
-        RecentDb before{Db{std::make_unique<RecentMachine>(1), config}};
+        RecentDb before{Db{std::make_unique<RecentMachine>(1), config}, recent};
         before.write(1, {&k11, &k3});
     }
     config.append = true;
-    RecentDb t{Db{std::make_unique<RecentMachine>(1), config}};
+    RecentDb t{Db{std::make_unique<RecentMachine>(1), config}, recent};
     t.root = t.db.load_root_for_version(1);
     t.write(1, {&k12});
     t.write(2, {&k3});
@@ -353,7 +372,7 @@ TEST(RecentNodeCache, node_a_split_moves_after_a_reopen_leaves_on_time)
 // A find of k12 loads k11 and misses inside its path; writing k12 then splits
 // that path below a new branch in cache(). The moved k11 keeps the version
 // the find touched it at.
-TEST(RecentNodeCache, node_a_missed_find_loaded_leaves_on_time_after_a_split)
+TEST(RecentNodes, node_a_missed_find_loaded_leaves_on_time_after_a_split)
 {
     RecentDb t{{.window_versions = 2}, 1};
     t.write(1, {&k11, &k3});
@@ -373,7 +392,7 @@ TEST(RecentNodeCache, node_a_missed_find_loaded_leaves_on_time_after_a_split)
 
 // Erasing k12 merges k11 into the slot of their branch, which is in
 // cache(). Writing k12 again splits it below a new branch in cache().
-TEST(RecentNodeCache, merged_node_a_split_moves_leaves_on_time)
+TEST(RecentNodes, merged_node_a_split_moves_leaves_on_time)
 {
     RecentDb t{{.window_versions = 2}, 1};
     t.write(1, {&k11, &k12, &k3});
@@ -391,7 +410,7 @@ TEST(RecentNodeCache, merged_node_a_split_moves_leaves_on_time)
 // k11's leaf, the account's only storage node, stays in memory as an only
 // child. Writing k12 splits its path below a new branch outside cache(),
 // which is in turn the account's only child.
-TEST(RecentNodeCache, only_storage_node_a_split_moves_leaves_on_time)
+TEST(RecentNodes, only_storage_node_a_split_moves_leaves_on_time)
 {
     RecentDb t{{.window_versions = 2}, 1};
     auto const account = 0x10_bytes;
@@ -407,12 +426,12 @@ TEST(RecentNodeCache, only_storage_node_a_split_moves_leaves_on_time)
     t.write(5, {&account});
     t.write(6, {&account});
     EXPECT_FALSE(t.resident(slot11));
-    EXPECT_TRUE(t.db.find(t.root, slot11, 6).has_value());
+    EXPECT_TRUE(t.find(slot11, 6).has_value());
 }
 
 // The find attaches k11 below their branch, in cache(), after nothing
 // below it was left to free.
-TEST(RecentNodeCache, node_a_find_attaches_below_a_cached_branch_leaves_on_time)
+TEST(RecentNodes, node_a_find_attaches_below_a_cached_branch_leaves_on_time)
 {
     RecentDb t{{.window_versions = 2}, 1};
     t.write(1, {&k11, &k12, &k3});
@@ -430,8 +449,10 @@ TEST(RecentNodeCache, node_a_find_attaches_below_a_cached_branch_leaves_on_time)
     EXPECT_TRUE(t.reads_back(k11, 5));
 }
 
-// a1 has an empty path, so a cursor at it has prefix_index 0.
-TEST(RecentNodeCache, finds_from_a_subtrie_do_not_attach)
+// a1 has an empty path, so a cursor at it has prefix_index 0. A find that
+// starts below the root is passed no RecentNodes: it attaches as on a trie
+// without one, and the node leaves with the tracked node above it.
+TEST(RecentNodes, find_from_a_subtrie_attaches_an_untracked_node)
 {
     RecentDb t{{.window_versions = 2}};
     auto const a1 = 0x10_bytes;
@@ -446,35 +467,127 @@ TEST(RecentNodeCache, finds_from_a_subtrie_do_not_attach)
         Update u2 = make_update(a2, value, false, UpdateList{}, 1);
         accounts.push_front(u1);
         accounts.push_front(u2);
-        t.root = t.db.upsert(std::move(t.root), std::move(accounts), 1);
+        t.upsert(std::move(accounts), 1);
     }
     t.write(2, {&k3});
     t.write(3, {&k3});
     ASSERT_FALSE(t.resident(a1));
 
-    auto const account = t.db.find(t.root, a1, 3);
+    auto const account = t.find(a1, 3);
     ASSERT_TRUE(account.has_value());
     ASSERT_EQ(account.value().prefix_index, 0);
+    uint64_t const bytes = t.recent.bytes();
     ASSERT_TRUE(t.db.find(account.value(), k1, 3).has_value());
     Node const &node = *account.value().node;
-    EXPECT_EQ(node.next(node.to_child_index(1)), nullptr);
+    Node::SharedPtr const &slot = node.next(node.to_child_index(1));
+    ASSERT_NE(slot, nullptr);
+    EXPECT_EQ(slot->touched(), Node::untracked);
+    EXPECT_EQ(t.recent.bytes(), bytes);
+
+    t.write(4, {&k3});
+    t.write(5, {&k3});
+    EXPECT_FALSE(t.resident(a1));
 }
 
-// Only primary-timeline upserts sweep.
-TEST(RecentNodeCache, finds_on_the_secondary_timeline_do_not_attach)
+// Each timeline's trie has its own owner, and so its own RecentNodes.
+TEST(RecentNodes, secondary_timeline_keeps_its_own_window)
 {
     RecentDb t{{.window_versions = 4}};
     t.write(1, {&k3});
     RecentDb s{
-        t.db.activate_secondary_timeline(std::make_unique<RecentMachine>(0))};
+        t.db.activate_secondary_timeline(std::make_unique<RecentMachine>(0)),
+        {.window_versions = 2}};
     s.write(1, {&k1, &k2});
-    ASSERT_FALSE(s.resident(k1));
-    ASSERT_TRUE(s.reads_back(k1, 1));
+    EXPECT_TRUE(s.resident(k1));
+    t.write(2, {&k3});
+    s.write(2, {&k3});
+    EXPECT_TRUE(s.resident(k1));
+    t.write(3, {&k3});
+    s.write(3, {&k3});
     EXPECT_FALSE(s.resident(k1));
+    EXPECT_TRUE(t.resident(k3));
+    ASSERT_TRUE(s.reads_back(k1, 3));
+    EXPECT_TRUE(s.resident(k1));
+}
+
+// On a trie whose owner keeps no RecentNodes, written nodes are freed and
+// nodes a find loads stay.
+TEST(RecentNodes, trie_without_recent_nodes_keeps_what_finds_attach)
+{
+    RecentDb t{{.window_versions = 2}};
+    UpdateList updates;
+    auto const value = 0xaa_bytes;
+    Update u1 = make_update(k1, value, false, UpdateList{}, 1);
+    Update u2 = make_update(k2, value, false, UpdateList{}, 1);
+    updates.push_front(u1);
+    updates.push_front(u2);
+    t.root = t.db.upsert(std::move(t.root), std::move(updates), 1);
+    EXPECT_FALSE(t.resident(k1));
+    ASSERT_TRUE(t.db.find(t.root, k1, 1).has_value());
+    EXPECT_TRUE(t.resident(k1));
+    EXPECT_EQ(t.recent.bytes(), 0);
+}
+
+// A node finds keep reaching stays counted, at the version of the last find.
+TEST(RecentNodes, bytes_follow_a_node_that_finds_refresh)
+{
+    RecentDb t{{.window_versions = 2}};
+    t.write(1, {&k1, &k2});
+    uint64_t const both = t.recent.bytes();
+    EXPECT_EQ(both, 2 * leaf_bytes());
+    for (uint64_t v = 2; v <= 6; ++v) {
+        t.write(v, {});
+        ASSERT_TRUE(t.reads_back(k1, v));
+    }
+    EXPECT_TRUE(t.resident(k1));
+    EXPECT_FALSE(t.resident(k2));
+    EXPECT_EQ(t.recent.bytes(), leaf_bytes());
+}
+
+// Each version's copy of a node written again and again replaces the last.
+TEST(RecentNodes, rewritten_node_counts_once)
+{
+    RecentDb t{{.window_versions = 8}};
+    for (uint64_t v = 1; v <= 5; ++v) {
+        t.write(v, {&k1, &k2});
+    }
+    EXPECT_EQ(t.recent.bytes(), 2 * leaf_bytes());
+}
+
+// After a reopen, a find loads the branch above k11, which is in cache(),
+// along with k11. The branch stays and stops counting once the window has
+// passed.
+TEST(RecentNodes, node_a_find_attaches_inside_cache_stops_counting)
+{
+    std::filesystem::path const dbname = create_temp_file(8);
+    auto const unfile =
+        make_scope_exit([&]() noexcept { std::filesystem::remove(dbname); });
+    OnDiskDbConfig config{
+        .dbname_path = dbname, .fixed_history_length = MPT_TEST_HISTORY_LENGTH};
+    RecentNodesConfig const recent{.window_versions = 2};
+    {
+        RecentDb before{Db{std::make_unique<RecentMachine>(1), config}, recent};
+        before.write(1, {&k11, &k12, &k3});
+    }
+    config.append = true;
+    RecentDb t{Db{std::make_unique<RecentMachine>(1), config}, recent};
+    t.root = t.db.load_root_for_version(1);
+    t.recent.reset(1);
+    ASSERT_TRUE(t.reads_back(k11, 1));
+    ASSERT_TRUE(t.resident(k11));
+    EXPECT_GT(t.recent.bytes(), leaf_bytes());
+
+    t.write(2, {&k3});
+    t.write(3, {&k3});
+    EXPECT_FALSE(t.resident(k11));
+    Node::SharedPtr const &branch = t.root->next(t.root->to_child_index(1));
+    ASSERT_NE(branch, nullptr);
+    EXPECT_EQ(branch->touched(), Node::untracked);
+    EXPECT_EQ(t.recent.bytes(), leaf_bytes());
 }
 
 // Each leaf's path starts inside cache() and ends below it.
-TEST(RecentNodeCache, node_crossing_out_of_cache_leaves_on_time)
+TEST(RecentNodes, node_crossing_out_of_cache_leaves_on_time)
 {
     RecentDb t{{.window_versions = 2}, 2};
     auto const x = 0x00100000_bytes;
@@ -489,7 +602,7 @@ TEST(RecentNodeCache, node_crossing_out_of_cache_leaves_on_time)
 
 // A find of z loads x, whose path crosses out of cache(), and misses inside
 // x's path.
-TEST(RecentNodeCache, crossing_node_a_missed_find_loaded_leaves_on_time)
+TEST(RecentNodes, crossing_node_a_missed_find_loaded_leaves_on_time)
 {
     RecentDb t{{.window_versions = 2}, 2};
     auto const x = 0x00100000_bytes;
@@ -499,7 +612,7 @@ TEST(RecentNodeCache, crossing_node_a_missed_find_loaded_leaves_on_time)
     t.write(2, {&y});
     t.write(3, {&y});
     ASSERT_FALSE(t.resident(x));
-    ASSERT_FALSE(t.db.find(t.root, z, 3).has_value());
+    ASSERT_FALSE(t.find(z, 3).has_value());
     ASSERT_TRUE(t.resident(x));
 
     t.write(4, {&y});
@@ -508,7 +621,7 @@ TEST(RecentNodeCache, crossing_node_a_missed_find_loaded_leaves_on_time)
 }
 
 // A find that ends inside cache() loads x, whose path crosses out of it.
-TEST(RecentNodeCache, crossing_node_a_find_inside_cache_loaded_leaves)
+TEST(RecentNodes, crossing_node_a_find_inside_cache_loaded_leaves)
 {
     RecentDb t{{.window_versions = 2}, 2};
     auto const x = 0x00100000_bytes;
@@ -518,7 +631,7 @@ TEST(RecentNodeCache, crossing_node_a_find_inside_cache_loaded_leaves)
     t.write(2, {&w});
     t.write(3, {&w});
     ASSERT_FALSE(t.resident(x));
-    ASSERT_FALSE(t.db.find(t.root, prefix, 3).has_value());
+    ASSERT_FALSE(t.find(prefix, 3).has_value());
     ASSERT_TRUE(t.resident(x));
 
     t.write(4, {&w});
@@ -528,7 +641,7 @@ TEST(RecentNodeCache, crossing_node_a_find_inside_cache_loaded_leaves)
 
 // Execution writes each block under a new proposal prefix, which copy_trie
 // makes share the previous proposal's subtrie.
-TEST(RecentNodeCache, nodes_follow_the_subtrie_to_a_new_prefix)
+TEST(RecentNodes, nodes_follow_the_subtrie_to_a_new_prefix)
 {
     RecentDb t{{.window_versions = 2}, 2};
     auto const p1 = 0x01_bytes;
@@ -558,7 +671,7 @@ TEST(RecentNodeCache, nodes_follow_the_subtrie_to_a_new_prefix)
 // copy_trie places a copy of section c's root, sharing its in-memory leaves,
 // two levels below the root, under a branch whose sections hold nothing left
 // to free.
-TEST(RecentNodeCache, subtrie_copy_trie_shares_leaves_on_time)
+TEST(RecentNodes, subtrie_copy_trie_shares_leaves_on_time)
 {
     RecentDb t{{.window_versions = 2}, 4};
     auto const a = 0x0000_bytes;
@@ -582,11 +695,11 @@ TEST(RecentNodeCache, subtrie_copy_trie_shares_leaves_on_time)
     t.write(4, {&ck2});
     EXPECT_FALSE(t.resident(ck1));
     EXPECT_FALSE(t.resident(dk1));
-    EXPECT_TRUE(t.db.find(t.root, dk1, 4).has_value());
+    EXPECT_TRUE(t.find(dk1, 4).has_value());
 }
 
 // Like a snapshot load, which writes all its batches at one version.
-TEST(RecentNodeCache, byte_bound_holds_across_upserts_at_one_version)
+TEST(RecentNodes, byte_bound_holds_across_upserts_at_one_version)
 {
     RecentDb t{
         {.window_versions = 4, .max_bytes = leaf_bytes() + leaf_bytes() / 2}};
@@ -599,7 +712,7 @@ TEST(RecentNodeCache, byte_bound_holds_across_upserts_at_one_version)
 
 // An account-only write reads the account's only storage node back, and
 // keeping the account keeps that node too.
-TEST(RecentNodeCache, byte_bound_counts_the_only_child_a_kept_leaf_holds)
+TEST(RecentNodes, byte_bound_counts_the_only_child_a_kept_leaf_holds)
 {
     auto const account = 0x10_bytes;
     auto const other = 0x11_bytes;
@@ -617,7 +730,7 @@ TEST(RecentNodeCache, byte_bound_counts_the_only_child_a_kept_leaf_holds)
 
 // The account and its only storage node are in memory, by a find, when the
 // account is written again.
-TEST(RecentNodeCache, byte_bound_counts_a_resident_only_child_on_a_rewrite)
+TEST(RecentNodes, byte_bound_counts_a_resident_only_child_on_a_rewrite)
 {
     auto const account = 0x10_bytes;
     auto const other = 0x11_bytes;
@@ -629,7 +742,7 @@ TEST(RecentNodeCache, byte_bound_counts_a_resident_only_child_on_a_rewrite)
     t.write(3, {&k3});
     ASSERT_FALSE(t.resident(account));
     auto const slot = account + k1;
-    ASSERT_TRUE(t.db.find(t.root, slot, 3).has_value());
+    ASSERT_TRUE(t.find(slot, 3).has_value());
     ASSERT_TRUE(t.resident(slot));
 
     t.write(4, {&account});
@@ -640,7 +753,7 @@ TEST(RecentNodeCache, byte_bound_counts_a_resident_only_child_on_a_rewrite)
 // which moves the account with its only storage node. A find loads both and
 // a second find keeps them past the version charged for them; the version of
 // the split already holds k2 and k3.
-TEST(RecentNodeCache, byte_bound_counts_the_only_child_of_a_moved_leaf)
+TEST(RecentNodes, byte_bound_counts_the_only_child_of_a_moved_leaf)
 {
     auto const account = 0x1000_bytes;
     auto const other = 0x1100_bytes;
@@ -656,10 +769,10 @@ TEST(RecentNodeCache, byte_bound_counts_the_only_child_of_a_moved_leaf)
     }
     ASSERT_FALSE(t.resident(account));
     auto const slot = account + k1;
-    ASSERT_TRUE(t.db.find(t.root, slot, 5).has_value());
+    ASSERT_TRUE(t.find(slot, 5).has_value());
     t.write(6, {});
     t.write(7, {});
-    ASSERT_TRUE(t.db.find(t.root, slot, 7).has_value());
+    ASSERT_TRUE(t.find(slot, 7).has_value());
     t.write(8, {});
     t.write(9, {});
     ASSERT_TRUE(t.resident(slot));
@@ -670,7 +783,7 @@ TEST(RecentNodeCache, byte_bound_counts_the_only_child_of_a_moved_leaf)
 }
 
 // Finds attach over the bound, and what they attach counts towards it.
-TEST(RecentNodeCache, byte_bound_counts_what_finds_attach)
+TEST(RecentNodes, byte_bound_counts_what_finds_attach)
 {
     RecentDb t{{.window_versions = 4, .max_bytes = leaf_bytes() / 2}};
     t.write(1, {&k1, &k2});
@@ -683,7 +796,7 @@ TEST(RecentNodeCache, byte_bound_counts_what_finds_attach)
     EXPECT_TRUE(t.reads_back(k1, 2));
 }
 
-TEST(RecentNodeCache, byte_bound_evicts_oldest_first)
+TEST(RecentNodes, byte_bound_evicts_oldest_first)
 {
     RecentDb t{
         {.window_versions = 3,

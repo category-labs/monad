@@ -537,7 +537,8 @@ the middle of a continuous history.
 Node::SharedPtr UpdateAux::do_update(
     Node::SharedPtr prev_root, StateMachine &sm, UpdateList &&updates,
     uint64_t const version, bool const compaction, bool const can_write_to_fast,
-    bool const write_root, timeline_id const tid)
+    bool const write_root, timeline_id const tid,
+    RecentNodes *const recent_nodes)
 {
 
     if (is_in_memory()) {
@@ -576,9 +577,14 @@ Node::SharedPtr UpdateAux::do_update(
 
     tl(tid).curr_upsert_auto_expire_version =
         calc_auto_expire_version(version, tid);
-    if (tid == timeline_id::primary) {
-        recent_node_cache_.begin_upsert(version);
+    RecentNodes *const recent =
+        recent_nodes != nullptr && recent_nodes->enabled() ? recent_nodes
+                                                           : nullptr;
+    if (recent != nullptr) {
+        recent->begin_upsert(version);
     }
+    MONAD_ASSERT(upsert_recent_nodes_ == nullptr);
+    upsert_recent_nodes_ = recent;
     UpdateList root_updates;
     byte_string const compact_offsets_bytes =
         tl(tid).compact_offsets.serialize();
@@ -599,8 +605,9 @@ Node::SharedPtr UpdateAux::do_update(
         tid, tl(tid).curr_upsert_auto_expire_version);
 
     auto const upsert_duration = upsert_timer.elapsed();
-    if (root && tid == timeline_id::primary) {
-        recent_node_cache_.after_upsert(*root, sm, version);
+    upsert_recent_nodes_ = nullptr;
+    if (root && recent != nullptr) {
+        recent->end_upsert(*root, sm);
     }
     // Unconditional so that an upsert run without compaction is never folded
     // into the next compacted upsert's figures.

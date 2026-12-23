@@ -53,6 +53,10 @@ function(monad_compile_options target)
         "$<$<COMPILE_LANGUAGE:C,CXX>:-fsanitize=bounds;-fsanitize-trap=bounds;-fstrict-flex-arrays=3;-ftrivial-auto-var-init=zero>")
   endif()
 
+  if(MONAD_GAS_PROFILE)
+      target_compile_definitions(${target} PUBLIC "MONAD_GAS_PROFILE=1")
+  endif()
+
   target_compile_options(
     ${target}
     PUBLIC $<$<CXX_COMPILER_ID:GNU>:-Wno-attributes=clang::no_sanitize>)

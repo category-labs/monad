@@ -19,6 +19,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 
 using namespace monad;
@@ -67,6 +68,13 @@ TEST(Rlp, EncodeString)
     EXPECT_EQ(encoding, monad::byte_string({0x84, 0x00, 0x01, 0x02, 0x03}));
 }
 
+TEST(Rlp, EncodeNullEmptyString)
+{
+    byte_string_view const empty{};
+    ASSERT_EQ(empty.data(), nullptr);
+    EXPECT_EQ(encode_string2(empty), byte_string({0x80}));
+}
+
 TEST(Rlp, EncodeList)
 {
     // Empty list
@@ -80,4 +88,35 @@ TEST(Rlp, EncodeList)
     EXPECT_EQ(
         encoding,
         monad::byte_string({0xc8, 0x83, 'c', 'a', 't', 0x83, 'd', 'o', 'g'}));
+}
+
+TEST(Rlp, EncodeListWithNullEmptyPayload)
+{
+    // Lists accept already encoded payloads, including an empty byte view.
+    struct EmptyPayload
+    {
+        unsigned char const *data() const
+        {
+            return nullptr;
+        }
+
+        size_t size() const
+        {
+            return 0;
+        }
+
+        // encode_list2 takes std::convertible_to<byte_string>, which needs an
+        // implicit conversion.
+        // NOLINTNEXTLINE(google-explicit-constructor)
+        operator byte_string() const
+        {
+            return {};
+        }
+    };
+
+    EXPECT_EQ(encode_list2(EmptyPayload{}), byte_string({0xc0}));
+    EXPECT_EQ(
+        encode_list2(
+            EmptyPayload{}, encode_string2(to_byte_string_view("cat"))),
+        byte_string({0xc4, 0x83, 'c', 'a', 't'}));
 }

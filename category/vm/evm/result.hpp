@@ -16,6 +16,7 @@
 #pragma once
 
 #include <category/core/address.hpp>
+#include <category/core/assert.h>
 #include <category/vm/evm/call_status.hpp>
 
 #include <cstddef>
@@ -72,11 +73,7 @@ namespace monad::vm
                 return;
             }
             auto *const buf = static_cast<uint8_t *>(std::malloc(size));
-            if (buf == nullptr) {
-                static_cast<RawResult &>(*this) =
-                    RawResult{CallStatus::OutOfMemory, 0, 0, nullptr, 0, {}};
-                return;
-            }
+            MONAD_ASSERT(buf != nullptr);
             std::memcpy(buf, data, size);
             output_data = buf;
             output_size = size;

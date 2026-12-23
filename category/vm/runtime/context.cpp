@@ -180,7 +180,9 @@ namespace monad::vm::runtime
         // the cost of a necessary expansion).
         uint8_t *output_buf = nullptr;
         auto allocate_output_buf = [size] {
-            return reinterpret_cast<uint8_t *>(std::malloc(*size));
+            auto *const buf = reinterpret_cast<uint8_t *>(std::malloc(*size));
+            MONAD_ASSERT(buf != nullptr);
+            return buf;
         };
 
         if (*memory_end <= memory.size) {

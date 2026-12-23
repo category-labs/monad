@@ -282,9 +282,10 @@ vm::Result execute_create_message(
             state, contract_address, std::move(result));
     }
 
-    // Keep the Timeout status: the reserve balance check must not overwrite
-    // it. The frame's state is rejected below either way.
-    if (msg.depth == 0 && result.status_code != CallStatus::Timeout) {
+    // Only check reserve balance when the frame succeeded: a failed frame
+    // (including OutOfGas, Revert, or Timeout) is rejected below either way,
+    // so its original status must not be overwritten.
+    if (msg.depth == 0 && result.status_code == CallStatus::Success) {
         if (revert_transaction<traits>(
                 msg.sender,
                 host->tx_,
@@ -302,7 +303,8 @@ vm::Result execute_create_message(
     }
     else {
         result.gas_refund = 0;
-        if (result.status_code != CallStatus::Revert) {
+        if (result.status_code != CallStatus::Revert &&
+            result.status_code != CallStatus::ReserveBalanceViolation) {
             result.gas_left = 0;
         }
         reject_frame(*host, state);
@@ -344,9 +346,10 @@ vm::Result execute_call_message(
         result = state.vm().execute<traits>(*host, &msg, hash, code);
     }
 
-    // Keep the Timeout status: the reserve balance check must not overwrite
-    // it. The frame's state is rejected below either way.
-    if (msg.depth == 0 && result.status_code != CallStatus::Timeout) {
+    // Only check reserve balance when the frame succeeded: a failed frame
+    // (including OutOfGas, Revert, or Timeout) is rejected below either way,
+    // so its original status must not be overwritten.
+    if (msg.depth == 0 && result.status_code == CallStatus::Success) {
         if (revert_transaction<traits>(
                 msg.sender,
                 host->tx_,

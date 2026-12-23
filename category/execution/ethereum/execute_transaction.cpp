@@ -44,6 +44,7 @@
 #include <category/vm/evm/result.hpp>
 #include <category/vm/evm/revision.hpp>
 #include <category/vm/evm/traits.hpp>
+#include <category/vm/gas_profile.hpp>
 
 #include <boost/fiber/future/future.hpp>
 #include <boost/outcome/try.hpp>
@@ -101,6 +102,7 @@ Result<vm::Result> ExecuteTransaction<traits>::execute_impl2(State &state)
         state.set_validate_exact_balance(sender_);
         return std::move(validation).as_failure();
     }
+    vm::gas_profile::tx_begin(i_, tx_.gas_limit);
 
     auto const tx_context = get_tx_context<traits>(
         tx_,
@@ -173,6 +175,12 @@ Receipt ExecuteTransaction<traits>::execute_final(
     // finalize state, Eqn. 77-79
     state.destruct_suicides<traits>();
     state.destruct_touched_dead();
+
+    vm::gas_profile::tx_end(
+        i_,
+        gas_used,
+        static_cast<uint64_t>(result.gas_refund),
+        static_cast<uint32_t>(result.status_code));
 
     Receipt receipt{
         .status = result.status_code == CallStatus::Success ? 1u : 0u,

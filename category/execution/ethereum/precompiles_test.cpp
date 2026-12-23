@@ -26,6 +26,7 @@
 #include <category/mpt/db.hpp>
 #include <category/vm/evm/call_status.hpp>
 #include <category/vm/evm/message.hpp>
+#include <category/vm/evm/monad/revision.h>
 #include <category/vm/evm/result.hpp>
 #include <category/vm/evm/revision.hpp>
 #include <category/vm/evm/traits.hpp>
@@ -379,6 +380,11 @@ namespace
                         << suite_name << " test case " << test_case.name
                         << " gas check failed. It should have cleared "
                            "gas_left.";
+
+                    EXPECT_EQ(result.output_size, 0)
+                        << suite_name << " test case " << test_case.name
+                        << " output buffer size check failed. A failed call "
+                           "returns no data.";
                 }
             };
 
@@ -673,6 +679,99 @@ TYPED_TEST(TraitsTest, p256_verify)
     else {
         do_geth_tests<typename TestFixture::Trait>(
             "p256_verify", "p256Verify.json", 0x0100_address);
+    }
+}
+
+namespace
+{
+    // MIP-27's vectors give the gas available to each call, its status, its
+    // return data and the gas it consumes. A call that runs out of gas
+    // consumes all of it and returns nothing.
+    std::vector<test_case> load_mip27_test_cases(std::string const &precompile)
+    {
+        auto const path =
+            test_resource::ml_dsa_vectors_dir / "mip27_vectors.json";
+        MONAD_ASSERT(fs::is_regular_file(path));
+        std::ifstream in{path};
+        auto const doc = nlohmann::json::parse(in);
+
+        std::vector<test_case> tests;
+        for (auto const &v : doc) {
+            if (v.at("precompile").get<std::string>() != precompile) {
+                continue;
+            }
+            std::string const input = v.at("input");
+            test_case t{
+                .name = precompile + "_case_" +
+                        std::to_string(v.at("case").get<int>()),
+                .input = from_hex(std::string_view{input}).value(),
+                .expected = CallStatus::OutOfGas,
+                .gas = v.at("gas_available"),
+                .gas_offset = 0,
+            };
+            MONAD_ASSERT(t.input.size() == v.at("input_length"));
+            if (v.at("call_status") == 1) {
+                std::string const output = v.at("return_data");
+                t.expected = from_hex(std::string_view{output}).value();
+                t.gas = v.at("gas_consumed");
+                t.gas_offset = v.at("gas_available").get<int64_t>() - t.gas;
+            }
+            tests.push_back(std::move(t));
+        }
+        return tests;
+    }
+}
+
+TYPED_TEST(TraitsTest, mldsa_verify)
+{
+    using traits = typename TestFixture::Trait;
+
+    // MIP-27 activates at MONAD_NEXT, stated here rather than taken from
+    // mip_27_active() so that activating the precompiles at any other
+    // revision, or at none, fails this test
+    constexpr bool active = [] {
+        if constexpr (is_monad_trait_v<traits>) {
+            return traits::monad_rev() == MONAD_NEXT;
+        }
+        return false;
+    }();
+
+    struct Precompile
+    {
+        std::string name;
+        monad::Address address;
+    };
+
+    for (auto const &[name, address] : {
+             Precompile{"VERIFY_MLDSA44", 0x1004_address},
+             Precompile{"VERIFY_MLDSA65", 0x1005_address},
+             Precompile{"VERIFY_MLDSA87", 0x1006_address},
+         }) {
+        if constexpr (!active) {
+            EXPECT_FALSE(is_precompile<traits>(address)) << name;
+        }
+        else {
+            EXPECT_TRUE(is_precompile<traits>(address)) << name;
+
+            auto const tests = load_mip27_test_cases(name);
+            ASSERT_EQ(tests.size(), 27) << name;
+            do_geth_tests<traits>(name.c_str(), tests, address);
+
+            // The full charge applies to every input, whether or not it
+            // holds a signature, so one unit of gas less runs out of gas
+            std::vector<test_case> short_of_gas;
+            for (auto const &test : tests) {
+                if (std::holds_alternative<byte_string>(test.expected)) {
+                    test_case short_test{test};
+                    short_test.name += "_short_of_gas";
+                    short_test.expected = CallStatus::OutOfGas;
+                    short_test.gas_offset = -1;
+                    short_of_gas.push_back(std::move(short_test));
+                }
+            }
+            ASSERT_EQ(short_of_gas.size(), 25) << name;
+            do_geth_tests<traits>(name.c_str(), short_of_gas, address);
+        }
     }
 }
 

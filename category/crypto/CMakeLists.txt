@@ -29,7 +29,9 @@ target_sources(monad_crypto PRIVATE
   "keccak_batch.h"
   "keccak_batch_avx2.cpp"
   "keccak_batch_avx512.cpp"
-  "keccak_batch_impl.hpp")
+  "keccak_batch_impl.hpp"
+  "ml_dsa.cpp"
+  "ml_dsa.hpp")
 
 target_include_directories(monad_crypto PUBLIC "${CATEGORY_MAIN_DIR}")
 
@@ -64,6 +66,9 @@ target_include_directories(monad_crypto PUBLIC "${SILKPRE_VENDOR_DIR}")
 # ecdsa needs libsecp256k1 and bn128 needs libff
 target_link_libraries(monad_crypto PUBLIC secp256k1 PUBLIC ff)
 
+# ML-DSA verification is AWS-LC's
+target_link_libraries(monad_crypto PRIVATE aws_lc::crypto)
+
 # Silence the warnings the vendored sources legitimately trip on; the upstream
 # silkpre build doesn't enforce them.
 set_source_files_properties(
@@ -76,5 +81,6 @@ set_source_files_properties(
   PROPERTIES COMPILE_OPTIONS "-Wno-conversion;-Wno-sign-conversion")
 
 monad_add_test(keccak_batch_test keccak_batch_test.cpp)
+monad_add_test(ml_dsa_test ml_dsa_test.cpp)
 
 add_subdirectory("bench")

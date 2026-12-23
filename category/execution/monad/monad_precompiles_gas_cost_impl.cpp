@@ -15,11 +15,13 @@
 
 #include <category/core/byte_string.hpp>
 #include <category/core/config.hpp>
+#include <category/crypto/ml_dsa.hpp>
 #include <category/execution/ethereum/precompiles.hpp>
 #include <category/vm/evm/explicit_traits.hpp>
 #include <category/vm/evm/revision.hpp>
 #include <category/vm/evm/traits.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 
@@ -103,5 +105,45 @@ uint64_t point_evaluation_gas_cost(byte_string_view)
 }
 
 EXPLICIT_MONAD_TRAITS(point_evaluation_gas_cost);
+
+namespace
+{
+    // MIP-27: GAS_BASE + GAS_PER_WORD * ceil(max(0, L - MIN_INPUT) / 32),
+    // charged whether or not the input is long enough to hold a signature
+    template <size_t PkSize, size_t SigSize, uint64_t GasBase>
+    uint64_t mldsa_verify_gas_cost(byte_string_view const input)
+    {
+        constexpr uint64_t gas_per_word = 16;
+        constexpr size_t min_input = PkSize + SigSize;
+
+        size_t const message_size =
+            input.size() > min_input ? input.size() - min_input : 0;
+        return GasBase + gas_per_word * ((message_size + 31) / 32);
+    }
+}
+
+uint64_t mldsa44_verify_gas_cost(byte_string_view const input)
+{
+    return mldsa_verify_gas_cost<
+        ml_dsa::MLDSA44_PUBLIC_KEY_SIZE,
+        ml_dsa::MLDSA44_SIGNATURE_SIZE,
+        6'000>(input);
+}
+
+uint64_t mldsa65_verify_gas_cost(byte_string_view const input)
+{
+    return mldsa_verify_gas_cost<
+        ml_dsa::MLDSA65_PUBLIC_KEY_SIZE,
+        ml_dsa::MLDSA65_SIGNATURE_SIZE,
+        10'000>(input);
+}
+
+uint64_t mldsa87_verify_gas_cost(byte_string_view const input)
+{
+    return mldsa_verify_gas_cost<
+        ml_dsa::MLDSA87_PUBLIC_KEY_SIZE,
+        ml_dsa::MLDSA87_SIGNATURE_SIZE,
+        15'000>(input);
+}
 
 MONAD_NAMESPACE_END

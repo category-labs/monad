@@ -71,7 +71,7 @@ set(cancun_excluded_tests
     "BlockchainTests.GeneralStateTests/stCreateTest/*"
 
     # Stricter validation of base fee
-    "BlockchainTests.london/validation/test_invalid_header.json"
+    "BlockchainTests.for_*/london/validation/header/invalid_header.json"
 
     # EIP-7610
     "BlockchainTests.GeneralStateTests/stCreate2/RevertInCreateInInitCreate2Paris.json"
@@ -79,9 +79,4 @@ set(cancun_excluded_tests
     "BlockchainTests.GeneralStateTests/stExtCodeHash/dynamicAccountOverwriteEmpty_Paris.json"
     "BlockchainTests.GeneralStateTests/stRevertTest/RevertInCreateInInit_Paris.json"
     "BlockchainTests.GeneralStateTests/stSStoreTest/InitCollisionParis.json"
-    "BlockchainTests.paris/eip7610_create_collision/test_init_collision_create_opcode.json"
-    "BlockchainTests.paris/eip7610_create_collision/test_init_collision_create_tx.json"
-    "BlockchainTests.static/state_tests/stCreate2/RevertInCreateInInitCreate2Paris.json"
-    "BlockchainTests.static/state_tests/stCreate2/create2collisionStorageParis.json"
-    "BlockchainTests.static/state_tests/stExtCodeHash/dynamicAccountOverwriteEmpty_Paris.json"
 )

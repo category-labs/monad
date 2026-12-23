@@ -55,6 +55,9 @@ struct ExecutionEvents
     RingEvent<monad_exec_block_end> block_end;
     RingEvent<monad_exec_block_reject> block_reject_code;
     RingEvent<monad_exec_txn_reject> txn_reject_code;
+    // A block whose senders cannot all be recovered ends in a block-level
+    // EVM_ERROR carrying TransactionError::MissingSender, with no TXN_REJECT
+    RingEvent<monad_exec_evm_error> missing_sender_error;
     std::vector<RingEvent<monad_exec_txn_header_start>> txn_inputs;
     std::vector<RingEvent<monad_exec_txn_evm_output>> txn_evm_outputs;
 };

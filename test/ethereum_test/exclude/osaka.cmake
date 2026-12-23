@@ -15,21 +15,14 @@
 
 set(osaka_excluded_tests
     # Unimplemented Prague EIPs
-    "BlockchainTests.prague/eip6110_deposits/*"
-    "BlockchainTests.prague/eip7685_general_purpose_el_requests/*"
+    "BlockchainTests.for_*/prague/eip6110_deposits/*"
+    "BlockchainTests.for_*/prague/eip7685_general_purpose_el_requests/*"
 
     # New features in Osaka
-    "BlockchainTests.osaka/eip7594_peerdas/*"
-    "BlockchainTests.osaka/eip7934_block_rlp_limit/*"
-    "BlockchainTests.osaka/eip7825_transaction_gas_limit_cap/*"
+    "BlockchainTests.for_*/osaka/eip7594_peerdas/*"
+    "BlockchainTests.for_*/osaka/eip7934_block_rlp_limit/*"
+    "BlockchainTests.for_*/osaka/eip7825_transaction_gas_limit_cap/*"
 
     # Stricter validation of base fee
-    "BlockchainTests.london/validation/test_invalid_header.json"
-
-    # EIP-7610
-    "BlockchainTests.paris/eip7610_create_collision/test_init_collision_create_opcode.json"
-    "BlockchainTests.paris/eip7610_create_collision/test_init_collision_create_tx.json"
-    "BlockchainTests.static/state_tests/stCreate2/RevertInCreateInInitCreate2Paris.json"
-    "BlockchainTests.static/state_tests/stCreate2/create2collisionStorageParis.json"
-    "BlockchainTests.static/state_tests/stExtCodeHash/dynamicAccountOverwriteEmpty_Paris.json"
+    "BlockchainTests.for_*/london/validation/header/invalid_header.json"
 )

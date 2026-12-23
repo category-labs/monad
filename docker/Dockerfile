@@ -52,9 +52,9 @@ RUN /tmp/ocaml/install-ocaml.sh /tmp/ocaml && rm -rf /tmp/ocaml
 # and checksums in sync with test/ethereum_test/CMakeLists.txt.
 FROM scratch AS test_fixtures
 
-ADD --checksum=sha256:3e2b02d49fe903eda4fd8caca5cbf0d139c470e97e1de9a85299b1b034f97099 \
-    https://github.com/ethereum/execution-spec-tests/releases/download/v5.4.0/fixtures_develop.tar.gz \
-    /fixtures/
+ADD --checksum=sha256:46bd48fb71a23da084218fe856fe442ab0c8d00c85c1c1aead0d2a965804fd24 \
+    https://github.com/ethereum/execution-specs/releases/download/tests@v21.0.3/fixtures.tar.gz \
+    /fixtures/execution-specs-tests-v21.0.3.tar.gz
 ADD --checksum=sha256:a19da286fec086ecd82ce06057e0afa3219d4f28bc1e07a3adffad2e1bd4757e \
     https://github.com/monad-developers/execution-specs/releases/download/tests-monad@v1.3.0/fixtures_monad.tar.gz \
     /fixtures/

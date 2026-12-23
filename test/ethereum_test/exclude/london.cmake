@@ -82,5 +82,5 @@ set(london_excluded_tests
     "BlockchainTests.ValidBlocks/bcTotalDifficultyTest/uncleBlockAtBlock3afterBlock4.json" # Difficulty (Pre-merge)
 
     # Stricter validation of base fee
-    "BlockchainTests.london/validation/test_invalid_header.json"
+    "BlockchainTests.for_*/london/validation/header/invalid_header.json"
 )

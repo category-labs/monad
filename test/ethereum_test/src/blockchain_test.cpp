@@ -727,7 +727,8 @@ void process_test(
             if (check_exec_events) {
                 EXPECT_TRUE(
                     exec_events.block_reject_code ||
-                    exec_events.txn_reject_code)
+                    exec_events.txn_reject_code ||
+                    exec_events.missing_sender_error)
                     << name;
             }
         }
@@ -845,8 +846,10 @@ void BlockchainTest::TestBody()
     }
 }
 
-void register_blockchain_tests_path(
-    std::filesystem::path const &root,
+// Registers the tests under `root`, naming each by its path relative to
+// `name_root`.
+static void register_blockchain_tests_under(
+    std::filesystem::path const &root, std::filesystem::path const &name_root,
     std::optional<std::variant<EvmRevision, monad_revision>> const &revision,
     std::optional<vm::VM::Mode> const vm_mode, bool const enable_tracing,
     monad_event_ring const *const exec_event_ring)
@@ -855,14 +858,14 @@ void register_blockchain_tests_path(
     MONAD_ASSERT(fs::exists(root));
 
     auto register_test =
-        [&root, &revision, vm_mode, enable_tracing, exec_event_ring](
+        [&name_root, &revision, vm_mode, enable_tracing, exec_event_ring](
             fs::path const &path) {
             if (path.extension() == ".json") {
                 MONAD_ASSERT(fs::is_regular_file(path));
 
-                auto test_name = path == root
+                auto test_name = path == name_root
                                      ? path.filename().string()
-                                     : fs::relative(path, root).string();
+                                     : fs::relative(path, name_root).string();
                 // get rid of minus signs, which is a special symbol when used
                 // in filtering
                 std::ranges::replace(test_name, '-', '_');
@@ -902,6 +905,16 @@ void register_blockchain_tests_path(
     }
 }
 
+void register_blockchain_tests_path(
+    std::filesystem::path const &root,
+    std::optional<std::variant<EvmRevision, monad_revision>> const &revision,
+    std::optional<vm::VM::Mode> const vm_mode, bool const enable_tracing,
+    monad_event_ring const *const exec_event_ring)
+{
+    register_blockchain_tests_under(
+        root, root, revision, vm_mode, enable_tracing, exec_event_ring);
+}
+
 void register_blockchain_tests(
     std::optional<std::variant<EvmRevision, monad_revision>> const &revision,
     std::optional<vm::VM::Mode> const vm_mode, bool const enable_tracing,
@@ -927,13 +940,20 @@ void register_blockchain_tests(
         vm_mode,
         enable_tracing,
         exec_event_ring);
-    register_blockchain_tests_path(
+
+    auto const spec_tests_root =
         test_resource::build_dir /
-            "src/ExecutionSpecTestFixtures/blockchain_tests",
-        revision,
-        vm_mode,
-        enable_tracing,
-        exec_event_ring);
+        "src/ExecutionSpecTestFixtures/blockchain_tests";
+    for (auto const &dir :
+         fixture_dirs_for_revision(spec_tests_root, revision)) {
+        register_blockchain_tests_under(
+            dir,
+            spec_tests_root,
+            revision,
+            vm_mode,
+            enable_tracing,
+            exec_event_ring);
+    }
 }
 
 MONAD_TEST_NAMESPACE_END

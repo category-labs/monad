@@ -109,42 +109,44 @@ void TransactionTest::TestBody()
     bool executed = false;
 
     auto const json = nlohmann::json::parse(f);
+    MONAD_ASSERT(!json.empty());
 
-    // There should be just 1 test per file
-    auto const j_content = json.begin().value();
-    auto const test_name = json.begin().key();
-    MONAD_ASSERT(!j_content.empty());
+    for (auto const &[test_name, j_content] : json.items()) {
+        MONAD_ASSERT(!j_content.empty());
 
-    auto const txn_rlp = j_content.at("txbytes").get<byte_string>();
-    byte_string_view txn_rlp_view{txn_rlp};
-    auto const txn = rlp::decode_transaction(txn_rlp_view);
-    if (txn.has_error() || !txn_rlp_view.empty()) {
+        auto const txn_rlp = j_content.at("txbytes").get<byte_string>();
+        byte_string_view txn_rlp_view{txn_rlp};
+        auto const txn = rlp::decode_transaction(txn_rlp_view);
+        if (txn.has_error() || !txn_rlp_view.empty()) {
+            for (auto const &element : j_content.at("result").items()) {
+                auto const &expected = element.value();
+                EXPECT_TRUE(expected.contains("exception")) << test_name;
+            }
+            executed = true;
+            continue;
+        }
+
         for (auto const &element : j_content.at("result").items()) {
+            auto const &fork_name = element.key();
             auto const &expected = element.value();
-            EXPECT_TRUE(expected.contains("exception")) << test_name;
+
+            if (!revision_map.contains(fork_name)) {
+                LOG_ERROR(
+                    "Skipping {} due to missing support for fork {}",
+                    test_name,
+                    fork_name);
+                continue;
+            }
+
+            auto const &rev = revision_map.at(fork_name);
+            if (revision_.has_value() && rev != revision_) {
+                continue;
+            }
+            executed = true;
+
+            SCOPED_TRACE(test_name);
+            process_transaction(rev, txn.value(), expected);
         }
-        return;
-    }
-
-    for (auto const &element : j_content.at("result").items()) {
-        auto const &fork_name = element.key();
-        auto const &expected = element.value();
-
-        if (!revision_map.contains(fork_name)) {
-            LOG_ERROR(
-                "Skipping {} due to missing support for fork {}",
-                test_name,
-                fork_name);
-            continue;
-        }
-
-        auto const &rev = revision_map.at(fork_name);
-        if (revision_.has_value() && rev != revision_) {
-            continue;
-        }
-        executed = true;
-
-        process_transaction(rev, txn.value(), expected);
     }
 
     if (!executed && revision_.has_value()) {
@@ -157,19 +159,22 @@ void TransactionTest::TestBody()
     }
 }
 
-void register_transaction_tests_path(
-    std::filesystem::path const &root,
+// Registers the tests under `root`, naming each by its path relative to
+// `name_root`.
+static void register_transaction_tests_under(
+    std::filesystem::path const &root, std::filesystem::path const &name_root,
     std::optional<std::variant<EvmRevision, monad_revision>> const &revision)
 {
     namespace fs = std::filesystem;
     MONAD_ASSERT(fs::exists(root));
 
-    auto register_test = [&root, &revision](fs::path const &path) {
+    auto register_test = [&name_root, &revision](fs::path const &path) {
         if (path.extension() == ".json") {
             MONAD_ASSERT(fs::is_regular_file(path));
 
-            auto test_name = path == root ? path.filename().string()
-                                          : fs::relative(path, root).string();
+            auto test_name = path == name_root
+                                 ? path.filename().string()
+                                 : fs::relative(path, name_root).string();
             // get rid of minus signs, which is a special symbol when used in
             // filtering
             std::ranges::replace(test_name, '-', '_');
@@ -204,15 +209,26 @@ void register_transaction_tests_path(
     }
 }
 
+void register_transaction_tests_path(
+    std::filesystem::path const &root,
+    std::optional<std::variant<EvmRevision, monad_revision>> const &revision)
+{
+    register_transaction_tests_under(root, root, revision);
+}
+
 void register_transaction_tests(
     std::optional<std::variant<EvmRevision, monad_revision>> const &revision)
 {
     register_transaction_tests_path(
         test_resource::ethereum_tests_dir / "TransactionTests", revision);
-    register_transaction_tests_path(
+
+    auto const spec_tests_root =
         test_resource::build_dir /
-            "src/ExecutionSpecTestFixtures/transaction_tests",
-        revision);
+        "src/ExecutionSpecTestFixtures/transaction_tests";
+    for (auto const &dir :
+         fixture_dirs_for_revision(spec_tests_root, revision)) {
+        register_transaction_tests_under(dir, spec_tests_root, revision);
+    }
 }
 
 MONAD_TEST_NAMESPACE_END

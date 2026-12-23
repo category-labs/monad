@@ -22,8 +22,10 @@
 #include <category/core/event/event_ring.h>
 #include <category/core/event/event_ring_util.h>
 #include <category/core/event/owned_event_ring.hpp>
+#include <category/core/result.hpp>
 #include <category/execution/ethereum/event/exec_event_ctypes.h>
 #include <category/execution/ethereum/event/exec_event_recorder.hpp>
+#include <category/execution/ethereum/validate_transaction_error.hpp>
 
 #include <gtest/gtest.h>
 #include <monad/test/config.hpp>
@@ -49,12 +51,24 @@ void find_execution_events(
 
 ConsumeMore:
     ASSERT_EQ(monad_event_iterator_try_next(iter, &event), MONAD_EVENT_SUCCESS);
-    ASSERT_NE(event.event_type, MONAD_EXEC_EVM_ERROR);
     ASSERT_TRUE(monad_event_ring_payload_check(event_ring, &event));
     void const *const payload =
         monad_event_ring_payload_peek(event_ring, &event);
 
     switch (event.event_type) {
+    case MONAD_EXEC_EVM_ERROR: {
+        static Result<void>::error_type const missing_sender =
+            TransactionError::MissingSender;
+        auto const *const evm_error =
+            reinterpret_cast<monad_exec_evm_error const *>(payload);
+        ASSERT_EQ(event.content_ext[MONAD_FLOW_TXN_ID], 0);
+        ASSERT_EQ(evm_error->domain_id, missing_sender.domain().id());
+        ASSERT_EQ(evm_error->status_code, missing_sender.value());
+        ASSERT_FALSE(exec_events->missing_sender_error);
+        exec_events->missing_sender_error = {event, evm_error, event_ring};
+        return;
+    }
+
     case MONAD_EXEC_BLOCK_START:
         ASSERT_FALSE(exec_events->block_start);
         exec_events->block_start = {

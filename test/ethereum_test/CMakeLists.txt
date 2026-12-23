@@ -25,10 +25,19 @@ set(MONAD_TEST_FIXTURES_DIR
     "$ENV{MONAD_TEST_FIXTURES_DIR}"
     CACHE PATH "Directory of pre-downloaded spec test fixture tarballs")
 
-# The URLs and hashes here are mirrored in the `test_fixtures` stage of
-# docker/Dockerfile; update both together.
+# The URLs, hashes and FILENAMEs here are mirrored in the `test_fixtures` stage
+# of docker/Dockerfile; update both together.
+#
+# FILENAME names the tarball in MONAD_TEST_FIXTURES_DIR, for releases whose
+# asset name is too generic to cache under. MEMBERS lists the tarball paths to
+# extract, top-level directory included; the rest of the tarball is skipped.
 function(add_test_fixtures name url sha256)
-  get_filename_component(filename "${url}" NAME)
+  cmake_parse_arguments(ARG "" "FILENAME" "MEMBERS" ${ARGN})
+  if(ARG_FILENAME)
+    set(filename "${ARG_FILENAME}")
+  else()
+    get_filename_component(filename "${url}" NAME)
+  endif()
   set(cached "${MONAD_TEST_FIXTURES_DIR}/${filename}")
   if(MONAD_TEST_FIXTURES_DIR AND EXISTS "${cached}")
     file(SHA256 "${cached}" cached_sha256)
@@ -42,21 +51,43 @@ function(add_test_fixtures name url sha256)
     endif()
   endif()
 
+  if(ARG_MEMBERS)
+    set(no_extract DOWNLOAD_NO_EXTRACT TRUE)
+    # ExternalProject's extract step, skipped here, is what clears <SOURCE_DIR>
+    # when the tarball changes; clear it before extracting instead.
+    set(build_command
+        ${CMAKE_COMMAND} -E rm -rf <SOURCE_DIR>
+        COMMAND ${CMAKE_COMMAND} -E make_directory <SOURCE_DIR>
+        COMMAND tar -xzf <DOWNLOADED_FILE> -C <SOURCE_DIR> --strip-components=1
+                ${ARG_MEMBERS})
+  else()
+    set(no_extract)
+    set(build_command ${CMAKE_COMMAND} -E true)
+  endif()
+
   ExternalProject_Add(
     ${name}
     URL "${url}"
     URL_HASH "SHA256=${sha256}"
+    DOWNLOAD_NAME "${filename}"
     PREFIX ${CMAKE_BINARY_DIR}
+    ${no_extract}
     CONFIGURE_COMMAND ""
-    BUILD_COMMAND ""
+    BUILD_COMMAND ${build_command}
     INSTALL_COMMAND ""
     LOG_DOWNLOAD ON)
 endfunction()
 
+# Upstream spec test fixtures are released from ethereum/execution-specs as
+# `tests@vX.Y.Z` (ethereum/execution-spec-tests is archived). Only the
+# blockchain and transaction tests are extracted; the other formats are unused
+# here.
 add_test_fixtures(
   ExecutionSpecTestFixtures
-  "https://github.com/ethereum/execution-spec-tests/releases/download/v5.4.0/fixtures_develop.tar.gz"
-  3e2b02d49fe903eda4fd8caca5cbf0d139c470e97e1de9a85299b1b034f97099)
+  "https://github.com/ethereum/execution-specs/releases/download/tests@v21.0.3/fixtures.tar.gz"
+  46bd48fb71a23da084218fe856fe442ab0c8d00c85c1c1aead0d2a965804fd24
+  FILENAME execution-specs-tests-v21.0.3.tar.gz
+  MEMBERS fixtures/blockchain_tests fixtures/transaction_tests)
 
 add_test_fixtures(
   MonadSpecTestFixtures

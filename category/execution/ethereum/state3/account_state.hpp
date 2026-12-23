@@ -32,6 +32,7 @@
 #pragma GCC diagnostic pop
 
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <utility>
 
@@ -52,12 +53,12 @@ public: // TODO
     using StorageMap = immer::map<
         bytes32_t, bytes32_t, ankerl::unordered_dense::hash<monad::bytes32_t>>;
 
-protected:
+private:
     std::optional<Account> account_{};
 
-private:
     friend class State;
     friend class BlockState;
+    friend class OriginalAccountState;
 
     friend std::optional<Account> const &
     get_account_for_trace(AccountState const &as)
@@ -156,13 +157,11 @@ public:
 
 static_assert(sizeof(AccountState) == 160);
 
-// RELAXED MERGE
-// track the min original balance needed at start of transaction and if the
-// original and current balances can be adjusted
 class OriginalAccountState final : public AccountState
 {
-    bool validate_exact_balance_{false};
+    // Range of valid balances under relaxed balance validation.
     uint256_t min_balance_{0};
+    uint256_t max_balance_{std::numeric_limits<uint256_t>::max()};
 
 public:
     explicit OriginalAccountState(std::optional<Account> &&account)
@@ -175,19 +174,26 @@ public:
     {
     }
 
-    [[nodiscard]] bool validate_exact_balance() const
-    {
-        return validate_exact_balance_;
-    }
+private:
+    friend class State;
 
     [[nodiscard]] uint256_t const &min_balance() const
     {
         return min_balance_;
     }
 
+    [[nodiscard]] uint256_t const &max_balance() const
+    {
+        return max_balance_;
+    }
+
     void set_validate_exact_balance()
     {
-        validate_exact_balance_ = true;
+        uint256_t const balance = account_.has_value() ? account_->balance : 0;
+        MONAD_ASSERT(min_balance_ <= balance);
+        MONAD_ASSERT(balance <= max_balance_);
+        min_balance_ = balance;
+        max_balance_ = balance;
     }
 
     uint256_t get_balance_pessimistic()
@@ -199,15 +205,29 @@ public:
         return 0;
     }
 
-private:
-    friend class State;
-
-    void set_min_balance(uint256_t const &value)
+    void set_min_balance(uint256_t const &balance, uint256_t const &limit)
     {
-        MONAD_ASSERT(account_.has_value());
-        MONAD_ASSERT(account_->balance >= value);
-        if (value > min_balance_) {
-            min_balance_ = value;
+        MONAD_ASSERT(balance >= limit);
+        uint256_t const excess = balance - limit;
+        uint256_t const original = account_.has_value() ? account_->balance : 0;
+        if (excess >= original) {
+            return;
+        }
+        if (original - excess > min_balance_) {
+            min_balance_ = original - excess;
+        }
+    }
+
+    void set_max_balance(uint256_t const &balance, uint256_t const &limit)
+    {
+        MONAD_ASSERT(balance <= limit);
+        uint256_t const room = limit - balance;
+        uint256_t const original = account_.has_value() ? account_->balance : 0;
+        if (std::numeric_limits<uint256_t>::max() - room < original) {
+            return;
+        }
+        if (original + room < max_balance_) {
+            max_balance_ = original + room;
         }
     }
 };

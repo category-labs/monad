@@ -814,10 +814,16 @@ namespace zkvm
 
     ////////////////////////////////////////
 
-    bool State::record_balance_constraint_for_debit(
-        Address const &address, uint256_t const &debit)
+    bool
+    State::check_min_balance(Address const &address, uint256_t const &amount)
     {
-        return get_balance(address) >= debit;
+        return get_balance(address) >= amount;
+    }
+
+    bool
+    State::check_max_balance(Address const &address, uint256_t const &amount)
+    {
+        return get_balance(address) <= amount;
     }
 
     ////////////////////////////////////////
@@ -828,10 +834,10 @@ namespace zkvm
         MONAD_ABORT("zkvm State: set_original_nonce is not implemented");
     }
 
-    void State::set_validate_exact_balance(Address const &)
+    bool State::check_min_original_balance(Address const &, uint256_t const &)
     {
         MONAD_ABORT(
-            "zkvm State: set_validate_exact_balance is not implemented");
+            "zkvm State: check_min_original_balance is not implemented");
     }
 
     uint256_t State::get_original_balance(Address const &)

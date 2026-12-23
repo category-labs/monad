@@ -15,15 +15,8 @@
 
 set(prague_excluded_tests
     # Long-running tests
-    "BlockchainTests.prague/eip2935_historical_block_hashes_from_state/block_hashes/block_hashes_history.json"
+    "BlockchainTests.for_*/prague/eip2935_historical_block_hashes_from_state/block_hashes/block_hashes_history.json"
 
     # Stricter validation of base fee
-    "BlockchainTests.london/validation/test_invalid_header.json"
-
-    # EIP-7610
-    "BlockchainTests.paris/eip7610_create_collision/test_init_collision_create_opcode.json"
-    "BlockchainTests.paris/eip7610_create_collision/test_init_collision_create_tx.json"
-    "BlockchainTests.static/state_tests/stCreate2/RevertInCreateInInitCreate2Paris.json"
-    "BlockchainTests.static/state_tests/stCreate2/create2collisionStorageParis.json"
-    "BlockchainTests.static/state_tests/stExtCodeHash/dynamicAccountOverwriteEmpty_Paris.json"
+    "BlockchainTests.for_*/london/validation/header/invalid_header.json"
 )

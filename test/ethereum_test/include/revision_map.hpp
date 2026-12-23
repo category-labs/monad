@@ -15,13 +15,19 @@
 
 #pragma once
 
+#include <category/core/assert.h>
 #include <category/vm/evm/monad/revision.h>
 #include <category/vm/evm/revision.hpp>
 #include <monad/test/config.hpp>
 
+#include <algorithm>
+#include <cctype>
+#include <filesystem>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <variant>
+#include <vector>
 
 MONAD_TEST_NAMESPACE_BEGIN
 
@@ -53,5 +59,40 @@ inline std::unordered_map<
      {"MONAD_TEN", MONAD_TEN},
      {"MONAD_NEXT", MONAD_NEXT},
      {"MONAD_NEXT_AMSTERDAM", MONAD_NEXT_AMSTERDAM}};
+
+// Upstream fixture releases group each network's tests under a top-level
+// `for_<network>` directory, with the network name lowercased. Returns the
+// directories under `root` whose network maps to `revision`, sorted so every
+// gtest shard registers tests in the same order, or `root` itself when no
+// revision is given. Every EVM revision has at least one such directory; a
+// Monad revision has none.
+inline std::vector<std::filesystem::path> fixture_dirs_for_revision(
+    std::filesystem::path const &root,
+    std::optional<std::variant<EvmRevision, monad_revision>> const &revision)
+{
+    MONAD_ASSERT(std::filesystem::is_directory(root));
+    if (!revision.has_value()) {
+        return {root};
+    }
+
+    std::vector<std::filesystem::path> dirs;
+    for (auto const &[network, network_revision] : revision_map) {
+        if (network_revision != revision) {
+            continue;
+        }
+        std::string dir_name = "for_" + network;
+        std::ranges::transform(dir_name, dir_name.begin(), [](unsigned char c) {
+            return static_cast<char>(std::tolower(c));
+        });
+        auto const dir = root / dir_name;
+        if (std::filesystem::is_directory(dir)) {
+            dirs.push_back(dir);
+        }
+    }
+    MONAD_ASSERT(
+        !std::holds_alternative<EvmRevision>(*revision) || !dirs.empty());
+    std::ranges::sort(dirs);
+    return dirs;
+}
 
 MONAD_TEST_NAMESPACE_END

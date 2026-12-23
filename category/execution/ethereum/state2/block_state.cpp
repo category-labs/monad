@@ -21,6 +21,7 @@
 #include <category/core/log.hpp>
 #include <category/execution/ethereum/core/account.hpp>
 #include <category/execution/ethereum/core/fmt/bytes_fmt.hpp>
+#include <category/execution/ethereum/core/transaction.hpp>
 #include <category/execution/ethereum/db/db.hpp>
 #include <category/execution/ethereum/state2/block_state.hpp>
 #include <category/execution/ethereum/state2/fmt/state_deltas_fmt.hpp>
@@ -37,6 +38,7 @@
 
 #include <memory>
 #include <optional>
+#include <span>
 #include <utility>
 
 MONAD_NAMESPACE_BEGIN
@@ -112,6 +114,31 @@ bytes32_t BlockState::read_storage(
             StorageDeltas::const_accessor it2{};
             storage.emplace(it2, key, std::make_pair(result, result));
             return it2->second.second;
+        }
+    }
+}
+
+void BlockState::prefetch(std::span<AccessEntry const> const entries)
+{
+    MONAD_ASSERT(state_);
+    for (PrefetchedAccount const &fetched : db_.prefetch(entries)) {
+        StateDeltas::accessor it{};
+        state_->emplace(
+            it,
+            fetched.address,
+            StateDelta{
+                .account = {fetched.account, fetched.account}, .storage = {}});
+        auto const &original = it->second.account.first;
+        auto const &current = it->second.account.second;
+        // As in read_storage: the database holds storage only for the
+        // account's incarnation at the start of the block.
+        if (!fetched.account || !original || !current ||
+            fetched.account->incarnation != original->incarnation ||
+            current->incarnation != original->incarnation) {
+            continue;
+        }
+        for (auto const &[key, value] : fetched.storage) {
+            it->second.storage.emplace(key, std::make_pair(value, value));
         }
     }
 }

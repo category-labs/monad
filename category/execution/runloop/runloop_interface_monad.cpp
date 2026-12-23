@@ -27,8 +27,10 @@
 #include <category/execution/ethereum/chain/genesis_state.hpp>
 #include <category/execution/ethereum/core/account.hpp>
 #include <category/execution/ethereum/core/fmt/bytes_fmt.hpp>
+#include <category/execution/ethereum/core/transaction.hpp>
 #include <category/execution/ethereum/db/block_db.hpp>
 #include <category/execution/ethereum/db/commit_builder.hpp>
+#include <category/execution/ethereum/db/db.hpp>
 #include <category/execution/ethereum/db/state_machine_init.hpp>
 #include <category/execution/ethereum/db/trie_db.hpp>
 #include <category/execution/ethereum/state2/state_deltas.hpp>
@@ -56,9 +58,11 @@
 #include <memory>
 #include <optional>
 #include <ostream>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 #include <nlohmann/json.hpp>
 #include <nlohmann/json_fwd.hpp>
@@ -120,9 +124,9 @@ public:
         return triedb_.is_page_encoded();
     }
 
-    virtual std::optional<Account> read_account(Address const &address) override
+    std::optional<Account> with_override(
+        Address const &address, std::optional<Account> const &acct) const
     {
-        auto acct = triedb_.read_account(address);
         auto const over_it = account_override_.find(address);
         if (over_it == account_override_.end()) {
             return acct;
@@ -134,6 +138,21 @@ public:
         auto const &over = over_it->second;
         ret.balance = over.balance;
         return ret;
+    }
+
+    virtual std::optional<Account> read_account(Address const &address) override
+    {
+        return with_override(address, triedb_.read_account(address));
+    }
+
+    virtual std::vector<PrefetchedAccount>
+    prefetch(std::span<AccessEntry const> const entries) override
+    {
+        auto fetched = triedb_.prefetch(entries);
+        for (PrefetchedAccount &f : fetched) {
+            f.account = with_override(f.address, f.account);
+        }
+        return fetched;
     }
 
     virtual bytes32_t read_storage(

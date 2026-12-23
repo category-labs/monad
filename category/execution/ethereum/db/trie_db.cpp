@@ -21,13 +21,16 @@
 #include <category/core/hex.hpp>
 #include <category/core/keccak.hpp>
 #include <category/core/log.hpp>
+#include <category/crypto/hash256.h>
 #include <category/crypto/keccak.h>
 #include <category/execution/ethereum/core/account.hpp>
 #include <category/execution/ethereum/core/fmt/address_fmt.hpp>
 #include <category/execution/ethereum/core/fmt/bytes_fmt.hpp>
 #include <category/execution/ethereum/core/fmt/int_fmt.hpp>
 #include <category/execution/ethereum/core/rlp/block_rlp.hpp>
+#include <category/execution/ethereum/core/transaction.hpp>
 #include <category/execution/ethereum/db/commit_builder.hpp>
+#include <category/execution/ethereum/db/db.hpp>
 #include <category/execution/ethereum/db/db_cache.hpp>
 #include <category/execution/ethereum/db/trie_db.hpp>
 #include <category/execution/ethereum/db/util.hpp>
@@ -43,13 +46,16 @@
 #include <category/mpt/node.hpp>
 #include <category/mpt/state_machine_kind.hpp>
 #include <category/mpt/traverse.hpp>
+#include <category/mpt/trie.hpp>
 #include <category/mpt/util.hpp>
 #include <category/vm/code.hpp>
 
 #include <nlohmann/json.hpp>
 #include <nlohmann/json_fwd.hpp>
 
+#include <algorithm>
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -61,6 +67,20 @@
 #include <span>
 #include <string>
 #include <utility>
+#include <vector>
+
+MONAD_ANONYMOUS_NAMESPACE_BEGIN
+
+// Disk lookups per prefetch request to the triedb thread.
+constexpr size_t PREFETCH_BATCH_SIZE = 32;
+
+// Prefetch requests in flight per prefetch call. The triedb thread admits a
+// new request for each read it completes, so with every request queued at
+// once all of them finish near the end, and no results can be processed while
+// reads are still running.
+constexpr size_t PREFETCH_WINDOW = 4;
+
+MONAD_ANONYMOUS_NAMESPACE_END
 
 MONAD_NAMESPACE_BEGIN
 
@@ -153,6 +173,218 @@ storage_page_t TrieDb::read_storage_page(
         return result;
     }
     return load_storage_page(addr, incarnation, page_key, status);
+}
+
+std::vector<PrefetchedAccount>
+TrieDb::prefetch(std::span<AccessEntry const> const entries)
+{
+    // One disk lookup: an account, or one storage leaf (a page on a
+    // page-encoded trie) holding `slots[first_slot, first_slot + num_slots)`.
+    struct Lookup
+    {
+        size_t entry;
+        bool is_account;
+        // Unset when the account is being read in the same prefetch.
+        std::optional<Incarnation> incarnation;
+        CacheReadStatus status;
+        bytes32_t lookup_key;
+        size_t first_slot;
+        size_t num_slots;
+    };
+
+    struct Batch
+    {
+        ::boost::fibers::future<std::vector<find_cursor_result_type>> results;
+        size_t first_lookup;
+    };
+
+    std::vector<PrefetchedAccount> fetched(entries.size());
+    std::vector<bool> keep(entries.size(), false);
+    std::vector<std::pair<bytes32_t, bytes32_t>> slots; // (lookup key, key)
+    std::vector<Lookup> lookups;
+    std::vector<Batch> batches;
+    std::vector<NibblesBuffer> keys;
+    keys.reserve(PREFETCH_BATCH_SIZE);
+
+    auto const process_batch = [&](Batch &batch) {
+        auto const results = batch.results.get();
+        for (size_t j = 0; j < results.size(); ++j) {
+            Lookup const &lookup = lookups[batch.first_lookup + j];
+            PrefetchedAccount &out = fetched[lookup.entry];
+            auto const &[cursor, find_res] = results[j];
+            bool const found = find_res == find_result::success;
+            MONAD_ASSERT(!found || cursor.node->has_value());
+
+            if (lookup.is_account) {
+                if (found) {
+                    stats_account_value();
+                    auto encoded_account = cursor.node->value();
+                    out.account =
+                        decode_account_db_ignore_address(encoded_account)
+                            .value();
+                }
+                else {
+                    stats_account_no_value();
+                }
+                if (cache_ && lookup.status == CacheReadStatus::MissResolved) {
+                    cache_->insert_account(out.address, out.account);
+                }
+                keep[lookup.entry] = true;
+                continue;
+            }
+
+            storage_page_t page;
+            if (found) {
+                stats_storage_value();
+                page = decode_storage_leaf_to_page(
+                    cursor.node->value(), page_encoded_);
+            }
+            else {
+                stats_storage_no_value();
+            }
+            if (!out.account.has_value()) {
+                continue;
+            }
+            Incarnation const incarnation =
+                lookup.incarnation.value_or(out.account->incarnation);
+            auto const page_slots =
+                std::span{slots}.subspan(lookup.first_slot, lookup.num_slots);
+            auto const slot_offset = [this](bytes32_t const &key) {
+                return page_encoded_ ? compute_slot_offset(key) : uint8_t{0};
+            };
+
+            CacheReadStatus status = lookup.status;
+            if (!lookup.incarnation.has_value() && cache_) {
+                bytes32_t ignored;
+                status = cache_->try_read_storage(
+                    out.address, incarnation, lookup.lookup_key, 0, ignored);
+            }
+            if (cache_ && status == CacheReadStatus::MissResolved) {
+                cache_->insert_storage_page(
+                    out.address, incarnation, lookup.lookup_key, page);
+            }
+            for (auto const &[_, key] : page_slots) {
+                out.storage.emplace_back(key, page[slot_offset(key)]);
+            }
+        }
+    };
+
+    // In submission order, which puts an account before the storage read in
+    // the same prefetch.
+    size_t processed = 0;
+    auto const submit = [&] {
+        if (keys.empty()) {
+            return;
+        }
+        size_t const first = lookups.size() - keys.size();
+        batches.push_back(
+            {db_.find_many(curr_root_, std::move(keys), block_number_), first});
+        keys = {};
+        keys.reserve(PREFETCH_BATCH_SIZE);
+        if (batches.size() - processed == PREFETCH_WINDOW) {
+            process_batch(batches[processed++]);
+        }
+    };
+    auto const add = [&](Lookup const &lookup, NibblesBuffer const &key) {
+        lookups.push_back(lookup);
+        keys.push_back(key);
+        if (keys.size() == PREFETCH_BATCH_SIZE) {
+            submit();
+        }
+    };
+    for (size_t i = 0; i < entries.size(); ++i) {
+        Address const &address = entries[i].a;
+        fetched[i].address = address;
+
+        size_t const first_slot = slots.size();
+        for (bytes32_t const &key : entries[i].keys) {
+            slots.emplace_back(storage_lookup_key(key), key);
+        }
+        auto const entry_slots = std::span{slots}.subspan(first_slot);
+        std::ranges::sort(
+            entry_slots, {}, [](auto const &slot) { return slot.first; });
+
+        std::optional<Account> account;
+        CacheReadStatus const account_status =
+            cache_ ? cache_->try_read_account(address, account)
+                   : CacheReadStatus::MissTruncated;
+        bool const account_cached = account_status == CacheReadStatus::Hit;
+        if (account_cached && !account.has_value()) {
+            continue;
+        }
+        std::optional<monad_hash256> address_hash;
+        auto const path_to_account = [&] {
+            if (!address_hash.has_value()) {
+                address_hash =
+                    keccak256({address.bytes, sizeof(address.bytes)});
+            }
+            return NibblesView{*address_hash};
+        };
+        if (!account_cached) {
+            add(
+                Lookup{
+                    .entry = i,
+                    .is_account = true,
+                    .incarnation = std::nullopt,
+                    .status = account_status,
+                    .lookup_key = {},
+                    .first_slot = 0,
+                    .num_slots = 0},
+                NibblesBuffer{prefix_, STATE_NIBBLE, path_to_account()});
+        }
+
+        for (size_t begin = 0; begin < entry_slots.size();) {
+            bytes32_t const &lookup_key = entry_slots[begin].first;
+            size_t end = begin + 1;
+            while (end < entry_slots.size() &&
+                   entry_slots[end].first == lookup_key) {
+                ++end;
+            }
+            CacheReadStatus status = CacheReadStatus::MissTruncated;
+            if (account_cached && cache_) {
+                bytes32_t value;
+                status = cache_->try_read_storage(
+                    address, account->incarnation, lookup_key, 0, value);
+            }
+            if (status != CacheReadStatus::Hit) {
+                if (account_cached) {
+                    fetched[i].account = account;
+                    keep[i] = true;
+                }
+                auto const lookup_hash =
+                    keccak256({lookup_key.bytes, sizeof(lookup_key.bytes)});
+                add(
+                    Lookup{
+                        .entry = i,
+                        .is_account = false,
+                        .incarnation = account_cached
+                                           ? std::optional{account->incarnation}
+                                           : std::nullopt,
+                        .status = status,
+                        .lookup_key = lookup_key,
+                        .first_slot = first_slot + begin,
+                        .num_slots = end - begin},
+                    NibblesBuffer{
+                        prefix_,
+                        STATE_NIBBLE,
+                        path_to_account(),
+                        NibblesView{lookup_hash}});
+            }
+            begin = end;
+        }
+    }
+    submit();
+    while (processed < batches.size()) {
+        process_batch(batches[processed++]);
+    }
+
+    std::vector<PrefetchedAccount> result;
+    for (size_t i = 0; i < fetched.size(); ++i) {
+        if (keep[i]) {
+            result.push_back(std::move(fetched[i]));
+        }
+    }
+    return result;
 }
 
 storage_page_t TrieDb::load_storage_page(

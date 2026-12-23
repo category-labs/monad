@@ -38,6 +38,7 @@
 #include <category/mpt/db_stats_shm.hpp>
 #include <category/mpt/detail/timeline.hpp>
 #include <category/mpt/find_request_sender.hpp>
+#include <category/mpt/nibbles_buffer.hpp>
 #include <category/mpt/nibbles_view.hpp>
 #include <category/mpt/node.hpp>
 #include <category/mpt/node_cache.hpp>
@@ -50,6 +51,7 @@
 #include <category/mpt/update.hpp>
 #include <category/mpt/util.hpp>
 
+#include <boost/fiber/future.hpp>
 #include <boost/fiber/operations.hpp>
 
 #include <algorithm>
@@ -113,6 +115,25 @@ struct Db::Impl
         NibblesView dest, uint64_t dest_version, bool write_root = true) = 0;
     virtual find_cursor_result_type find_fiber_blocking(
         NodeCursor const &root, NibblesView const &key, uint64_t version) = 0;
+
+    // Implementations that serve finds from a worker thread override this to
+    // return before the keys are resolved; this one resolves them one by one.
+    virtual ::boost::fibers::future<std::vector<find_cursor_result_type>>
+    find_many_fiber_async(
+        NodeCursor const &root, std::vector<NibblesBuffer> const keys,
+        uint64_t const version)
+    {
+        std::vector<find_cursor_result_type> results;
+        results.reserve(keys.size());
+        for (NibblesBuffer const &key : keys) {
+            results.push_back(find_fiber_blocking(root, key, version));
+        }
+        ::boost::fibers::promise<std::vector<find_cursor_result_type>> promise;
+        auto future = promise.get_future();
+        promise.set_value(std::move(results));
+        return future;
+    }
+
     virtual size_t prefetch_fiber_blocking(Node::SharedPtr const &) = 0;
     virtual Node::SharedPtr load_root_for_version(uint64_t version) = 0;
 
@@ -455,7 +476,7 @@ public:
         std::monostate, fiber_find_request_t, FiberUpsertRequest,
         FiberLoadAllFromBlockRequest, FiberTraverseRequest, MoveSubtrieRequest,
         FiberLoadRootVersionRequest, FiberCopyTrieRequest,
-        FiberFindOwningNodeRequest>;
+        FiberFindOwningNodeRequest, fiber_find_many_request_t>;
 
 private:
     ::moodycamel::ConcurrentQueue<Comms> comms_;
@@ -746,6 +767,11 @@ private:
                                 aux, root_offset, req->version, req->tid));
                         }
                     }
+                    else if (auto *req = std::get_if<fiber_find_many_request_t>(
+                                 &request);
+                             req != nullptr) {
+                        find_many_notify_fiber_future(aux, std::move(*req));
+                    }
                     else if (auto *req = std::get_if<7>(&request);
                              req != nullptr) {
                         auto root = copy_trie_to_dest(
@@ -957,6 +983,28 @@ public:
         worker_thread_->submit(fiber_find_request_t{
             .promise = std::move(promise), .start = start, .key = key});
         return fut.get();
+    }
+
+    // threadsafe
+    virtual ::boost::fibers::future<std::vector<find_cursor_result_type>>
+    find_many_fiber_async(
+        NodeCursor const &start, std::vector<NibblesBuffer> keys,
+        uint64_t const version) override
+    {
+        ::boost::fibers::promise<std::vector<find_cursor_result_type>> promise;
+        auto future = promise.get_future();
+        if (unflushed_version_ != version &&
+            !aux().metadata_ctx().version_is_valid_ondisk(version, tid_)) {
+            promise.set_value(std::vector<find_cursor_result_type>(
+                keys.size(),
+                {NodeCursor{}, find_result::version_no_longer_exist}));
+            return future;
+        }
+        worker_thread_->submit(fiber_find_many_request_t{
+            .promise = std::move(promise),
+            .start = start,
+            .keys = std::move(keys)});
+        return future;
     }
 
     // threadsafe
@@ -1313,6 +1361,14 @@ Result<NodeCursor> Db::find(
     MONAD_ASSERT(it.node != nullptr);
     MONAD_ASSERT(it.node->has_value());
     return it;
+}
+
+::boost::fibers::future<std::vector<find_cursor_result_type>> Db::find_many(
+    NodeCursor const &root, std::vector<NibblesBuffer> keys,
+    uint64_t const block_id) const
+{
+    MONAD_ASSERT(impl_);
+    return impl_->find_many_fiber_async(root, std::move(keys), block_id);
 }
 
 Result<NodeCursor>

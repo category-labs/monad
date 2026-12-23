@@ -28,6 +28,7 @@
 #include <category/execution/ethereum/core/rlp/int_rlp.hpp>
 #include <category/execution/ethereum/core/rlp/transaction_rlp.hpp>
 #include <category/execution/ethereum/core/transaction.hpp>
+#include <category/execution/ethereum/db/db.hpp>
 #include <category/execution/ethereum/db/test/commit_simple.hpp>
 #include <category/execution/ethereum/db/trie_db.hpp>
 #include <category/execution/ethereum/db/util.hpp>
@@ -298,6 +299,91 @@ TYPED_TEST(DBTest, read_storage)
             tdb.get_root(), this->db, tdb.get_block_number(), ADDR_B, key1)
             .first,
         bytes32_t{});
+}
+
+// More lookups than one prefetch keeps in flight, with some accounts and slots
+// cached beforehand, and one absent account cached and one not.
+TYPED_TEST(DBTest, prefetch)
+{
+    constexpr size_t num_accounts = 100;
+    constexpr auto missing_key = bytes32_t{uint64_t{0x77}};
+    auto const address = [](size_t const i) {
+        Address a{};
+        a.bytes[0] = 0xaa;
+        a.bytes[18] = static_cast<uint8_t>(i >> 8);
+        a.bytes[19] = static_cast<uint8_t>(i);
+        return a;
+    };
+    auto const key1_value = [](size_t const i) {
+        return bytes32_t{uint64_t{i + 1}};
+    };
+
+    StateDeltas deltas;
+    std::vector<AccessEntry> entries;
+    for (size_t i = 0; i < num_accounts; ++i) {
+        deltas.emplace(
+            address(i),
+            StateDelta{
+                .account =
+                    {std::nullopt, Account{.balance = i + 1, .nonce = 1}},
+                .storage = {
+                    {key1, {bytes32_t{}, key1_value(i)}},
+                    {key2, {bytes32_t{}, value2}}}});
+        entries.push_back(
+            AccessEntry{.a = address(i), .keys = {key1, key2, missing_key}});
+    }
+    Address const absent = address(num_accounts);
+    Address const cached_absent = address(num_accounts + 1);
+    entries.push_back(AccessEntry{.a = absent, .keys = {key1}});
+    entries.push_back(AccessEntry{.a = cached_absent, .keys = {key1}});
+
+    TrieDb writer{this->db};
+    commit_sequential(writer, deltas, Code{}, BlockHeader{});
+
+    TrieDb uncached{this->db};
+    uncached.reset_root(writer.get_root(), writer.get_block_number());
+    auto const all = uncached.prefetch(entries);
+    EXPECT_EQ(uncached.storage_read_count(), num_accounts * 3 + 2);
+    ASSERT_EQ(all.size(), entries.size());
+    for (size_t i = 0; i < num_accounts; ++i) {
+        EXPECT_EQ(all[i].storage.size(), 3u);
+    }
+
+    TrieDb cached{this->db, true};
+    cached.reset_root(writer.get_root(), writer.get_block_number());
+    for (size_t i = 0; i < num_accounts; i += 3) {
+        ASSERT_TRUE(cached.read_account(address(i)).has_value());
+        if (i % 2 == 0) {
+            ASSERT_EQ(
+                cached.read_storage(address(i), Incarnation{0, 0}, key1),
+                key1_value(i));
+        }
+    }
+    ASSERT_FALSE(cached.read_account(cached_absent).has_value());
+
+    auto const fetched = cached.prefetch(entries);
+    ASSERT_EQ(fetched.size(), num_accounts + 1);
+    for (size_t i = 0; i < num_accounts; ++i) {
+        auto const &f = fetched[i];
+        ASSERT_EQ(f.address, address(i));
+        ASSERT_TRUE(f.account.has_value());
+        EXPECT_EQ(f.account->balance, uint256_t{i + 1});
+        EXPECT_EQ(f.account, all[i].account);
+        std::vector<std::pair<bytes32_t, bytes32_t>> expected{
+            {key2, value2}, {missing_key, bytes32_t{}}};
+        if (i % 6 != 0) {
+            expected.emplace_back(key1, key1_value(i));
+        }
+        auto storage = f.storage;
+        std::ranges::sort(storage);
+        std::ranges::sort(expected);
+        EXPECT_EQ(storage, expected) << "account " << i;
+    }
+    EXPECT_EQ(fetched.back().address, absent);
+    EXPECT_FALSE(fetched.back().account.has_value());
+    EXPECT_TRUE(fetched.back().storage.empty());
+
+    EXPECT_TRUE(cached.prefetch(entries).empty());
 }
 
 TYPED_TEST(DBTest, read_code)

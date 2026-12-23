@@ -24,6 +24,7 @@
 #include <category/mpt/detail/collected_stats.hpp>
 #include <category/mpt/detail/db_metadata.hpp>
 #include <category/mpt/detail/timeline.hpp>
+#include <category/mpt/nibbles_buffer.hpp>
 #include <category/mpt/node.hpp>
 #include <category/mpt/node_cursor.hpp>
 #include <category/mpt/state_machine.hpp>
@@ -506,6 +507,14 @@ struct fiber_find_request_t
     NodeCursor start{};
     NibblesView key{};
 };
+
+struct fiber_find_many_request_t
+{
+    // Set once every key has been resolved: one result per key, in order.
+    ::boost::fibers::promise<std::vector<find_cursor_result_type>> promise{};
+    NodeCursor start{};
+    std::vector<NibblesBuffer> keys{};
+};
 #ifdef __GNUC__
     #pragma GCC diagnostic pop
 #endif
@@ -531,6 +540,14 @@ is not race-free.
 void find_notify_fiber_future(
     UpdateAux &, ::boost::fibers::promise<find_cursor_result_type>,
     NodeCursor const &start, NibblesView key);
+
+/*! \brief Start a walk for every key of the request; its promise is set when
+the last one resolves. Walks that reach the same unloaded child of the same
+in-memory node share one read.
+
+\warning same threading contract as `find_notify_fiber_future`.
+*/
+void find_many_notify_fiber_future(UpdateAux &, fiber_find_many_request_t);
 
 // rodb
 void find_owning_notify_fiber_future(

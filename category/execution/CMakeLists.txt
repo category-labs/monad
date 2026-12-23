@@ -123,6 +123,8 @@ add_library(
   "ethereum/event/record_txn_events.cpp"
   "ethereum/event/record_txn_events.hpp"
   # ethereum/execution
+  "ethereum/access_list_prefetch.cpp"
+  "ethereum/access_list_prefetch.hpp"
   "ethereum/block_hash_buffer.cpp"
   "ethereum/block_hash_buffer.hpp"
   "ethereum/block_hash_buffer/util.cpp"

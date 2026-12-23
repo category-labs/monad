@@ -22,7 +22,9 @@
 #include <category/execution/ethereum/core/block.hpp>
 #include <category/execution/ethereum/core/fmt/address_fmt.hpp>
 #include <category/execution/ethereum/core/fmt/bytes_fmt.hpp>
+#include <category/execution/ethereum/core/transaction.hpp>
 #include <category/execution/ethereum/db/commit_builder.hpp>
+#include <category/execution/ethereum/db/db.hpp>
 #include <category/execution/ethereum/db/trie_db.hpp>
 #include <category/execution/ethereum/state2/state_deltas.hpp>
 #include <category/execution/monad/db/storage_page.hpp>
@@ -37,6 +39,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -200,6 +203,12 @@ monad::vm::SharedIntercode
 monad_statesync_server_context::read_code(bytes32_t const &hash)
 {
     return rw.read_code(hash);
+}
+
+std::vector<monad::PrefetchedAccount> monad_statesync_server_context::prefetch(
+    std::span<monad::AccessEntry const> const entries)
+{
+    return rw.prefetch(entries);
 }
 
 monad::BlockHeader monad_statesync_server_context::read_eth_header()

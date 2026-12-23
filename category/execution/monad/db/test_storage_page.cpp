@@ -15,6 +15,7 @@
 
 #include <category/core/bytes.hpp>
 #include <category/execution/ethereum/core/account.hpp>
+#include <category/execution/ethereum/core/transaction.hpp>
 #include <category/execution/ethereum/db/trie_db.hpp>
 #include <category/execution/ethereum/db/util.hpp>
 #include <category/execution/ethereum/state2/state_deltas.hpp>
@@ -31,7 +32,9 @@
 #include <cstring>
 #include <memory>
 #include <optional>
+#include <span>
 #include <utility>
+#include <vector>
 
 using namespace monad;
 using namespace monad::mpt;
@@ -299,6 +302,54 @@ TEST(MonadDb, page_write_merges_slots)
     EXPECT_EQ(
         tdb.read_storage(ADDR_A, Incarnation{0, 0}, slot_key_0), val_0_updated);
     EXPECT_EQ(tdb.read_storage(ADDR_A, Incarnation{0, 0}, slot_key_1), val_1);
+}
+
+// Listed slots that share a page are served by one lookup.
+TEST(MonadDb, prefetch_reads_each_page_once)
+{
+    constexpr auto slot_0 = bytes32_t{uint64_t{0x00}};
+    constexpr auto slot_1 = bytes32_t{uint64_t{0x01}};
+    constexpr auto slot_far = bytes32_t{uint64_t{0x80}};
+    constexpr auto slot_unset = bytes32_t{uint64_t{0x02}};
+    ASSERT_EQ(compute_page_key(slot_0), compute_page_key(slot_1));
+    ASSERT_EQ(compute_page_key(slot_0), compute_page_key(slot_unset));
+    ASSERT_NE(compute_page_key(slot_0), compute_page_key(slot_far));
+    constexpr auto val_0 = bytes32_t{uint64_t{0xaaaa}};
+    constexpr auto val_1 = bytes32_t{uint64_t{0xbbbb}};
+    constexpr auto val_far = bytes32_t{uint64_t{0xcccc}};
+
+    mpt::Db mpt_db{std::make_unique<MonadInMemoryMachine>()};
+    TrieDb tdb{mpt_db};
+    ASSERT_TRUE(tdb.is_page_encoded()) << "test requires page-encoded storage";
+    {
+        PageCommitBuilder builder(0, tdb);
+        builder.add_state_deltas(StateDeltas{
+            {ADDR_A,
+             StateDelta{
+                 .account = {std::nullopt, Account{.nonce = 1}},
+                 .storage = {
+                     {slot_0, {bytes32_t{}, val_0}},
+                     {slot_1, {bytes32_t{}, val_1}},
+                     {slot_far, {bytes32_t{}, val_far}}}}}});
+        auto root = mpt_db.upsert(nullptr, builder.build(finalized_nibbles), 0);
+        tdb.reset_root(std::move(root), 0);
+    }
+
+    AccessEntry const entry{
+        .a = ADDR_A, .keys = {slot_far, slot_1, slot_unset, slot_0}};
+    auto const reads_before = tdb.storage_read_count();
+    auto const fetched = tdb.prefetch(std::span{&entry, 1});
+    EXPECT_EQ(tdb.storage_read_count() - reads_before, 2u);
+
+    ASSERT_EQ(fetched.size(), 1u);
+    auto storage = fetched[0].storage;
+    std::ranges::sort(storage);
+    std::vector<std::pair<bytes32_t, bytes32_t>> const expected{
+        {slot_0, val_0},
+        {slot_1, val_1},
+        {slot_unset, bytes32_t{}},
+        {slot_far, val_far}};
+    EXPECT_EQ(storage, expected);
 }
 
 // After an account changes incarnation, rewriting one slot must not restore

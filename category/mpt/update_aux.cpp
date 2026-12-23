@@ -606,8 +606,8 @@ Node::SharedPtr UpdateAux::do_update(
 
     auto const upsert_duration = upsert_timer.elapsed();
     upsert_recent_nodes_ = nullptr;
-    if (root && recent != nullptr) {
-        recent->end_upsert(*root, sm);
+    if (recent != nullptr) {
+        recent->end_upsert();
     }
     // Unconditional so that an upsert run without compaction is never folded
     // into the next compacted upsert's figures.

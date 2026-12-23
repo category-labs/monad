@@ -17,19 +17,17 @@
 
 #include <category/core/assert.h>
 #include <category/core/log.hpp>
-#include <category/core/util/stopwatch.hpp>
 #include <category/mpt/config.hpp>
 #include <category/mpt/nibbles_view.hpp>
 #include <category/mpt/node.hpp>
 #include <category/mpt/state_machine.hpp>
 
 #include <algorithm>
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <memory>
-#include <vector>
+#include <optional>
 
 MONAD_MPT_NAMESPACE_BEGIN
 
@@ -63,6 +61,7 @@ void RecentNodes::reset(uint64_t const latest_version)
     version_ = to_version(latest_version);
     buckets_.clear();
     bytes_ = 0;
+    cutoff_ = 0;
 }
 
 RecentNodes::Bucket *RecentNodes::bucket(int64_t const version) noexcept
@@ -117,8 +116,33 @@ void RecentNodes::begin_upsert(uint64_t const version)
         // after it stay until it catches up with them.
         buckets_.clear();
         bytes_ = 0;
+        cutoff_ = 0;
     }
     version_ = v;
+    visited_ = 0;
+    freed_ = 0;
+    if (!enabled()) {
+        return;
+    }
+    // A node touched at version w serves the upserts of the next
+    // window_versions versions.
+    cutoff_ = std::max(
+        cutoff_,
+        version_ -
+            static_cast<int64_t>(std::min<uint64_t>(
+                config_.window_versions - 1, static_cast<uint64_t>(version_))));
+    auto const leave = [&] {
+        bytes_ -= buckets_.front().bytes;
+        buckets_.pop_front();
+    };
+    while (!buckets_.empty() && buckets_.front().version < cutoff_) {
+        leave();
+    }
+    while (bytes_ > config_.max_bytes && !buckets_.empty() &&
+           buckets_.front().version < version_) {
+        cutoff_ = buckets_.front().version + 1;
+        leave();
+    }
 }
 
 bool RecentNodes::keep(Node &node)
@@ -175,107 +199,96 @@ void RecentNodes::reached(Node &node)
 
 // Frees the nodes below `node` touched before the cutoff and returns the new
 // min_child_touched() of `node`. `sm` is at the end of `node`'s path.
-int64_t RecentNodes::sweep_below(
-    Node &node, StateMachine &sm, int64_t const cutoff,
-    std::vector<Node::SharedPtr> &freed, uint64_t &visited)
+int64_t RecentNodes::sweep_below(Node &node, StateMachine &sm)
 {
+    bool const only_child = node.number_of_children() == 1;
     int64_t min = Node::never_touched;
     for (auto const [index, branch] : NodeChildrenRange(node.mask)) {
         int64_t bound = node.child_min_touched(index);
-        if (bound < cutoff) {
-            if (node.next(index) != nullptr) {
-                bound = sweep_child(
-                    node, index, branch, sm, cutoff, freed, visited);
+        if (bound < cutoff_) {
+            std::optional<int64_t> const kept =
+                node.next(index) != nullptr
+                    ? sweep_child(*node.next(index), branch, sm, only_child)
+                    : std::nullopt; // lowered by a find that did not attach
+            if (!kept.has_value() && node.next(index) != nullptr) {
+                node.move_next(index).reset();
+                ++freed_;
             }
-            else {
-                // Lowered by a find that did not attach.
-                bound = Node::never_touched;
-                node.set_child_min_touched(index, bound);
-            }
+            bound = kept.value_or(Node::never_touched);
+            node.set_child_min_touched(index, bound);
         }
         min = std::min(min, bound);
     }
     return min;
 }
 
-int64_t RecentNodes::sweep_child(
-    Node &parent, unsigned const index, unsigned char const branch,
-    StateMachine &sm, int64_t const cutoff, std::vector<Node::SharedPtr> &freed,
-    uint64_t &visited)
+// Returns the bound of `child` as a child, after freeing what left the
+// window below it, or nullopt if `child` itself left the window. `sm` is at
+// the end of its parent's path.
+std::optional<int64_t> RecentNodes::sweep_child(
+    Node &child, unsigned char const branch, StateMachine &sm,
+    bool const only_child)
 {
-    ++visited;
-    Node &child = *parent.next(index);
+    ++visited_;
     size_t const depth = 1 + child.path_nibbles_len();
     sm.down(branch);
     sm.down(child.path_nibble_view());
     bool const cached = sm.cache();
-    bool const only_child = parent.number_of_children() == 1;
-    int64_t bound = Node::never_touched;
-    if (!cached && child.touched() < cutoff && !only_child) {
-        // Its version, and those of the nodes below it, left the window.
-        freed.push_back(parent.move_next(index));
-    }
-    else {
+    std::optional<int64_t> bound;
+    // Otherwise its version, and those of the nodes below it, left the
+    // window.
+    if (cached || child.touched() >= cutoff_ || only_child) {
         if (cached) {
             // Attached by a find, which cannot tell the position.
             untrack(child);
         }
-        else if (child.touched() < cutoff) {
+        else if (child.touched() < cutoff_) {
             // An only child leaves with its parent, and until then counts
             // as touched now.
             discharge(child);
             charge(child);
         }
-        int64_t const sub = sweep_below(child, sm, cutoff, freed, visited);
+        int64_t const sub = sweep_below(child, sm);
         bound = cached ? sub : std::min(child.touched(), sub);
-        parent.set_child_min_touched(index, bound);
     }
     sm.up(depth);
     return bound;
 }
 
-void RecentNodes::end_upsert(Node &root, StateMachine const &sm)
+int64_t RecentNodes::trim_child(
+    Node::SharedPtr &child, int64_t const bound, unsigned char const branch,
+    StateMachine &sm, bool const only_child)
 {
-    if (!enabled()) {
-        return;
+    if (bound >= cutoff_) {
+        return bound;
     }
-    // A node touched at version w serves the upserts of the next
-    // window_versions versions.
-    int64_t cutoff = version_ - static_cast<int64_t>(std::min<uint64_t>(
-                                    config_.window_versions - 1,
-                                    static_cast<uint64_t>(version_)));
-    auto const leave = [&] {
-        bytes_ -= buckets_.front().bytes;
-        buckets_.pop_front();
-    };
-    while (!buckets_.empty() && buckets_.front().version < cutoff) {
-        leave();
+    if (child == nullptr) {
+        // Lowered by a find that did not attach.
+        return Node::never_touched;
     }
-    while (bytes_ > config_.max_bytes && !buckets_.empty() &&
-           buckets_.front().version < version_) {
-        cutoff = std::max(cutoff, buckets_.front().version + 1);
-        leave();
+    std::optional<int64_t> const kept =
+        sweep_child(*child, branch, sm, only_child);
+    if (!kept.has_value()) {
+        child.reset();
+        ++freed_;
     }
+    return kept.value_or(Node::never_touched);
+}
 
-    Stopwatch<std::chrono::microseconds> const timer;
-    std::vector<Node::SharedPtr> freed;
-    uint64_t visited = 0;
-    std::unique_ptr<StateMachine> const walker_sm = sm.clone();
-    NibblesView const path = root.path_nibble_view();
-    walker_sm->down(path);
-    sweep_below(root, *walker_sm, cutoff, freed, visited);
-    walker_sm->up(path.nibble_size());
-    size_t const evicted = freed.size();
-    freed.clear();
+void RecentNodes::trim_below(Node &node, StateMachine &sm)
+{
+    sweep_below(node, sm);
+}
+
+void RecentNodes::end_upsert()
+{
     LOG_DEBUG(
-        "recent nodes sweep version={} cutoff={} bytes={} visited={} "
-        "freed={} us={}",
+        "recent nodes trim version={} cutoff={} bytes={} visited={} freed={}",
         version_,
-        cutoff,
+        cutoff_,
         bytes_,
-        visited,
-        evicted,
-        timer.elapsed().count());
+        visited_,
+        freed_);
 }
 
 MONAD_MPT_NAMESPACE_END

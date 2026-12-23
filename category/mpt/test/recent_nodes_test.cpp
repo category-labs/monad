@@ -798,7 +798,11 @@ TEST(RecentNodes, byte_bound_evicts_oldest_first)
     t.write(2, {&k2});
     EXPECT_TRUE(t.resident(k1));
     EXPECT_TRUE(t.resident(k2));
+    // The bound is applied when an upsert starts, so what this one keeps
+    // goes over it until the next.
     t.write(3, {&k3});
+    EXPECT_TRUE(t.resident(k1));
+    t.write(3, {});
     EXPECT_FALSE(t.resident(k1));
     EXPECT_TRUE(t.resident(k2));
     EXPECT_TRUE(t.resident(k3));

@@ -342,6 +342,35 @@ public:
                recent->keep_moved(node);
     }
 
+    // The upsert in flight leaves `child` as it is, in a node it rewrites with
+    // `number_of_children` children. Frees what left the recent nodes window
+    // in its subtrie. `sm` is at the end of the rewritten node's path.
+    void trim_unchanged_child(
+        StateMachine &sm, ChildData &child, unsigned const number_of_children)
+    {
+        if (RecentNodes *const recent = upsert_recent_nodes_;
+            recent != nullptr) {
+            child.min_touched = recent->trim_child(
+                child.ptr,
+                child.min_touched,
+                child.branch,
+                sm,
+                number_of_children == 1);
+            child.cache_node = child.ptr != nullptr;
+        }
+    }
+
+    // The upsert in flight keeps `node`, a copy of a node it moved below a new
+    // branch. Frees what left the recent nodes window below it. `sm` is at
+    // the end of its path.
+    void trim_below_moved_node(StateMachine &sm, Node &node)
+    {
+        if (RecentNodes *const recent = upsert_recent_nodes_;
+            recent != nullptr) {
+            recent->trim_below(node, sm);
+        }
+    }
+
     // The upsert in flight took `node` out of the trie to replace it.
     void replaced_node(Node const &node) noexcept
     {

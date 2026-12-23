@@ -22,7 +22,7 @@
 #include <deque>
 #include <limits>
 #include <memory>
-#include <vector>
+#include <optional>
 
 MONAD_MPT_NAMESPACE_BEGIN
 
@@ -35,9 +35,10 @@ struct RecentNodesConfig
     // StateMachine::cache_recent() position, or a find reaches it. 0 disables
     // retention.
     uint64_t window_versions{0};
-    // Bound on the bytes of the nodes in the window; over it, the oldest
-    // versions leave the window early, and the current version's upserts keep
-    // no more.
+    // Bound on the bytes of the nodes in the window; over it when an upsert
+    // starts, the oldest versions leave the window early, and the current
+    // version's upserts keep no more. What one upsert keeps can therefore go
+    // over it until the next upsert.
     uint64_t max_bytes{std::numeric_limits<uint64_t>::max()};
 };
 
@@ -50,10 +51,11 @@ struct RecentNodesConfig
 // A tracked node records the last version it was touched at
 // (Node::touched()), and each parent a lower bound on what its children's
 // subtries hold (Node::child_min_touched()). The bytes of a tracked node
-// count at the version it was last touched at. After each upsert, a sweep
-// from the root descends only into children whose bound is below the window,
-// frees the nodes touched before it, and tightens the bounds on its way back
-// up.
+// count at the version it was last touched at. An upsert trims as it goes:
+// in each node it rewrites, it descends into the children it leaves as they
+// are whose bound is below the window, frees the nodes touched before it,
+// and tightens the bounds on its way back up. The root is always rewritten,
+// so every node that left the window is reached.
 //
 // A tracked node that leaves memory any other way, such as below an erased
 // node, stays counted until its version leaves the window.
@@ -77,17 +79,21 @@ class RecentNodes
     std::deque<Bucket> buckets_{};
     uint64_t bytes_{0};
 
+    // Nodes touched before it left the window. Set by begin_upsert(), and
+    // never lowered while versions advance, so that what a byte bound pushed
+    // out stays out.
+    int64_t cutoff_{0};
+    // Of the upsert in flight.
+    uint64_t visited_{0};
+    uint64_t freed_{0};
+
     Bucket *bucket(int64_t version) noexcept;
     Bucket &current();
     void charge(Node &);
     void discharge(Node const &) noexcept;
-    int64_t sweep_below(
-        Node &, StateMachine &, int64_t cutoff,
-        std::vector<std::shared_ptr<Node>> &freed, uint64_t &visited);
-    int64_t sweep_child(
-        Node &parent, unsigned index, unsigned char branch, StateMachine &,
-        int64_t cutoff, std::vector<std::shared_ptr<Node>> &freed,
-        uint64_t &visited);
+    int64_t sweep_below(Node &, StateMachine &);
+    std::optional<int64_t> sweep_child(
+        Node &child, unsigned char branch, StateMachine &, bool only_child);
 
 public:
     // `latest_version`: of the trie's root; finds touch at it until the
@@ -115,6 +121,8 @@ public:
     // it, whose root is at `latest_version`.
     void reset(uint64_t latest_version);
 
+    // Moves the window to `version`: versions before it, and the oldest
+    // ones while the bytes are over the bound, leave.
     void begin_upsert(uint64_t version);
 
     // Whether the upsert keeps `node`, which it wrote outside cache(), in
@@ -145,9 +153,20 @@ public:
     // A find passed `node`, which was in memory.
     void reached(Node &node);
 
-    // Frees the nodes that left the window. `sm` must be at the root
-    // position.
-    void end_upsert(Node &root, StateMachine const &sm);
+    // The upsert leaves `child` as it is, in a node it rewrites: `bound` is
+    // that node's child_min_touched() for it, `sm` is at the end of that
+    // node's path, and `only_child` says whether the node has no other
+    // child. Frees `child` if it left the window, and otherwise what left
+    // the window below it. Returns the new bound.
+    [[nodiscard]] int64_t trim_child(
+        std::shared_ptr<Node> &child, int64_t bound, unsigned char branch,
+        StateMachine &sm, bool only_child);
+
+    // Frees what left the window below `node`, which the upsert keeps. `sm`
+    // is at the end of its path.
+    void trim_below(Node &node, StateMachine &sm);
+
+    void end_upsert();
 };
 
 MONAD_MPT_NAMESPACE_END

@@ -1019,6 +1019,8 @@ void dispatch_updates_impl_(
         else if ((1 << branch) & old->mask) {
             auto &child = children[index];
             child.copy_old_child(old, branch);
+            aux.trim_unchanged_child(
+                sm, child, static_cast<unsigned>(std::popcount(orig_mask)));
             maybe_expire_or_compact_child(
                 aux,
                 sm,
@@ -1101,6 +1103,7 @@ void mismatch_handler_(
             auto moved =
                 make_node(old, path_suffix, old.opt_value(), old.version);
             bool const keep = aux.keep_moved_node(sm, *moved);
+            aux.trim_below_moved_node(sm, *moved);
             child.finalize(
                 std::move(moved), sm.get_compute(), keep, sm.cache());
             MONAD_ASSERT(child.offset == INVALID_OFFSET);

@@ -59,7 +59,7 @@ ADD --checksum=sha256:a19da286fec086ecd82ce06057e0afa3219d4f28bc1e07a3adffad2e1b
     https://github.com/monad-developers/execution-specs/releases/download/tests-monad@v1.3.0/fixtures_monad.tar.gz \
     /fixtures/
 
-FROM base AS build_and_test
+FROM base AS build
 
 COPY --from=test_fixtures /fixtures /fixtures
 ENV MONAD_TEST_FIXTURES_DIR=/fixtures
@@ -76,10 +76,26 @@ ENV GIT_COMMIT_HASH=$GIT_COMMIT_HASH
 
 RUN cd src && CC=${CC:?} CXX=${CXX:?} CMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE:?} CMAKE_TOOLCHAIN_FILE=category/core/toolchains/${TOOLCHAIN:?}.cmake ./scripts/configure.sh
 
+# The `runner` image only needs these three binaries, so build just them rather
+# than the `all` target (which also compiles the ~112 test executables). The
+# integration-test image build targets `runner`, so this keeps that build from
+# compiling and running the entire C++ test suite. CI builds the
+# `build_and_test` stage below, which still produces the full build + tests.
+RUN cd src && cmake --build build --target monad monad-cli monad-mpt
+
+FROM build AS build_and_test
+
+ARG CC
+ARG CXX
+ARG CMAKE_BUILD_TYPE
+
 RUN cd src && ./scripts/build.sh
 
+# Regex of test names for ctest to leave out; empty for none
+ARG CTEST_EXCLUDE_REGEX
+
 # security=insecure for tests which use io_uring
-RUN --security=insecure cd src && CC=${CC:?} CXX=${CXX:?} CMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE:?} ./scripts/test.sh
+RUN --security=insecure cd src && CC=${CC:?} CXX=${CXX:?} CMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE:?} CTEST_EXCLUDE_REGEX=${CTEST_EXCLUDE_REGEX} ./scripts/test.sh
 
 FROM base_vm_test AS build_and_test_vm
 
@@ -105,8 +121,8 @@ ENV TRIEDB_TARGET="triedb_driver"
 
 RUN cd src/rust && cargo update --workspace --locked
 RUN cd src/rust && cargo +nightly-2025-12-09 fmt --all --check
-RUN cd src/rust && CC=${CC:?} CXX=${CXX:?} CFLAGS="-march=haswell" CXXFLAGS="-march=haswell" ASMFLAGS="-march=haswell" RUSTFLAGS="-C linker=${CC:?}" cargo build --release --all-targets --all-features
-RUN cd src/rust && CC=${CC:?} CXX=${CXX:?} CFLAGS="-march=haswell" CXXFLAGS="-march=haswell" ASMFLAGS="-march=haswell" RUSTFLAGS="-C linker=${CC:?}" cargo test  --release --all-targets --all-features
+RUN cd src/rust && CC=${CC:?} CXX=${CXX:?} CFLAGS="-march=x86-64-v3 -madx" CXXFLAGS="-march=x86-64-v3 -madx" ASMFLAGS="-march=x86-64-v3 -madx" RUSTFLAGS="-C linker=${CC:?}" cargo build --release --all-targets --all-features
+RUN cd src/rust && CC=${CC:?} CXX=${CXX:?} CFLAGS="-march=x86-64-v3 -madx" CXXFLAGS="-march=x86-64-v3 -madx" ASMFLAGS="-march=x86-64-v3 -madx" RUSTFLAGS="-C linker=${CC:?}" cargo test  --release --all-targets --all-features
 
 FROM base_vm_test AS code_quality
 
@@ -223,9 +239,16 @@ ENV CC=clang-${LLVM_VERSION} CXX=clang++-${LLVM_VERSION}
 
 COPY . src
 
-RUN cd src && CMAKE_TOOLCHAIN_FILE=category/core/toolchains/gcc-avx2.cmake cmake -S . -B build \
+# A Release build fuzzes fastest. FUZZER_TOOLCHAIN=gcc-asan with
+# FUZZER_BUILD_TYPE=RelWithDebInfo also catches memory errors and undefined
+# behaviour in the compiler, the interpreter and the runtime functions that
+# native code calls, which the differential check alone misses when the output
+# still matches. ASan does not instrument the native code the compiler emits.
+ARG FUZZER_TOOLCHAIN=gcc-avx2
+ARG FUZZER_BUILD_TYPE=Release
+RUN cd src && CMAKE_TOOLCHAIN_FILE=category/core/toolchains/${FUZZER_TOOLCHAIN}.cmake cmake -S . -B build \
   -GNinja \
-  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_BUILD_TYPE=${FUZZER_BUILD_TYPE} \
   -DMONAD_COMPILER_TESTING=On \
   -DCMAKE_C_COMPILER=$CC \
   -DCMAKE_CXX_COMPILER=$CXX
@@ -233,9 +256,13 @@ RUN cd src && CMAKE_TOOLCHAIN_FILE=category/core/toolchains/gcc-avx2.cmake cmake
 RUN cd src && cmake --build build -t monad-compiler-fuzzer
 ARG FUZZER_BASE_SEED
 ARG FUZZER_SECONDS
-RUN cd src && ./scripts/vm/fuzz.sh -c 26 -i 5 -s "${FUZZER_BASE_SEED:-143}" -t "${FUZZER_SECONDS:-420}"
+# Sessions of each implementation; a sanitized session needs more memory and
+# CPU than a Release one.
+ARG FUZZER_COMPILER_SESSIONS=26
+ARG FUZZER_INTERPRETER_SESSIONS=5
+RUN cd src && ./scripts/vm/fuzz.sh -c "${FUZZER_COMPILER_SESSIONS}" -i "${FUZZER_INTERPRETER_SESSIONS}" -s "${FUZZER_BASE_SEED:-143}" -t "${FUZZER_SECONDS:-420}"
 
 FROM base AS runner
-COPY --from=build_and_test /src/build/category/mpt/monad-mpt /usr/local/bin/
-COPY --from=build_and_test /src/build/cmd/monad-cli /usr/local/bin/
-COPY --from=build_and_test /src/build/cmd/monad /usr/local/bin/
+COPY --from=build /src/build/category/mpt/monad-mpt /usr/local/bin/
+COPY --from=build /src/build/cmd/monad-cli /usr/local/bin/
+COPY --from=build /src/build/cmd/monad /usr/local/bin/

@@ -20,6 +20,7 @@
 #include <category/core/assert.h>
 #include <category/core/byte_string.hpp>
 #include <category/core/bytes.hpp>
+#include <category/core/cpu_features.hpp>
 #include <category/core/fiber/fiber_group.hpp>
 #include <category/core/fiber/fiber_thread_pool.hpp>
 #include <category/core/fiber/priority_pool.hpp>
@@ -131,11 +132,10 @@ namespace
         "failure to submit eth_call to thread pool: queue size exceeded";
     char const *const ETH_SIMULATE_EXCEED_QUEUE_SIZE_ERR_MSG =
         "failure to submit eth_simulateV1 to thread pool: queue size exceeded";
-    char const *const TIMEOUT_ERR_MSG =
+    char const *const QUEUE_TIMEOUT_ERR_MSG =
         "failure to execute eth_call: queuing time exceeded timeout threshold";
     char const *const PRESTATE_TRACER_SUPPORT_ERR_MSG =
-        "only the prestate tracer and the statediff "
-        "tracer are supported";
+        "only the prestate tracer is supported";
     char const *const CANNOT_TRACE_GENESIS_ERR_MSG =
         "cannot trace genesis block";
     char const *const CANNOT_TRACE_WITHOUT_DB_ERR_MSG =
@@ -239,29 +239,29 @@ namespace
     Result<vm::Result> eth_call_impl(
         Chain const &chain, Transaction const &txn, BlockHeader const &header,
         uint64_t const block_number, bytes32_t const &block_id,
-        Address const &sender,
-        std::vector<std::optional<Address>> const &authorities, Db &db,
-        vm::VM &vm, BlockHashBuffer const &buffer,
+        Address const &sender, Db &db, vm::VM &vm,
+        BlockHashBuffer const &buffer,
         monad_state_override const &state_overrides,
         CallTracerBase &call_tracer, trace::StateTracer &state_tracer,
-        Simulation const &execution_mode)
+        Simulation const &execution_mode,
+        std::chrono::steady_clock::time_point const deadline)
     {
-        Transaction enriched_txn{txn};
-
-        // static_validate_transaction checks sender's signature and chain_id.
-        // However, eth_call doesn't have signature (it can be simulated from
-        // any account). Solving this issue by setting chain_id and signature to
-        // complied values
-        enriched_txn.sc.chain_id = chain.get_chain_id();
-        enriched_txn.sc.signature.r = 1;
-        enriched_txn.sc.signature.s = 1;
-
         BOOST_OUTCOME_TRY(static_validate_transaction<traits>(
-            enriched_txn,
+            txn,
             header.base_fee_per_gas,
             header.excess_blob_gas,
             chain.get_chain_id(),
-            chain.get_blob_schedule(header.timestamp)));
+            chain.get_blob_schedule(header.timestamp),
+            execution_mode));
+
+        // Recover the authorities only after static validation, which bounds
+        // the length of the authorization list by the gas limit.
+        std::vector<std::optional<Address>> authorities;
+        authorities.reserve(txn.authorization_list.size());
+        for (auto const &auth : txn.authorization_list) {
+            authorities.emplace_back(recover_authority(auth));
+        }
+        trace::exclude_authorities(state_tracer, authorities);
 
         db.set_block_and_prefix(block_number, block_id);
         BlockState block_state{db, vm};
@@ -274,7 +274,7 @@ namespace
         {
             State state{block_state, incarnation};
             BOOST_OUTCOME_TRY(validate_ethereum_transaction<traits>(
-                enriched_txn, sender, state, state_tracer, execution_mode));
+                txn, sender, state, state_tracer, execution_mode));
         }
 
         auto const senders = std::vector{sender};
@@ -306,7 +306,7 @@ namespace
         }();
 
         auto const tx_context = get_tx_context<traits>(
-            enriched_txn,
+            txn,
             sender,
             header,
             chain.get_chain_id(),
@@ -318,24 +318,31 @@ namespace
             tx_context,
             buffer,
             state,
-            enriched_txn,
+            txn,
             header.base_fee_per_gas,
             0,
             chain_context};
+        host.set_execution_deadline(deadline);
         auto execution_result = ExecuteTransactionNoValidation<traits>{
             chain,
-            enriched_txn,
+            txn,
             sender,
             authorities,
             header,
         }(state, host);
 
+        // The VM aborted the call on the execution deadline.
+        if (MONAD_UNLIKELY(
+                execution_result.status_code == CallStatus::Timeout)) {
+            return TransactionError::ExecutionTimeout;
+        }
+
         // compute gas_refund and gas_used
         auto const gas_refund = compute_gas_refund<traits>(
-            enriched_txn,
+            txn,
             static_cast<uint64_t>(execution_result.gas_left),
             static_cast<uint64_t>(execution_result.gas_refund));
-        auto const gas_used = enriched_txn.gas_limit - gas_refund;
+        auto const gas_used = txn.gas_limit - gas_refund;
         call_tracer.on_finish(gas_used);
 
         execution_result.gas_refund = static_cast<int64_t>(gas_refund);
@@ -372,6 +379,20 @@ namespace
         return {std::move(senders), authorities};
     }
 
+    trace::StateTracer make_prestate_tracer(
+        monad_prestate_tracer_config const config, nlohmann::json &output,
+        Address const &beneficiary)
+    {
+        if (config.diff_mode) {
+            return trace::StateDiffTracer{output, config};
+        }
+        return trace::PrestateTracer{output, beneficiary, config};
+    }
+
+    trace::StateTracer make_prestate_tracer(
+        monad_prestate_tracer_config, nlohmann::json &,
+        Address const &&) = delete;
+
     template <Traits traits>
     Result<nlohmann::json> eth_trace_block_or_transaction_impl(
         Chain const &chain,
@@ -386,7 +407,8 @@ namespace
         BlockHeader const &header, std::vector<Transaction> const &transactions,
         bool const trace_transaction, uint64_t const transaction_index,
         BlockState &block_state, LazyBlockHash const &buffer,
-        fiber::FiberGroup &tx_exec_pool, enum monad_tracer_config tracer_config)
+        fiber::FiberGroup &tx_exec_pool,
+        monad_prestate_tracer_config const prestate_config)
     {
         MONAD_ASSERT_THROW(
             transactions.size() == senders.size(),
@@ -459,11 +481,8 @@ namespace
 
             nlohmann::json trace{};
             state_tracers.emplace_back(
-                tracer_config == PRESTATE_TRACER
-                    ? std::make_unique<trace::StateTracer>(
-                          trace::PrestateTracer{trace, header.beneficiary})
-                    : std::make_unique<trace::StateTracer>(
-                          trace::StateDiffTracer{trace}));
+                std::make_unique<trace::StateTracer>(make_prestate_tracer(
+                    prestate_config, trace, header.beneficiary)));
 
             std::span<std::unique_ptr<trace::StateTracer>> const
                 state_tracers_view{state_tracers.data(), transactions_size};
@@ -503,17 +522,11 @@ namespace
             traces.reserve(transactions_size);
             for (size_t i = 0; i < transactions_size; ++i) {
                 traces.emplace_back(trace_entry(i));
-                if (tracer_config == PRESTATE_TRACER) {
-                    state_tracers.emplace_back(
-                        std::make_unique<trace::StateTracer>(
-                            trace::PrestateTracer{
-                                traces[i]["result"], header.beneficiary}));
-                }
-                else {
-                    state_tracers.emplace_back(
-                        std::make_unique<trace::StateTracer>(
-                            trace::StateDiffTracer{traces[i]["result"]}));
-                }
+                state_tracers.emplace_back(
+                    std::make_unique<trace::StateTracer>(make_prestate_tracer(
+                        prestate_config,
+                        traces[i]["result"],
+                        header.beneficiary)));
             }
 
             std::span<std::unique_ptr<trace::StateTracer>> const
@@ -1340,8 +1353,9 @@ namespace
                 override_incarnation,
                 state_overrides.overrides[block_idx]);
 
-            // Patch up transactions with valid chain_id, signature, and nonce
-            // so that they can pass validation in execute_block.
+            // Assign each transaction the sender's next nonce. The transactions
+            // keep the zero signature they arrive with: simulation skips the
+            // signature check, so their hashes cover the zero signature.
             {
                 State state{block_state, override_incarnation};
 
@@ -1349,12 +1363,6 @@ namespace
                      ++tx_idx) {
                     Transaction &tx = calls[block_idx][tx_idx];
 
-                    tx.sc.chain_id = chain.get_chain_id();
-                    tx.sc.signature.r = 1;
-                    tx.sc.signature.s = 1;
-
-                    // Update tx.nonce to match the expected nonce in the
-                    // current block state.
                     tx.nonce = state.get_nonce(senders[block_idx][tx_idx]);
                     state.set_nonce(senders[block_idx][tx_idx], tx.nonce + 1);
                 }
@@ -1568,14 +1576,16 @@ namespace
     {
         enum class Type
         {
-            low,
-            high
+            short_tx,
+            long_tx
         };
 
         Pool(Type const type, monad_executor_pool_config const &config)
             : type(type)
             , limit(config.queue_limit)
-            , timeout(std::chrono::seconds(config.timeout_sec))
+            , queue_timeout(std::chrono::milliseconds(config.queue_timeout_ms))
+            , execution_timeout(
+                  std::chrono::milliseconds(config.execution_timeout_ms))
             , pool(config.num_threads, config.num_fibers, true)
         {
         }
@@ -1609,8 +1619,14 @@ namespace
         // Maximum number of requests in the queue.
         unsigned limit;
 
-        // Timeout request if it failed to be scheduled in this time.
-        std::chrono::seconds timeout;
+        // Maximum time a call may wait in this pool's queue; enforced at
+        // pickup, before any execution work.
+        std::chrono::milliseconds queue_timeout;
+
+        // Execution time budget for a call in this pool, measured from
+        // pickup; an expired budget cancels execution at the next VM
+        // deadline check.
+        std::chrono::milliseconds execution_timeout;
 
         // Number of requests currently in the queue.
         std::atomic<unsigned> queued_count{0};
@@ -1631,7 +1647,7 @@ namespace
     struct Group
     {
         Group(
-            unsigned const queue_limit, std::chrono::seconds const timeout,
+            unsigned const queue_limit, std::chrono::milliseconds const timeout,
             std::unique_ptr<fiber::FiberGroup> group)
             : limit(queue_limit)
             , timeout(timeout)
@@ -1667,7 +1683,7 @@ namespace
         unsigned limit;
 
         // Timeout request if it failed to be scheduled in this time.
-        std::chrono::seconds timeout;
+        std::chrono::milliseconds timeout;
 
         // Number of requests currently in the queue.
         std::atomic<unsigned> queued_count{0};
@@ -1704,8 +1720,11 @@ struct monad_executor
     // out-of-gas errors can be misreported as generic failures.
     vm::VM vm_{vm::VM::InterpreterOnly};
 
-    Pool high_gas_pool_;
-    Pool low_gas_pool_;
+    // Every call starts in the short pool (short timeout); calls that time
+    // out there escalate to the long pool (long timeout), so the long pool
+    // must outlive the short pool.
+    Pool long_tx_pool_;
+    Pool short_tx_pool_;
 
     // Shared thread pool for trace operations (reduces thread count)
     fiber::FiberThreadPool trace_thread_pool_;
@@ -1749,8 +1768,8 @@ struct monad_executor
     }
 
     monad_executor(
-        monad_executor_pool_config const &low_pool_config,
-        monad_executor_pool_config const &high_pool_config,
+        monad_executor_pool_config const &short_tx_pool_config,
+        monad_executor_pool_config const &long_tx_pool_config,
         monad_executor_pool_config const &block_pool_config,
         unsigned const tx_exec_num_fibers, uint64_t const node_lru_max_mem,
         std::optional<std::string> const &triedb_path)
@@ -1760,16 +1779,16 @@ struct monad_executor
                         make_db_config(*triedb_path, node_lru_max_mem))
                   : nullptr}
         , secondary_db_{db_ ? db_->open_secondary_timeline() : std::nullopt}
-        , high_gas_pool_{Pool::Type::high, high_pool_config}
-        , low_gas_pool_{Pool::Type::low, low_pool_config}
+        , long_tx_pool_{Pool::Type::long_tx, long_tx_pool_config}
+        , short_tx_pool_{Pool::Type::short_tx, short_tx_pool_config}
         , trace_thread_pool_{block_pool_config.num_threads, true}
         , trace_tx_exec_group_{
               block_pool_config.queue_limit,
-              std::chrono::seconds(block_pool_config.timeout_sec),
+              std::chrono::milliseconds(block_pool_config.queue_timeout_ms),
               trace_thread_pool_.create_fiber_group(tx_exec_num_fibers)}
         , trace_block_group_{
               block_pool_config.queue_limit,
-              std::chrono::seconds(block_pool_config.timeout_sec),
+              std::chrono::milliseconds(block_pool_config.queue_timeout_ms),
               trace_thread_pool_.create_fiber_group(block_pool_config.num_fibers)}
     {
         MONAD_ASSERT(!db_ || db_->is_read_only());
@@ -1786,15 +1805,14 @@ struct monad_executor
         monad_state_override const *const overrides,
         void (*complete)(monad_executor_result *, void *user), void *const user,
         monad_tracer_config const tracer_config,
-        size_t const call_tracer_max_size, bool const gas_specified)
+        size_t const call_tracer_max_size,
+        monad_prestate_tracer_config const prestate_config)
     {
         monad_executor_result *const result = new monad_executor_result();
 
-        Pool *pool =
-            gas_specified && txn.gas_limit > MONAD_ETH_CALL_LOW_GAS_LIMIT
-                ? &high_gas_pool_
-                : &low_gas_pool_;
-
+        // All calls start in the short pool, calls that hit the short
+        // pool's execution timeout escalate to the long pool with its longer
+        // timeout.
         submit_eth_call_to_pool(
             chain_config,
             txn,
@@ -1807,11 +1825,11 @@ struct monad_executor
             user,
             tracer_config,
             call_tracer_max_size,
-            gas_specified,
+            prestate_config,
             std::chrono::steady_clock::now(),
             call_seq_no_.fetch_add(1, std::memory_order_relaxed),
             result,
-            *pool);
+            short_tx_pool_);
     }
 
     void submit_eth_call_to_pool(
@@ -1821,7 +1839,8 @@ struct monad_executor
         monad_state_override const *const overrides,
         void (*complete)(monad_executor_result *, void *user), void *const user,
         monad_tracer_config const tracer_config,
-        size_t const call_tracer_max_size, bool const gas_specified,
+        size_t const call_tracer_max_size,
+        monad_prestate_tracer_config const prestate_config,
         std::chrono::steady_clock::time_point const call_begin,
         uint64_t const eth_call_seq_no, monad_executor_result *const result,
         Pool &active_pool)
@@ -1840,7 +1859,7 @@ struct monad_executor
              call_begin = call_begin,
              eth_call_seq_no = eth_call_seq_no,
              chain_config = chain_config,
-             orig_txn = txn,
+             transaction = txn,
              block_header = block_header,
              block_number = block_number,
              block_id = block_id,
@@ -1852,7 +1871,7 @@ struct monad_executor
              state_overrides = overrides,
              call_tracer_max_size = call_tracer_max_size,
              tracer_config = tracer_config,
-             gas_specified = gas_specified,
+             prestate_config = prestate_config,
              execution_mode = Simulation{false},
              active_pool = &active_pool] {
                 active_pool->queued_count.fetch_sub(
@@ -1865,36 +1884,21 @@ struct monad_executor
                         1, std::memory_order_relaxed);
                 };
                 try {
-                    // check for timeout
-                    if (std::chrono::steady_clock::now() - call_begin >
-                        active_pool->timeout) {
+                    auto const pickup = std::chrono::steady_clock::now();
+
+                    if (MONAD_UNLIKELY(
+                            pickup - call_begin >=
+                            active_pool->queue_timeout)) {
                         result->status_code =
                             std::to_underlying(CallStatus::Rejected);
-                        result->message = strdup(TIMEOUT_ERR_MSG);
+                        result->message = strdup(QUEUE_TIMEOUT_ERR_MSG);
                         MONAD_ASSERT(result->message);
                         complete(result, user);
                         return;
                     }
 
-                    std::vector<std::optional<Address>> authorities(
-                        orig_txn.authorization_list.size());
-                    for (auto j = 0u; j < orig_txn.authorization_list.size();
-                         ++j) {
-                        authorities[j] =
-                            recover_authority(orig_txn.authorization_list[j]);
-                    }
-
-                    auto transaction = orig_txn;
-
-                    bool const override_with_low_gas_retry_if_oog =
-                        active_pool->type == Pool::Type::low &&
-                        !gas_specified &&
-                        orig_txn.gas_limit > MONAD_ETH_CALL_LOW_GAS_LIMIT;
-
-                    if (override_with_low_gas_retry_if_oog) {
-                        // override with low gas limit
-                        transaction.gas_limit = MONAD_ETH_CALL_LOW_GAS_LIMIT;
-                    }
+                    auto const deadline =
+                        pickup + active_pool->execution_timeout;
 
                     auto const chain = make_chain(chain_config);
 
@@ -1917,17 +1921,16 @@ struct monad_executor
                         case CALL_TRACER:
                             return std::monostate{};
                         case PRESTATE_TRACER:
-                            return trace::PrestateTracer{
-                                state_trace, block_header.beneficiary};
-                        case STATEDIFF_TRACER:
-                            return trace::StateDiffTracer{state_trace};
+                            return make_prestate_tracer(
+                                prestate_config,
+                                state_trace,
+                                block_header.beneficiary);
                         case ACCESS_LIST_TRACER:
                             return trace::AccessListTracer{
                                 state_trace,
                                 sender,
                                 block_header.beneficiary,
-                                transaction.to,
-                                authorities};
+                                transaction.to};
                         }
                         MONAD_ASSERT(false);
                     }();
@@ -1945,14 +1948,14 @@ struct monad_executor
                                 block_number,
                                 block_id,
                                 sender,
-                                authorities,
                                 state_db.get(),
                                 vm_,
                                 block_hash_buffer,
                                 *state_overrides,
                                 *call_tracer,
                                 state_tracer,
-                                execution_mode);
+                                execution_mode,
+                                deadline);
                             MONAD_ASSERT(false);
                         }
                         else {
@@ -1968,43 +1971,42 @@ struct monad_executor
                                 block_number,
                                 block_id,
                                 sender,
-                                authorities,
                                 state_db.get(),
                                 vm_,
                                 block_hash_buffer,
                                 *state_overrides,
                                 *call_tracer,
                                 state_tracer,
-                                execution_mode);
+                                execution_mode,
+                                deadline);
                             MONAD_ASSERT(false);
                         }
                     }();
 
-                    if (override_with_low_gas_retry_if_oog &&
-                        ((res.has_value() &&
-                          (res.value().status_code == CallStatus::OutOfGas ||
-                           res.value().status_code == CallStatus::Revert)) ||
-                         (res.has_error() &&
-                          res.error() == TransactionError::
-                                             IntrinsicGasGreaterThanLimit))) {
-                        retry_in_high_pool(
-                            chain_config,
-                            orig_txn,
-                            block_header,
-                            sender,
-                            block_number,
-                            block_id,
-                            state_overrides,
-                            complete,
-                            user,
-                            tracer_config,
-                            call_tracer_max_size,
-                            call_begin,
-                            eth_call_seq_no,
-                            result);
-                        return;
-                    }
                     if (MONAD_UNLIKELY(res.has_error())) {
+                        // The VM aborted the call on the execution deadline
+                        // in the short pool, retry in the long execution pool.
+                        if (res.error() == TransactionError::ExecutionTimeout &&
+                            active_pool->type == Pool::Type::short_tx) {
+                            submit_eth_call_to_pool(
+                                chain_config,
+                                transaction,
+                                block_header,
+                                sender,
+                                block_number,
+                                block_id,
+                                state_overrides,
+                                complete,
+                                user,
+                                tracer_config,
+                                call_tracer_max_size,
+                                prestate_config,
+                                std::chrono::steady_clock::now(),
+                                eth_call_seq_no,
+                                result,
+                                long_tx_pool_);
+                            return;
+                        }
                         result->status_code =
                             std::to_underlying(CallStatus::Rejected);
                         result->message = strdup(res.error().message().c_str());
@@ -2093,53 +2095,18 @@ struct monad_executor
         complete(result, user);
     }
 
-    void retry_in_high_pool(
-        monad_chain_config const chain_config, Transaction const &orig_txn,
-        BlockHeader const &block_header, Address const &sender,
-        uint64_t const block_number, bytes32_t const &block_id,
-        monad_state_override const *const overrides,
-        void (*complete)(monad_executor_result *, void *user), void *const user,
-        monad_tracer_config const tracer_config,
-        size_t const call_tracer_max_size,
-        std::chrono::steady_clock::time_point const call_begin,
-        auto const eth_call_seq_no, monad_executor_result *const result)
-    {
-        // retry in high gas limit pool
-        MONAD_ASSERT_THROW(
-            orig_txn.gas_limit > MONAD_ETH_CALL_LOW_GAS_LIMIT,
-            "retry_in_high_pool called with low gas limit");
-
-        submit_eth_call_to_pool(
-            chain_config,
-            orig_txn,
-            block_header,
-            sender,
-            block_number,
-            block_id,
-            overrides,
-            complete,
-            user,
-            tracer_config,
-            call_tracer_max_size,
-            false /* gas_specified */,
-            call_begin,
-            eth_call_seq_no,
-            result,
-            high_gas_pool_);
-    }
-
     void submit_eth_trace_block_or_transaction_to_pool(
         monad_chain_config const chain_config, BlockHeader const &block_header,
         uint64_t const block_number, bytes32_t const &block_id,
         bytes32_t const &parent_id, bytes32_t const &grandparent_id,
         bool const trace_transaction, uint64_t const transaction_index,
         void (*complete)(monad_executor_result *, void *user), void *const user,
-        monad_tracer_config const tracer_config)
+        monad_tracer_config const tracer_config,
+        monad_prestate_tracer_config const prestate_config)
     {
         monad_executor_result *const result = new monad_executor_result();
 
-        if (tracer_config != PRESTATE_TRACER &&
-            tracer_config != STATEDIFF_TRACER) {
+        if (tracer_config != PRESTATE_TRACER) {
             result->status_code = std::to_underlying(CallStatus::Rejected);
             result->message = strdup(PRESTATE_TRACER_SUPPORT_ERR_MSG);
             MONAD_ASSERT(result->message);
@@ -2187,7 +2154,7 @@ struct monad_executor
              grandparent_id = grandparent_id,
              parent_id = parent_id,
              result = result,
-             tracer_config = tracer_config,
+             prestate_config = prestate_config,
              trace_transaction = trace_transaction,
              transaction_index = transaction_index,
              user = user]() {
@@ -2293,7 +2260,7 @@ struct monad_executor
                                 block_state,
                                 block_hash_buffer,
                                 *tx_exec_group->group,
-                                tracer_config);
+                                prestate_config);
                             MONAD_ASSERT(false);
                         }
                         else {
@@ -2321,7 +2288,7 @@ struct monad_executor
                                 block_state,
                                 block_hash_buffer,
                                 *tx_exec_group->group,
-                                tracer_config);
+                                prestate_config);
                             // NOLINTEND(clang-analyzer-core.CallAndMessage)
                             MONAD_ASSERT(false);
                         }
@@ -2581,12 +2548,15 @@ struct monad_executor
 };
 
 monad_executor *monad_executor_create(
-    monad_executor_pool_config const low_pool_conf,
-    monad_executor_pool_config const high_pool_conf,
+    monad_executor_pool_config const short_tx_pool_conf,
+    monad_executor_pool_config const long_tx_pool_conf,
     monad_executor_pool_config const block_pool_conf,
     unsigned const tx_exec_num_fibers, uint64_t const node_lru_max_mem,
     char const *const dbpath)
 {
+    // eth_call can reach the same precompiles as block execution
+    require_cpu_features();
+
     uint64_t const hash_seed = set_hash_seed();
     LOG_INFO("rpc: hashtable seed: {}", hash_seed);
 
@@ -2601,8 +2571,8 @@ monad_executor *monad_executor_create(
     MONAD_ASSERT(init_trusted_setup());
 
     monad_executor *const e = new monad_executor(
-        low_pool_conf,
-        high_pool_conf,
+        short_tx_pool_conf,
+        long_tx_pool_conf,
         block_pool_conf,
         tx_exec_num_fibers,
         node_lru_max_mem,
@@ -2626,7 +2596,8 @@ void monad_executor_eth_call_submit(
     monad_state_override const *const overrides,
     void (*complete)(monad_executor_result *result, void *user),
     void *const user, monad_tracer_config const tracer_config,
-    size_t const call_tracer_max_size, bool const gas_specified)
+    size_t const call_tracer_max_size,
+    monad_prestate_tracer_config const prestate_config)
 {
     MONAD_ASSERT(executor);
 
@@ -2669,15 +2640,15 @@ void monad_executor_eth_call_submit(
         user,
         tracer_config,
         call_tracer_max_size,
-        gas_specified);
+        prestate_config);
 }
 
 struct monad_executor_state monad_executor_get_state(monad_executor *const e)
 {
     MONAD_ASSERT(e);
     return monad_executor_state{
-        .low_gas_pool_state = e->low_gas_pool_.get_state(),
-        .high_gas_pool_state = e->high_gas_pool_.get_state(),
+        .short_tx_pool_state = e->short_tx_pool_.get_state(),
+        .long_tx_pool_state = e->long_tx_pool_.get_state(),
         .trace_block_pool_state = e->trace_block_group_.get_state(),
     };
 }
@@ -2691,7 +2662,8 @@ void monad_executor_run_transactions(
     struct monad_byte_view const rlp_grandparent_block_id,
     int64_t const transaction_index,
     void (*complete)(monad_executor_result *, void *user), void *const user,
-    enum monad_tracer_config const tracer_config)
+    enum monad_tracer_config const tracer_config,
+    struct monad_prestate_tracer_config const prestate_config)
 {
     MONAD_ASSERT(executor);
 
@@ -2739,7 +2711,8 @@ void monad_executor_run_transactions(
         static_cast<uint64_t>(transaction_index),
         complete,
         user,
-        tracer_config);
+        tracer_config,
+        prestate_config);
 }
 
 namespace

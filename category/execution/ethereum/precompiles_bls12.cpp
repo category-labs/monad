@@ -384,7 +384,45 @@ namespace bls12
             return {nullptr, 0};
         }
 
-        auto result = *blst_fp12_one();
+        // Pairs with a point at infinity contribute a factor of one and are
+        // dropped. The remaining pairs are buffered in fixed-size batches and
+        // each batch goes through one multi-pairing Miller loop, which shares
+        // the Fp12 squarings across the batch. The batch results are
+        // multiplied together and a single final exponentiation is applied.
+        //
+        // The batch size matches blst's MILLER_LOOP_N_MAX: blst_miller_loop_n
+        // already splits longer inputs into batches of 16 and multiplies the
+        // results, so larger batches would gain nothing, and a fixed batch
+        // avoids a heap allocation whose size is chosen by the caller.
+        static constexpr size_t batch_size = 16;
+
+        blst_p1_affine g1_points[batch_size];
+        blst_p2_affine g2_points[batch_size];
+        size_t batched = 0;
+
+        blst_fp12 acc;
+        bool have_acc = false;
+
+        auto const flush = [&] {
+            // blst reads a null entry in the pointer arrays as "the next
+            // point follows the previous one in memory", so the contiguous
+            // point arrays can be passed without per-point pointer arrays.
+            blst_p1_affine const *const g1_ptrs[] = {g1_points, nullptr};
+            blst_p2_affine const *const g2_ptrs[] = {g2_points, nullptr};
+
+            if (have_acc) {
+                blst_fp12 partial;
+                blst_miller_loop_n(&partial, g2_ptrs, g1_ptrs, batched);
+                blst_fp12_mul(&acc, &acc, &partial);
+            }
+            else {
+                blst_miller_loop_n(&acc, g2_ptrs, g1_ptrs, batched);
+                have_acc = true;
+            }
+
+            batched = 0;
+        };
+
         auto const *const end_ptr = input.data() + input.size();
 
         for (auto const *ptr = input.data(); ptr != end_ptr; ptr += pair_size) {
@@ -414,16 +452,28 @@ namespace bls12
                 continue;
             }
 
-            blst_fp12 paired;
-            blst_miller_loop(&paired, &*maybe_g2, &*maybe_g1);
-            blst_fp12_mul(&result, &result, &paired);
+            g1_points[batched] = *maybe_g1;
+            g2_points[batched] = *maybe_g2;
+
+            if (++batched == batch_size) {
+                flush();
+            }
         }
 
-        blst_final_exp(&result, &result);
+        if (batched != 0) {
+            flush();
+        }
+
+        bool is_one = true;
+
+        if (have_acc) {
+            blst_final_exp(&acc, &acc);
+            is_one = blst_fp12_is_one(&acc);
+        }
 
         std::memset(out.data(), 0, 32);
 
-        if (blst_fp12_is_one(&result)) {
+        if (is_one) {
             out.data()[31] = 1;
         }
 

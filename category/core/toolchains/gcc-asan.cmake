@@ -13,9 +13,10 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-set(CMAKE_ASM_FLAGS_INIT "-march=haswell")
-set(CMAKE_C_FLAGS_INIT "-march=haswell -fsanitize=address -fsanitize=undefined -fno-omit-frame-pointer -g")
-set(CMAKE_CXX_FLAGS_INIT "-march=haswell -fsanitize=address -fsanitize=undefined -fno-omit-frame-pointer -g")
+# ASAN + UBSAN on the minimum ISA target (gcc-avx2.cmake)
+include(${CMAKE_CURRENT_LIST_DIR}/gcc-avx2.cmake)
+string(APPEND CMAKE_C_FLAGS_INIT " -fsanitize=address -fsanitize=undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer -g")
+string(APPEND CMAKE_CXX_FLAGS_INIT " -fsanitize=address -fsanitize=undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer -g")
 set(CMAKE_EXE_LINKER_FLAGS_INIT "-fsanitize=address -fsanitize=undefined")
 
 set(MONAD_HARDENING OFF CACHE BOOL "")

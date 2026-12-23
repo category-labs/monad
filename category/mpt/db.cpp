@@ -74,6 +74,7 @@
 #include <vector>
 
 #include <fcntl.h>
+#include <liburing.h>
 #include <linux/fs.h>
 #include <pthread.h>
 #include <unistd.h>
@@ -476,6 +477,61 @@ private:
         std::array<ThreadIdleSample, ThreadIdleRegistry::MAX_THREADS>
             last_thread_idle_samples{};
         size_t last_thread_idle_count{0};
+        IdleFromBusyTime sqpoll_idle{"triedb sqpoll"};
+        // Long enough that a run of reads losing the lock to a busy SQPOLL
+        // thread does not log.
+        static constexpr unsigned SQPOLL_FAILURES_BEFORE_WARNING = 10;
+        unsigned sqpoll_consecutive_failures{0};
+        // fdinfo prints every unreaped completion before the SQPOLL times, so
+        // a long completion queue makes the read slow.
+        static constexpr unsigned SQPOLL_READ_MAX_CQ_BACKLOG = 64;
+        uint64_t last_sqpoll_read_ns{0};
+
+        static char const *
+        describe(io::SqPollTimesUnavailable const reason) noexcept
+        {
+            switch (reason) {
+            case io::SqPollTimesUnavailable::no_sqpoll:
+                return "the read ring has no SQPOLL thread";
+            case io::SqPollTimesUnavailable::unreadable:
+                return "cannot read the read ring's /proc fdinfo";
+            case io::SqPollTimesUnavailable::unsupported:
+                return "the kernel does not report SQPOLL thread times";
+            case io::SqPollTimesUnavailable::contended:
+                return "every read lost the SQPOLL thread's lock";
+            }
+            return "unknown";
+        }
+
+        std::optional<ThreadIdleSample> sqpoll_sample(uint64_t const now_ns)
+        {
+            if (now_ns - last_sqpoll_read_ns <
+                    2 * THREAD_IDLE_PUBLISH_INTERVAL_NS &&
+                io_uring_cq_ready(&async_io.read_ring.get_ring()) >
+                    SQPOLL_READ_MAX_CQ_BACKLOG) {
+                return sqpoll_idle.sample(std::nullopt);
+            }
+            last_sqpoll_read_ns = now_ns;
+            auto const times = async_io.read_ring.sqpoll_times();
+            if (times.has_value()) {
+                if (sqpoll_consecutive_failures >=
+                    SQPOLL_FAILURES_BEFORE_WARNING) {
+                    LOG_INFO("triedb sqpoll idle time is readable again");
+                }
+                sqpoll_consecutive_failures = 0;
+                return sqpoll_idle.sample(times->work_ns);
+            }
+            if (times.error() == io::SqPollTimesUnavailable::no_sqpoll) {
+                return std::nullopt;
+            }
+            if (++sqpoll_consecutive_failures ==
+                SQPOLL_FAILURES_BEFORE_WARNING) {
+                LOG_WARNING(
+                    "triedb sqpoll idle time unavailable: {}",
+                    describe(times.error()));
+            }
+            return sqpoll_idle.sample(std::nullopt);
+        }
 
         void maybe_publish_thread_idle(uint64_t const now_ns)
         {
@@ -486,7 +542,11 @@ private:
             }
             std::array<ThreadIdleSample, ThreadIdleRegistry::MAX_THREADS>
                 samples;
-            size_t const n = ThreadIdleRegistry::global().snapshot(samples);
+            size_t n = ThreadIdleRegistry::global().snapshot(samples);
+            if (auto const sqpoll = sqpoll_sample(now_ns);
+                sqpoll.has_value() && n < samples.size()) {
+                samples[n++] = *sqpoll;
+            }
             auto const current = std::span{samples}.first(n);
             keep_idle_monotonic(
                 current,
@@ -537,11 +597,10 @@ private:
             inflight_map_owning_t inflight;
             NodeCache node_cache{node_lru_max_mem};
 
-            Comms request;
             unsigned did_nothing_count = 0;
             while (!done.load(std::memory_order_acquire)) {
                 bool did_nothing = true;
-                if (parent->comms_.try_dequeue(request)) {
+                if (Comms request; parent->comms_.try_dequeue(request)) {
                     if (auto *req = std::get_if<8>(&request); req != nullptr) {
                         if (req->start.is_valid()) {
                             find_owning_notify_fiber_future(
@@ -617,7 +676,6 @@ private:
         // Runs in the triedb worker thread
         void rwdb_run()
         {
-            Comms request;
             unsigned did_nothing_count = 0;
             constexpr char thread_name[] = "triedb rw";
             pthread_setname_np(pthread_self(), thread_name);
@@ -630,7 +688,7 @@ private:
                 uint64_t const iteration_start_ns = monotonic_ns();
                 bool did_nothing = true;
                 bool dequeued = false;
-                if (parent->comms_.try_dequeue(request)) {
+                if (Comms request; parent->comms_.try_dequeue(request)) {
                     if (auto *req = std::get_if<1>(&request); req != nullptr) {
                         find_notify_fiber_future(
                             aux, std::move(req->promise), req->start, req->key);

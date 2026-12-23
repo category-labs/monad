@@ -15,19 +15,26 @@
 
 #pragma once
 
-// Construction is the only thing the zkVM guest does with a builder
-// any other use is a compile error rather than a silent no-op.
+// Replaces the native state3/state.hpp in a guest build. The execution layer
+// names the class monad::State directly, so here monad::State is the guest
+// state (zkvm::State). Only sources compiled through monad_zkvm_guest_pipeline,
+// which defines MONAD_ZKVM_GUEST, may include this header.
+#ifndef MONAD_ZKVM_GUEST
+    #error "zkVM guest state3/state.hpp included outside a guest build"
+#endif
 
 #include <category/core/config.hpp>
-
-#include <cstdint>
+#include <category/execution/ethereum/state3/state_interface.hpp>
+#include <zkvm/state/state.hpp>
 
 MONAD_NAMESPACE_BEGIN
 
-class CommitBuilder
+class State final : public zkvm::State
 {
 public:
-    explicit CommitBuilder(uint64_t) {}
+    using zkvm::State::State;
 };
+
+static_assert(StateInterface<State>);
 
 MONAD_NAMESPACE_END

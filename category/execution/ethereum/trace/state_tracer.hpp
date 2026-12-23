@@ -19,6 +19,7 @@
 #include <category/core/config.hpp>
 #include <category/execution/ethereum/state2/state_deltas.hpp>
 #include <category/execution/ethereum/state3/account_state.hpp>
+#include <category/execution/ethereum/trace/tracer_config.h>
 #include <category/vm/evm/traits.hpp>
 
 #include <ankerl/unordered_dense.h>
@@ -45,40 +46,45 @@ namespace trace
     struct PrestateTracer
     {
         explicit PrestateTracer(
-            nlohmann::json &storage, Address const &beneficiary)
+            nlohmann::json &storage, Address const &beneficiary,
+            monad_prestate_tracer_config const config = {})
             : storage_(storage)
             , beneficiary_(beneficiary)
+            , config_(config)
         {
         }
 
-        PrestateTracer(nlohmann::json &, Address const &&) = delete;
+        PrestateTracer(
+            nlohmann::json &, Address const &&,
+            monad_prestate_tracer_config = {}) = delete;
 
         void encode(Map<Address, OriginalAccountState> const &, State &);
 
     private:
         bool retain_beneficiary(State const &state) const;
-        static nlohmann::json
-        account_state_to_json(OriginalAccountState const &, State &);
+        static nlohmann::json account_state_to_json(
+            OriginalAccountState const &, State &,
+            monad_prestate_tracer_config);
         static void state_to_json(
             Map<Address, OriginalAccountState> const &, State &,
-            std::optional<Address> const &, nlohmann::json &);
-        static nlohmann::json state_to_json(
-            Map<Address, OriginalAccountState> const &, State &,
-            std::optional<Address> const &);
+            std::optional<Address> const &, nlohmann::json &,
+            monad_prestate_tracer_config);
         friend void state_to_json(
             Map<Address, OriginalAccountState> const &, State &,
-            std::optional<Address> const &, nlohmann::json &);
-        friend nlohmann::json state_to_json(
-            Map<Address, OriginalAccountState> const &, State &,
-            std::optional<Address> const &);
+            std::optional<Address> const &, nlohmann::json &,
+            monad_prestate_tracer_config);
         nlohmann::json &storage_;
         Address const &beneficiary_;
+        monad_prestate_tracer_config config_;
     };
 
     struct StateDiffTracer
     {
-        explicit StateDiffTracer(nlohmann::json &storage)
+        explicit StateDiffTracer(
+            nlohmann::json &storage,
+            monad_prestate_tracer_config const config = {})
             : storage_(storage)
+            , config_(config)
         {
         }
 
@@ -89,13 +95,16 @@ namespace trace
         StorageDeltas generate_storage_deltas(
             AccountState::StorageMap const &, AccountState::StorageMap const &);
         nlohmann::json &storage_;
+        monad_prestate_tracer_config config_;
     };
 
     struct AccessListTracer
     {
         AccessListTracer(
             nlohmann::json &storage, Address const &sender,
-            Address const &beneficiary, std::optional<Address> const &to,
+            Address const &beneficiary, std::optional<Address> const &to);
+
+        void exclude_authorities(
             std::span<std::optional<Address> const> authorities);
 
         template <Traits traits>
@@ -163,6 +172,10 @@ namespace trace
     // Clear execution-attempt-local tracer state before speculative execution.
     void reset(StateTracer &);
 
+    // Excludes EIP-7702 authorities from an access list trace.
+    void exclude_authorities(
+        StateTracer &, std::span<std::optional<Address> const> authorities);
+
     // Finalise and serialise tracer output after transaction execution, once
     // accepted-frame state has been merged into the visible State view.
     template <Traits traits>
@@ -170,12 +183,16 @@ namespace trace
 
     nlohmann::json state_to_json(
         Map<Address, OriginalAccountState> const &, State &,
-        std::optional<Address> const &);
+        std::optional<Address> const &, monad_prestate_tracer_config = {});
     void state_to_json(
         Map<Address, OriginalAccountState> const &, State &,
-        std::optional<Address> const &, nlohmann::json &);
-    nlohmann::json state_deltas_to_json(StateDeltas const &, State &);
-    void state_deltas_to_json(StateDeltas const &, State &, nlohmann::json &);
+        std::optional<Address> const &, nlohmann::json &,
+        monad_prestate_tracer_config = {});
+    nlohmann::json state_deltas_to_json(
+        StateDeltas const &, State &, monad_prestate_tracer_config = {});
+    void state_deltas_to_json(
+        StateDeltas const &, State &, nlohmann::json &,
+        monad_prestate_tracer_config = {});
 }
 
 MONAD_NAMESPACE_END

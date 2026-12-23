@@ -65,13 +65,28 @@ struct alignas(backtrace_address) stack_backtrace_impl final
             // NOTE: sprintf may call malloc, and is not guaranteed async
             // signal safe. Chances are very good it will be async signal
             // safe for how we're using it here.
-            auto const written = std::min(
-                size_t(::vsnprintf(buffer, sizeof(buffer), fmt, args)),
-                sizeof(buffer));
+            int const formatted =
+                ::vsnprintf(buffer, sizeof(buffer), fmt, args);
+            va_end(args);
+            if (formatted < 0) {
+                return;
+            }
+            // vsnprintf returns the untruncated length. When truncated, the
+            // buffer's last byte holds the terminating NUL, which must not
+            // reach the output: a NUL hides everything after it from readers
+            // that treat the output as a C string (gtest death tests match
+            // their regex on such a string).
+            size_t const written =
+                std::min(size_t(formatted), sizeof(buffer) - 1);
             if (-1 == ::write(fd, buffer, written)) {
                 abort();
             }
-            va_end(args);
+            if (written < size_t(formatted)) {
+                static constexpr char truncated[] = "...";
+                if (-1 == ::write(fd, truncated, sizeof(truncated) - 1)) {
+                    abort();
+                }
+            }
         };
         for (auto const *const address : frames) {
             write("\n%s   %p", indent_buffer, address);

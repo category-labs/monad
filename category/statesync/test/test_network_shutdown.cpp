@@ -34,6 +34,7 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <future>
 #include <memory>
 #include <optional>
 #include <poll.h>
@@ -44,6 +45,7 @@
 #include <sys/un.h>
 #include <thread>
 #include <unistd.h>
+#include <vector>
 
 namespace
 {
@@ -144,6 +146,165 @@ TEST(StateSyncServerNetwork, send_upsert_accepts_every_upsert_type)
     // One type byte plus a uint64 length per record, all still buffered:
     // nothing reaches SEND_BATCH_SIZE.
     EXPECT_EQ(net.obuf.size(), types.size() * (1 + sizeof(uint64_t)));
+}
+
+TEST(StateSyncServerNetwork, blocked_send_returns_on_shutdown)
+{
+    std::filesystem::path const socket_path =
+        unique_socket_path("test_statesync_blocked_send");
+    std::filesystem::remove(socket_path);
+    BOOST_SCOPE_EXIT(&socket_path)
+    {
+        std::filesystem::remove(socket_path);
+    }
+    BOOST_SCOPE_EXIT_END
+
+    int const listen_fd = listen_on(socket_path);
+    BOOST_SCOPE_EXIT(&listen_fd)
+    {
+        close(listen_fd);
+    }
+    BOOST_SCOPE_EXIT_END
+
+    std::optional<monad_statesync_server_network> net;
+    std::thread connect_thread([&]() { net.emplace(socket_path.c_str()); });
+    int const client_fd = accept(listen_fd, nullptr, nullptr);
+    connect_thread.join();
+    ASSERT_GE(client_fd, 0);
+    BOOST_SCOPE_EXIT(&client_fd)
+    {
+        close(client_fd);
+    }
+    BOOST_SCOPE_EXIT_END
+
+    // The peer never reads, and this is far more than the socket buffers.
+    auto const sender = std::async(std::launch::async, [&net] {
+        std::vector<unsigned char> const value(1 << 20, 0xab);
+        for (int i = 0; i < 64; ++i) {
+            monad::statesync_server_send_upsert(
+                &*net,
+                SYNC_TYPE_UPSERT_CODE,
+                nullptr,
+                0,
+                value.data(),
+                value.size());
+        }
+    });
+    EXPECT_EQ(
+        sender.wait_for(std::chrono::milliseconds(200)),
+        std::future_status::timeout);
+
+    net->signal_shutdown();
+    if (sender.wait_for(std::chrono::seconds(10)) !=
+        std::future_status::ready) {
+        ADD_FAILURE() << "send still blocked after shutdown";
+        ::shutdown(client_fd, SHUT_RDWR);
+    }
+
+    // The abandoned send left a partial frame, so the server must close the
+    // connection rather than send anything after it.
+    std::vector<unsigned char> drained(1 << 16);
+    while (true) {
+        pollfd pfd{.fd = client_fd, .events = POLLIN, .revents = 0};
+        ASSERT_EQ(poll(&pfd, 1, 5000), 1)
+            << "connection left open after an abandoned send";
+        ssize_t const n = recv(client_fd, drained.data(), drained.size(), 0);
+        ASSERT_GE(n, 0);
+        if (n == 0) {
+            break;
+        }
+    }
+}
+
+TEST(StateSyncServerNetwork, send_to_closed_peer_does_not_raise_sigpipe)
+{
+    std::filesystem::path const socket_path =
+        unique_socket_path("test_statesync_closed_peer");
+    std::filesystem::remove(socket_path);
+    BOOST_SCOPE_EXIT(&socket_path)
+    {
+        std::filesystem::remove(socket_path);
+    }
+    BOOST_SCOPE_EXIT_END
+
+    int const listen_fd = listen_on(socket_path);
+    BOOST_SCOPE_EXIT(&listen_fd)
+    {
+        close(listen_fd);
+    }
+    BOOST_SCOPE_EXIT_END
+
+    std::optional<monad_statesync_server_network> net;
+    std::thread connect_thread([&]() { net.emplace(socket_path.c_str()); });
+    int const client_fd = accept(listen_fd, nullptr, nullptr);
+    connect_thread.join();
+    ASSERT_GE(client_fd, 0);
+    close(client_fd);
+
+    monad::statesync_server_send_done(
+        &*net, monad_sync_done{.success = true, .prefix = 0, .n = 0});
+    EXPECT_TRUE(net->send_failed);
+}
+
+// A failed send stops sending only until recv reconnects.
+TEST(StateSyncServerNetwork, send_resumes_after_reconnect)
+{
+    std::filesystem::path const socket_path =
+        unique_socket_path("test_statesync_send_resumes");
+    std::filesystem::remove(socket_path);
+    BOOST_SCOPE_EXIT(&socket_path)
+    {
+        std::filesystem::remove(socket_path);
+    }
+    BOOST_SCOPE_EXIT_END
+
+    int const listen_fd = listen_on(socket_path);
+    BOOST_SCOPE_EXIT(&listen_fd)
+    {
+        close(listen_fd);
+    }
+    BOOST_SCOPE_EXIT_END
+
+    std::optional<monad_statesync_server_network> net;
+    std::thread connect_thread([&]() { net.emplace(socket_path.c_str()); });
+    int const first_fd = accept(listen_fd, nullptr, nullptr);
+    connect_thread.join();
+    ASSERT_GE(first_fd, 0);
+    close(first_fd);
+
+    monad::statesync_server_send_done(
+        &*net, monad_sync_done{.success = true, .prefix = 0, .n = 0});
+    ASSERT_TRUE(net->send_failed);
+
+    // The listener is still up, so the reconnect completes without an accept.
+    unsigned char type;
+    EXPECT_EQ(monad::statesync_server_recv(&*net, &type, 1), -1);
+    EXPECT_FALSE(net->send_failed);
+    int const second_fd = accept(listen_fd, nullptr, nullptr);
+    ASSERT_GE(second_fd, 0);
+    BOOST_SCOPE_EXIT(&second_fd)
+    {
+        close(second_fd);
+    }
+    BOOST_SCOPE_EXIT_END
+
+    monad::statesync_server_send_done(
+        &*net, monad_sync_done{.success = true, .prefix = 3, .n = 4});
+    std::array<unsigned char, 1 + sizeof(monad_sync_done)> buf{};
+    size_t received = 0;
+    while (received < buf.size()) {
+        pollfd pfd{.fd = second_fd, .events = POLLIN, .revents = 0};
+        ASSERT_EQ(poll(&pfd, 1, 5000), 1) << "nothing sent after reconnecting";
+        ssize_t const n =
+            recv(second_fd, buf.data() + received, buf.size() - received, 0);
+        ASSERT_GT(n, 0);
+        received += static_cast<size_t>(n);
+    }
+    EXPECT_EQ(buf[0], SYNC_TYPE_DONE);
+    monad_sync_done done;
+    std::memcpy(&done, &buf[1], sizeof(done));
+    EXPECT_EQ(done.prefix, 3);
+    EXPECT_EQ(done.n, 4);
 }
 
 TEST(StateSyncThread, shutdown_via_jthread_stop_token)

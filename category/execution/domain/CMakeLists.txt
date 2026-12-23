@@ -18,11 +18,12 @@ project(monad_domain_execution)
 add_library(
   monad_domain_execution OBJECT
   # domain
-  "chain_id.cpp"
-  "chain_id.hpp"
   "config.hpp"
+  "inputs.hpp"
   "l1_source.cpp"
   "l1_source.hpp"
+  "scan_domain_inputs.cpp"
+  "scan_domain_inputs.hpp"
   "system_transaction.cpp"
   "system_transaction.hpp")
 

@@ -55,6 +55,17 @@ set(THIRD_PARTY_DIR "${PROJECT_SOURCE_DIR}/third_party")
 
 include(cmake/compile_options.cmake)
 
+# Clang's -fsanitize=undefined includes -fsanitize=function, which reads a type
+# signature from the 8 bytes before the target of every indirect call. Code
+# emitted by the VM compiler and libffi trampolines (the OCaml spec VM's
+# callbacks in the compiler tests and fuzzer) have none, and when the target
+# starts a page with nothing readable before it, the check itself faults.
+# GCC has no such check.
+if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_CXX_FLAGS MATCHES
+                                                "-fsanitize=undefined")
+  add_compile_options(-fno-sanitize=function)
+endif()
+
 find_package(Boost REQUIRED COMPONENTS context json CONFIG)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(brotli REQUIRED IMPORTED_TARGET libbrotlienc libbrotlidec)
@@ -152,6 +163,12 @@ option(immer_BUILD_TESTS OFF)
 option(immer_BUILD_EXAMPLES OFF)
 option(immer_BUILD_EXTRAS OFF)
 add_subdirectory("third_party/immer" SYSTEM)
+# immer allocates nodes smaller than their type which trips UBSAN's object-size check.
+target_compile_options(
+  immer
+  INTERFACE
+    "$<$<CXX_COMPILER_ID:Clang>:-fsanitize-ignorelist=${PROJECT_SOURCE_DIR}/category/core/toolchains/ubsan-immer.ignorelist>"
+)
 
 # intx
 add_subdirectory("third_party/intx")
@@ -265,11 +282,7 @@ function(monad_add_test_death target)
                "${ADD_DEATH_TEST_FAIL_REGEX}"
                ${ADD_DEATH_TEST_TEST_PROPERTIES}
                ENVIRONMENT
-               ASAN_OPTIONS=abort_on_error=1
-               ENVIRONMENT
-               UBSAN_OPTIONS=halt_on_error=1,print_stacktrace=1
-               ENVIRONMENT
-               TSAN_OPTIONS=external_symbolizer_path=/usr/bin/llvm-symbolizer)
+    "ASAN_OPTIONS=abort_on_error=1;UBSAN_OPTIONS=halt_on_error=1,print_stacktrace=1;TSAN_OPTIONS=external_symbolizer_path=/usr/bin/llvm-symbolizer")
 endfunction()
 
 # ##############################################################################

@@ -15,32 +15,30 @@
 
 #pragma once
 
-#include <category/core/int.hpp>
+#include <category/core/address.hpp>
 #include <category/core/result.hpp>
 #include <category/execution/domain/config.hpp>
+#include <category/execution/domain/inputs.hpp>
+#include <category/execution/ethereum/core/block.hpp>
+#include <category/execution/ethereum/core/receipt.hpp>
 
 #include <cstdint>
-#include <optional>
+#include <span>
 
 MONAD_DOMAIN_NAMESPACE_BEGIN
 
-// A domain chain ID is 64 bits, and its low NETWORK_CHAIN_ID_BITS are the
-// network chain ID.
-inline constexpr uint8_t NETWORK_CHAIN_ID_BITS = 16;
-inline constexpr uint64_t NETWORK_CHAIN_ID_MASK =
-    (uint64_t{1} << NETWORK_CHAIN_ID_BITS) - 1;
+// Checks the L1 header's logs bloom for the hub address and domain chain ID.
+// If either is absent, the caller can skip reading receipts. A match can
+// be a false positive.
+bool may_have_domain_inputs(
+    BlockHeader const &l1_header, Address const &domain_hub,
+    uint64_t domain_chain_id);
 
-// Private gasless transactions encode the domain in chain_id.
-//
-//   chain_id == network_chain_id:
-//     global transaction, no domain
-//   chain_id < 2^64 && (chain_id & NETWORK_CHAIN_ID_MASK) == network_chain_id:
-//     private gasless transaction, full 64-bit chain_id is the domain id
-//   otherwise:
-//     invalid
-//
-// Asserts that network_chain_id <= NETWORK_CHAIN_ID_MASK.
-Result<std::optional<uint64_t>> domain_from_chain_id(
-    uint256_t const &chain_id, uint256_t const &network_chain_id);
+// Collects inputs for domain_chain_id from the L1 header and DomainHub
+// logs in receipt order. Rejects malformed events for this domain and
+// ignores events for other domains.
+Result<DomainInputs> scan_domain_inputs(
+    BlockHeader const &l1_header, std::span<Receipt const>,
+    Address const &domain_hub, uint64_t domain_chain_id);
 
 MONAD_DOMAIN_NAMESPACE_END

@@ -840,7 +840,7 @@ int main(int const argc, char *argv[])
     bool use_secondary = false;
     uint64_t total_shards = 1;
     uint64_t shard_number = 0;
-    monad_snapshot_format snapshot_format = MONAD_SNAPSHOT_FORMAT_V1;
+    monad_snapshot_format snapshot_format = MONAD_SNAPSHOT_FORMAT_V2;
     std::unordered_map<std::string, monad_snapshot_format> const
         snapshot_format_map{
             {"v0", MONAD_SNAPSHOT_FORMAT_V0},
@@ -904,9 +904,9 @@ int main(int const argc, char *argv[])
             "--snapshot-format,--snapshot_format",
             snapshot_format,
             "Stream layout to write: v0 omits the per-stream header, so the "
-            "dump also restores on binaries that predate it; v1 (default) "
-            "writes a versioned header per stream and restores only on "
-            "binaries that know it; v2 also groups a storage stream by source "
+            "dump also restores on binaries that predate it; v1 writes a "
+            "versioned header per stream and restores only on binaries that "
+            "know it; v2 (default) also groups a storage stream by source "
             "leaf, which lets a page-encoded target restore it without "
             "holding a whole shard, and restores only on binaries that know "
             "grouping; a slot-encoded db has nothing to group and writes v1 "
@@ -1068,6 +1068,7 @@ int main(int const argc, char *argv[])
             monad_db_snapshot_filesystem_write_user_context_create(
                 dump_binary_snapshot.value().c_str(), resolved_version);
         [[maybe_unused]] auto const begin = std::chrono::steady_clock::now();
+        monad_snapshot_format written_format = snapshot_format;
         bool const success = monad_db_dump_snapshot(
             dbname_path.c_str(),
             sq_thread_cpu.value_or(std::numeric_limits<unsigned>::max()),
@@ -1078,7 +1079,8 @@ int main(int const argc, char *argv[])
             total_shards,
             shard_number,
             use_secondary,
-            snapshot_format);
+            snapshot_format,
+            &written_format);
         // Finalize (flush/close the data files and write the checksums) before
         // logging success: destroy asserts on a write/checksum failure, so
         // doing it first keeps a late failure from being preceded by a
@@ -1091,7 +1093,7 @@ int main(int const argc, char *argv[])
             resolved_version,
             dump_binary_snapshot.value(),
             use_secondary,
-            snapshot_format_name(snapshot_format),
+            snapshot_format_name(written_format),
             std::chrono::steady_clock::now() - begin);
         return success == false;
     }

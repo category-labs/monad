@@ -167,7 +167,7 @@ dump_format(monad_snapshot_format const requested, bool const page_encoded)
     if (page_encoded || requested < MONAD_SNAPSHOT_FORMAT_V2) {
         return requested;
     }
-    LOG_WARNING(
+    LOG_INFO(
         "snapshot format v{} groups storage by page, which a slot-encoded db "
         "does not have; writing v1",
         static_cast<int>(requested));
@@ -471,17 +471,9 @@ public:
         unsigned const src_nibbles = node_path.nibble_size();
         MONAD_ASSERT(length_ + 1 + src_nibbles <= buffer_.size() * 2);
 
-        // Append branch nibble
         set_nibble(buffer_.data(), length_, branch);
         ++length_;
-
-        if (src_nibbles == 0) {
-            return;
-        }
-
-        for (unsigned i = 0; i < src_nibbles; ++i) {
-            set_nibble(buffer_.data(), length_ + i, node_path.get(i));
-        }
+        copy_nibbles(buffer_.data(), length_, node_path);
         length_ = static_cast<uint8_t>(length_ + src_nibbles);
     }
 
@@ -804,7 +796,8 @@ bool monad_db_dump_snapshot(
         size_t len, void *user),
     void *const user, unsigned const dump_concurrency_limit,
     uint64_t const total_shards, uint64_t const shard_number,
-    bool const dump_from_secondary, monad_snapshot_format const format)
+    bool const dump_from_secondary, monad_snapshot_format const format,
+    monad_snapshot_format *const written_format)
 {
     using namespace monad;
     using namespace monad::mpt;
@@ -837,7 +830,11 @@ bool monad_db_dump_snapshot(
 
     bool const page_encoded =
         db.state_machine_type() == state_machine_kind::monad;
-    SnapshotStreamWriter writer{write, user, dump_format(format, page_encoded)};
+    monad_snapshot_format const written = dump_format(format, page_encoded);
+    if (written_format != nullptr) {
+        *written_format = written;
+    }
+    SnapshotStreamWriter writer{write, user, written};
     for (uint64_t b = block < 256 ? 0 : block - 255; b <= block; ++b) {
         uint64_t const header_shard = block - b;
         if (header_shard % total_shards != shard_number) {

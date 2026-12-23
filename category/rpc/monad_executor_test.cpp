@@ -28,6 +28,7 @@
 #include <category/core/runtime/uint256.hpp>
 #include <category/execution/ethereum/block_hash_history.hpp>
 #include <category/execution/ethereum/chain/blob_schedule.hpp>
+#include <category/execution/ethereum/chain/chain.hpp>
 #include <category/execution/ethereum/chain/chain_config.h>
 #include <category/execution/ethereum/chain/ethereum_mainnet.hpp>
 #include <category/execution/ethereum/core/account.hpp>
@@ -62,6 +63,7 @@
 #include <category/execution/ethereum/trace/rlp/call_frame_rlp.hpp>
 #include <category/execution/ethereum/trace/state_tracer.hpp>
 #include <category/execution/ethereum/trace/tracer_config.h>
+#include <category/execution/monad/chain/chain_factory.hpp>
 #include <category/execution/monad/chain/monad_chain.hpp>
 #include <category/execution/monad/chain/monad_devnet.hpp>
 #include <category/mpt/db.hpp>
@@ -134,8 +136,14 @@ namespace
     constexpr size_t simulate_max_blocks = 256;
     constexpr size_t simulate_max_output_size = 1024 * 1024; // 1 MB
     constexpr size_t call_tracer_max_size = 1024 * 1024; // 1 MB
+    constexpr monad_prestate_tracer_config prestate_tracer_config{};
     constexpr bytes32_t transfer_sig =
         abi_encode_event_signature("Transfer(address,address,uint256)");
+
+    uint256_t const devnet_chain_id =
+        make_chain(CHAIN_CONFIG_MONAD_DEVNET)->get_chain_id();
+    uint256_t const mainnet_chain_id =
+        make_chain(CHAIN_CONFIG_ETHEREUM_MAINNET)->get_chain_id();
 
     using DevnetTraits = MonadTraits<MONAD_NEXT>;
 
@@ -222,12 +230,33 @@ namespace
 
     auto create_executor(std::string const &dbname)
     {
-        monad_executor_pool_config const conf = {1, 2, max_timeout, 1000};
+        monad_executor_pool_config const conf = {
+            1, 2, max_timeout, max_timeout, 1000};
         unsigned const tx_exec_num_fibers = 10;
         return monad_executor_create(
             conf,
             conf,
             conf,
+            tx_exec_num_fibers,
+            node_lru_max_mem,
+            dbname.c_str());
+    }
+
+    auto create_executor_with_timeouts(
+        std::string const &dbname, unsigned const short_execution_timeout_ms,
+        unsigned const long_execution_timeout_ms)
+    {
+        monad_executor_pool_config const short_conf = {
+            1, 2, max_timeout, short_execution_timeout_ms, 1000};
+        monad_executor_pool_config const long_conf = {
+            1, 2, max_timeout, long_execution_timeout_ms, 1000};
+        monad_executor_pool_config const block_conf = {
+            1, 2, max_timeout, max_timeout, 1000};
+        unsigned const tx_exec_num_fibers = 10;
+        return monad_executor_create(
+            short_conf,
+            long_conf,
+            block_conf,
             tx_exec_num_fibers,
             node_lru_max_mem,
             dbname.c_str());
@@ -294,7 +323,7 @@ namespace
             std::filesystem::remove(dbname);
         }
 
-        void test_transfer_call_with_trace(bool gas_specified);
+        void test_transfer_call_with_trace();
     };
 
     // Slot-encoded db (the common case) for the bulk of TEST_F tests.
@@ -352,8 +381,7 @@ namespace
     }
 
     template <class Machine>
-    void EthCallEncodingFixture<Machine>::test_transfer_call_with_trace(
-        bool const gas_specified)
+    void EthCallEncodingFixture<Machine>::test_transfer_call_with_trace()
     {
         for (uint64_t i = 0; i < 256; ++i) {
             commit_sequential(
@@ -414,7 +442,7 @@ namespace
             (void *)&ctx,
             CALL_TRACER,
             call_tracer_max_size,
-            gas_specified);
+            prestate_tracer_config);
         f.get();
 
         EXPECT_EQ(
@@ -446,9 +474,11 @@ namespace
             .from = from,
             .to = ADDR_B,
             .value = 0x10000,
-            .gas = gas_specified ? tx.gas_limit : MONAD_ETH_CALL_LOW_GAS_LIMIT,
-            .gas_used =
-                gas_specified ? tx.gas_limit : MONAD_ETH_CALL_LOW_GAS_LIMIT,
+            // The executor runs the call with the transaction's gas limit
+            // as-is, whether or not the client specified one: calls are
+            // bounded by the pool's execution timeout, not by a gas clamp.
+            .gas = tx.gas_limit,
+            .gas_used = tx.gas_limit,
             .status = CallStatus::Success,
             .depth = 0,
             .logs = std::move(expected_logs),
@@ -492,7 +522,10 @@ TEST_F(EthCallFixture, simple_success_call)
         0x5353535353535353535353535353535353535353_address};
 
     Transaction const tx{
-        .gas_limit = 100000u, .to = to, .type = TransactionType::eip1559};
+        .sc = {.chain_id = devnet_chain_id},
+        .gas_limit = 100000u,
+        .to = to,
+        .type = TransactionType::eip1559};
     BlockHeader const header{.number = 256};
 
     commit_sequential(tdb, StateDeltas({}), {}, header);
@@ -521,7 +554,7 @@ TEST_F(EthCallFixture, simple_success_call)
         (void *)&ctx,
         NOOP_TRACER,
         call_tracer_max_size,
-        true);
+        prestate_tracer_config);
     f.get();
 
     EXPECT_EQ(ctx.result->status_code, std::to_underlying(CallStatus::Success));
@@ -544,12 +577,16 @@ TEST_F(EthCallFixture, destroy_with_queued_calls)
     static constexpr auto to{
         0x5353535353535353535353535353535353535353_address};
 
-    // PUSH0 PUSH0 REVERT: every call reverts in the low gas pool and is
-    // retried in the high gas pool.
-    byte_string const code{0x5f, 0x5f, 0xfd};
+    // A bounded loop long enough to reach the VM's amortized deadline check
+    // (PUSH2 512; JUMPDEST; PUSH1 1; SWAP1; SUB; DUP1; PUSH1 3; JUMPI; STOP).
+    // With a zero execution budget in the short pool every call is cancelled
+    // there and resubmitted to the long pool, so destruction has to drain
+    // calls queued in both pools.
+    byte_string const code = 0x6102005b600190038060035700_bytes;
     auto const code_hash = to_bytes(keccak256(code));
     Transaction const tx{
-        .gas_limit = 2 * MONAD_ETH_CALL_LOW_GAS_LIMIT,
+        .sc = {.chain_id = devnet_chain_id},
+        .gas_limit = 9'000'000,
         .to = to,
         .type = TransactionType::eip1559};
     BlockHeader const header{.number = 256};
@@ -571,7 +608,8 @@ TEST_F(EthCallFixture, destroy_with_queued_calls)
         to_vec(rlp::encode_address(std::make_optional(from)));
     auto const rlp_block_id = to_vec(rlp_finalized_id);
 
-    auto *executor = create_executor(dbname.string());
+    auto *executor =
+        create_executor_with_timeouts(dbname.string(), 0, max_timeout);
     auto *state_override = monad_state_override_create();
 
     std::array<callback_context, 32> ctxs{};
@@ -589,13 +627,13 @@ TEST_F(EthCallFixture, destroy_with_queued_calls)
             (void *)&ctx,
             NOOP_TRACER,
             call_tracer_max_size,
-            false);
+            prestate_tracer_config);
     }
     monad_executor_destroy(executor);
 
     for (auto const &ctx : ctxs) {
         EXPECT_EQ(
-            ctx.result->status_code, std::to_underlying(CallStatus::Revert));
+            ctx.result->status_code, std::to_underlying(CallStatus::Success));
     }
 
     monad_state_override_destroy(state_override);
@@ -613,6 +651,7 @@ TEST_F(EthCallFixture, insufficient_balance)
         0x5353535353535353535353535353535353535353_address};
 
     Transaction const tx{
+        .sc = {.chain_id = devnet_chain_id},
         .gas_limit = 100000u,
         .value = 1000000000000,
         .to = to,
@@ -645,7 +684,7 @@ TEST_F(EthCallFixture, insufficient_balance)
         (void *)&ctx,
         NOOP_TRACER,
         call_tracer_max_size,
-        true);
+        prestate_tracer_config);
     f.get();
 
     EXPECT_TRUE(
@@ -671,7 +710,10 @@ TEST_F(EthCallFixture, on_proposed_block)
         0x5353535353535353535353535353535353535353_address};
 
     Transaction const tx{
-        .gas_limit = 100000u, .to = to, .type = TransactionType::eip1559};
+        .sc = {.chain_id = devnet_chain_id},
+        .gas_limit = 100000u,
+        .to = to,
+        .type = TransactionType::eip1559};
     BlockHeader const header{.number = 256};
 
     commit_simple(tdb, StateDeltas({}), {}, bytes32_t{256}, header);
@@ -701,7 +743,7 @@ TEST_F(EthCallFixture, on_proposed_block)
         (void *)&ctx,
         NOOP_TRACER,
         call_tracer_max_size,
-        true);
+        prestate_tracer_config);
     f.get();
 
     EXPECT_EQ(ctx.result->status_code, std::to_underlying(CallStatus::Success));
@@ -791,7 +833,7 @@ TEST_F(EthCallFixture, eth_call_slot_number)
         (void *)&ctx,
         NOOP_TRACER,
         call_tracer_max_size,
-        true);
+        prestate_tracer_config);
     f.get();
 
     ASSERT_TRUE(
@@ -836,6 +878,7 @@ TEST_F(EthCallFixture, blockhash_before_fork)
     evm_as::compile(eb, bytecode);
 
     Transaction const tx{
+        .sc = {.chain_id = devnet_chain_id},
         .gas_limit = 100000u,
         .to = std::nullopt,
         .type = TransactionType::eip1559,
@@ -869,7 +912,7 @@ TEST_F(EthCallFixture, blockhash_before_fork)
         (void *)&ctx,
         NOOP_TRACER,
         call_tracer_max_size,
-        true);
+        prestate_tracer_config);
     f.get();
 
     EXPECT_EQ(ctx.result->status_code, std::to_underlying(CallStatus::Success));
@@ -911,6 +954,7 @@ TEST_F(EthCallFixture, failed_to_read)
     ASSERT_TRUE(evm_as::validate(eb));
     evm_as::compile(eb, bytecode);
     Transaction const tx{
+        .sc = {.chain_id = devnet_chain_id},
         .gas_limit = 100000u,
         .to = std::nullopt,
         .type = TransactionType::eip1559,
@@ -943,7 +987,7 @@ TEST_F(EthCallFixture, failed_to_read)
         (void *)&ctx,
         NOOP_TRACER,
         call_tracer_max_size,
-        true);
+        prestate_tracer_config);
     f.get();
 
     EXPECT_EQ(
@@ -997,7 +1041,7 @@ TEST_F(EthCallFixture, contract_deployment_success)
         (void *)&ctx,
         NOOP_TRACER,
         call_tracer_max_size,
-        true);
+        prestate_tracer_config);
     f.get();
 
     byte_string const deployed_code_bytes =
@@ -1078,7 +1122,7 @@ TEST_F(EthCallFixture, assertion_exception_depth1)
         (void *)&ctx,
         NOOP_TRACER,
         call_tracer_max_size,
-        true);
+        prestate_tracer_config);
     f.get();
 
     EXPECT_EQ(
@@ -1140,6 +1184,7 @@ TEST_F(EthCallFixture, assertion_exception_depth2)
         BlockHeader{.number = 0});
 
     Transaction const tx{
+        .sc = {.chain_id = devnet_chain_id},
         .gas_limit = 1'000'000u,
         .value = 1,
         .to = addr2,
@@ -1172,7 +1217,7 @@ TEST_F(EthCallFixture, assertion_exception_depth2)
         (void *)&ctx,
         NOOP_TRACER,
         call_tracer_max_size,
-        true);
+        prestate_tracer_config);
     f.get();
 
     EXPECT_EQ(
@@ -1255,7 +1300,7 @@ TEST_F(EthCallFixture, state_override_oversized_code_fails_gracefully)
         (void *)&ctx,
         NOOP_TRACER,
         call_tracer_max_size,
-        true);
+        prestate_tracer_config);
     f.get();
 
     EXPECT_EQ(
@@ -1317,7 +1362,7 @@ TEST_F(EthCallFixture, loop_out_of_gas)
         (void *)&ctx,
         NOOP_TRACER,
         call_tracer_max_size,
-        true);
+        prestate_tracer_config);
     f.get();
 
     EXPECT_TRUE(
@@ -1436,7 +1481,7 @@ TEST_F(EthCallFixture, expensive_read_out_of_gas)
         (void *)&ctx,
         NOOP_TRACER,
         call_tracer_max_size,
-        true);
+        prestate_tracer_config);
     f.get();
 
     EXPECT_TRUE(
@@ -1498,7 +1543,7 @@ TEST_F(EthCallFixture, from_contract_account)
         (void *)&ctx,
         NOOP_TRACER,
         call_tracer_max_size,
-        true);
+        prestate_tracer_config);
     f.get();
 
     EXPECT_TRUE(
@@ -1578,7 +1623,7 @@ TEST_F(EthCallFixture, concurrent_eth_calls)
             (void *)ctx.get(),
             NOOP_TRACER,
             call_tracer_max_size,
-            true);
+            prestate_tracer_config);
     }
 
     for (auto [ctx, f, state_override] :
@@ -1601,12 +1646,200 @@ TEST_F(EthCallFixture, concurrent_eth_calls)
 
 TEST_F(EthCallFixture, transfer_success_with_call_trace)
 {
-    test_transfer_call_with_trace(true);
+    test_transfer_call_with_trace();
 }
 
-TEST_F(EthCallFixture, transfer_success_with_trace_unspecified_gas)
+namespace
 {
-    test_transfer_call_with_trace(false);
+    // Shared setup for the timeout tests: a funded sender, a recipient, a
+    // contract that loops forever (JUMPDEST PUSH0 JUMP) bounded only by
+    // gas, and a contract that runs a bounded counting loop of a few
+    // thousand opcodes (enough to guarantee the VM's amortized deadline
+    // check fires) and then stops.
+    constexpr auto TIMEOUT_LOOP_ADDR =
+        0x00000000000000000000000000000000100b100b_address;
+    constexpr auto BOUNDED_LOOP_ADDR =
+        0x00000000000000000000000000000000200b200b_address;
+
+    template <class Fixture>
+    BlockHeader commit_timeout_test_state(Fixture &fix)
+    {
+        for (uint64_t i = 0; i < 256; ++i) {
+            commit_sequential(
+                fix.tdb, StateDeltas({}), {}, BlockHeader{.number = i});
+        }
+
+        BlockHeader const header{.number = 256};
+        auto const loop_code = 0x5b5f56_bytes;
+        auto const loop_code_hash = to_bytes(keccak256(loop_code));
+        // PUSH2 512; JUMPDEST; PUSH1 1; SWAP1; SUB; DUP1; PUSH1 3; JUMPI;
+        // STOP — counts 512 iterations (~3.5k opcodes) and returns.
+        auto const bounded_loop_code = 0x6102005b600190038060035700_bytes;
+        auto const bounded_loop_code_hash =
+            to_bytes(keccak256(bounded_loop_code));
+
+        commit_sequential(
+            fix.tdb,
+            StateDeltas(
+                {{ADDR_A,
+                  StateDelta{
+                      .account =
+                          {std::nullopt,
+                           Account{
+                               .balance = std::numeric_limits<uint256_t>::max(),
+                               .code_hash = NULL_HASH,
+                               .nonce = 0x0}}}},
+                 {ADDR_B,
+                  StateDelta{
+                      .account =
+                          {std::nullopt,
+                           Account{.balance = 0, .code_hash = NULL_HASH}}}},
+                 {TIMEOUT_LOOP_ADDR,
+                  StateDelta{
+                      .account =
+                          {std::nullopt,
+                           Account{
+                               .balance = 0, .code_hash = loop_code_hash}}}},
+                 {BOUNDED_LOOP_ADDR,
+                  StateDelta{
+                      .account =
+                          {std::nullopt,
+                           Account{
+                               .balance = 0,
+                               .code_hash = bounded_loop_code_hash}}}}}),
+            Code{
+                {loop_code_hash, monad::vm::make_shared_intercode(loop_code)},
+                {bounded_loop_code_hash,
+                 monad::vm::make_shared_intercode(bounded_loop_code)}},
+            header);
+        return header;
+    }
+
+    monad_executor_result const *submit_and_wait(
+        monad_executor *const executor, Transaction const &tx,
+        BlockHeader const &header, callback_context &ctx)
+    {
+        auto const rlp_tx = to_vec(rlp::encode_transaction(tx));
+        auto const rlp_header = to_vec(rlp::encode_block_header(header));
+        auto const rlp_sender =
+            to_vec(rlp::encode_address(std::make_optional(ADDR_A)));
+        auto const rlp_block_id = to_vec(rlp_finalized_id);
+
+        auto *state_override = monad_state_override_create();
+        boost::fibers::future<void> f = ctx.promise.get_future();
+
+        monad_executor_eth_call_submit(
+            executor,
+            CHAIN_CONFIG_MONAD_DEVNET,
+            to_byte_view(rlp_tx),
+            to_byte_view(rlp_header),
+            to_byte_view(rlp_sender),
+            header.number,
+            to_byte_view(rlp_block_id),
+            state_override,
+            complete_callback,
+            (void *)&ctx,
+            NOOP_TRACER,
+            call_tracer_max_size,
+            prestate_tracer_config);
+        f.get();
+
+        monad_state_override_destroy(state_override);
+        return ctx.result;
+    }
+}
+
+TEST_F(EthCallFixture, queue_timeout_reported_when_expired_at_pickup)
+{
+    auto const header = commit_timeout_test_state(*this);
+
+    // Zero queue budget in the short pool: the call is picked up with its
+    // queue wait already over the limit and is rejected with the queue
+    // timeout error, without executing and without escalating (the
+    // effectively unlimited execution budgets never come into play).
+    monad_executor_pool_config const short_conf = {1, 2, 0, max_timeout, 1000};
+    monad_executor_pool_config const default_conf = {
+        1, 2, max_timeout, max_timeout, 1000};
+    auto *executor = monad_executor_create(
+        short_conf,
+        default_conf,
+        default_conf,
+        10,
+        node_lru_max_mem,
+        dbname.string().c_str());
+
+    Transaction const tx{
+        .max_fee_per_gas = 1,
+        .gas_limit = 9'000'000u,
+        .value = 0x10000,
+        .to = ADDR_B,
+    };
+
+    callback_context ctx;
+    auto const *result = submit_and_wait(executor, tx, header, ctx);
+
+    EXPECT_EQ(result->status_code, std::to_underlying(CallStatus::Rejected));
+    ASSERT_NE(result->message, nullptr);
+    EXPECT_STREQ(
+        result->message,
+        "failure to execute eth_call: queuing time exceeded timeout "
+        "threshold");
+
+    monad_executor_destroy(executor);
+}
+
+TEST_F(EthCallFixture, timeout_in_short_pool_escalates_to_long_pool)
+{
+    auto const header = commit_timeout_test_state(*this);
+
+    // Zero execution budget in the short pool, effectively unlimited in the
+    // long pool, against a bounded loop long enough to hit the VM's
+    // deadline check: the call is cancelled mid-run in the short pool,
+    // escalates, and must then succeed, not fail with a timeout.
+    auto *executor =
+        create_executor_with_timeouts(dbname.string(), 0, max_timeout);
+
+    Transaction const tx{
+        .max_fee_per_gas = 1,
+        .gas_limit = 9'000'000u,
+        .to = BOUNDED_LOOP_ADDR,
+    };
+
+    callback_context ctx;
+    auto const *result = submit_and_wait(executor, tx, header, ctx);
+
+    EXPECT_EQ(result->status_code, std::to_underlying(CallStatus::Success));
+    EXPECT_GT(result->gas_used, 21000);
+
+    monad_executor_destroy(executor);
+}
+
+TEST_F(EthCallFixture, execution_cancelled_by_deadline_mid_run)
+{
+    auto const header = commit_timeout_test_state(*this);
+
+    // 150ms execution budget per pool against a contract that loops for far
+    // longer than that if not cancelled: the VM's deadline check must abort
+    // execution mid-run in the short pool, the escalated attempt must abort
+    // again in the long pool, and the timeout is reported. The test
+    // completing at all (in well under a second, not minutes) demonstrates
+    // the mid-execution cancellation.
+    auto *executor = create_executor_with_timeouts(dbname.string(), 150, 150);
+
+    Transaction const tx{
+        .max_fee_per_gas = 1,
+        .gas_limit = 50'000'000'000u,
+        .to = TIMEOUT_LOOP_ADDR,
+    };
+
+    callback_context ctx;
+    auto const *result = submit_and_wait(executor, tx, header, ctx);
+
+    EXPECT_EQ(result->status_code, std::to_underlying(CallStatus::Rejected));
+    ASSERT_NE(result->message, nullptr);
+    EXPECT_STREQ(result->message, "execution timeout");
+
+    monad_executor_destroy(executor);
 }
 
 TEST_F(EthCallFixture, call_trace_with_logs)
@@ -1720,7 +1953,7 @@ TEST_F(EthCallFixture, call_trace_with_logs)
         (void *)&ctx,
         CALL_TRACER,
         call_tracer_max_size,
-        true);
+        prestate_tracer_config);
     f.get();
 
     EXPECT_TRUE(
@@ -1901,7 +2134,7 @@ TEST_F(EthCallFixture, static_precompile_OOG_with_call_trace)
         (void *)&ctx,
         CALL_TRACER,
         call_tracer_max_size,
-        true);
+        prestate_tracer_config);
     f.get();
 
     EXPECT_TRUE(
@@ -2023,7 +2256,7 @@ TEST_F(EthCallFixture, point_evaluation_precompile_with_call_trace)
         (void *)&ctx,
         CALL_TRACER,
         call_tracer_max_size,
-        true);
+        prestate_tracer_config);
     f.get();
 
     ASSERT_EQ(ctx.result->status_code, std::to_underlying(CallStatus::Success))
@@ -2113,7 +2346,7 @@ TEST_F(EthCallFixture, transfer_success_with_state_trace)
             (void *)&prestate_ctx,
             PRESTATE_TRACER,
             call_tracer_max_size,
-            true);
+            prestate_tracer_config);
         f.get();
 
         ASSERT_EQ(
@@ -2156,9 +2389,9 @@ TEST_F(EthCallFixture, transfer_success_with_state_trace)
             state_override,
             complete_callback,
             (void *)&statediff_ctx,
-            STATEDIFF_TRACER,
+            PRESTATE_TRACER,
             call_tracer_max_size,
-            true);
+            {.diff_mode = true});
         f.get();
 
         ASSERT_EQ(
@@ -2248,7 +2481,7 @@ TEST_F(EthCallFixture, contract_deployment_success_with_state_trace)
             (void *)&prestate_ctx,
             PRESTATE_TRACER,
             call_tracer_max_size,
-            true);
+            prestate_tracer_config);
         f.get();
 
         ASSERT_TRUE(
@@ -2287,9 +2520,9 @@ TEST_F(EthCallFixture, contract_deployment_success_with_state_trace)
             state_override,
             complete_callback,
             (void *)&statediff_ctx,
-            STATEDIFF_TRACER,
+            PRESTATE_TRACER,
             call_tracer_max_size,
-            true);
+            {.diff_mode = true});
         f.get();
 
         ASSERT_TRUE(
@@ -2310,6 +2543,7 @@ TEST_F(EthCallFixture, contract_deployment_success_with_state_trace)
                 "0xbd770416a3345f91e4b34576cb804a576fa48eb1": {
                     "balance": "0x0",
                     "code": "0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe03601600081602082378035828234f58015156039578182fd5b8082525050506014600cf3",
+                    "codeHash": "0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989",
                     "nonce": 1
                 }
             },
@@ -2433,7 +2667,8 @@ TEST_F(EthCallFixture, trace_block_with_prestate)
             -1,
             complete_callback,
             (void *)&prestate_ctx,
-            PRESTATE_TRACER);
+            PRESTATE_TRACER,
+            prestate_tracer_config);
         f.get();
 
         ASSERT_TRUE(
@@ -2492,7 +2727,8 @@ TEST_F(EthCallFixture, trace_block_with_prestate)
             -1,
             complete_callback,
             (void *)&statediff_ctx,
-            STATEDIFF_TRACER);
+            PRESTATE_TRACER,
+            {.diff_mode = true});
         f.get();
 
         ASSERT_TRUE(
@@ -2659,7 +2895,8 @@ TEST_F(EthCallFixture, trace_block_slot_number)
         -1,
         complete_callback,
         (void *)&ctx,
-        STATEDIFF_TRACER);
+        PRESTATE_TRACER,
+        {.diff_mode = true});
     f.get();
 
     ASSERT_TRUE(
@@ -2678,6 +2915,167 @@ TEST_F(EthCallFixture, trace_block_slot_number)
     auto const stored =
         from_hex<bytes32_t>(storage.begin().value().get<std::string>()).value();
     EXPECT_EQ(stored, store_be_as<bytes32_t>(uint256_t{round}));
+
+    monad_executor_destroy(executor);
+}
+
+// The transactions of a traced block execute on fibers spread across the
+// trace thread pool, and share a single lazy block hash buffer, so BLOCKHASH
+// lookups must be safe to perform concurrently. Run under TSAN to detect races.
+TEST_F(EthCallFixture, trace_block_concurrent_blockhash)
+{
+    static constexpr Address ADDR_A =
+        0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa_address;
+    // Block 255 is the parent of the traced block, whose hash EIP-2935 serves
+    // from state, so it is excluded to force every lookup through the buffer.
+    static constexpr uint64_t num_blockhash_blocks = 255;
+    static constexpr size_t num_transactions = 32;
+
+    // Stores XOR(BLOCKHASH(0), ..., BLOCKHASH(254)) under the CALLER key.
+    using namespace monad::vm::utils;
+    auto eb = evm_as::latest();
+    eb.push0();
+    for (uint64_t b = 0; b < num_blockhash_blocks; ++b) {
+        eb.push(b).blockhash().xor_();
+    }
+    eb.caller().sstore().stop();
+    std::vector<uint8_t> compiled{};
+    ASSERT_TRUE(evm_as::validate(eb));
+    evm_as::compile(eb, compiled);
+
+    byte_string const contract_code{compiled.data(), compiled.size()};
+    auto const contract_code_hash = to_bytes(keccak256(contract_code));
+    auto const contract_icode = vm::make_shared_intercode(contract_code);
+
+    commit_sequential(
+        tdb,
+        StateDeltas(
+            {{ADDR_A,
+              StateDelta{
+                  .account =
+                      {std::nullopt,
+                       Account{
+                           .balance = 0, .code_hash = contract_code_hash}}}}}),
+        Code{{contract_code_hash, contract_icode}},
+        BlockHeader{.number = 0});
+
+    for (uint64_t i = 1; i < 255; ++i) {
+        commit_sequential(tdb, StateDeltas({}), {}, BlockHeader{.number = i});
+    }
+
+    MonadDevnet const devnet;
+    std::vector<Transaction> transactions;
+    std::vector<Address> senders;
+    StateDeltas senders_state{};
+    for (size_t i = 0; i < num_transactions; ++i) {
+        Transaction tx;
+        tx.gas_limit = 1'000'000u;
+        tx.nonce = i + 1;
+        tx.to = ADDR_A;
+        tx.sc = SignatureAndChain{{1, 1, 1}, devnet.get_chain_id()};
+        auto const sender = recover_sender(tx);
+        ASSERT_TRUE(sender.has_value());
+        senders_state.emplace(
+            *sender,
+            StateDelta{
+                .account = {
+                    std::nullopt,
+                    Account{
+                        .balance = std::numeric_limits<uint256_t>::max(),
+                        .nonce = tx.nonce}}});
+        senders.push_back(*sender);
+        transactions.push_back(std::move(tx));
+    }
+    ASSERT_EQ(senders_state.size(), num_transactions);
+
+    commit_sequential(
+        tdb,
+        StateDeltas(std::move(senders_state)),
+        {},
+        BlockHeader{.number = 255});
+
+    BlockHeader const header{.number = 256};
+    std::vector<Receipt> const receipts(
+        num_transactions, Receipt{.status = 1, .gas_used = 20000u});
+    std::vector<std::vector<CallFrame>> const call_frames(num_transactions);
+    commit_sequential(
+        tdb,
+        StateDeltas({}),
+        {},
+        header,
+        receipts,
+        call_frames,
+        senders,
+        transactions);
+
+    bytes32_t expected{};
+    for (uint64_t b = 0; b < num_blockhash_blocks; ++b) {
+        tdb.set_block_and_prefix(b);
+        bytes32_t const h = to_bytes(
+            keccak256(rlp::encode_block_header(tdb.read_eth_header())));
+        for (size_t j = 0; j < sizeof(bytes32_t); ++j) {
+            expected.bytes[j] ^= h.bytes[j];
+        }
+    }
+
+    auto const rlp_header = to_vec(rlp::encode_block_header(header));
+    auto const rlp_block_id = to_vec(rlp_finalized_id);
+    auto const rlp_parent_id = to_vec(rlp::encode_bytes32(bytes32_t{255}));
+    auto const rlp_grandparent_id = to_vec(rlp::encode_bytes32(bytes32_t{254}));
+
+    // Several trace threads, so that transaction fibers run in parallel.
+    monad_executor_pool_config const conf = {
+        1, 2, max_timeout, max_timeout, 1000};
+    monad_executor_pool_config const block_conf = {
+        4, 2, max_timeout, max_timeout, 1000};
+    auto *executor = monad_executor_create(
+        conf,
+        conf,
+        block_conf,
+        /*tx_exec_num_fibers=*/16,
+        node_lru_max_mem,
+        dbname.c_str());
+
+    struct callback_context ctx;
+    boost::fibers::future<void> f = ctx.promise.get_future();
+    monad_executor_run_transactions(
+        executor,
+        CHAIN_CONFIG_MONAD_DEVNET,
+        to_byte_view(rlp_header),
+        header.number,
+        to_byte_view(rlp_block_id),
+        to_byte_view(rlp_parent_id),
+        to_byte_view(rlp_grandparent_id),
+        -1,
+        complete_callback,
+        (void *)&ctx,
+        PRESTATE_TRACER,
+        {.diff_mode = true});
+    f.get();
+
+    ASSERT_EQ(ctx.result->status_code, std::to_underlying(CallStatus::Success));
+
+    std::vector<uint8_t> const encoded_trace(
+        ctx.result->encoded_trace,
+        ctx.result->encoded_trace + ctx.result->encoded_trace_len);
+    auto const trace_json = nlohmann::json::from_cbor(encoded_trace);
+
+    ASSERT_EQ(trace_json.size(), num_transactions);
+    for (size_t i = 0; i < num_transactions; ++i) {
+        auto const &storage =
+            trace_json[i]["result"]["post"]
+                      ["0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]["storage"];
+        ASSERT_EQ(storage.size(), 1);
+        bytes32_t expected_key{};
+        std::memcpy(
+            expected_key.bytes + sizeof(bytes32_t) - sizeof(Address),
+            senders[i].bytes,
+            sizeof(Address));
+        EXPECT_EQ(from_hex<bytes32_t>(storage.begin().key()), expected_key);
+        EXPECT_EQ(
+            from_hex<bytes32_t>(storage.begin().value().get<std::string>()),
+            expected);
+    }
 
     monad_executor_destroy(executor);
 }
@@ -2792,7 +3190,8 @@ TEST_F(EthCallFixture, trace_transaction_with_prestate)
             0,
             complete_callback,
             (void *)&prestate_ctx_1,
-            PRESTATE_TRACER);
+            PRESTATE_TRACER,
+            prestate_tracer_config);
         f_1.get();
 
         ASSERT_TRUE(
@@ -2831,7 +3230,8 @@ TEST_F(EthCallFixture, trace_transaction_with_prestate)
             1,
             complete_callback,
             (void *)&prestate_ctx_2,
-            PRESTATE_TRACER);
+            PRESTATE_TRACER,
+            prestate_tracer_config);
         f_2.get();
 
         ASSERT_TRUE(
@@ -2873,7 +3273,8 @@ TEST_F(EthCallFixture, trace_transaction_with_prestate)
             0,
             complete_callback,
             (void *)&statediff_ctx_1,
-            STATEDIFF_TRACER);
+            PRESTATE_TRACER,
+            {.diff_mode = true});
         f_1.get();
 
         ASSERT_TRUE(
@@ -2925,7 +3326,8 @@ TEST_F(EthCallFixture, trace_transaction_with_prestate)
             1,
             complete_callback,
             (void *)&statediff_ctx_2,
-            STATEDIFF_TRACER);
+            PRESTATE_TRACER,
+            {.diff_mode = true});
         f_2.get();
 
         ASSERT_TRUE(
@@ -2964,6 +3366,156 @@ TEST_F(EthCallFixture, trace_transaction_with_prestate)
         EXPECT_EQ(
             nlohmann::json::parse(expected_2),
             nlohmann::json::from_cbor(encoded_state_diff_trace_2));
+    }
+
+    monad_executor_destroy(executor);
+}
+
+TEST_F(EthCallFixture, prestate_disable_code)
+{
+    // sstore(0, 1), so the statediff tracer reports the contract too.
+    static constexpr Address contract =
+        0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa_address;
+    byte_string const code = 0x6001600055_bytes;
+    auto const code_hash = to_bytes(keccak256(code));
+
+    Transaction const tx{
+        .sc = SignatureAndChain{{1, 1, 1}, devnet_chain_id},
+        .nonce = 1,
+        .gas_limit = 200'000,
+        .to = contract,
+    };
+    auto const sender = recover_sender(tx);
+    ASSERT_TRUE(sender.has_value());
+
+    commit_sequential(
+        tdb,
+        StateDeltas{
+            {contract,
+             StateDelta{
+                 .account =
+                     {std::nullopt,
+                      Account{.code_hash = code_hash, .nonce = 1}}}},
+            {*sender,
+             StateDelta{
+                 .account =
+                     {std::nullopt,
+                      Account{
+                          .balance = std::numeric_limits<uint256_t>::max(),
+                          .nonce = tx.nonce}}}}},
+        Code{{code_hash, vm::make_shared_intercode(code)}},
+        BlockHeader{.number = 0});
+
+    BlockHeader const header{.number = 1};
+    std::vector<Transaction> const transactions{tx};
+    std::vector<Address> const senders{*sender};
+    std::vector<Receipt> const receipts{
+        Receipt{.status = 1, .gas_used = 50'000}};
+    std::vector<std::vector<CallFrame>> const call_frames(transactions.size());
+    commit_sequential(
+        tdb,
+        StateDeltas{},
+        {},
+        header,
+        receipts,
+        call_frames,
+        senders,
+        transactions);
+
+    auto const rlp_header = to_vec(rlp::encode_block_header(header));
+    auto const rlp_block_id = to_vec(rlp_finalized_id);
+    auto const rlp_parent_id = to_vec(rlp::encode_bytes32(bytes32_t{}));
+    auto const rlp_grandparent_id = to_vec(rlp::encode_bytes32(bytes32_t{}));
+    auto const rlp_tx = to_vec(rlp::encode_transaction(tx));
+    auto const rlp_sender =
+        to_vec(rlp::encode_address(std::make_optional(*sender)));
+
+    auto *executor = create_executor(dbname.string());
+
+    auto const decode = [](callback_context const &ctx) {
+        EXPECT_EQ(
+            ctx.result->status_code, std::to_underlying(CallStatus::Success));
+        return nlohmann::json::from_cbor(
+            ctx.result->encoded_trace,
+            ctx.result->encoded_trace + ctx.result->encoded_trace_len);
+    };
+
+    // The executor's thread can still be inside promise.set_value() when
+    // f.get() returns, so keep every context until monad_executor_destroy.
+    std::deque<callback_context> contexts;
+
+    auto const run_transactions =
+        [&](int64_t const transaction_index,
+            monad_prestate_tracer_config const config) {
+            auto &ctx = contexts.emplace_back();
+            auto f = ctx.promise.get_future();
+            monad_executor_run_transactions(
+                executor,
+                CHAIN_CONFIG_MONAD_DEVNET,
+                to_byte_view(rlp_header),
+                header.number,
+                to_byte_view(rlp_block_id),
+                to_byte_view(rlp_parent_id),
+                to_byte_view(rlp_grandparent_id),
+                transaction_index,
+                complete_callback,
+                &ctx,
+                PRESTATE_TRACER,
+                config);
+            f.get();
+            return decode(ctx);
+        };
+
+    auto const eth_call = [&](monad_prestate_tracer_config const config) {
+        auto *state_override = monad_state_override_create();
+        auto &ctx = contexts.emplace_back();
+        auto f = ctx.promise.get_future();
+        monad_executor_eth_call_submit(
+            executor,
+            CHAIN_CONFIG_MONAD_DEVNET,
+            to_byte_view(rlp_tx),
+            to_byte_view(rlp_header),
+            to_byte_view(rlp_sender),
+            header.number,
+            to_byte_view(rlp_block_id),
+            state_override,
+            complete_callback,
+            &ctx,
+            PRESTATE_TRACER,
+            call_tracer_max_size,
+            config);
+        f.get();
+        monad_state_override_destroy(state_override);
+        return decode(ctx);
+    };
+
+    auto const contract_key = std::format("0x{}", to_hex(contract));
+    auto const expected_code_hash = std::format("0x{}", to_hex(code_hash));
+    for (bool const diff_mode : {false, true}) {
+        monad_prestate_tracer_config const defaults{.diff_mode = diff_mode};
+        monad_prestate_tracer_config const no_code{
+            .diff_mode = diff_mode, .disable_code = true};
+
+        auto const strip_tx = [&](nlohmann::json &trace) {
+            auto &account =
+                (diff_mode ? trace.at("pre") : trace).at(contract_key);
+            EXPECT_EQ(account.erase("code"), 1);
+            EXPECT_EQ(account.at("codeHash"), expected_code_hash);
+        };
+        auto const expect_tx = [&](nlohmann::json with_code,
+                                   nlohmann::json const &without_code) {
+            strip_tx(with_code);
+            EXPECT_EQ(without_code, with_code);
+        };
+
+        auto block = run_transactions(-1, defaults);
+        ASSERT_TRUE(block.is_array());
+        ASSERT_EQ(block.size(), 1);
+        strip_tx(block[0].at("result"));
+        EXPECT_EQ(run_transactions(-1, no_code), block);
+
+        expect_tx(run_transactions(0, defaults), run_transactions(0, no_code));
+        expect_tx(eth_call(defaults), eth_call(no_code));
     }
 
     monad_executor_destroy(executor);
@@ -3166,7 +3718,8 @@ TEST_F(EthCallFixture, monad_executor_run_reserve_balance)
             0,
             complete_callback,
             (void *)&statediff_ctx_1,
-            STATEDIFF_TRACER);
+            PRESTATE_TRACER,
+            {.diff_mode = true});
         f_1.get();
 
         // TODO(dhil): this should really be EMVC_REVERT, but currently
@@ -3289,7 +3842,8 @@ TEST_F(EthCallFixture, prestate_trace_near_genesis)
             -1,
             complete_callback,
             (void *)&genesis_prestate_ctx,
-            PRESTATE_TRACER);
+            PRESTATE_TRACER,
+            prestate_tracer_config);
         f.get();
 
         ASSERT_TRUE(
@@ -3337,7 +3891,8 @@ TEST_F(EthCallFixture, prestate_trace_near_genesis)
             0,
             complete_callback,
             (void *)&block1_prestate_ctx,
-            PRESTATE_TRACER);
+            PRESTATE_TRACER,
+            prestate_tracer_config);
         f.get();
 
         ASSERT_TRUE(
@@ -3398,7 +3953,8 @@ TEST_F(EthCallFixture, prestate_trace_near_genesis)
             0,
             complete_callback,
             (void *)&block2_prestate_ctx,
-            PRESTATE_TRACER);
+            PRESTATE_TRACER,
+            prestate_tracer_config);
         f.get();
 
         ASSERT_TRUE(
@@ -3501,7 +4057,7 @@ TEST_F(EthCallFixture, access_list_trace)
             (void *)&ctx,
             ACCESS_LIST_TRACER,
             call_tracer_max_size,
-            true);
+            prestate_tracer_config);
         f.get();
 
         ASSERT_TRUE(
@@ -3603,7 +4159,7 @@ TEST_F(EthCallFixture, access_list_trace_reverted_call)
             (void *)&ctx,
             ACCESS_LIST_TRACER,
             call_tracer_max_size,
-            true);
+            prestate_tracer_config);
         f.get();
 
         ASSERT_TRUE(
@@ -3708,7 +4264,7 @@ TEST_F(EthCallFixture, access_list_trace_page_dedup)
             (void *)&ctx,
             ACCESS_LIST_TRACER,
             call_tracer_max_size,
-            true);
+            prestate_tracer_config);
         f.get();
 
         ASSERT_TRUE(
@@ -3810,7 +4366,7 @@ TEST_F(EthCallFixture, access_list_trace_empty)
             (void *)&ctx,
             ACCESS_LIST_TRACER,
             call_tracer_max_size,
-            true);
+            prestate_tracer_config);
         f.get();
 
         ASSERT_TRUE(
@@ -3903,7 +4459,7 @@ TEST_F(EthCallFixture, access_list_trace_nested)
         (void *)&ctx,
         ACCESS_LIST_TRACER,
         call_tracer_max_size,
-        true);
+        prestate_tracer_config);
     f.get();
 
     EXPECT_TRUE(
@@ -4016,7 +4572,7 @@ TEST_F(EthCallFixture, access_list_trace_nested_reverted_call)
         (void *)&ctx,
         ACCESS_LIST_TRACER,
         call_tracer_max_size,
-        true);
+        prestate_tracer_config);
     f.get();
 
     EXPECT_TRUE(
@@ -4040,6 +4596,130 @@ TEST_F(EthCallFixture, access_list_trace_nested_reverted_call)
             "storageKeys" : [
                 "0x0000000000000000000000000000000000000000000000000000000000000002"
             ]
+        }
+    ])";
+
+    EXPECT_EQ(
+        nlohmann::json::parse(expected),
+        nlohmann::json::from_cbor(encoded_trace));
+
+    monad_state_override_destroy(state_override);
+    monad_executor_destroy(executor);
+}
+
+// EIP-7702 warms a transaction's authorities, so the access list omits them
+// unless their storage is accessed. eth_call recovers the authorities after
+// static validation and only then hands them to the state tracer, so this
+// checks that the tracer receives them. The call reads the balances of the
+// authority and of an unrelated account; only the latter is listed.
+TEST_F(EthCallFixture, access_list_trace_omits_authority)
+{
+    for (uint64_t i = 0; i < 256; ++i) {
+        commit_sequential(tdb, StateDeltas({}), {}, BlockHeader{.number = i});
+    }
+
+    static constexpr auto sender =
+        0x00000000000000000000000000000000deadbeef_address;
+    static constexpr auto contract_address =
+        0x00000000000000000000000000000000aaaaaaaa_address;
+    static constexpr auto unrelated =
+        0x00000000000000000000000000000000bbbbbbbb_address;
+    static constexpr auto delegate =
+        0x00000000000000000000000000000000cccccccc_address;
+
+    auto const auth = sign_authorization(
+        AuthorizationEntry{
+            .sc = {.chain_id = uint256_t{20143}},
+            .address = delegate,
+            .nonce = 0,
+        },
+        0x4c0883a69102937d6231471b5dbb6204fe5129617082792ae468d01a3f362318_bytes32);
+    auto const authority = recover_authority(auth);
+    ASSERT_TRUE(authority.has_value());
+
+    auto const header = BlockHeader{.number = 256};
+    for (Address const &address :
+         {sender, contract_address, unrelated, header.beneficiary}) {
+        ASSERT_NE(*authority, address);
+    }
+
+    // BALANCE(authority) POP BALANCE(unrelated) POP STOP
+    byte_string contract_code{0x73};
+    contract_code.append(authority->bytes, sizeof(authority->bytes));
+    contract_code += byte_string{0x31, 0x50, 0x73};
+    contract_code.append(unrelated.bytes, sizeof(unrelated.bytes));
+    contract_code += byte_string{0x31, 0x50, 0x00};
+    auto const contract_code_hash = to_bytes(keccak256(contract_code));
+    auto const contract_icode = monad::vm::make_shared_intercode(contract_code);
+
+    commit_sequential(
+        tdb,
+        StateDeltas(
+            {{sender,
+              StateDelta{
+                  .account =
+                      {std::nullopt,
+                       Account{
+                           .balance = std::numeric_limits<uint256_t>::max(),
+                           .code_hash = NULL_HASH}}}},
+             {contract_address,
+              StateDelta{
+                  .account =
+                      {std::nullopt,
+                       Account{
+                           .balance = 0, .code_hash = contract_code_hash}}}}}),
+        Code{
+            {contract_code_hash, contract_icode},
+        },
+        header);
+
+    Transaction const tx{
+        .sc = {.chain_id = devnet_chain_id},
+        .max_fee_per_gas = 1,
+        .gas_limit = 1'000'000,
+        .value = 0,
+        .to = contract_address,
+        .type = TransactionType::eip7702,
+        .authorization_list = {auth},
+    };
+
+    auto const rlp_tx = to_vec(rlp::encode_transaction(tx));
+    auto const rlp_header = to_vec(rlp::encode_block_header(header));
+    auto const rlp_sender =
+        to_vec(rlp::encode_address(std::make_optional(sender)));
+    auto const rlp_block_id = to_vec(rlp_finalized_id);
+
+    auto *const executor = create_executor(dbname.string());
+    auto *const state_override = monad_state_override_create();
+
+    struct callback_context ctx;
+    boost::fibers::future<void> f = ctx.promise.get_future();
+    monad_executor_eth_call_submit(
+        executor,
+        CHAIN_CONFIG_MONAD_DEVNET,
+        to_byte_view(rlp_tx),
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_sender),
+        header.number,
+        to_byte_view(rlp_block_id),
+        state_override,
+        complete_callback,
+        (void *)&ctx,
+        ACCESS_LIST_TRACER,
+        call_tracer_max_size,
+        prestate_tracer_config);
+    f.get();
+
+    ASSERT_EQ(ctx.result->status_code, std::to_underlying(CallStatus::Success));
+
+    std::vector<uint8_t> const encoded_trace(
+        ctx.result->encoded_trace,
+        ctx.result->encoded_trace + ctx.result->encoded_trace_len);
+
+    auto const *const expected = R"([
+        {
+            "address" : "0x00000000000000000000000000000000bbbbbbbb",
+            "storageKeys" : []
         }
     ])";
 
@@ -4109,7 +4789,7 @@ TEST_F(EthCallFixture, prestate_state_overrides)
             (void *)&prestate_ctx,
             PRESTATE_TRACER,
             call_tracer_max_size,
-            true);
+            prestate_tracer_config);
         f.get();
 
         ASSERT_TRUE(
@@ -4125,6 +4805,7 @@ TEST_F(EthCallFixture, prestate_state_overrides)
             "0x0000000000000000000000000000000000000000": {
                 "balance": "0xffff",
                 "code": "0x0001020304",
+                "codeHash": "0xb76772ee47306482c3e219e9034bcf3f79a9bc88d6317735cd5a0e21d661acf6",
                 "nonce": 1024
             },
             "0x8f40531f4fd16955712e2a83bdc817515853b9ea": {
@@ -4150,9 +4831,9 @@ TEST_F(EthCallFixture, prestate_state_overrides)
             state_override,
             complete_callback,
             (void *)&statediff_ctx,
-            STATEDIFF_TRACER,
+            PRESTATE_TRACER,
             call_tracer_max_size,
-            true);
+            {.diff_mode = true});
         f.get();
 
         ASSERT_TRUE(
@@ -4172,6 +4853,7 @@ TEST_F(EthCallFixture, prestate_state_overrides)
                 "0x8f40531f4fd16955712e2a83bdc817515853b9ea":{
                     "balance": "0x0",
                     "code": "0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe03601600081602082378035828234f58015156039578182fd5b8082525050506014600cf3",
+                    "codeHash": "0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989",
                     "nonce": 1
                 }
             },
@@ -4179,6 +4861,7 @@ TEST_F(EthCallFixture, prestate_state_overrides)
                 "0x0000000000000000000000000000000000000000":{
                     "balance": "0xffff",
                     "code": "0x0001020304",
+                    "codeHash": "0xb76772ee47306482c3e219e9034bcf3f79a9bc88d6317735cd5a0e21d661acf6",
                     "nonce": 1024
                 }
             }
@@ -4312,7 +4995,7 @@ TYPED_TEST(EthCallEncodingFixture, prestate_override_state)
             (void *)&ctx_state,
             PRESTATE_TRACER,
             call_tracer_max_size,
-            true);
+            prestate_tracer_config);
         f.get();
 
         ASSERT_TRUE(
@@ -4341,6 +5024,7 @@ TYPED_TEST(EthCallEncodingFixture, prestate_override_state)
             "0xcccccccccccccccccccccccccccccccccccccccc": {
                 "balance": "0x0",
                 "code": "0x6001545f54015f5260205ff3",
+                "codeHash": "0x28acad9e84321ae94ea0647169731a734e648c18e2ea0588508c1a0cd56fcd41",
                 "nonce": 1,
                 "storage": {
                     "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000000",
@@ -4394,7 +5078,7 @@ TYPED_TEST(EthCallEncodingFixture, prestate_override_state)
             (void *)&ctx_statediff,
             PRESTATE_TRACER,
             call_tracer_max_size,
-            true);
+            prestate_tracer_config);
         f.get();
 
         ASSERT_TRUE(
@@ -4423,6 +5107,7 @@ TYPED_TEST(EthCallEncodingFixture, prestate_override_state)
             "0xcccccccccccccccccccccccccccccccccccccccc": {
                 "balance": "0x0",
                 "code": "0x6001545f54015f5260205ff3",
+                "codeHash": "0x28acad9e84321ae94ea0647169731a734e648c18e2ea0588508c1a0cd56fcd41",
                 "nonce": 1,
                 "storage": {
                     "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000040",
@@ -4564,7 +5249,7 @@ TEST_F(EthCallFixture, eth_call_reserve_balance)
         (void *)&ctx,
         NOOP_TRACER,
         call_tracer_max_size,
-        true);
+        prestate_tracer_config);
     f.get();
 
     EXPECT_EQ(
@@ -4644,7 +5329,7 @@ TEST_F(EthCallFixture, eth_call_reserve_balance_emptying)
         (void *)&ctx,
         NOOP_TRACER,
         call_tracer_max_size,
-        true);
+        prestate_tracer_config);
     f.get();
 
     EXPECT_EQ(ctx.result->status_code, std::to_underlying(CallStatus::Success));
@@ -4752,7 +5437,7 @@ TEST_F(EthCallFixture, eth_call_reserve_balance_assertion)
         (void *)&ctx,
         NOOP_TRACER,
         call_tracer_max_size,
-        true);
+        prestate_tracer_config);
     f.get();
 
     EXPECT_EQ(
@@ -4888,7 +5573,8 @@ TEST_F(EthCallFixture, trace_transaction_with_rewards_prestate)
             0,
             complete_callback,
             (void *)&prestate_ctx_1,
-            PRESTATE_TRACER);
+            PRESTATE_TRACER,
+            prestate_tracer_config);
         f_1.get();
 
         ASSERT_TRUE(
@@ -4931,7 +5617,8 @@ TEST_F(EthCallFixture, trace_transaction_with_rewards_prestate)
             1,
             complete_callback,
             (void *)&prestate_ctx_2,
-            PRESTATE_TRACER);
+            PRESTATE_TRACER,
+            prestate_tracer_config);
         f_2.get();
 
         ASSERT_TRUE(
@@ -4977,7 +5664,8 @@ TEST_F(EthCallFixture, trace_transaction_with_rewards_prestate)
             0,
             complete_callback,
             (void *)&statediff_ctx_1,
-            STATEDIFF_TRACER);
+            PRESTATE_TRACER,
+            {.diff_mode = true});
         f_1.get();
 
         ASSERT_TRUE(
@@ -5036,7 +5724,8 @@ TEST_F(EthCallFixture, trace_transaction_with_rewards_prestate)
             1,
             complete_callback,
             (void *)&statediff_ctx_2,
-            STATEDIFF_TRACER);
+            PRESTATE_TRACER,
+            {.diff_mode = true});
         f_2.get();
 
         ASSERT_TRUE(
@@ -6133,6 +6822,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_single_call_block_255)
 
     // One simple EIP-1559 transfer: send 1 ETH to 0xdeadbeef...
     Transaction const tx{
+        .sc = {.chain_id = devnet_chain_id},
         .gas_limit = 200'000'000,
         .value = 1_ether,
         .to = 0xdeadbeef00000000000000000000000000000000_address,
@@ -6247,6 +6937,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_block_override_synthetic_gap)
 
     // One simple EIP-1559 transfer: send 1 ETH to 0xdeadbeef...
     Transaction const tx{
+        .sc = {.chain_id = devnet_chain_id},
         .gas_limit = 200'000'000,
         .value = 1_ether,
         .to = 0xdeadbeef00000000000000000000000000000000_address,
@@ -6342,6 +7033,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_block_override_no_synthetic_gaps)
     for (size_t i = 0; i < 256; i++) {
         bool const is_even = (i % 2 == 0);
         auto const encoded_tx = rlp::encode_transaction(Transaction{
+            .sc = {.chain_id = devnet_chain_id},
             .gas_limit = 200'000'000,
             .value = uint256_t{1},
             .to = is_even ? ping : pong,
@@ -6560,6 +7252,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_timestamp_max)
         rlp::encode_list2(enc_sender), rlp::encode_list2(enc_sender)));
 
     Transaction const tx{
+        .sc = {.chain_id = devnet_chain_id},
         .gas_limit = 200'000'000,
         .value = 1_ether,
         .to = 0xdeadbeef00000000000000000000000000000000_address,
@@ -6631,6 +7324,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_timestamp_max_synthetic_gap)
         rlp::encode_list2(enc_sender), rlp::encode_list2(enc_sender)));
 
     Transaction const tx{
+        .sc = {.chain_id = devnet_chain_id},
         .gas_limit = 200'000'000,
         .value = 1_ether,
         .to = 0xdeadbeef00000000000000000000000000000000_address,
@@ -6768,8 +7462,10 @@ TEST_F(EthCallFixture, eth_simulate_v1_stress_queue_rejection)
 
     // Create executor with a tiny queue limit (2) for the block pool
     // so that excess submissions get rejected.
-    monad_executor_pool_config const block_conf = {1, 2, max_timeout, 2};
-    monad_executor_pool_config const default_conf = {1, 2, max_timeout, 1000};
+    monad_executor_pool_config const block_conf = {
+        1, 2, max_timeout, max_timeout, 2};
+    monad_executor_pool_config const default_conf = {
+        1, 2, max_timeout, max_timeout, 1000};
     unsigned const tx_exec_num_fibers = 10;
     auto *executor = monad_executor_create(
         default_conf,
@@ -6785,6 +7481,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_stress_queue_rejection)
         rlp::encode_list2(rlp::encode_address(std::make_optional(sender)))));
 
     Transaction const tx{
+        .sc = {.chain_id = devnet_chain_id},
         .gas_limit = 200'000'000,
         .value = 1_ether,
         .to = 0xdeadbeef00000000000000000000000000000000_address,
@@ -7220,6 +7917,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_reserve_balance_chain_context_buffer)
         // Block 3: (number 7, gap from 4 -> 7) sender_x dips -> succeeds
         //          (2 empty synthetic blocks pushed authority out of window).
         Transaction const tx_with_auth{
+            .sc = {.chain_id = devnet_chain_id},
             .gas_limit = 200'000'000,
             .value = uint256_t{1},
             .to = recipient,
@@ -8724,6 +9422,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_typed_transactions_2930_and_1559)
         rlp::encode_list2(rlp::encode_list2(encoded_sender, encoded_sender)));
 
     Transaction const tx0{
+        .sc = {.chain_id = devnet_chain_id},
         .max_fee_per_gas = 1,
         .gas_limit = 200'000'000,
         .value = uint256_t{1'000},
@@ -8731,6 +9430,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_typed_transactions_2930_and_1559)
         .type = TransactionType::eip2930,
     };
     Transaction const tx1{
+        .sc = {.chain_id = devnet_chain_id},
         .max_fee_per_gas = 1,
         .gas_limit = 200'000'000,
         .value = uint256_t{2'000},
@@ -8850,6 +9550,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_typed_transaction_7702)
     };
 
     Transaction const tx{
+        .sc = {.chain_id = devnet_chain_id},
         .max_fee_per_gas = 1,
         .gas_limit = 200'000'000,
         .value = uint256_t{1'000},
@@ -8976,6 +9677,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_all_transaction_formats_single_block)
         .max_priority_fee_per_gas = 0,
     };
     Transaction const tx_2930{
+        .sc = {.chain_id = devnet_chain_id},
         .max_fee_per_gas = 1,
         .gas_limit = 200'000'000,
         .value = uint256_t{2'000},
@@ -8983,6 +9685,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_all_transaction_formats_single_block)
         .type = TransactionType::eip2930,
     };
     Transaction const tx_1559{
+        .sc = {.chain_id = devnet_chain_id},
         .max_fee_per_gas = 1,
         .gas_limit = 200'000'000,
         .value = uint256_t{3'000},
@@ -8991,6 +9694,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_all_transaction_formats_single_block)
         .max_priority_fee_per_gas = 0,
     };
     Transaction const tx_7702{
+        .sc = {.chain_id = devnet_chain_id},
         .max_fee_per_gas = 1,
         .gas_limit = 200'000'000,
         .value = uint256_t{4'000},
@@ -9100,6 +9804,7 @@ TEST_F(
         rlp::encode_list2(encoded_sender), rlp::encode_list2(encoded_sender)));
 
     Transaction const tx0{
+        .sc = {.chain_id = devnet_chain_id},
         .max_fee_per_gas = 1,
         .gas_limit = 200'000'000,
         .value = uint256_t{1'000},
@@ -9107,6 +9812,7 @@ TEST_F(
         .type = TransactionType::eip2930,
     };
     Transaction const tx1{
+        .sc = {.chain_id = devnet_chain_id},
         .max_fee_per_gas = 1,
         .gas_limit = 200'000'000,
         .value = uint256_t{2'000},
@@ -9594,6 +10300,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_beacon_roots)
         rlp::encode_list2(rlp::encode_address(std::make_optional(sender)))));
 
     Transaction const tx{
+        .sc = {.chain_id = devnet_chain_id},
         .max_fee_per_gas = 1,
         .gas_limit = 21'000,
         .value = 0,
@@ -9833,6 +10540,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_deploy_over_storage_override)
         rlp::encode_list2(rlp::encode_address(std::make_optional(sender)))));
 
     Transaction const tx{
+        .sc = {.chain_id = devnet_chain_id},
         .max_fee_per_gas = 1,
         .gas_limit = 200'000'000,
         .to = std::nullopt,
@@ -10263,7 +10971,7 @@ TEST_F(EthCallFixture, eth_call_empty_state_override_zeros_storage)
         &ctx,
         NOOP_TRACER,
         call_tracer_max_size,
-        true);
+        prestate_tracer_config);
     future.get();
 
     ASSERT_EQ(ctx.result->status_code, std::to_underlying(CallStatus::Success));
@@ -10373,12 +11081,10 @@ TEST_F(EthCallFixture, eth_simulate_v1_empty_state_override_zeros_storage)
     monad_executor_destroy(executor);
 }
 
-// This test demonstrates that call trace size is not monotonic in the gas
-// limit. This test exercises an eth_call that materializes a too large output
-// in the low gas scenario, but materializes a small output in the high gas
-// scenario. Thus demonstrating that must defer the call trace size check until
-// after both low gas and high gas tries.
-TEST_F(EthCallFixture, eth_call_discards_oversized_low_gas_trace_on_retry)
+// eth_call enforces the call tracer size limit: a trace that fits is
+// returned in full, one that does not fails the call with an internal error
+// and no trace.
+TEST_F(EthCallFixture, eth_call_call_tracer_size_limit)
 {
     using namespace monad::vm::utils;
 
@@ -10386,37 +11092,10 @@ TEST_F(EthCallFixture, eth_call_discards_oversized_low_gas_trace_on_retry)
         0x00000000000000000000000000000000deadbeef_address;
     static constexpr Address contract =
         0x00000000000000000000000000000000feedface_address;
-    static constexpr uint64_t gas_threshold = 9'000'000;
-    static constexpr uint64_t high_gas_limit = 20'000'000;
     static constexpr size_t revert_data_size = 1024 * 1024;
-    static_assert(MONAD_ETH_CALL_LOW_GAS_LIMIT < gas_threshold);
-    static_assert(gas_threshold < high_gas_limit - 21'000);
 
-    // The code constructed below is roughly equivalent to the following
-    // Solidity contract:
-    //
-    // contract GasSensitiveTrace {
-    //   fallback() external {
-    //     assembly {
-    //       if lt(gas(), gas_threshold) {
-    //         revert(0, revert_data_size)
-    //       }
-    //       return(0, 0)
-    //     }
-    //   }
-    // }
-    auto const eb = evm_as::latest()
-                        .push(gas_threshold)
-                        .gas()
-                        .lt()
-                        .jumpi("low_gas")
-                        .push0()
-                        .push0()
-                        .return_()
-                        .jumpdest("low_gas")
-                        .push(revert_data_size)
-                        .push0()
-                        .revert();
+    // revert(0, revert_data_size)
+    auto const eb = evm_as::latest().push(revert_data_size).push0().revert();
     ASSERT_TRUE(evm_as::validate(eb));
     std::vector<uint8_t> code{};
     evm_as::compile(eb, code);
@@ -10449,13 +11128,10 @@ TEST_F(EthCallFixture, eth_call_discards_oversized_low_gas_trace_on_retry)
         to_vec(rlp::encode_address(std::make_optional(sender)));
     auto const rlp_block_id = to_vec(rlp_finalized_id);
 
-    auto const submit = [&](uint64_t const gas_limit,
-                            size_t const trace_limit,
-                            bool const gas_specified,
-                            callback_context &ctx) {
+    auto const submit = [&](size_t const trace_limit, callback_context &ctx) {
         Transaction const tx{
             .max_fee_per_gas = 1,
-            .gas_limit = gas_limit,
+            .gas_limit = 9'000'000,
             .to = contract,
         };
         auto const rlp_tx = to_vec(rlp::encode_transaction(tx));
@@ -10473,66 +11149,110 @@ TEST_F(EthCallFixture, eth_call_discards_oversized_low_gas_trace_on_retry)
             &ctx,
             CALL_TRACER,
             trace_limit,
-            gas_specified);
+            prestate_tracer_config);
         future.get();
     };
 
-    callback_context low_gas_ctx;
-    callback_context limited_low_gas_ctx;
-    callback_context retry_ctx;
-    submit(
-        MONAD_ETH_CALL_LOW_GAS_LIMIT,
-        sizeof(CallFrame) + revert_data_size,
-        true,
-        low_gas_ctx);
-    submit(
-        MONAD_ETH_CALL_LOW_GAS_LIMIT,
-        revert_data_size,
-        true,
-        limited_low_gas_ctx);
-    submit(high_gas_limit, revert_data_size, false, retry_ctx);
+    callback_context fits_ctx;
+    callback_context limited_ctx;
+    submit(sizeof(CallFrame) + revert_data_size, fits_ctx);
+    submit(revert_data_size, limited_ctx);
 
     monad_state_override_destroy(state_override);
     monad_executor_destroy(executor);
 
     ASSERT_EQ(
-        low_gas_ctx.result->status_code,
-        std::to_underlying(CallStatus::Revert));
-    EXPECT_EQ(low_gas_ctx.result->output_data_len, revert_data_size);
-    byte_string_view low_gas_view{
-        low_gas_ctx.result->encoded_trace,
-        low_gas_ctx.result->encoded_trace_len};
-    auto const low_gas_frames = rlp::decode_call_frames(low_gas_view);
-    ASSERT_TRUE(low_gas_frames.has_value());
-    ASSERT_EQ(low_gas_frames.value().size(), 1);
-    EXPECT_EQ(low_gas_frames.value().front().output.size(), revert_data_size);
+        fits_ctx.result->status_code, std::to_underlying(CallStatus::Revert));
+    EXPECT_EQ(fits_ctx.result->output_data_len, revert_data_size);
+    byte_string_view fits_view{
+        fits_ctx.result->encoded_trace, fits_ctx.result->encoded_trace_len};
+    auto const fits_frames = rlp::decode_call_frames(fits_view);
+    ASSERT_TRUE(fits_frames.has_value());
+    ASSERT_EQ(fits_frames.value().size(), 1);
+    EXPECT_EQ(fits_frames.value().front().output.size(), revert_data_size);
 
     EXPECT_EQ(
-        limited_low_gas_ctx.result->status_code,
+        limited_ctx.result->status_code,
         std::to_underlying(CallStatus::InternalError));
     EXPECT_STREQ(
-        limited_low_gas_ctx.result->message,
+        limited_ctx.result->message,
         "call trace size exceeds maximum allowed size");
-    EXPECT_EQ(limited_low_gas_ctx.result->encoded_trace_len, 0);
+    EXPECT_EQ(limited_ctx.result->encoded_trace_len, 0);
+}
 
-    ASSERT_EQ(
-        retry_ctx.result->status_code, std::to_underlying(CallStatus::Success));
-    EXPECT_EQ(retry_ctx.result->output_data_len, 0);
-    byte_string_view retry_view{
-        retry_ctx.result->encoded_trace, retry_ctx.result->encoded_trace_len};
-    auto const retry_frames = rlp::decode_call_frames(retry_view);
-    ASSERT_TRUE(retry_frames.has_value());
-    ASSERT_EQ(retry_frames.value().size(), 1);
-    EXPECT_EQ(retry_frames.value().front().gas, high_gas_limit);
-    EXPECT_EQ(retry_frames.value().front().status, CallStatus::Success);
-    EXPECT_TRUE(retry_frames.value().front().output.empty());
+// An eth_call that times out in the short pool is retried in the long pool,
+// and the retry must keep the prestate tracer's options.
+TEST_F(EthCallFixture, eth_call_keeps_prestate_tracer_config_on_retry)
+{
+    static constexpr uint64_t gas_limit = 9'000'000;
+
+    auto const header = commit_timeout_test_state(*this);
+
+    Transaction const tx{
+        .max_fee_per_gas = 1,
+        .gas_limit = gas_limit,
+        .to = BOUNDED_LOOP_ADDR,
+    };
+    auto const rlp_tx = to_vec(rlp::encode_transaction(tx));
+    auto const rlp_header = to_vec(rlp::encode_block_header(header));
+    auto const rlp_sender =
+        to_vec(rlp::encode_address(std::make_optional(ADDR_A)));
+    auto const rlp_block_id = to_vec(rlp_finalized_id);
+
+    // Zero execution budget in the short pool: the call times out there and
+    // only completes on its retry in the long pool.
+    auto *executor =
+        create_executor_with_timeouts(dbname.string(), 0, max_timeout);
+    auto *state_override = monad_state_override_create();
+
+    callback_context ctx;
+    auto future = ctx.promise.get_future();
+    monad_executor_eth_call_submit(
+        executor,
+        CHAIN_CONFIG_MONAD_DEVNET,
+        to_byte_view(rlp_tx),
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_sender),
+        header.number,
+        to_byte_view(rlp_block_id),
+        state_override,
+        complete_callback,
+        &ctx,
+        PRESTATE_TRACER,
+        call_tracer_max_size,
+        {.diff_mode = true});
+    future.get();
+
+    monad_state_override_destroy(state_override);
+    monad_executor_destroy(executor);
+
+    ASSERT_EQ(ctx.result->status_code, std::to_underlying(CallStatus::Success));
+
+    // monad charges gas_limit
+    auto const sender_balance = std::numeric_limits<uint256_t>::max();
+    StateDeltas const expected{
+        {ADDR_A,
+         StateDelta{
+             .account =
+                 {Account{.balance = sender_balance},
+                  Account{.balance = sender_balance - gas_limit, .nonce = 1}}}},
+    };
+
+    BlockState bs{tdb, this->vm};
+    State s{bs, Incarnation{0, 0}};
+    EXPECT_EQ(
+        state_deltas_to_json(expected, s),
+        nlohmann::json::from_cbor(
+            ctx.result->encoded_trace,
+            ctx.result->encoded_trace + ctx.result->encoded_trace_len));
 }
 
 namespace
 {
     monad_executor *create_executor_without_db()
     {
-        monad_executor_pool_config const conf = {1, 2, max_timeout, 1000};
+        monad_executor_pool_config const conf = {
+            1, 2, max_timeout, max_timeout, 1000};
         unsigned const tx_exec_num_fibers = 10;
         return monad_executor_create(
             conf, conf, conf, tx_exec_num_fibers, node_lru_max_mem, nullptr);
@@ -10585,7 +11305,7 @@ namespace
             &ctx,
             NOOP_TRACER,
             call_tracer_max_size,
-            true);
+            prestate_tracer_config);
         f.get();
     }
 }
@@ -10677,6 +11397,7 @@ TEST(EthCallFixtureNoDb, transfer_to_absent_account)
     run_eth_call(
         executor,
         Transaction{
+            .sc = {.chain_id = devnet_chain_id},
             .gas_limit = 100'000,
             .value = uint256_t{1'000},
             .to = recipient,
@@ -10688,6 +11409,49 @@ TEST(EthCallFixtureNoDb, transfer_to_absent_account)
 
     EXPECT_EQ(ctx.result->status_code, std::to_underlying(CallStatus::Success));
     EXPECT_EQ(ctx.result->gas_used, 21000);
+
+    monad_state_override_destroy(state_override);
+    monad_executor_destroy(executor);
+}
+
+TEST(EthCallFixtureNoDb, unsigned_call_checks_chain_id)
+{
+    // The call is unsigned (zero signature), which simulation accepts, but its
+    // chain id must still match the executor's chain (EIP-155).
+    static constexpr Address sender =
+        0x00000000000000000000000000000000deadbeef_address;
+
+    auto *const executor = create_executor_without_db();
+    auto *const state_override = monad_state_override_create();
+
+    auto const call_with_chain_id = [&](uint256_t const &chain_id,
+                                        callback_context &ctx) {
+        Transaction const tx{
+            .sc = {.chain_id = chain_id},
+            .gas_limit = 100'000,
+            .to = sender,
+            .type = TransactionType::eip1559};
+        ASSERT_FALSE(tx.sc.signature.is_valid());
+        run_eth_call(
+            executor,
+            tx,
+            BlockHeader{.number = 1000},
+            sender,
+            state_override,
+            ctx);
+    };
+
+    callback_context matching;
+    call_with_chain_id(devnet_chain_id, matching);
+    EXPECT_EQ(
+        matching.result->status_code, std::to_underlying(CallStatus::Success));
+
+    callback_context mismatched;
+    call_with_chain_id(devnet_chain_id + 1, mismatched);
+    EXPECT_EQ(
+        mismatched.result->status_code,
+        std::to_underlying(CallStatus::Rejected));
+    EXPECT_STREQ(mismatched.result->message, "wrong chain id");
 
     monad_state_override_destroy(state_override);
     monad_executor_destroy(executor);
@@ -10911,7 +11675,8 @@ TEST(EthCallFixtureNoDb, trace_is_rejected)
         -1,
         complete_callback,
         (void *)&ctx,
-        PRESTATE_TRACER);
+        PRESTATE_TRACER,
+        prestate_tracer_config);
     f.get();
 
     EXPECT_EQ(
@@ -11441,6 +12206,7 @@ TEST_F(
     for (auto const &test_case : test_cases) {
         SCOPED_TRACE(test_case.name);
         Transaction const tx{
+            .sc = {.chain_id = devnet_chain_id},
             .max_fee_per_gas = test_case.max_fee_per_gas,
             .gas_limit = 100'000,
             .value = test_case.value,
@@ -11774,7 +12540,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_validation_false_matches_eth_call)
     for (auto const &test_case : test_cases) {
         SCOPED_TRACE(test_case.name);
         Transaction const tx{
-            .sc = {.signature = {.r = 0, .s = 0}, .chain_id = 42},
+            .sc = {.signature = {.r = 0, .s = 0}, .chain_id = devnet_chain_id},
             .nonce = test_case.nonce,
             .max_fee_per_gas = test_case.max_fee_per_gas,
             .gas_limit = test_case.gas_limit,
@@ -11801,7 +12567,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_validation_false_matches_eth_call)
             &call_ctx,
             CALL_TRACER,
             call_tracer_max_size,
-            true);
+            prestate_tracer_config);
         call_future.get();
 
         auto &simulate_ctx =
@@ -11975,7 +12741,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_max_sender_nonce_differs_from_eth_call)
         &call_ctx,
         NOOP_TRACER,
         call_tracer_max_size,
-        true);
+        prestate_tracer_config);
     call_future.get();
 
     callback_context simulate_ctx;
@@ -12300,6 +13066,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_nonce_moved_by_earlier_authorization)
         rlp::encode_address(std::make_optional(sender)),
         rlp::encode_address(authority))));
     Transaction const with_auth{
+        .sc = {.chain_id = devnet_chain_id},
         .max_fee_per_gas = 1,
         .gas_limit = 200'000,
         .value = uint256_t{1'000},
@@ -12412,6 +13179,7 @@ TEST_F(EthCallFixture, eth_simulate_v1_authorization_raises_sender_nonce_to_max)
         rlp::encode_address(std::make_optional(sender)),
         rlp::encode_address(authority))));
     Transaction const with_auth{
+        .sc = {.chain_id = devnet_chain_id},
         .max_fee_per_gas = 1,
         .gas_limit = 200'000,
         .value = uint256_t{1'000},
@@ -12815,18 +13583,14 @@ TEST(EthCallFixtureNoDb, eth_simulate_v1_chain_id)
     EXPECT_TRUE(call["logs"].empty());
 
     // The header is a complete Cancun header; only the state root is
-    // not computed in simulation. The simulated transaction carries the
-    // chain id and the placeholder signature that the simulator
-    // assigns.
+    // not computed in simulation. The simulator only assigns the nonce, which
+    // is already the sender's next nonce here, so the simulated transaction is
+    // hashed exactly as given: zero signature, no chain id.
     EthereumMainnet const mainnet;
     auto const hex = [](bytes32_t const &bytes) {
         return std::format("0x{}", to_hex(bytes));
     };
-    Transaction simulated_tx = chain_id_tx;
-    simulated_tx.sc.chain_id = mainnet.get_chain_id();
-    simulated_tx.sc.signature.r = 1;
-    simulated_tx.sc.signature.s = 1;
-    byte_string const encoded_tx = rlp::encode_transaction(simulated_tx);
+    byte_string const encoded_tx = rlp::encode_transaction(chain_id_tx);
     ASSERT_EQ(block["transactions"].size(), 1);
     EXPECT_EQ(block["transactions"][0], hex(to_bytes(keccak256(encoded_tx))));
     BlockHeader const expected_header{
@@ -13279,6 +14043,7 @@ TEST(EthCallFixtureNoDb, eth_simulate_v1_ethereum_blob_gas_above_limit)
         byte_string encoded_calls;
         for (uint64_t const num_blobs : test_case.blobs_per_tx) {
             Transaction const tx{
+                .sc = {.chain_id = mainnet_chain_id},
                 .gas_limit = 100'000,
                 .to = recipient,
                 .type = TransactionType::eip4844,

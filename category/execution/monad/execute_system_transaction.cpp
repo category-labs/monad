@@ -26,6 +26,7 @@
 #include <category/execution/ethereum/chain/chain.hpp>
 #include <category/execution/ethereum/core/transaction.hpp>
 #include <category/execution/ethereum/event/record_txn_events.hpp>
+#include <category/execution/ethereum/execution_modalities.hpp>
 #include <category/execution/ethereum/metrics/block_metrics.hpp>
 #include <category/execution/ethereum/state2/block_state.hpp>
 #include <category/execution/ethereum/state3/state.hpp>
@@ -59,7 +60,7 @@ ExecuteSystemTransaction<traits>::ExecuteSystemTransaction(
     Address const &sender, BlockHeader const &header, BlockState &block_state,
     BlockMetrics &block_metrics, boost::fibers::future<void> &prev,
     CallTracerBase &call_tracer, trace::StateTracer &state_tracer,
-    ExecutionEventRecorder *const exec_recorder)
+    ExecutionMode const &mode, ExecutionEventRecorder *const exec_recorder)
     : chain_{chain}
     , i_{i}
     , tx_{tx}
@@ -70,6 +71,7 @@ ExecuteSystemTransaction<traits>::ExecuteSystemTransaction(
     , prev_{prev}
     , call_tracer_{call_tracer}
     , state_tracer_{state_tracer}
+    , mode_{mode}
     , exec_recorder_{exec_recorder}
 {
     record_txn_header_events(
@@ -96,7 +98,8 @@ Result<Receipt> ExecuteSystemTransaction<traits>::operator()()
             std::nullopt /* 0 base fee to pass validation */,
             std::nullopt /* 0 blob fee to pass validation */,
             chain_.get_chain_id(),
-            chain_.get_blob_schedule(header_.timestamp));
+            chain_.get_blob_schedule(header_.timestamp),
+            mode_);
         if (tx_validation_result.has_error()) {
             prev_.wait();
             return std::move(tx_validation_result).as_failure();

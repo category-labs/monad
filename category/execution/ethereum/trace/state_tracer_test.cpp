@@ -151,6 +151,7 @@ TEST(PrestateTracer, pre_state_to_json)
         "0x0000000000000000000000000000000000000100":{
             "balance":"0x3e8",
             "code":"0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff0160005500",
+            "codeHash":"0x15b81cad95d9a1bc40708726211eb3d63023f8e6e14fd7459d4c383fc75d2eef",
             "nonce":1,
             "storage":{
                 "0x00000000000000000000000000000000000000000000000000000000cafebabe":"0x0000000000000000000000000000000000000000000000000000000000000003",
@@ -229,6 +230,7 @@ TEST(PrestateTracer, state_deltas_to_json)
             "0x0000000000000000000000000000000000000100":{
                 "balance":"0x1f4",
                 "code":"0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff0160005500",
+                "codeHash":"0x15b81cad95d9a1bc40708726211eb3d63023f8e6e14fd7459d4c383fc75d2eef",
                 "nonce":1,
                 "storage":{
                     "0x00000000000000000000000000000000000000000000000000000000cafebabe":"0x0000000000000000000000000000000000000000000000000000000000000003",
@@ -269,14 +271,22 @@ TEST(PrestateTracer, statediff_account_creation)
             "0x0000000000000000000000000000000000000100":{
                 "balance":"0x1f4",
                 "code":"0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff0160005500",
+                "codeHash":"0x15b81cad95d9a1bc40708726211eb3d63023f8e6e14fd7459d4c383fc75d2eef",
                 "nonce":1
             }
         },
         "pre":{}
     })";
 
+    auto expected = nlohmann::json::parse(json_str);
+    EXPECT_EQ(state_deltas_to_json(state_deltas, s), expected);
+
+    expected.at("post")
+        .at("0x0000000000000000000000000000000000000100")
+        .erase("code");
     EXPECT_EQ(
-        state_deltas_to_json(state_deltas, s), nlohmann::json::parse(json_str));
+        state_deltas_to_json(state_deltas, s, {.disable_code = true}),
+        expected);
 }
 
 TEST(PrestateTracer, statediff_balance_nonce_update)
@@ -314,6 +324,7 @@ TEST(PrestateTracer, statediff_balance_nonce_update)
             "0x0000000000000000000000000000000000000100":{
                 "balance":"0x1f4",
                 "code":"0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff0160005500",
+                "codeHash":"0x15b81cad95d9a1bc40708726211eb3d63023f8e6e14fd7459d4c383fc75d2eef",
                 "nonce":1
             }
         }
@@ -368,6 +379,7 @@ TEST(PrestateTracer, statediff_delete_storage)
             "0x0000000000000000000000000000000000000100":{
                 "balance":"0x1f4",
                 "code":"0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff0160005500",
+                "codeHash":"0x15b81cad95d9a1bc40708726211eb3d63023f8e6e14fd7459d4c383fc75d2eef",
                 "nonce":1,
                 "storage":{
                     "0x00000000000000000000000000000000000000000000000000000000cafebabe": "0x0000000000000000000000000000000000000000000000000000000000000003"
@@ -416,6 +428,7 @@ TEST(PrestateTracer, statediff_multiple_fields_update)
             "0x0000000000000000000000000000000000000100":{
                 "balance":"0x2a",
                 "code":"0x60047fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff0160005500",
+                "codeHash":"0x88c36f24e344d409bcc42a59689a718676dcba10b9af2e2fa5e837aeb33b8cd0",
                 "nonce":2,
                 "storage":{
                     "0x00000000000000000000000000000000000000000000000000000000cafebabe":"0x0000000000000000000000000000000000000000000000000000000000000007",
@@ -427,6 +440,7 @@ TEST(PrestateTracer, statediff_multiple_fields_update)
             "0x0000000000000000000000000000000000000100":{
                 "balance":"0x1f4",
                 "code":"0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff0160005500",
+                "codeHash":"0x15b81cad95d9a1bc40708726211eb3d63023f8e6e14fd7459d4c383fc75d2eef",
                 "nonce":1,
                 "storage":{
                     "0x00000000000000000000000000000000000000000000000000000000cafebabe":"0x0000000000000000000000000000000000000000000000000000000000000003",
@@ -436,13 +450,138 @@ TEST(PrestateTracer, statediff_multiple_fields_update)
         }
     })";
 
+    auto expected = nlohmann::json::parse(json_str);
+    EXPECT_EQ(state_deltas_to_json(state_deltas, s), expected);
+
+    expected.at("pre")
+        .at("0x0000000000000000000000000000000000000100")
+        .erase("code");
+    expected.at("post")
+        .at("0x0000000000000000000000000000000000000100")
+        .erase("code");
     EXPECT_EQ(
-        state_deltas_to_json(state_deltas, s), nlohmann::json::parse(json_str));
+        state_deltas_to_json(state_deltas, s, {.disable_code = true}),
+        expected);
+}
+
+TEST(PrestateTracer, statediff_code_cleared)
+{
+    Account const a{.balance = 500, .code_hash = A_CODE_HASH, .nonce = 1};
+    Account const b{.balance = 500, .code_hash = NULL_HASH, .nonce = 1};
+
+    mpt::Db db{std::make_unique<InMemoryMachine>()};
+    TrieDb tdb{db};
+    vm::VM vm;
+
+    StateDeltas const state_deltas{
+        {ADDR_A, StateDelta{.account = {a, b}, .storage = {}}},
+    };
+
+    commit_sequential(
+        tdb,
+        StateDeltas(state_deltas),
+        Code{{A_CODE_HASH, A_ICODE}},
+        BlockHeader{.number = 0});
+
+    BlockState bs(tdb, vm);
+    State s(bs, Incarnation{0, 0});
+
+    // As geth does, post reports the hash of the empty code.
+    auto const *const json_str = R"(
+    {
+        "post":{
+            "0x0000000000000000000000000000000000000100":{
+                "code":"0x",
+                "codeHash":"0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470"
+            }
+        },
+        "pre":{
+            "0x0000000000000000000000000000000000000100":{
+                "balance":"0x1f4",
+                "code":"0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff0160005500",
+                "codeHash":"0x15b81cad95d9a1bc40708726211eb3d63023f8e6e14fd7459d4c383fc75d2eef",
+                "nonce":1
+            }
+        }
+    })";
+
+    auto expected = nlohmann::json::parse(json_str);
+    EXPECT_EQ(state_deltas_to_json(state_deltas, s), expected);
+
+    expected.at("pre")
+        .at("0x0000000000000000000000000000000000000100")
+        .erase("code");
+    expected.at("post")
+        .at("0x0000000000000000000000000000000000000100")
+        .erase("code");
+    EXPECT_EQ(
+        state_deltas_to_json(state_deltas, s, {.disable_code = true}),
+        expected);
+}
+
+TEST(PrestateTracerDeathTest, disable_code_reads_no_code)
+{
+    // The database holds neither code, so reading either fails an assert.
+    Account const a{.balance = 500, .code_hash = A_CODE_HASH, .nonce = 1};
+    Account const b{.balance = 42, .code_hash = B_CODE_HASH, .nonce = 2};
+
+    mpt::Db db{std::make_unique<InMemoryMachine>()};
+    TrieDb tdb{db};
+    vm::VM vm;
+
+    commit_sequential(tdb, StateDeltas({}), Code{}, BlockHeader{.number = 0});
+
+    BlockState bs(tdb, vm);
+    State s(bs, Incarnation{0, 0});
+
+    trace::Map<Address, OriginalAccountState> prestate{};
+    prestate.emplace(ADDR_A, OriginalAccountState{a});
+
+    auto const expected_prestate = nlohmann::json::parse(R"(
+    {
+        "0x0000000000000000000000000000000000000100":{
+            "balance":"0x1f4",
+            "codeHash":"0x15b81cad95d9a1bc40708726211eb3d63023f8e6e14fd7459d4c383fc75d2eef",
+            "nonce":1
+        }
+    })");
+    EXPECT_EQ(
+        state_to_json(prestate, s, std::nullopt, {.disable_code = true}),
+        expected_prestate);
+
+    StateDeltas const state_deltas{
+        {ADDR_A, StateDelta{.account = {a, b}, .storage = {}}},
+    };
+
+    auto const expected_diff = nlohmann::json::parse(R"(
+    {
+        "post":{
+            "0x0000000000000000000000000000000000000100":{
+                "balance":"0x2a",
+                "codeHash":"0x88c36f24e344d409bcc42a59689a718676dcba10b9af2e2fa5e837aeb33b8cd0",
+                "nonce":2
+            }
+        },
+        "pre":{
+            "0x0000000000000000000000000000000000000100":{
+                "balance":"0x1f4",
+                "codeHash":"0x15b81cad95d9a1bc40708726211eb3d63023f8e6e14fd7459d4c383fc75d2eef",
+                "nonce":1
+            }
+        }
+    })");
+    EXPECT_EQ(
+        state_deltas_to_json(state_deltas, s, {.disable_code = true}),
+        expected_diff);
+
+    // Without the option, the tracer reads the code and fails that assert.
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_DEATH(state_to_json(prestate, s, std::nullopt), "code size 0");
 }
 
 TEST(PrestateTracer, statediff_account_deletion)
 {
-    Account a{.balance = 32, .code_hash = NULL_HASH, .nonce = 1};
+    Account a{.balance = 32, .code_hash = A_CODE_HASH, .nonce = 1};
 
     mpt::Db db{std::make_unique<InMemoryMachine>()};
     TrieDb tdb{db};
@@ -453,7 +592,10 @@ TEST(PrestateTracer, statediff_account_deletion)
     };
 
     commit_sequential(
-        tdb, StateDeltas(state_deltas1), Code{}, BlockHeader{.number = 0});
+        tdb,
+        StateDeltas(state_deltas1),
+        Code{{A_CODE_HASH, A_ICODE}},
+        BlockHeader{.number = 0});
 
     StateDeltas const state_deltas2{
         {ADDR_A, StateDelta{.account = {a, std::nullopt}, .storage = {}}},
@@ -472,14 +614,22 @@ TEST(PrestateTracer, statediff_account_deletion)
         "pre":{
             "0x0000000000000000000000000000000000000100":{
                 "balance":"0x20",
+                "code":"0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff0160005500",
+                "codeHash":"0x15b81cad95d9a1bc40708726211eb3d63023f8e6e14fd7459d4c383fc75d2eef",
                 "nonce":1
             }
         }
     })";
 
+    auto expected = nlohmann::json::parse(json_str);
+    EXPECT_EQ(state_deltas_to_json(state_deltas2, s), expected);
+
+    expected.at("pre")
+        .at("0x0000000000000000000000000000000000000100")
+        .erase("code");
     EXPECT_EQ(
-        state_deltas_to_json(state_deltas2, s),
-        nlohmann::json::parse(json_str));
+        state_deltas_to_json(state_deltas2, s, {.disable_code = true}),
+        expected);
 }
 
 TEST(PrestateTracer, geth_example_prestate)
@@ -540,6 +690,7 @@ TEST(PrestateTracer, geth_example_prestate)
         "0xc8ba32cab1757528daf49033e3673fae77dcf05d":{
             "balance":"0x0",
             "code":"0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff0160005500",
+            "codeHash":"0x15b81cad95d9a1bc40708726211eb3d63023f8e6e14fd7459d4c383fc75d2eef",
             "nonce":1,
             "storage": {
                 "0x0000000000000000000000000000000000000000000000000000000000000000":"0x000000000000000000000000000000000000000000000000000000000024aea6",
@@ -550,9 +701,13 @@ TEST(PrestateTracer, geth_example_prestate)
         }
     })";
 
+    auto expected = nlohmann::json::parse(json_str);
+    EXPECT_EQ(state_to_json(prestate, s, std::nullopt), expected);
+
+    expected.at("0xc8ba32cab1757528daf49033e3673fae77dcf05d").erase("code");
     EXPECT_EQ(
-        state_to_json(prestate, s, std::nullopt),
-        nlohmann::json::parse(json_str));
+        state_to_json(prestate, s, std::nullopt, {.disable_code = true}),
+        expected);
 }
 
 TEST(PrestateTracer, geth_example_statediff)
@@ -658,8 +813,7 @@ TYPED_TEST(TraitsTest, access_list_empty)
     State s(bs, Incarnation{0, 0});
 
     nlohmann::json storage;
-    auto const authorities = std::vector<std::optional<Address>>{};
-    AccessListTracer tracer{storage, addr1, addr2, std::nullopt, authorities};
+    AccessListTracer tracer{storage, addr1, addr2, std::nullopt};
     tracer.encode<typename TestFixture::Trait>(s);
 
     EXPECT_EQ(storage, nlohmann::json::parse("[]"));
@@ -681,8 +835,7 @@ TYPED_TEST(TraitsTest, access_list_state_view_excludes_rejected_frame)
     s.pop_reject();
 
     nlohmann::json storage;
-    auto const authorities = std::vector<std::optional<Address>>{};
-    AccessListTracer tracer{storage, addr1, addr2, std::nullopt, authorities};
+    AccessListTracer tracer{storage, addr1, addr2, std::nullopt};
     tracer.encode<typename TestFixture::Trait>(s);
 
     // Rejected frames must not leak accessed storage back into State. RPC
@@ -702,9 +855,7 @@ TYPED_TEST(TraitsTest, access_list_records_rejected_frame_storage)
     State s(bs, Incarnation{0, 0});
 
     nlohmann::json storage;
-    auto const authorities = std::vector<std::optional<Address>>{};
-    StateTracer tracer =
-        AccessListTracer{storage, addr1, addr2, std::nullopt, authorities};
+    StateTracer tracer = AccessListTracer{storage, addr1, addr2, std::nullopt};
 
     s.push();
     s.access_storage<typename TestFixture::Trait>(addr4, key4);
@@ -739,9 +890,7 @@ TYPED_TEST(TraitsTest, access_list_records_rejected_frame_regular_account)
     State s(bs, Incarnation{0, 0});
 
     nlohmann::json storage;
-    auto const authorities = std::vector<std::optional<Address>>{};
-    StateTracer tracer =
-        AccessListTracer{storage, addr1, addr2, std::nullopt, authorities};
+    StateTracer tracer = AccessListTracer{storage, addr1, addr2, std::nullopt};
 
     s.push();
     s.access_account(addr4);
@@ -785,9 +934,8 @@ TYPED_TEST(TraitsTest, access_list_write)
     s.access_storage<typename TestFixture::Trait>(addr3, key3);
 
     nlohmann::json storage;
-    auto const authorities = std::vector<std::optional<Address>>{};
     auto const to = std::optional<Address>{addr5};
-    AccessListTracer tracer{storage, addr1, addr4, to, authorities};
+    AccessListTracer tracer{storage, addr1, addr4, to};
     tracer.encode<typename TestFixture::Trait>(s);
 
     auto const *const json_str = R"(
@@ -831,9 +979,8 @@ TYPED_TEST(TraitsTest, access_list_regular_account)
         s.create_account_no_rollback(addr4);
 
         nlohmann::json storage;
-        auto const authorities = std::vector<std::optional<Address>>{};
         auto const to = std::optional<Address>{addr3};
-        AccessListTracer tracer{storage, addr1, addr2, to, authorities};
+        AccessListTracer tracer{storage, addr1, addr2, to};
         tracer.encode<typename TestFixture::Trait>(s);
 
         auto const *const json_str = R"(
@@ -860,9 +1007,8 @@ TYPED_TEST(TraitsTest, access_list_regular_account)
         s.access_storage<typename TestFixture::Trait>(addr4, key1);
 
         nlohmann::json storage;
-        auto const authorities = std::vector<std::optional<Address>>{};
         auto const to = std::optional<Address>{addr3};
-        AccessListTracer tracer{storage, addr1, addr2, to, authorities};
+        AccessListTracer tracer{storage, addr1, addr2, to};
         tracer.encode<typename TestFixture::Trait>(s);
 
         auto const *const json_str = R"(
@@ -899,9 +1045,8 @@ TYPED_TEST(TraitsTest, access_list_sender)
         s.create_account_no_rollback(addr3);
 
         nlohmann::json storage;
-        auto const authorities = std::vector<std::optional<Address>>{};
         auto const to = std::optional<Address>{addr3};
-        AccessListTracer tracer{storage, addr1, addr2, to, authorities};
+        AccessListTracer tracer{storage, addr1, addr2, to};
         tracer.encode<typename TestFixture::Trait>(s);
 
         EXPECT_EQ(storage, nlohmann::json::parse("[]"));
@@ -918,9 +1063,8 @@ TYPED_TEST(TraitsTest, access_list_sender)
         s.access_storage<typename TestFixture::Trait>(addr1, key1);
 
         nlohmann::json storage;
-        auto const authorities = std::vector<std::optional<Address>>{};
         auto const to = std::optional<Address>{addr3};
-        AccessListTracer tracer{storage, addr1, addr2, to, authorities};
+        AccessListTracer tracer{storage, addr1, addr2, to};
         tracer.encode<typename TestFixture::Trait>(s);
 
         auto const *const json_str = R"(
@@ -957,9 +1101,8 @@ TYPED_TEST(TraitsTest, access_list_beneficiary)
         s.create_account_no_rollback(addr3);
 
         nlohmann::json storage;
-        auto const authorities = std::vector<std::optional<Address>>{};
         auto const to = std::optional<Address>{addr3};
-        AccessListTracer tracer{storage, addr1, addr2, to, authorities};
+        AccessListTracer tracer{storage, addr1, addr2, to};
         tracer.encode<typename TestFixture::Trait>(s);
 
         EXPECT_EQ(storage, nlohmann::json::parse("[]"));
@@ -976,9 +1119,8 @@ TYPED_TEST(TraitsTest, access_list_beneficiary)
         s.access_storage<typename TestFixture::Trait>(addr2, key1);
 
         nlohmann::json storage;
-        auto const authorities = std::vector<std::optional<Address>>{};
         auto const to = std::optional<Address>{addr3};
-        AccessListTracer tracer{storage, addr1, addr2, to, authorities};
+        AccessListTracer tracer{storage, addr1, addr2, to};
         tracer.encode<typename TestFixture::Trait>(s);
 
         auto const *const json_str = R"(
@@ -1015,9 +1157,8 @@ TYPED_TEST(TraitsTest, access_list_recipient)
         s.create_account_no_rollback(addr3);
 
         nlohmann::json storage;
-        auto const authorities = std::vector<std::optional<Address>>{};
         auto const to = std::optional<Address>{addr3};
-        AccessListTracer tracer{storage, addr1, addr2, to, authorities};
+        AccessListTracer tracer{storage, addr1, addr2, to};
         tracer.encode<typename TestFixture::Trait>(s);
 
         EXPECT_EQ(storage, nlohmann::json::parse("[]"));
@@ -1034,9 +1175,8 @@ TYPED_TEST(TraitsTest, access_list_recipient)
         s.access_storage<typename TestFixture::Trait>(addr3, key1);
 
         nlohmann::json storage;
-        auto const authorities = std::vector<std::optional<Address>>{};
         auto const to = std::optional<Address>{addr3};
-        AccessListTracer tracer{storage, addr1, addr2, to, authorities};
+        AccessListTracer tracer{storage, addr1, addr2, to};
         tracer.encode<typename TestFixture::Trait>(s);
 
         auto const *const json_str = R"(
@@ -1078,7 +1218,8 @@ TYPED_TEST(TraitsTest, access_list_authorities)
         auto const authorities =
             std::vector<std::optional<Address>>{addr4, addr5};
         auto const to = std::optional<Address>{addr3};
-        AccessListTracer tracer{storage, addr1, addr2, to, authorities};
+        AccessListTracer tracer{storage, addr1, addr2, to};
+        tracer.exclude_authorities(authorities);
         tracer.encode<typename TestFixture::Trait>(s);
 
         EXPECT_EQ(storage, nlohmann::json::parse("[]"));
@@ -1101,7 +1242,8 @@ TYPED_TEST(TraitsTest, access_list_authorities)
         auto const authorities =
             std::vector<std::optional<Address>>{addr4, addr5};
         auto const to = std::optional<Address>{addr3};
-        AccessListTracer tracer{storage, addr1, addr2, to, authorities};
+        AccessListTracer tracer{storage, addr1, addr2, to};
+        tracer.exclude_authorities(authorities);
         tracer.encode<typename TestFixture::Trait>(s);
 
         auto const *const json_str = R"(
@@ -1167,9 +1309,8 @@ TYPED_TEST(TraitsTest, access_list_precompiles)
         s.create_account_no_rollback(bls_g1_add);
 
         nlohmann::json storage;
-        auto const authorities = std::vector<std::optional<Address>>{};
         auto const to = std::optional<Address>{addr3};
-        AccessListTracer tracer{storage, addr1, addr2, to, authorities};
+        AccessListTracer tracer{storage, addr1, addr2, to};
         tracer.encode<typename TestFixture::Trait>(s);
 
         EXPECT_EQ(storage, nlohmann::json::parse(json_string));
@@ -1750,7 +1891,8 @@ TEST(PrestateTracer, prestate_retain_beneficiary_modified_code_hash)
         {
             "post": {
                 "0x0000000000000000000000000000000000000100": {
-                    "code": "0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff0160005500"
+                    "code": "0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff0160005500",
+                    "codeHash": "0x15b81cad95d9a1bc40708726211eb3d63023f8e6e14fd7459d4c383fc75d2eef"
                 }
             },
             "pre": {
@@ -2464,9 +2606,8 @@ TYPED_TEST(MonadTraitsTest, access_list_page_dedup_same_page)
     s.access_storage<typename TestFixture::Trait>(addr4, page0_slot1);
 
     nlohmann::json storage;
-    auto const authorities = std::vector<std::optional<Address>>{};
     auto const to = std::optional<Address>{addr3};
-    AccessListTracer tracer{storage, addr1, addr2, to, authorities};
+    AccessListTracer tracer{storage, addr1, addr2, to};
     tracer.encode<typename TestFixture::Trait>(s);
 
     auto const *const json_str = R"([
@@ -2509,9 +2650,8 @@ TYPED_TEST(MonadTraitsTest, access_list_page_dedup_same_page_three_slots)
     s.access_storage<typename TestFixture::Trait>(addr4, page0_slot2);
 
     nlohmann::json storage;
-    auto const authorities = std::vector<std::optional<Address>>{};
     auto const to = std::optional<Address>{addr3};
-    AccessListTracer tracer{storage, addr1, addr2, to, authorities};
+    AccessListTracer tracer{storage, addr1, addr2, to};
     tracer.encode<typename TestFixture::Trait>(s);
 
     auto const *const json_str = R"([
@@ -2554,9 +2694,8 @@ TYPED_TEST(MonadTraitsTest, access_list_mip8_passthrough_two_addresses)
     s.access_storage<typename TestFixture::Trait>(addr5, page1_slot0);
 
     nlohmann::json storage;
-    auto const authorities = std::vector<std::optional<Address>>{};
     auto const to = std::optional<Address>{addr3};
-    AccessListTracer tracer{storage, addr1, addr2, to, authorities};
+    AccessListTracer tracer{storage, addr1, addr2, to};
     tracer.encode<typename TestFixture::Trait>(s);
 
     // Sort outer array by address for deterministic comparison
@@ -2609,9 +2748,8 @@ TYPED_TEST(MonadTraitsTest, access_list_page_dedup_one_addr_two_pages)
     s.access_storage<typename TestFixture::Trait>(addr4, page1_slot0);
 
     nlohmann::json storage;
-    auto const authorities = std::vector<std::optional<Address>>{};
     auto const to = std::optional<Address>{addr3};
-    AccessListTracer tracer{storage, addr1, addr2, to, authorities};
+    AccessListTracer tracer{storage, addr1, addr2, to};
     tracer.encode<typename TestFixture::Trait>(s);
 
     ASSERT_EQ(storage.size(), 1U);
@@ -2654,9 +2792,8 @@ TYPED_TEST(MonadTraitsTest, access_list_page_dedup_old_revision)
     s.access_storage<typename TestFixture::Trait>(addr4, page0_slot1);
 
     nlohmann::json storage;
-    auto const authorities = std::vector<std::optional<Address>>{};
     auto const to = std::optional<Address>{addr3};
-    AccessListTracer tracer{storage, addr1, addr2, to, authorities};
+    AccessListTracer tracer{storage, addr1, addr2, to};
     tracer.encode<typename TestFixture::Trait>(s);
 
     ASSERT_EQ(storage.size(), 1U);
@@ -2702,9 +2839,8 @@ TYPED_TEST(MonadTraitsTest, access_list_page_dedup_page_boundary)
     s.access_storage<typename TestFixture::Trait>(addr4, page1_slot0);
 
     nlohmann::json storage;
-    auto const authorities = std::vector<std::optional<Address>>{};
     auto const to = std::optional<Address>{addr3};
-    AccessListTracer tracer{storage, addr1, addr2, to, authorities};
+    AccessListTracer tracer{storage, addr1, addr2, to};
     tracer.encode<typename TestFixture::Trait>(s);
 
     ASSERT_EQ(storage.size(), 1U);
@@ -2753,9 +2889,8 @@ TYPED_TEST(MonadTraitsTest, access_list_page_dedup_multi_byte_page_boundary)
     s.access_storage<typename TestFixture::Trait>(addr4, page2_first);
 
     nlohmann::json storage;
-    auto const authorities = std::vector<std::optional<Address>>{};
     auto const to = std::optional<Address>{addr3};
-    AccessListTracer tracer{storage, addr1, addr2, to, authorities};
+    AccessListTracer tracer{storage, addr1, addr2, to};
     tracer.encode<typename TestFixture::Trait>(s);
 
     ASSERT_EQ(storage.size(), 1U);

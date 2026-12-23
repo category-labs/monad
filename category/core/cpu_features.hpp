@@ -15,7 +15,21 @@
 
 #pragma once
 
-// IWYU pragma: always_keep
+#include <category/core/config.hpp>
 
-// Shadowing this header with an empty include avoids pulling the host's
-// transitive int_fmt.hpp / account_fmt.hpp chain.
+#include <string>
+
+MONAD_NAMESPACE_BEGIN
+
+// Space-separated names of the x86 ISA extensions this build may execute that
+// the running CPU (or the OS, for AVX/AVX-512 register state) does not
+// support; empty if there are none.
+std::string missing_cpu_features();
+
+// Aborts, naming the missing extensions, if missing_cpu_features() is not
+// empty. Call at startup: many uses of these extensions sit on paths that only
+// some transactions reach (precompiles, natively compiled contracts), so
+// without this check an unsupported CPU can run for days before a SIGILL.
+void require_cpu_features();
+
+MONAD_NAMESPACE_END

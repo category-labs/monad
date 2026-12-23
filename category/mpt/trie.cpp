@@ -26,6 +26,7 @@
 #include <category/mpt/config.hpp>
 #include <category/mpt/deserialize_node_from_receiver_result.hpp>
 #include <category/mpt/detail/timeline.hpp>
+#include <category/mpt/nibbles_buffer.hpp>
 #include <category/mpt/nibbles_view.hpp>
 #include <category/mpt/node.hpp>
 #include <category/mpt/node_cursor.hpp>
@@ -90,7 +91,7 @@ template <any_tnode Parent>
 void compact_(
     UpdateAux &, StateMachine &, Parent &, unsigned index, Node::SharedPtr,
     chunk_offset_t node_offset, bool copy_node_for_fast_or_slow,
-    timeline_id tid);
+    bool was_cached, timeline_id tid);
 
 void expire_(
     UpdateAux &, StateMachine &, UpdateExpireBase &parent, unsigned branch,
@@ -166,6 +167,7 @@ void maybe_expire_or_compact_child(
         return;
     }
     if (sm.compact() && min_offsets.any_below(aux.tl(tid).compact_offsets)) {
+        bool const was_cached = child_ptr != nullptr;
         compact_(
             aux,
             sm,
@@ -174,6 +176,7 @@ void maybe_expire_or_compact_child(
             std::move(child_ptr),
             child_offset,
             min_offsets.fast_below(aux.tl(tid).compact_offsets),
+            was_cached,
             tid);
     }
     else {
@@ -426,10 +429,10 @@ std::pair<bool, Node::SharedPtr> create_node_with_expired_branches(
                  tid](Node::SharedPtr read_node) {
                     auto new_node = make_node(
                         *read_node,
-                        concat(
+                        NibblesBuffer{
                             tnode->node->path_nibble_view(),
                             child_branch,
-                            read_node->path_nibble_view()),
+                            read_node->path_nibble_view()},
                         read_node->opt_value(),
                         read_node->version);
                     fillin_parent_after_expiration(
@@ -450,10 +453,10 @@ std::pair<bool, Node::SharedPtr> create_node_with_expired_branches(
             true,
             make_node(
                 *single_child,
-                concat(
+                NibblesBuffer{
                     orig->path_nibble_view(),
                     child_branch,
-                    single_child->path_nibble_view()),
+                    single_child->path_nibble_view()},
                 single_child->opt_value(),
                 single_child->version)};
     }
@@ -551,7 +554,7 @@ Node::SharedPtr create_node_from_children_if_any(
         creating nodes and return in the recursion */
         return make_node(
             *node,
-            concat(path, children[j].branch, node->path_nibble_view()),
+            NibblesBuffer{path, children[j].branch, node->path_nibble_view()},
             node->has_value() ? std::make_optional(node->value())
                               : std::nullopt,
             version); // node is deallocated
@@ -1253,7 +1256,8 @@ template <any_tnode Parent>
 void compact_(
     UpdateAux &aux, StateMachine &sm, Parent &parent, unsigned const index,
     Node::SharedPtr node, chunk_offset_t const node_offset,
-    bool const copy_node_for_fast_or_slow, timeline_id const tid)
+    bool const copy_node_for_fast_or_slow, bool const was_cached,
+    timeline_id const tid)
 {
     if (!node) {
         MONAD_ASSERT(node_offset != INVALID_OFFSET);
@@ -1273,6 +1277,7 @@ void compact_(
                     std::move(read_node),
                     node_offset,
                     copy_node_for_fast_or_slow,
+                    /*was_cached=*/false,
                     tid);
                 propagate_upward(*aux, *sm, parent, tid);
             },
@@ -1297,7 +1302,8 @@ void compact_(
     }
 
     // Only create CompactTNode when dispatching to children.
-    auto tnode = CompactTNode::make(&parent, index, std::move(node));
+    auto tnode =
+        CompactTNode::make(&parent, index, was_cached, std::move(node));
     Node &compact_node = *tnode->node;
     tnode->rewrite_to_fast = rewrite_to_fast;
     aux.collect_compacted_nodes_stats(
@@ -1313,18 +1319,19 @@ void compact_(
     auto const slow = compact_node.child_min_offset_slow_data();
     auto const ptrs = compact_node.child_next_data();
     for (unsigned j = 0; j < n; ++j) {
-        auto child_ptr = std::exchange(ptrs[j], Node::SharedPtr{});
         compact_offset_pair const child_min_offsets{fast[j], slow[j]};
         if (sm.compact() &&
             child_min_offsets.any_below(aux.tl(tid).compact_offsets)) {
+            bool const child_was_cached = ptrs[j] != nullptr;
             compact_(
                 aux,
                 sm,
                 *tnode,
                 j,
-                std::move(child_ptr),
+                std::exchange(ptrs[j], Node::SharedPtr{}),
                 fnext[j],
                 child_min_offsets.fast_below(aux.tl(tid).compact_offsets),
+                child_was_cached,
                 tid);
         }
         else {

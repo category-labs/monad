@@ -111,6 +111,7 @@ namespace monad
         { T::eip_8246_active() } -> std::same_as<bool>;
         { T::mip_3_active() } -> std::same_as<bool>;
         { T::mip_4_active() } -> std::same_as<bool>;
+        { T::mip_7_active() } -> std::same_as<bool>;
         { T::mip_8_active() } -> std::same_as<bool>;
         { T::mip_11_active() } -> std::same_as<bool>;
         { T::monad_tx_active() } -> std::same_as<bool>;
@@ -329,6 +330,11 @@ namespace monad
         }
 
         static consteval bool mip_4_active() noexcept
+        {
+            return false;
+        }
+
+        static consteval bool mip_7_active() noexcept
         {
             return false;
         }
@@ -657,6 +663,11 @@ namespace monad
         static consteval bool bumps_nonce_on_unfunded_create() noexcept
         {
             return Rev >= MONAD_FIVE;
+        }
+
+        static consteval bool mip_7_active() noexcept
+        {
+            return Rev == MONAD_NEXT;
         }
 
         static consteval bool mip_8_active() noexcept

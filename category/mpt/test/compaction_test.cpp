@@ -19,6 +19,8 @@
 #include <category/async/config.hpp>
 #include <category/async/detail/scope_polyfill.hpp>
 #include <category/async/util.hpp>
+#include <category/core/byte_string.hpp>
+#include <category/core/hex.hpp>
 #include <category/core/test_util/gtest_signal_stacktrace_printer.hpp> // NOLINT
 #include <category/mpt/config.hpp>
 #include <category/mpt/db_stats_shm.hpp>
@@ -26,8 +28,10 @@
 #include <category/mpt/node.hpp>
 #include <category/mpt/trie.hpp>
 #include <category/mpt/update.hpp>
+#include <category/mpt/util.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <iostream>
 #include <ostream>
@@ -47,62 +51,22 @@ struct CompactionTest
     : public monad::test::FillDBWithChunksGTest<
           monad::test::FillDBWithChunksConfig{.chunks_to_fill = CHUNKS_TO_FILL}>
 {
-};
-
-TEST_F(CompactionTest, first_chunk_is_compacted)
-{
-    std::vector<Update> updates;
-    auto const fast_list_ids = state()->fast_list_ids();
-    for (auto const &i : state()->keys) {
-        if (i.second > fast_list_ids[0].first) {
-            break;
-        }
-        updates.push_back(make_update(i.first, UpdateList{}));
-    }
-    std::cout << "Erasing the first " << updates.size()
-              << " inserted keys, which should enable the whole of the "
-                 "first block to be compacted away."
-              << std::endl;
-    UpdateList update_ls;
-    for (auto &i : updates) {
-        update_ls.push_front(i);
-    }
-    state()->root = state()->aux.do_update(
-        std::move(state()->root),
-        state()->sm,
-        std::move(update_ls),
-        state()->version++,
-        /*compaction=*/false,
-        /*can_write_to_fast=*/true,
-        /*write_root=*/true,
-        timeline_id::primary);
-    std::cout << "\nBefore compaction:";
-    state()->print(std::cout);
-    // TODO DO COMPACTION
-    // TODO CHECK POOL'S FIRST CHUNK WAS DEFINITELY RELEASED
-}
-
-TEST_F(CompactionTest, last_upsert_stats_isolates_the_latest_upsert)
-{
-    auto &aux = state()->aux;
-    // The fixture has already run many upserts, so the lifetime totals start
-    // well above zero, which is what makes the isolation checks meaningful.
-    ASSERT_GT(aux.stats_snapshot().nodes_created_or_updated, 0u);
-
-    auto const erase_keys = [&](size_t const first, size_t const count) {
+    // Erases the first `count` keys in one upsert that does not compact. The
+    // suite shares one trie and an erase must name a key the trie holds, so
+    // the erased keys also leave the fixture's list.
+    static void erase_first_keys(size_t const count)
+    {
+        auto &keys = state()->keys;
         std::vector<Update> updates;
         updates.reserve(count);
         for (size_t i = 0; i < count; ++i) {
-            updates.push_back(
-                make_update(state()->keys[first + i].first, UpdateList{}));
+            updates.push_back(make_update(keys[i].first, UpdateList{}));
         }
         UpdateList ls;
         for (auto &update : updates) {
             ls.push_front(update);
         }
-        // compaction=false also pins that the per-upsert delta advances on
-        // upserts that never reach the compaction code.
-        state()->root = aux.do_update(
+        state()->root = state()->aux.do_update(
             std::move(state()->root),
             state()->sm,
             std::move(ls),
@@ -111,13 +75,46 @@ TEST_F(CompactionTest, last_upsert_stats_isolates_the_latest_upsert)
             /*can_write_to_fast=*/true,
             /*write_root=*/true,
             timeline_id::primary);
-    };
+        keys.erase(
+            keys.begin(), keys.begin() + static_cast<std::ptrdiff_t>(count));
+    }
+};
 
+TEST_F(CompactionTest, first_chunk_is_compacted)
+{
+    auto const fast_list_ids = state()->fast_list_ids();
+    size_t count = 0;
+    for (auto const &i : state()->keys) {
+        if (i.second > fast_list_ids[0].first) {
+            break;
+        }
+        ++count;
+    }
+    std::cout << "Erasing the first " << count
+              << " inserted keys, which should enable the whole of the "
+                 "first block to be compacted away."
+              << std::endl;
+    erase_first_keys(count);
+    std::cout << "\nBefore compaction:";
+    state()->print(std::cout);
+    // TODO DO COMPACTION
+    // TODO CHECK POOL'S FIRST CHUNK WAS DEFINITELY RELEASED
+}
+
+TEST_F(CompactionTest, last_upsert_stats_isolates_the_latest_upsert)
+{
+    auto const &aux = state()->aux;
+    // The fixture has already run many upserts, so the lifetime totals start
+    // well above zero, which is what makes the isolation checks meaningful.
+    ASSERT_GT(aux.stats_snapshot().nodes_created_or_updated, 0u);
+
+    // Erasing without compaction also pins that the per-upsert delta advances
+    // on upserts that never reach the compaction code.
     auto const lifetime_before = aux.stats_snapshot();
-    erase_keys(0, 4);
+    erase_first_keys(4);
     auto const lifetime_first = aux.stats_snapshot();
     auto const delta_first = aux.last_upsert_stats();
-    erase_keys(4, 4);
+    erase_first_keys(4);
     auto const lifetime_second = aux.stats_snapshot();
     auto const delta_second = aux.last_upsert_stats();
 
@@ -160,20 +157,9 @@ TEST_F(CompactionTest, an_upsert_publishes_lifetime_totals_to_the_sidecar)
     auto const clear_publisher = monad::make_scope_exit(
         [&]() noexcept { aux.set_stats_publisher(nullptr); });
 
-    auto erase = make_update(state()->keys[0].first, UpdateList{});
-    UpdateList ls;
-    ls.push_front(erase);
-    // compaction=false: the sidecar has to be written by every upsert, not
-    // only by those that reach the compaction code.
-    state()->root = aux.do_update(
-        std::move(state()->root),
-        state()->sm,
-        std::move(ls),
-        state()->version++,
-        /*compaction=*/false,
-        /*can_write_to_fast=*/true,
-        /*write_root=*/true,
-        timeline_id::primary);
+    // Erasing without compaction: the sidecar has to be written by every
+    // upsert, not only by those that reach the compaction code.
+    erase_first_keys(1);
 
     auto const reader = DbStatsReader::open(path);
     ASSERT_TRUE(reader.has_value());
@@ -188,4 +174,125 @@ TEST_F(CompactionTest, an_upsert_publishes_lifetime_totals_to_the_sidecar)
     EXPECT_GT(
         published->nodes_created_or_updated,
         aux.last_upsert_stats().nodes_created_or_updated);
+}
+
+namespace
+{
+    monad::byte_string filler_key(uint32_t const i)
+    {
+        monad::byte_string key(32, 0);
+        key[0] = static_cast<unsigned char>(0x20 | (i & 0xf));
+        for (unsigned b = 0; b < 4; ++b) {
+            key[1 + b] = static_cast<unsigned char>(i >> (8 * (3 - b)));
+        }
+        return key;
+    }
+
+    unsigned branch_of(Node const &node, unsigned const nibble)
+    {
+        return node.to_child_index(nibble);
+    }
+
+    // a, a2, b and c share the parent under nibble 1; a and a2 sit in an
+    // earlier compaction offset unit than b and c.
+    template <class Machine>
+    struct CompactionCacheFixture
+        : public monad::test::OnDiskTrieBase<::testing::Test>
+    {
+        Machine sm;
+        monad::byte_string const a =
+            0x1000000000000000000000000000000000000000000000000000000000000000_bytes;
+        monad::byte_string const b =
+            0x1100000000000000000000000000000000000000000000000000000000000000_bytes;
+        monad::byte_string const c =
+            0x1200000000000000000000000000000000000000000000000000000000000000_bytes;
+        monad::byte_string const a2 =
+            0x1300000000000000000000000000000000000000000000000000000000000000_bytes;
+        monad::byte_string const d =
+            0x3000000000000000000000000000000000000000000000000000000000000000_bytes;
+        monad::byte_string const value =
+            0xdeadbeefcafebabedeadbeefcafebabedeadbeefcafebabedeadbeefcafebabe_bytes;
+        virtual_chunk_offset_t a_offset{INVALID_VIRTUAL_OFFSET};
+        virtual_chunk_offset_t b_offset{INVALID_VIRTUAL_OFFSET};
+
+        void write(
+            uint64_t const version, std::vector<monad::byte_string> const &keys)
+        {
+            std::vector<Update> updates;
+            updates.reserve(keys.size());
+            for (auto const &key : keys) {
+                updates.push_back(make_update(key, value));
+            }
+            root = monad::test::upsert_vector(
+                aux, sm, std::move(root), std::move(updates), version);
+        }
+
+        Node const &parent() const
+        {
+            return *root->next(branch_of(*root, 1));
+        }
+
+        void SetUp() override
+        {
+            // a and a2 share the parent from the start, so neither is
+            // rewritten later.
+            write(0, {a, a2});
+            std::vector<monad::byte_string> filler;
+            filler.reserve(4096);
+            for (uint32_t i = 0; i < 4096; ++i) {
+                filler.push_back(filler_key(i));
+            }
+            write(1, filler);
+            write(2, {b, c});
+            a_offset =
+                aux.physical_to_virtual(parent().fnext(branch_of(parent(), 0)));
+            b_offset =
+                aux.physical_to_virtual(parent().fnext(branch_of(parent(), 1)));
+            ASSERT_LT(
+                compact_virtual_chunk_offset_t{a_offset},
+                compact_virtual_chunk_offset_t{b_offset});
+        }
+
+        // Compaction rewrites a, a2 and their parent, and leaves b and c
+        // where they are.
+        void compact_a()
+        {
+            aux.tl(timeline_id::primary).compact_offsets = compact_offset_pair{
+                .fast = compact_virtual_chunk_offset_t{b_offset},
+                .slow = MIN_COMPACT_VIRTUAL_OFFSET};
+            write(3, {d});
+            ASSERT_NE(
+                aux.physical_to_virtual(parent().fnext(branch_of(parent(), 0))),
+                a_offset);
+        }
+    };
+
+    using CompactionCacheTest =
+        CompactionCacheFixture<monad::test::StateMachineAlways<
+            monad::test::MerkleCompute,
+            monad::test::StateMachineConfig{.cache_depth = 1000}>>;
+
+    // Caches the root and the parent only.
+    using CompactionReadTest =
+        CompactionCacheFixture<monad::test::StateMachineAlways<
+            monad::test::MerkleCompute,
+            monad::test::StateMachineConfig{.cache_depth = 2}>>;
+}
+
+TEST_F(CompactionCacheTest, compaction_keeps_in_memory_children_it_leaves_alone)
+{
+    ASSERT_NE(parent().next(branch_of(parent(), 1)), nullptr);
+    ASSERT_NE(parent().next(branch_of(parent(), 2)), nullptr);
+    compact_a();
+    EXPECT_NE(parent().next(branch_of(parent(), 1)), nullptr);
+    EXPECT_NE(parent().next(branch_of(parent(), 2)), nullptr);
+}
+
+TEST_F(CompactionReadTest, compaction_does_not_cache_nodes_it_reads)
+{
+    ASSERT_EQ(parent().next(branch_of(parent(), 0)), nullptr);
+    ASSERT_EQ(parent().next(branch_of(parent(), 3)), nullptr);
+    compact_a();
+    EXPECT_EQ(parent().next(branch_of(parent(), 0)), nullptr);
+    EXPECT_EQ(parent().next(branch_of(parent(), 3)), nullptr);
 }

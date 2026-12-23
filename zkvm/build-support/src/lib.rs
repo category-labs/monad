@@ -79,6 +79,14 @@ impl Backend {
                         env::var(option).unwrap_or_else(|_| "OFF".into()),
                     ));
                 }
+                // Passed only when set, so that ordinary builds keep their
+                // build directory.
+                for option in ZISK_TEST_OPTIONS {
+                    println!("cargo:rerun-if-env-changed={option}");
+                    if let Ok(value) = env::var(option) {
+                        defines.push((option.into(), value));
+                    }
+                }
             }
         }
 
@@ -167,6 +175,9 @@ impl Backend {
 /// The reference Nix build turns all of them on.
 const ZISK_OPTIONS: [&str; 2] = ["MONAD_ZKVM_ZISK_DMA", "MONAD_ZKVM_ZISK_LTO"];
 
+/// Options that build a test in place of the guest, read from the environment.
+const ZISK_TEST_OPTIONS: [&str; 1] = ["MONAD_ZKVM_UINT256_SELFTEST"];
+
 /// Environment variables cmake-rs reads for the guest build.
 const CMAKE_ENV: [&str; 3] = ["CMAKE", "CMAKE_GENERATOR", "CMAKE_PREFIX_PATH"];
 
@@ -197,6 +208,7 @@ fn emit_rerun_directives(repo_root: &Path) {
         // The guest build itself and the shadow tree searched ahead of the
         // host sources (zkvm/{boost,quill,immer} are shadow headers).
         "zkvm/guest",
+        "zkvm/state",
         "zkvm/core",
         "zkvm/category",
         "zkvm/boost",

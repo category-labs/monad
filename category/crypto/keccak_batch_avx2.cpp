@@ -13,10 +13,24 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-#pragma once
+#include <category/crypto/keccak.h>
+#include <category/crypto/keccak_batch.h>
+#include <category/crypto/keccak_batch_impl.hpp>
 
 #include <cstddef>
 
-// sys_alloc_aligned(bytes, align) is supplied by the backend's Rust
-// entrypoint crate (e.g. ziskos for ZisK) at link time.
-extern "C" void *sys_alloc_aligned(std::size_t bytes, std::size_t align);
+extern "C" void monad_keccak256_batch_avx2(
+    monad_keccak256_job const *const jobs, size_t const count)
+{
+    size_t i = 0;
+    for (; i + 4 <= count; i += 4) {
+        keccak256_lanes<u64x4>(jobs + i);
+    }
+    size_t const rest = count - i;
+    if (rest == 1) {
+        monad_keccak256(jobs[i].in, jobs[i].len, jobs[i].out);
+    }
+    else if (rest > 1) {
+        keccak256_partial<u64x4>(jobs + i, rest);
+    }
+}

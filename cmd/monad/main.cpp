@@ -19,6 +19,7 @@
 #include <category/core/basic_formatter.hpp>
 #include <category/core/cli/help_formatter.hpp>
 #include <category/core/config.hpp>
+#include <category/core/cpu_features.hpp>
 #include <category/core/event/owned_event_ring.hpp>
 #include <category/core/fiber/priority_pool.hpp>
 #include <category/core/likely.h>
@@ -71,6 +72,8 @@
 #include <filesystem>
 #include <limits>
 #include <optional>
+#include <ranges>
+#include <set>
 #include <signal.h>
 #include <string>
 #include <sys/sysinfo.h>
@@ -128,6 +131,8 @@ namespace fs = std::filesystem;
 
 int main(int const argc, char const *argv[])
 try {
+    require_cpu_features();
+
     cxx_runtime_terminate_handler = std::get_terminate();
     std::set_terminate(backtrace_terminate_handler);
 
@@ -143,6 +148,8 @@ try {
     unsigned nfibers = 256;
     bool no_compaction = false;
     bool trace_calls = false;
+    std::string vm_mode_name = vm::VM::mode_to_string(vm::VM::Dual);
+    vm::VM::Mode vm_mode = vm::VM::Dual;
     bool as_eth_blocks = false;
     std::chrono::seconds block_db_timeout = std::chrono::seconds::zero();
     std::string exec_event_ring_config;
@@ -210,6 +217,18 @@ try {
         "directory to dump state to at the end of run");
     cli.add_flag(
         "--trace-calls,--trace_calls", trace_calls, "enable call tracing");
+    auto *const vm_mode_option =
+        cli.add_option(
+               "--vm-mode,--vm_mode",
+               vm_mode_name,
+               "how the VM runs contract code: Dual (interpret, and compile "
+               "hot contracts to native code), CompilerOnly or "
+               "InterpreterOnly; --trace-calls implies InterpreterOnly")
+            ->transform(CLI::IsMember(
+                vm::VM::all_mode_names |
+                    std::ranges::to<std::set<std::string>>(),
+                CLI::ignore_case))
+            ->capture_default_str();
     auto *const as_eth_blocks_flag = cli.add_flag(
         "--as-eth-blocks,--as_eth_blocks",
         as_eth_blocks,
@@ -243,6 +262,19 @@ try {
 
     try {
         cli.parse(argc, argv);
+        // IsMember has already matched the name, so this cannot fail.
+        vm_mode = vm::VM::mode_from_string(vm_mode_name).value();
+        // The compiler does not expose the full fidelity of error exit codes
+        // that are required to serve RPC responses that include call traces,
+        // so call tracing needs the interpreter.
+        if (trace_calls) {
+            if (vm_mode_option->count() > 0 &&
+                vm_mode != vm::VM::InterpreterOnly) {
+                throw CLI::ValidationError(
+                    "--vm-mode", "--trace-calls needs InterpreterOnly");
+            }
+            vm_mode = vm::VM::InterpreterOnly;
+        }
     }
     catch (CLI::ParseError const &e) {
         return cli.exit(e);
@@ -429,10 +461,8 @@ try {
             ? std::numeric_limits<uint64_t>::max()
             : block_num + nblocks - 1;
 
-    // If call tracing is enabled, we need to correspondingly disable native
-    // compilation: the compiler does not expose the full fidelity of error exit
-    // codes that are required to serve RPC responses that include call traces.
-    vm::VM vm{trace_calls ? vm::VM::InterpreterOnly : vm::VM::Dual};
+    vm::VM vm{vm_mode};
+    LOG_INFO("execution: vm mode: {}", vm::VM::mode_to_string(vm_mode));
 
     Db &db = sync_server ? static_cast<Db &>(*sync_server->ctx)
                          : static_cast<Db &>(triedb);

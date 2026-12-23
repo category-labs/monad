@@ -139,9 +139,8 @@ static void open_event_ring_file(
 
 static bool alloc_cpu(cpu_set_t *const avail_cpus, cpu_set_t *const out)
 {
-    int const n_cpus = CPU_COUNT(avail_cpus);
     CPU_ZERO(out);
-    for (int c = 0; c < n_cpus; ++c) {
+    for (int c = 0; c < CPU_SETSIZE; ++c) {
         if (CPU_ISSET(c, avail_cpus)) {
             CPU_CLR(c, avail_cpus);
             CPU_SET(c, out);
@@ -293,6 +292,14 @@ TEST_P(EventRecorderMultithreadedParametric, ReadWriteBasic)
     ASSERT_EQ(
         0,
         pthread_getaffinity_np(pthread_self(), sizeof avail_cpus, &avail_cpus));
+
+    // The writers and the reader are each pinned to their own CPU.
+    int const needed_cpus =
+        writer_thread_count + (BULK_TEST_ENABLE_READER ? 1 : 0);
+    if (CPU_COUNT(&avail_cpus) < needed_cpus) {
+        GTEST_SKIP() << "needs " << needed_cpus << " usable CPUs, have "
+                     << CPU_COUNT(&avail_cpus);
+    }
 
     // The current recorder implementation is multi-threaded so we only need
     // one of these, to be shared with all writer threads

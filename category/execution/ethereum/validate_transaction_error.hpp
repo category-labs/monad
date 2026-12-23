@@ -50,6 +50,7 @@ enum class TransactionError
     InvalidSignature,
     InvalidBlobHash,
     EmptyAuthorizationList,
+    ExecutionTimeout,
     NativeQuantityOverflow,
 };
 

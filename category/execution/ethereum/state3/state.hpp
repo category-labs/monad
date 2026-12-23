@@ -15,6 +15,10 @@
 
 #pragma once
 
+#ifdef MONAD_ZKVM_GUEST
+    #error "native state3/state.hpp included in a zkVM guest build"
+#endif
+
 #include <category/core/address.hpp>
 #include <category/core/byte_string.hpp>
 #include <category/core/bytes.hpp>

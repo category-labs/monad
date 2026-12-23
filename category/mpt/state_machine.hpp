@@ -53,6 +53,14 @@ struct StateMachine
     virtual void up(size_t) = 0;
     virtual Compute &get_compute() const = 0;
     virtual bool cache() const = 0;
+
+    // Outside cache(), a node written here stays in memory for the
+    // RecentNodeCache window.
+    virtual bool cache_recent() const
+    {
+        return false;
+    }
+
     virtual bool compact() const = 0;
     virtual bool is_variable_length() const = 0;
 

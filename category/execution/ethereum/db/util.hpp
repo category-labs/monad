@@ -113,6 +113,7 @@ struct OnDiskMachine : public MachineBase
 {
     virtual mpt::state_machine_kind kind() const override;
     virtual bool cache() const override;
+    virtual bool cache_recent() const override;
     virtual bool compact() const override;
     virtual bool auto_expire() const override;
     virtual std::unique_ptr<StateMachine> clone() const override;

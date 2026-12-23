@@ -29,6 +29,12 @@ use crate::{
     ChainId,
 };
 
+/// Execution time budget of an `eth_simulateV1` request, measured from when the
+/// executor starts executing it. Generous enough that requests within the
+/// other simulation limits complete.
+// TODO: Let the caller pass the budget, like the other simulation limits.
+const ETH_SIMULATE_EXECUTION_TIMEOUT_MS: u32 = 10_000;
+
 pub struct EthSimulateV1SenderContext {
     sender: futures::channel::oneshot::Sender<*mut ffi::monad_executor_result>,
     state_override_vec_ctx: *mut std::ffi::c_void,
@@ -221,6 +227,7 @@ impl MonadExecutor {
             gas_limit,
             max_blocks,
             max_output_size,
+            timeout_ms: ETH_SIMULATE_EXECUTION_TIMEOUT_MS,
             validation,
             emit_native_transfer_logs,
             event_record_opts: ffi::monad_executor_event_record_options {

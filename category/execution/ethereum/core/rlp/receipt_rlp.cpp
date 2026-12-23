@@ -13,12 +13,15 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+#include <category/core/address.hpp>
+#include <category/core/assert.h>
 #include <category/core/byte_string.hpp>
 #include <category/core/bytes.hpp>
 #include <category/core/likely.h>
 #include <category/core/result.hpp>
 #include <category/core/rlp/config.hpp>
 #include <category/core/rlp/decode_error.hpp>
+#include <category/core/rlp/encode.hpp>
 #include <category/execution/ethereum/core/receipt.hpp>
 #include <category/execution/ethereum/core/rlp/address_rlp.hpp>
 #include <category/execution/ethereum/core/rlp/bytes_rlp.hpp>
@@ -30,29 +33,63 @@
 
 #include <boost/outcome/try.hpp>
 
+#include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <utility>
 #include <vector>
+
+MONAD_RLP_ANONYMOUS_NAMESPACE_BEGIN
+
+static_assert(sizeof(Address) == 20);
+static_assert(sizeof(bytes32_t) == 32);
+
+// Addresses and topics are 20- and 32-byte strings: one header byte each.
+constexpr size_t address_length = 1 + sizeof(Address);
+constexpr size_t topic_length = 1 + sizeof(bytes32_t);
+
+// encode_unsigned's output length for a 64-bit integer.
+constexpr size_t unsigned_length(uint64_t const n)
+{
+    return n < 0x80 ? 1 : 1 + (static_cast<size_t>(std::bit_width(n)) + 7) / 8;
+}
+
+size_t log_payload_length(Receipt::Log const &log)
+{
+    return address_length + list_length(log.topics.size() * topic_length) +
+           string_length(log.data);
+}
+
+std::span<unsigned char>
+encode_log(std::span<unsigned char> d, Receipt::Log const &log)
+{
+    d = encode_list_prefix(d, log_payload_length(log));
+    d = encode_string(d, to_byte_string_view(log.address.bytes));
+    d = encode_list_prefix(d, log.topics.size() * topic_length);
+    for (auto const &topic : log.topics) {
+        d = encode_string(d, to_byte_string_view(topic.bytes));
+    }
+    return encode_string(d, log.data);
+}
+
+MONAD_RLP_ANONYMOUS_NAMESPACE_END
 
 MONAD_RLP_NAMESPACE_BEGIN
 
 // Encode
-byte_string encode_topics(std::vector<bytes32_t> const &topics)
-{
-    byte_string result{};
-    for (auto const &i : topics) {
-        result += encode_bytes32(i);
-    }
-    return encode_list2(result);
-}
 
 byte_string encode_log(Receipt::Log const &log)
 {
-    return encode_list2(
-        encode_address(log.address),
-        encode_topics(log.topics),
-        encode_string2(log.data));
+    byte_string result;
+    result.resize_and_overwrite(
+        list_length(log_payload_length(log)),
+        [&log](unsigned char *const buffer, size_t const size) {
+            auto const rest = encode_log({buffer, size}, log);
+            MONAD_ASSERT(rest.empty());
+            return size;
+        });
+    return result;
 }
 
 byte_string encode_bloom(Receipt::Bloom const &bloom)
@@ -60,28 +97,45 @@ byte_string encode_bloom(Receipt::Bloom const &bloom)
     return encode_string2(to_byte_string_view(bloom));
 }
 
+// Size every nested list up front, then encode the receipt with one
+// allocation and no intermediate encodings.
 byte_string encode_receipt(Receipt const &receipt)
 {
-    byte_string log_result{};
-
-    for (auto const &i : receipt.logs) {
-        log_result += encode_log(i);
+    size_t logs_payload = 0;
+    for (auto const &log : receipt.logs) {
+        logs_payload += list_length(log_payload_length(log));
     }
+    byte_string_view const bloom = to_byte_string_view(receipt.bloom);
+    size_t const payload = unsigned_length(receipt.status) +
+                           unsigned_length(receipt.gas_used) +
+                           string_length(bloom) + list_length(logs_payload);
 
-    auto receipt_bytes = encode_list2(
-        encode_unsigned(receipt.status),
-        encode_unsigned(receipt.gas_used),
-        encode_bloom(receipt.bloom),
-        encode_list2(log_result));
+    bool const typed = receipt.type == TransactionType::eip1559 ||
+                       receipt.type == TransactionType::eip2930 ||
+                       receipt.type == TransactionType::eip4844 ||
+                       receipt.type == TransactionType::eip7702;
 
-    if (receipt.type == TransactionType::eip1559 ||
-        receipt.type == TransactionType::eip2930 ||
-        receipt.type == TransactionType::eip4844 ||
-        receipt.type == TransactionType::eip7702) {
-        receipt_bytes.insert(
-            receipt_bytes.begin(), static_cast<unsigned char>(receipt.type));
-    }
-    return receipt_bytes;
+    byte_string result;
+    result.resize_and_overwrite(
+        size_t{typed} + list_length(payload),
+        [&](unsigned char *const buffer, size_t const size) {
+            std::span<unsigned char> d{buffer, size};
+            if (typed) {
+                d[0] = static_cast<unsigned char>(receipt.type);
+                d = d.subspan(1);
+            }
+            d = encode_list_prefix(d, payload);
+            d = encode_unsigned(d, receipt.status);
+            d = encode_unsigned(d, receipt.gas_used);
+            d = encode_string(d, bloom);
+            d = encode_list_prefix(d, logs_payload);
+            for (auto const &log : receipt.logs) {
+                d = encode_log(d, log);
+            }
+            MONAD_ASSERT(d.empty());
+            return size;
+        });
+    return result;
 }
 
 // Decode

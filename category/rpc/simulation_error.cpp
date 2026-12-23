@@ -85,6 +85,8 @@ namespace
         case BlockError::SystemCallFailed:
         case BlockError::InvalidRequestsHash:
         case BlockError::InvalidDepositLog:
+        case BlockError::InvalidBaseFeePerGas:
+        case BlockError::InvalidTimestamp:
             return CallStatus::Rejected;
         }
         return CallStatus::InternalError;

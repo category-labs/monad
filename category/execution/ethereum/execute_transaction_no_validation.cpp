@@ -51,11 +51,16 @@ template <Traits traits>
 constexpr void irrevocable_change(
     State &state, Transaction const &tx, Address const &sender,
     uint256_t const &base_fee_per_gas, uint64_t const excess_blob_gas,
-    BlobSchedule const &blob_schedule)
+    BlobSchedule const &blob_schedule, ChainContext<traits> const &chain_ctx)
 {
-    if (tx.to) { // EVM will increment if new contract
+    // EVM will increment if new contract
+    if (tx.to && !is_domain_system_relayer(chain_ctx, sender)) {
         auto const nonce = state.get_nonce(sender);
         state.set_nonce(sender, nonce + 1);
+    }
+
+    if (is_private_domain(chain_ctx)) {
+        return; // gasless
     }
 
     uint256_t blob_gas = 0;
@@ -234,7 +239,8 @@ vm::Result ExecuteTransactionNoValidation<traits>::operator()(
         sender_,
         header_.base_fee_per_gas.value_or(0),
         header_.excess_blob_gas.value_or(0),
-        chain_.get_blob_schedule(header_.timestamp));
+        chain_.get_blob_schedule(header_.timestamp),
+        host.chain_ctx_);
 
     uint64_t auth_refund = 0u;
     if constexpr (traits::eip_7702_active()) {

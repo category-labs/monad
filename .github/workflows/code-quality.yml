@@ -62,4 +62,5 @@ jobs:
           target: code_quality
           setup: true
           submodules: true
+          extra-submodules: third_party/monad-execution-specs
           cache-from: type=gha,scope=base_vm_test

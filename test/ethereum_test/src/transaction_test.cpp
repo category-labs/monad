@@ -162,7 +162,11 @@ void register_transaction_tests_path(
     std::optional<std::variant<EvmRevision, monad_revision>> const &revision)
 {
     namespace fs = std::filesystem;
-    MONAD_ASSERT(fs::exists(root));
+    MONAD_ASSERT_PRINTF(
+        fs::exists(root),
+        "test path %s does not exist (if missing ethereum-tests, run: git "
+        "submodule update --init --checkout third_party/ethereum-tests)",
+        root.c_str());
 
     auto register_test = [&root, &revision](fs::path const &path) {
         if (path.extension() == ".json") {

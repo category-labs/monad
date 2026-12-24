@@ -17,7 +17,7 @@ Linting requires a specific build configuration to match CI. All of these must b
 - Debug build type
 - `MONAD_COMPILER_TESTING=ON` and `MONAD_COMPILER_BENCHMARKS=ON`
 - `UTILS_CLANG_TIDY_AUTO_CONST=ON`
-- submodules initialized (`git submodule update --init --recursive`)
+- submodules initialized (`git submodule update --init --recursive`, plus `git submodule update --init --checkout third_party/monad-execution-specs && git -C third_party/monad-execution-specs submodule update --init third_party/evmc`)
 
 ### Steps
 

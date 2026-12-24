@@ -79,6 +79,7 @@ jobs:
           target: build_and_test
           setup: true
           submodules: true
+          extra-submodules: ${{ matrix.CTEST_EXCLUDE_REGEX != 'monad_ethereum_test_' && 'third_party/ethereum-tests' || '' }}
           build-args: |
             CC=${{ matrix.compiler.CC }}
             CXX=${{ matrix.compiler.CXX }}

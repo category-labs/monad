@@ -17,6 +17,7 @@
 #include <category/core/checked_math.hpp>
 #include <category/core/config.hpp>
 #include <category/core/int.hpp>
+#include <category/execution/ethereum/calldata_tokens.hpp>
 #include <category/execution/ethereum/chain/blob_schedule.hpp>
 #include <category/execution/ethereum/core/block.hpp>
 #include <category/execution/ethereum/core/transaction.hpp>
@@ -27,8 +28,6 @@
 
 #include <algorithm>
 #include <cstdint>
-#include <iterator>
-#include <utility>
 
 MONAD_NAMESPACE_BEGIN
 
@@ -95,38 +94,22 @@ constexpr uint64_t g_extra_cost_init(Transaction const &tx) noexcept
     return 0u;
 }
 
-std::pair<uint64_t, uint64_t> tokens_in_calldata(Transaction const &tx) noexcept
+CalldataTokens tokens_in_calldata(Transaction const &tx) noexcept
 {
-    auto const zeros = static_cast<uint64_t>(std::count_if(
-        std::cbegin(tx.data), std::cend(tx.data), [](unsigned char c) {
-            return c == 0x00;
-        }));
-    auto const nonzeros = tx.data.size() - zeros;
-    return {zeros, nonzeros};
+    return detail::count_calldata_tokens(tx);
 }
 
-// YP, Eqn. 60, first summation
 template <Traits traits>
-uint64_t g_data(Transaction const &tx) noexcept
-{
-    static_assert(traits::evm_rev() >= EvmRevision::Istanbul);
-
-    auto const [zeros, nonzeros] = tokens_in_calldata(tx);
-
-    // EIP-2028
-    return zeros * 4u + nonzeros * 16u;
-}
-
-EXPLICIT_TRAITS(g_data);
-
-template <Traits traits>
-uint64_t intrinsic_gas(Transaction const &tx) noexcept
+uint64_t intrinsic_gas(
+    Transaction const &tx, CalldataTokens const calldata_tokens) noexcept
 {
     static_assert(traits::evm_rev() >= EvmRevision::Berlin);
 
     // EIP-2930: access-list and storage-key cost (active since Berlin)
-    uint64_t gas = 21'000 + g_data<traits>(tx) + g_txn_create(tx) +
-                   g_access_and_storage(tx);
+    // EIP-2028 prices the calldata bytes.
+    uint64_t gas =
+        21'000 + (calldata_tokens.zeros * 4u + calldata_tokens.nonzeros * 16u) +
+        g_txn_create(tx) + g_access_and_storage(tx);
 
     // EIP-3860: per-word initcode cost
     if constexpr (traits::eip_3860_active()) {
@@ -147,10 +130,12 @@ uint64_t intrinsic_gas(Transaction const &tx) noexcept
 EXPLICIT_TRAITS(intrinsic_gas);
 
 template <Traits traits>
-uint64_t floor_data_gas(Transaction const &tx) noexcept
+uint64_t floor_data_gas(
+    Transaction const &tx, CalldataTokens const calldata_tokens) noexcept
 {
-    auto const [zeros, nonzeros] = tokens_in_calldata(tx);
-    uint64_t gas = 21'000 + (zeros * 10u + nonzeros * 40u);
+    // EIP-7623
+    uint64_t gas =
+        21'000 + (calldata_tokens.zeros * 10u + calldata_tokens.nonzeros * 40u);
     if constexpr (traits::eip_7981_active()) {
         gas += g_access_list_data(tx);
     }
@@ -226,12 +211,10 @@ uint256_t calculate_txn_award(
 
 EXPLICIT_TRAITS(calculate_txn_award);
 
-uint256_t calc_blob_fee(
-    Transaction const &tx, uint64_t const excess_blob_gas,
-    BlobSchedule const &blob_schedule) noexcept
+uint256_t
+calc_blob_fee(Transaction const &tx, uint256_t const &blob_base_fee) noexcept
 {
-    return get_base_fee_per_blob_gas(excess_blob_gas, blob_schedule) *
-           get_total_blob_gas(tx);
+    return blob_base_fee * get_total_blob_gas(tx);
 }
 
 uint256_t get_base_fee_per_blob_gas(

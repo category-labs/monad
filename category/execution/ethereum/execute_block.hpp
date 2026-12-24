@@ -22,6 +22,7 @@
 #include <category/core/result.hpp>
 #include <category/execution/ethereum/core/receipt.hpp>
 #include <category/execution/ethereum/dispatch_transaction.hpp>
+#include <category/execution/ethereum/execution_header.hpp>
 #include <category/execution/ethereum/metrics/block_metrics.hpp>
 #include <category/execution/ethereum/trace/call_tracer.hpp>
 #include <category/vm/evm/traits.hpp>
@@ -48,7 +49,7 @@ namespace fiber
 
 template <Traits traits>
 Result<std::vector<Receipt>> execute_block_transactions(
-    Chain const &, BlockHeader const &, std::span<Transaction const>,
+    Chain const &, ExecutionHeader const &, std::span<Transaction const>,
     std::span<Address const> senders,
     std::span<std::vector<std::optional<Address>> const> authorities,
     BlockState &, BlockHashBuffer const &, fiber::FiberGroup &, BlockMetrics &,

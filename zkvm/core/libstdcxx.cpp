@@ -18,6 +18,7 @@
 #include <zkvm/core/zisk_alloc.hpp>
 #include <zkvm/core/zkvm_halt.h>
 
+#include <chrono>
 #include <cstddef>
 #include <exception>
 #include <memory>
@@ -105,6 +106,13 @@ namespace std
     }
 
     [[noreturn]] void __throw_bad_array_new_length()
+    {
+        zkvm_halt(1);
+    }
+
+    // The VM reads the clock only to enforce an execution deadline, which
+    // eth_call sets and the guest never does: reaching it is a bug.
+    chrono::steady_clock::time_point chrono::steady_clock::now() noexcept
     {
         zkvm_halt(1);
     }

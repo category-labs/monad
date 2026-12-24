@@ -708,6 +708,18 @@ if(DEFINED MONAD_ZKVM_GUEST_TARGET)
     # resulting ELF with test/run_uint256_zisk_test.py.
     option(MONAD_ZKVM_UINT256_SELFTEST
         "Run the uint256 tests instead of executing a witness" OFF)
+    option(MONAD_ZKVM_CALLDATA_SELFTEST
+        "Run the guest calldata counter tests instead of executing a witness" OFF)
+    if(MONAD_ZKVM_UINT256_SELFTEST AND MONAD_ZKVM_CALLDATA_SELFTEST)
+        message(FATAL_ERROR "Select only one guest self-test entry point")
+    endif()
+    if(MONAD_ZKVM_CALLDATA_SELFTEST AND NOT MONAD_ZKVM_GUEST_TARGET STREQUAL "zisk")
+        message(FATAL_ERROR "The calldata self-test requires ZisK RV64 Zbb")
+    endif()
+    if(MONAD_ZKVM_CALLDATA_SELFTEST)
+        set(_guest_entry_source
+            "${CMAKE_CURRENT_SOURCE_DIR}/test/calldata_tokens_zisk_test.cpp")
+    endif()
     if(MONAD_ZKVM_UINT256_SELFTEST)
         set(_guest_entry_source
             "${CMAKE_CURRENT_SOURCE_DIR}/test/uint256_zisk_test.cpp")

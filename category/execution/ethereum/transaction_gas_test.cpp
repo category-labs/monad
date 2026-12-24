@@ -17,14 +17,20 @@
 #include <category/core/byte_string.hpp>
 #include <category/core/bytes.hpp>
 #include <category/core/int.hpp>
+#include <category/execution/ethereum/chain/ethereum_mainnet.hpp>
 #include <category/execution/ethereum/core/transaction.hpp>
+#include <category/execution/ethereum/execution_header.hpp>
 #include <category/execution/ethereum/transaction_gas.hpp>
+#include <category/execution/ethereum/tx_context.hpp>
 #include <category/vm/evm/revision.hpp>
+#include <category/vm/evm/traits.hpp>
 #include <monad/test/traits_test.hpp>
 
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <type_traits>
+#include <utility>
 
 using namespace monad;
 
@@ -35,13 +41,18 @@ TYPED_TEST(TraitsTest, intrinsic_gas)
     {
         Transaction const t{};
         EXPECT_EQ(
-            intrinsic_gas<typename TestFixture::Trait>(t), 21'000 + 32'000);
+            intrinsic_gas<typename TestFixture::Trait>(
+                t, tokens_in_calldata(t)),
+            21'000 + 32'000);
     }
 
     {
         Transaction t{};
         t.to = 0xf8636377b7a998b51a3cf2bd711b870b3ab0ad56_address;
-        EXPECT_EQ(intrinsic_gas<typename TestFixture::Trait>(t), 21'000);
+        EXPECT_EQ(
+            intrinsic_gas<typename TestFixture::Trait>(
+                t, tokens_in_calldata(t)),
+            21'000);
     }
 
     static constexpr auto zero_token_cost = 4;
@@ -57,12 +68,14 @@ TYPED_TEST(TraitsTest, intrinsic_gas)
 
         t.data.push_back(0x00);
         EXPECT_EQ(
-            intrinsic_gas<typename TestFixture::Trait>(t),
+            intrinsic_gas<typename TestFixture::Trait>(
+                t, tokens_in_calldata(t)),
             21'000 + 32'000 + zero_token_cost + extra_cost_per_evm_word);
 
         t.data.push_back(0xff);
         EXPECT_EQ(
-            intrinsic_gas<typename TestFixture::Trait>(t),
+            intrinsic_gas<typename TestFixture::Trait>(
+                t, tokens_in_calldata(t)),
             21'000 + 32'000 + zero_token_cost + non_zero_token_cost +
                 extra_cost_per_evm_word);
     }
@@ -77,7 +90,8 @@ TYPED_TEST(TraitsTest, intrinsic_gas)
         Transaction const t{.data = data};
 
         EXPECT_EQ(
-            intrinsic_gas<typename TestFixture::Trait>(t),
+            intrinsic_gas<typename TestFixture::Trait>(
+                t, tokens_in_calldata(t)),
             21'000 + 32'000 + non_zero_token_cost * 127 + zero_token_cost +
                 4 * extra_cost_per_evm_word);
     }
@@ -88,12 +102,14 @@ TYPED_TEST(TraitsTest, intrinsic_gas)
 
         t.data.push_back(0x00);
         EXPECT_EQ(
-            intrinsic_gas<typename TestFixture::Trait>(t),
+            intrinsic_gas<typename TestFixture::Trait>(
+                t, tokens_in_calldata(t)),
             21'000 + zero_token_cost);
 
         t.data.push_back(0xff);
         EXPECT_EQ(
-            intrinsic_gas<typename TestFixture::Trait>(t),
+            intrinsic_gas<typename TestFixture::Trait>(
+                t, tokens_in_calldata(t)),
             21'000 + zero_token_cost + non_zero_token_cost);
     }
 
@@ -117,7 +133,8 @@ TYPED_TEST(TraitsTest, intrinsic_gas)
             0x0000000000000000000000000000000000000000000000000000000000000003_bytes32};
         t.access_list.push_back({*t.to, {key1, key2}});
         EXPECT_EQ(
-            intrinsic_gas<typename TestFixture::Trait>(t),
+            intrinsic_gas<typename TestFixture::Trait>(
+                t, tokens_in_calldata(t)),
             21'000 + cost_per_access_list_address +
                 2 * cost_per_access_list_key +
                 cost_per_access_list_data_address +
@@ -126,7 +143,8 @@ TYPED_TEST(TraitsTest, intrinsic_gas)
         t.data.push_back(0x00);
         t.data.push_back(0xff);
         EXPECT_EQ(
-            intrinsic_gas<typename TestFixture::Trait>(t),
+            intrinsic_gas<typename TestFixture::Trait>(
+                t, tokens_in_calldata(t)),
             21'000 + cost_per_access_list_address +
                 2 * cost_per_access_list_key +
                 cost_per_access_list_data_address +
@@ -154,7 +172,8 @@ TYPED_TEST(TraitsTest, floor_data_gas)
         t.data.push_back(0x00);
         t.data.push_back(0xff);
         EXPECT_EQ(
-            floor_data_gas<typename TestFixture::Trait>(t),
+            floor_data_gas<typename TestFixture::Trait>(
+                t, tokens_in_calldata(t)),
             21'000 + zero_floor_token_cost + non_zero_floor_token_cost);
     }
 
@@ -170,7 +189,8 @@ TYPED_TEST(TraitsTest, floor_data_gas)
         t.data.push_back(0x00);
         t.data.push_back(0xff);
         EXPECT_EQ(
-            floor_data_gas<typename TestFixture::Trait>(t),
+            floor_data_gas<typename TestFixture::Trait>(
+                t, tokens_in_calldata(t)),
             21'000 + zero_floor_token_cost + non_zero_floor_token_cost +
                 cost_per_access_list_data_address +
                 2 * cost_per_access_list_data_key);
@@ -231,4 +251,66 @@ TYPED_TEST(TraitsTest, blob_schedule)
         EXPECT_EQ(blob_schedule.max_blobs_per_block, 6);
         EXPECT_EQ(blob_schedule.blob_base_fee_update_fraction, 3'338'477);
     }
+}
+
+TEST(ExecutionHeader, BlobFeeUsesScheduleAtForkBoundary)
+{
+    // Keep excess gas fixed so only the schedule can explain a fee change.
+    // Expected fees use the integer fake-exponential formula at 10M excess gas.
+    struct Boundary
+    {
+        uint64_t timestamp;
+        uint64_t before_fee;
+        uint64_t after_fee;
+    };
+
+    EthereumMainnet const chain;
+    for (auto const boundary :
+         {Boundary{eth_forks::PRAGUE_ACTIVATION_TIMESTAMP, 19, 7},
+          Boundary{eth_forks::BPO1_ACTIVATION_TIMESTAMP, 7, 3},
+          Boundary{eth_forks::BPO2_ACTIVATION_TIMESTAMP, 3, 2}}) {
+        SCOPED_TRACE(boundary.timestamp);
+        BlockHeader source{};
+        source.excess_blob_gas = 10'000'000;
+        source.timestamp = boundary.timestamp - 1;
+        ExecutionHeader const before{source, chain};
+        source.timestamp = boundary.timestamp;
+        ExecutionHeader const after{source, chain};
+        EXPECT_EQ(before.blob_base_fee, uint256_t{boundary.before_fee});
+        EXPECT_EQ(after.blob_base_fee, uint256_t{boundary.after_fee});
+
+        // Neither later source mutations nor another header can stale a
+        // snapshot.
+        source.excess_blob_gas = 0;
+        EXPECT_EQ(before.block_header.timestamp, boundary.timestamp - 1);
+        EXPECT_EQ(after.block_header.excess_blob_gas.value(), 10'000'000);
+        EXPECT_EQ(before.blob_base_fee, uint256_t{boundary.before_fee});
+
+        Transaction tx{};
+        tx.type = TransactionType::eip4844;
+        tx.blob_versioned_hashes.resize(1);
+        for (ExecutionHeader const *header : {&before, &after}) {
+            auto const context = get_tx_context<EvmTraits<EvmRevision::Prague>>(
+                tx, Address{}, *header, chain.get_chain_id());
+            EXPECT_EQ(
+                context.blob_base_fee,
+                store_be_as<bytes32_t>(header->blob_base_fee));
+            EXPECT_EQ(
+                calc_blob_fee(tx, header->blob_base_fee),
+                header->blob_base_fee * GAS_PER_BLOB);
+        }
+    }
+}
+
+TEST(ExecutionHeader, HeaderAndDerivedFeeAreReadOnly)
+{
+    static_assert(!std::is_assignable_v<
+                  decltype((std::declval<ExecutionHeader &>().block_header)),
+                  BlockHeader>);
+    static_assert(!std::is_assignable_v<
+                  decltype((std::declval<ExecutionHeader &>().blob_base_fee)),
+                  uint256_t>);
+    static_assert(
+        !std::is_convertible_v<ExecutionHeader &, BlockHeader const &>);
+    static_assert(!std::is_convertible_v<ExecutionHeader &, BlockHeader &>);
 }

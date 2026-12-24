@@ -45,11 +45,12 @@ MONAD_NAMESPACE_BEGIN
 
 // Validates `tx` without reading state. The signature check depends on `mode`
 // (see `sender_signature_check`).
+// Reuse calldata counts from execution, or pass tokens_in_calldata(tx).
 template <Traits traits>
 Result<void> static_validate_transaction(
     Transaction const &, std::optional<uint256_t> const &base_fee_per_gas,
-    std::optional<uint64_t> const &excess_blob_gas, uint256_t const &chain_id,
-    BlobSchedule const &blob_schedule, ExecutionMode const &mode);
+    uint256_t const &blob_base_fee, uint256_t const &chain_id,
+    ExecutionMode const &mode, CalldataTokens tokens);
 
 template <Traits traits>
 Result<void> validate_transaction(

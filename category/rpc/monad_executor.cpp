@@ -565,17 +565,14 @@ namespace
                 state_overrides.overrides == nullptr)) {
             return SimulationError::InvalidInput;
         }
-        if (instance_is_monad &&
-            block_overrides.overrides->withdrawals.has_value()) {
-            if (MONAD_UNLIKELY(
-                    !block_overrides.overrides->withdrawals->empty())) {
-                return SimulationError::WithdrawalsNotSupported;
-            }
-        }
-
         BlockHeader header = base_header;
         for (size_t i = 0; i < block_overrides.size; ++i) {
             auto const &bo = block_overrides.overrides[i];
+            if (instance_is_monad && bo.withdrawals.has_value()) {
+                if (MONAD_UNLIKELY(!bo.withdrawals->empty())) {
+                    return SimulationError::WithdrawalsNotSupported;
+                }
+            }
             // From the specification
             // (https://geth.ethereum.org/docs/interacting-with-geth/rpc/ns-eth):
             // > When overriding multiple blocks, block numbers must
@@ -653,6 +650,7 @@ namespace
         entry[eth_simulate_json::calls] = nlohmann::json::array();
         auto &txns = entry[eth_simulate_json::calls];
 
+        size_t log_index_value = 0;
         for (size_t tx_idx = 0; tx_idx < block.transactions.size(); ++tx_idx) {
             if (MONAD_UNLIKELY(call_frames[tx_idx].empty())) {
                 return SimulationError::InvalidData;
@@ -667,7 +665,6 @@ namespace
             call_result[eth_simulate_json::gas_used] =
                 std::format("0x{:x}", call_frames[tx_idx][0].gas_used);
 
-            size_t log_index_value = 0;
             if (call_frames[tx_idx][0].status == CallStatus::Success) {
                 call_result[eth_simulate_json::logs] = nlohmann::json::array();
                 for (auto const &log : receipts[tx_idx].logs) {

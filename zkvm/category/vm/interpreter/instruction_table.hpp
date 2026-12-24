@@ -1097,8 +1097,7 @@ namespace monad::vm::interpreter
         uint256_t const *stack_bottom, StackTop stack_top,
         int64_t gas_remaining, uint8_t const *instr_ptr, void const *table_base)
     {
-        check_requirements<SLOTNUM, traits>(
-            ctx, analysis, stack_bottom, stack_top, gas_remaining);
+        MONAD_VM_CHECK(SLOTNUM);
         push(stack_top, ctx.env.tx_context->block_round);
 
         MONAD_VM_NEXT(SLOTNUM);

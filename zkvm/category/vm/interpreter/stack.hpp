@@ -75,15 +75,6 @@ namespace monad::vm::interpreter
 {
     using enum runtime::StatusCode;
 
-    template <uint8_t Instr, Traits traits>
-    [[gnu::always_inline]] inline void check_requirements(
-        runtime::Context &ctx, Intercode const &,
-        uint256_t const *const stack_bottom, StackTop const stack_top,
-        int64_t &gas_remaining)
-    {
-        MONAD_VM_CHECK_REQUIREMENTS(Instr, ctx.exit);
-    }
-
     struct Eip8024Operands
     {
         ptrdiff_t n;

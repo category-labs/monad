@@ -75,7 +75,16 @@
 // path. The guest exits via longjmp, so it does not need the handler's stack
 // frame.
 #define MONAD_VM_CHECK(OP)                                                     \
-    MONAD_VM_CHECK_REQUIREMENTS(OP, MONAD_VM_MUST_TAIL return ctx.exit)
+    do {                                                                       \
+        if (MONAD_UNLIKELY((!charge_gas<OP, traits>(gas_remaining)))) {        \
+            MONAD_VM_MUST_TAIL return ctx.exit(OutOfGas);                      \
+        }                                                                      \
+        if (MONAD_UNLIKELY(                                                    \
+                (!has_stack<OP, traits>(stack_bottom, stack_top)))) {          \
+            MONAD_VM_MUST_TAIL return ctx.exit(Error);                         \
+        }                                                                      \
+    }                                                                          \
+    while (false)
 
 // Keep checks in the handler so failures can tail-call Context::exit.
 // Variadic to accept runtime functions with multiple template arguments.

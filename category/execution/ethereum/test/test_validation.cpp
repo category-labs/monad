@@ -38,6 +38,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <optional>
@@ -315,6 +316,76 @@ TYPED_TEST(InMemoryStateTraitsTest, successful_validation)
         validate_ethereum_transaction<typename TestFixture::Trait>(
             tx, sender, this->state, noop_state_tracer, live_execution);
     EXPECT_TRUE(result2.has_value());
+}
+
+TYPED_TEST(TraitsTest, transaction_gas_limit_cap)
+{
+    // The cap is inclusive: accept 2^24, then test one gas above it.
+    Transaction transaction{
+        .sc = {.signature = {.r = r, .s = s}},
+        .max_fee_per_gas = 1,
+        .gas_limit = uint64_t{1} << 24,
+        .to = to};
+    auto const validate = [&] {
+        return static_validate_transaction<typename TestFixture::Trait>(
+            transaction,
+            0,
+            std::nullopt,
+            1,
+            default_blob_schedule<typename TestFixture::Trait>(),
+            live_execution);
+    };
+    EXPECT_TRUE(validate().has_value());
+
+    ++transaction.gas_limit;
+    auto const result = validate();
+    if constexpr (TestFixture::Trait::eip_7825_active()) {
+        ASSERT_TRUE(result.has_error());
+        EXPECT_EQ(result.error(), TransactionError::GasLimitAboveCap);
+    }
+    else {
+        EXPECT_TRUE(result.has_value());
+    }
+}
+
+TYPED_TEST(TraitsTest, transaction_blob_count_cap)
+{
+    if constexpr (!TestFixture::Trait::eip_4844_active()) {
+        GTEST_SKIP() << "EIP-4844 is not active";
+    }
+    else {
+        // EIP-7594 caps a blob transaction at 6 blobs.
+        bytes32_t blob_hash{};
+        blob_hash.bytes[0] = 0x01; // VERSIONED_HASH_VERSION_KZG
+        Transaction t{
+            .sc = {.signature = {.r = r, .s = s}},
+            .max_fee_per_gas = 1,
+            .gas_limit = 21'000,
+            .to = to,
+            .type = TransactionType::eip4844,
+            .max_fee_per_blob_gas = 1,
+            .blob_versioned_hashes = std::vector<bytes32_t>(6, blob_hash)};
+        auto const validate = [&] {
+            return static_validate_transaction<typename TestFixture::Trait>(
+                t,
+                0,
+                std::nullopt,
+                1,
+                default_blob_schedule<typename TestFixture::Trait>(),
+                live_execution);
+        };
+        EXPECT_TRUE(validate().has_value());
+
+        t.blob_versioned_hashes.push_back(blob_hash);
+        auto const result = validate();
+        if constexpr (TestFixture::Trait::eip_7594_active()) {
+            ASSERT_TRUE(result.has_error());
+            EXPECT_EQ(result.error(), TransactionError::TooManyBlobs);
+        }
+        else {
+            EXPECT_TRUE(result.has_value());
+        }
+    }
 }
 
 TYPED_TEST(TraitsTest, invalid_signature)
@@ -699,6 +770,26 @@ TYPED_TEST(TraitsTest, validate_excess_blob_gas_against_parent)
             chain, block, parent);
         ASSERT_TRUE(result.has_error());
         EXPECT_EQ(result.error(), BlockError::InvalidExcessBlobGas);
+    }
+}
+
+TYPED_TEST(TraitsTest, validate_block_rlp_size)
+{
+    // EIP-7934: MAX_BLOCK_SIZE - SAFETY_MARGIN = 10 MiB - 2 MiB.
+    constexpr size_t max_rlp_block_size = 8 * 1024 * 1024;
+    EXPECT_TRUE(static_validate_block_rlp_size<typename TestFixture::Trait>(
+                    max_rlp_block_size)
+                    .has_value());
+
+    auto const result =
+        static_validate_block_rlp_size<typename TestFixture::Trait>(
+            max_rlp_block_size + 1);
+    if constexpr (TestFixture::Trait::eip_7934_active()) {
+        ASSERT_TRUE(result.has_error());
+        EXPECT_EQ(result.error(), BlockError::BlockSizeAboveLimit);
+    }
+    else {
+        EXPECT_TRUE(result.has_value());
     }
 }
 

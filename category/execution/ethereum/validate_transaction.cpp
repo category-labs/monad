@@ -35,6 +35,7 @@
 #include <boost/outcome/success_failure.hpp>
 #include <boost/outcome/try.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <optional>
@@ -110,6 +111,13 @@ Result<void> static_validate_transaction(
         }
     }
 
+    if constexpr (traits::eip_7825_active()) {
+        constexpr uint64_t MAX_TX_GAS_LIMIT = uint64_t{1} << 24;
+        if (MONAD_UNLIKELY(tx.gas_limit > MAX_TX_GAS_LIMIT)) {
+            return TransactionError::GasLimitAboveCap;
+        }
+    }
+
     if constexpr (traits::eip_7702_active()) {
         if (tx.type == TransactionType::eip7702) {
             if (MONAD_UNLIKELY(tx.authorization_list.empty())) {
@@ -138,6 +146,15 @@ Result<void> static_validate_transaction(
         if (tx.type == TransactionType::eip4844) {
             if (MONAD_UNLIKELY(tx.blob_versioned_hashes.empty())) {
                 return TransactionError::InvalidBlobHash;
+            }
+
+            if constexpr (traits::eip_7594_active()) {
+                // EIP-7594
+                constexpr size_t MAX_BLOBS_PER_TX = 6;
+                if (MONAD_UNLIKELY(
+                        tx.blob_versioned_hashes.size() > MAX_BLOBS_PER_TX)) {
+                    return TransactionError::TooManyBlobs;
+                }
             }
 
             constexpr uint8_t VERSIONED_HASH_VERSION_KZG = 0x01;

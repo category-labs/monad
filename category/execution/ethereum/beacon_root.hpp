@@ -23,8 +23,8 @@ MONAD_NAMESPACE_BEGIN
 struct BlockHeader;
 
 // EIP-4788: write the parent beacon block root into the beacon roots
-// contract's ring buffer, if the contract exists. The header must carry
-// parent_beacon_block_root.
+// contract's ring buffer, if the contract's code is deployed. The header must
+// carry parent_beacon_block_root.
 void set_beacon_root(State &, BlockHeader const &);
 
 MONAD_NAMESPACE_END

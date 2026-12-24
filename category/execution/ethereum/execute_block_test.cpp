@@ -30,6 +30,7 @@
 #include <category/execution/ethereum/core/account.hpp>
 #include <category/execution/ethereum/core/block.hpp>
 #include <category/execution/ethereum/core/rlp/block_rlp.hpp>
+#include <category/execution/ethereum/core/rlp/transaction_rlp.hpp>
 #include <category/execution/ethereum/core/transaction.hpp>
 #include <category/execution/ethereum/db/trie_db.hpp>
 #include <category/execution/ethereum/db/util.hpp>
@@ -54,11 +55,15 @@
 #include <category/vm/evm/message.hpp>
 #include <category/vm/evm/result.hpp>
 #include <category/vm/evm/revision.hpp>
+#include <category/vm/evm/traits.hpp>
 #include <category/vm/vm.hpp>
 #include <monad/test/config.hpp>
 #include <monad/test/traits_test.hpp>
 
 #include <test_resource_data.h>
+
+#include <secp256k1.h>
+#include <secp256k1_recovery.h>
 
 #include <boost/fiber/future/promise.hpp>
 
@@ -136,8 +141,62 @@ namespace
 
     auto const STRESS_TEST_CODE =
         0x5b614e206080511015603f5760006000614e206000600173aaaf5374fce5edbc8e2a8697c15331677e6ebf0b610640f16000556001608051016080526000565b60805160015500_bytes;
-    auto const STRESS_TEST_CODE_HASH = to_bytes(keccak256(STRESS_TEST_CODE));
-    auto const STRESS_TEST_ICODE = vm::make_shared_intercode(STRESS_TEST_CODE);
+
+    template <Traits traits>
+    struct StressTestCode
+    {
+        static constexpr size_t call_count =
+            traits::eip_7825_active() ? 1'000 : 20'000;
+        static constexpr uint64_t gas_limit =
+            traits::eip_7825_active() ? uint64_t{1} << 24 : 250'000'000;
+        byte_string const code = [] {
+            auto code = STRESS_TEST_CODE;
+            // The first PUSH2 sets the loop bound. Keep each CALL's original
+            // 20,000-byte input so only the number of calls is reduced.
+            constexpr size_t loop_bound_offset = 2;
+            code[loop_bound_offset] = static_cast<uint8_t>(call_count >> 8);
+            code[loop_bound_offset + 1] = static_cast<uint8_t>(call_count);
+            return code;
+        }();
+        bytes32_t const code_hash = to_bytes(keccak256(code));
+        vm::SharedIntercode const intercode = vm::make_shared_intercode(code);
+    };
+
+    void sign_stress_transaction(Transaction &transaction)
+    {
+        using monad::literals::operator""_bytes32;
+        // Published test-only private key from the Ethereum Call50000 filler:
+        // ethereum/legacytests, src/LegacyTests/Constantinople/
+        // GeneralStateTestsFiller/stQuadraticComplexityTest/Call50000Filler.json
+        constexpr auto secret_key =
+            0x45a915e4d060149eb4365960e6a7a45f334393093061116b197e3240065ff2d8_bytes32;
+        thread_local std::unique_ptr<
+            secp256k1_context,
+            decltype(&secp256k1_context_destroy)> const context{
+            secp256k1_context_create(SECP256K1_CONTEXT_SIGN),
+            &secp256k1_context_destroy};
+        auto const hash =
+            keccak256(rlp::encode_transaction_for_signing(transaction));
+        secp256k1_ecdsa_recoverable_signature signature;
+        MONAD_ASSERT(
+            secp256k1_ecdsa_sign_recoverable(
+                context.get(),
+                &signature,
+                hash.bytes,
+                secret_key.bytes,
+                secp256k1_nonce_function_rfc6979,
+                nullptr) == 1);
+        uint8_t compact_signature[64];
+        int recovery_id = 0;
+        MONAD_ASSERT(
+            secp256k1_ecdsa_recoverable_signature_serialize_compact(
+                context.get(), compact_signature, &recovery_id, &signature) ==
+            1);
+        transaction.sc.signature = Secp256k1Signature{
+            .r = load_be_unsafe<uint256_t>(compact_signature),
+            .s = load_be_unsafe<uint256_t>(compact_signature + 32),
+            .y_parity = static_cast<uint8_t>(recovery_id)};
+    }
 
     auto const REFUND_TEST_CODE =
         0x6000600155600060025560006003556000600455600060055500_bytes;
@@ -216,10 +275,12 @@ namespace
 
 // test referenced from
 // https://github.com/ethereum/tests/blob/develop/BlockchainTests/GeneralStateTests/stQuadraticComplexityTest/Call50000.json
-// has been modified to do 20'000 calls instead of 50'000, in order to fit
-// within the 250'000'000 gas limit in all revisions
+// Run 20,000 calls normally, or 1,000 under Osaka's per-transaction gas cap.
 TYPED_TEST(TraitsTest, call_frames_stress_test)
 {
+    using Stress = StressTestCode<typename TestFixture::Trait>;
+    Stress const stress;
+
     using monad::literals::operator""_bytes;
 
     static constexpr auto from{
@@ -251,7 +312,7 @@ TYPED_TEST(TraitsTest, call_frames_stress_test)
                       {std::nullopt,
                        Account{
                            .balance = 0x0fffffffffffff,
-                           .code_hash = STRESS_TEST_CODE_HASH}}}},
+                           .code_hash = stress.code_hash}}}},
              {ca,
               StateDelta{
                   .account =
@@ -271,7 +332,7 @@ TYPED_TEST(TraitsTest, call_frames_stress_test)
                            .balance = 0,
                            .code_hash = SYSTEM_STUB_CODE_HASH}}}}}),
         Code{
-            {STRESS_TEST_CODE_HASH, STRESS_TEST_ICODE},
+            {stress.code_hash, stress.intercode},
             {SYSTEM_STUB_CODE_HASH, SYSTEM_STUB_ICODE}},
         BlockHeader{.number = 0});
 
@@ -279,10 +340,16 @@ TYPED_TEST(TraitsTest, call_frames_stress_test)
         0xf90283f90219a0d2472bbb9c83b0e7615b791409c2efaccd5cb7d923741bbc44783bf0d063f5b6a01dcc4de8dec75d7aab85b567b6ccd41ad312451b948a7413f0a142fd40d4934794b94f5374fce5edbc8e2a8697c15331677e6ebf0ba0644bb1009c2332d1532062fe9c28cae87169ccaab2624aa0cfb4f0a0e59ac3aaa0cc2a2a77bb0d7a07b12d7e1d13b9f5dfff4f4bc53052b126e318f8b27b7ab8f9a027408083641cf20cfde86cd87cd57bf10c741d7553352ca96118e31ab8ceb9ceb901000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000080018433428f00840ee6b2808203e800a000000000000000000000000000000000000000000000000000000000000200008800000000000000000aa056e81f171bcc55a6ff8345e692c0f86e5b48e01b996cadc001622fb5e363b421f863f861800a840ee6b28094bbbf5374fce5edbc8e2a8697c15331677e6ebf0b0a801ba0462186579a4be0ad8a63224059a11693b4c0684b9939f6c2394d1fbe045275f2a059d73f99e037295a5f8c0e656acdb5c8b9acd28ec73c320c277df61f2e2d54f9c0c0_bytes;
     byte_string_view block_rlp_view{block_rlp};
     auto block = rlp::decode_block(block_rlp_view);
+    ASSERT_TRUE(block.has_value());
+    ASSERT_EQ(block.value().transactions.size(), 1u);
+    block.value().transactions.front().gas_limit = Stress::gas_limit;
+    if constexpr (TestFixture::Trait::eip_7825_active()) {
+        sign_stress_transaction(block.value().transactions.front());
+    }
+    ASSERT_EQ(recover_sender(block.value().transactions.front()), from);
     block.value().header.number =
         constants::EARLIEST_SUPPORTED_ETH_BLOCK_NUMBER;
     block_rlp = rlp::encode_block(block.value());
-    ASSERT_TRUE(!block.has_error());
 
     if constexpr (TestFixture::Trait::eip_7685_active()) {
         block.value().header.requests_hash = EMPTY_REQUESTS_HASH;
@@ -374,7 +441,10 @@ TYPED_TEST(TraitsTest, call_frames_stress_test)
             return execute(EthereumMainnet{});
         }
     }();
-    ASSERT_TRUE(!receipts.has_error());
+    ASSERT_TRUE(receipts.has_value());
+    ASSERT_EQ(receipts.value().size(), 1u);
+    EXPECT_EQ(receipts.value().front().status, 1u);
+    EXPECT_LE(receipts.value().front().gas_used, Stress::gas_limit);
 
     bs.log_debug();
 
@@ -398,12 +468,15 @@ TYPED_TEST(TraitsTest, call_frames_stress_test)
     auto const actual_call_frames =
         read_call_frame(tdb.get_root(), db, tdb.get_block_number(), 0);
 
-    EXPECT_EQ(actual_call_frames.size(), 20'001);
+    EXPECT_EQ(actual_call_frames.size(), Stress::call_count + 1);
 }
 
 // This test is based on the test `TraitsTest.call_frames_stress_test`
 TYPED_TEST(TraitsTest, assertion_exception)
 {
+    using Stress = StressTestCode<typename TestFixture::Trait>;
+    Stress const stress;
+
     using monad::literals::operator""_bytes;
 
     static constexpr auto from{
@@ -433,7 +506,7 @@ TYPED_TEST(TraitsTest, assertion_exception)
                       {std::nullopt,
                        Account{
                            .balance = std::numeric_limits<uint256_t>::max(),
-                           .code_hash = STRESS_TEST_CODE_HASH}}}},
+                           .code_hash = stress.code_hash}}}},
              {WITHDRAWAL_REQUEST_ADDRESS,
               StateDelta{
                   .account =
@@ -448,7 +521,7 @@ TYPED_TEST(TraitsTest, assertion_exception)
                            .balance = 0,
                            .code_hash = SYSTEM_STUB_CODE_HASH}}}}}),
         Code{
-            {STRESS_TEST_CODE_HASH, STRESS_TEST_ICODE},
+            {stress.code_hash, stress.intercode},
             {SYSTEM_STUB_CODE_HASH, SYSTEM_STUB_ICODE}},
         BlockHeader{.number = 0});
 
@@ -456,10 +529,16 @@ TYPED_TEST(TraitsTest, assertion_exception)
         0xf90283f90219a0d2472bbb9c83b0e7615b791409c2efaccd5cb7d923741bbc44783bf0d063f5b6a01dcc4de8dec75d7aab85b567b6ccd41ad312451b948a7413f0a142fd40d4934794b94f5374fce5edbc8e2a8697c15331677e6ebf0ba0644bb1009c2332d1532062fe9c28cae87169ccaab2624aa0cfb4f0a0e59ac3aaa0cc2a2a77bb0d7a07b12d7e1d13b9f5dfff4f4bc53052b126e318f8b27b7ab8f9a027408083641cf20cfde86cd87cd57bf10c741d7553352ca96118e31ab8ceb9ceb901000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000080018433428f00840ee6b2808203e800a000000000000000000000000000000000000000000000000000000000000200008800000000000000000aa056e81f171bcc55a6ff8345e692c0f86e5b48e01b996cadc001622fb5e363b421f863f861800a840ee6b28094bbbf5374fce5edbc8e2a8697c15331677e6ebf0b0a801ba0462186579a4be0ad8a63224059a11693b4c0684b9939f6c2394d1fbe045275f2a059d73f99e037295a5f8c0e656acdb5c8b9acd28ec73c320c277df61f2e2d54f9c0c0_bytes;
     byte_string_view block_rlp_view{block_rlp};
     auto block = rlp::decode_block(block_rlp_view);
+    ASSERT_TRUE(block.has_value());
+    ASSERT_EQ(block.value().transactions.size(), 1u);
+    block.value().transactions.front().gas_limit = Stress::gas_limit;
+    if constexpr (TestFixture::Trait::eip_7825_active()) {
+        sign_stress_transaction(block.value().transactions.front());
+    }
+    ASSERT_EQ(recover_sender(block.value().transactions.front()), from);
     block.value().header.number =
         constants::EARLIEST_SUPPORTED_ETH_BLOCK_NUMBER;
     block_rlp = rlp::encode_block(block.value());
-    ASSERT_TRUE(!block.has_error());
 
     if constexpr (TestFixture::Trait::eip_7685_active()) {
         block.value().header.requests_hash = EMPTY_REQUESTS_HASH;
@@ -543,11 +622,17 @@ TYPED_TEST(TraitsTest, assertion_exception)
             /*exec_recorder=*/nullptr);
     };
 
-    if constexpr (is_monad_trait_v<typename TestFixture::Trait>) {
-        EXPECT_THROW({ execute(MonadMainnet{}); }, MonadException);
+    try {
+        if constexpr (is_monad_trait_v<typename TestFixture::Trait>) {
+            execute(MonadMainnet{});
+        }
+        else {
+            execute(EthereumMainnet{});
+        }
+        FAIL() << "expected the recipient balance to overflow";
     }
-    else {
-        EXPECT_THROW({ execute(EthereumMainnet{}); }, MonadException);
+    catch (MonadException const &error) {
+        EXPECT_STREQ(error.message(), "balance overflow");
     }
 }
 

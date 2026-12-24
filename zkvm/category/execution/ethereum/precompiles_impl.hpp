@@ -160,16 +160,24 @@ static inline uint8_t const *nonnull_input_data(byte_string_view const input)
                                    : reinterpret_cast<uint8_t const *>("");
 }
 
+// In ZisK 1.4 the hash, modexp, blake2f, KZG and P-256 accelerators return
+// ZKVM_EOK for every input; KZG and P-256 give their verdict in an output flag.
+// Any other status is an accelerator fault. Halt on it: failing the call
+// instead would make the guest's execution differ from the EVM's.
+[[gnu::always_inline]] inline void
+assert_accelerator_ok(zkvm_status const status)
+{
+    MONAD_ASSERT(status == ZKVM_EOK);
+}
+
 [[gnu::always_inline]] inline PrecompileImplResult
 sha256_impl(byte_string_view const input, std::span<uint8_t, 32> const out)
 {
     std::memset(out.data(), 0, 32);
-    if (zkvm_sha256(
-            nonnull_input_data(input),
-            input.size(),
-            reinterpret_cast<zkvm_bytes_32 *>(out.data())) != ZKVM_EOK) {
-        return PrecompileImplResult::failure();
-    }
+    assert_accelerator_ok(zkvm_sha256(
+        nonnull_input_data(input),
+        input.size(),
+        reinterpret_cast<zkvm_bytes_32 *>(out.data())));
     return {out.data(), 32};
 }
 
@@ -177,12 +185,10 @@ sha256_impl(byte_string_view const input, std::span<uint8_t, 32> const out)
 ripemd160_impl(byte_string_view const input, std::span<uint8_t, 32> const out)
 {
     std::memset(out.data(), 0, 32);
-    if (zkvm_ripemd160(
-            nonnull_input_data(input),
-            input.size(),
-            reinterpret_cast<zkvm_ripemd160_hash *>(out.data())) != ZKVM_EOK) {
-        return PrecompileImplResult::failure();
-    }
+    assert_accelerator_ok(zkvm_ripemd160(
+        nonnull_input_data(input),
+        input.size(),
+        reinterpret_cast<zkvm_ripemd160_hash *>(out.data())));
     return {out.data(), 32};
 }
 
@@ -199,16 +205,17 @@ identity_impl(byte_string_view const input, std::span<uint8_t> const out)
     std::span<uint8_t> const base, std::span<uint8_t> const exp,
     std::span<uint8_t> const modulus, std::span<uint8_t> out)
 {
-    if (zkvm_modexp(
-            base.data(),
-            base.size(),
-            exp.data(),
-            exp.size(),
-            modulus.data(),
-            modulus.size(),
-            out.data()) != ZKVM_EOK) {
-        return PrecompileImplResult::failure();
-    }
+    // ZisK supports operands of up to 1024 bytes and may halt beyond. EIP-7823
+    // enforces that limit from Osaka; an earlier block with a larger operand
+    // may not be provable.
+    assert_accelerator_ok(zkvm_modexp(
+        base.data(),
+        base.size(),
+        exp.data(),
+        exp.size(),
+        modulus.data(),
+        modulus.size(),
+        out.data()));
     return {out.data(), out.size()};
 }
 
@@ -296,9 +303,7 @@ blake2bf_impl(byte_string_view const input, std::span<uint8_t, 64> const out)
     MONAD_ASSERT(t != nullptr);
     std::memcpy(t, input.data() + 196, sizeof(zkvm_blake2f_offset));
 
-    if (zkvm_blake2f(rounds, h, m, t, f) != ZKVM_EOK) {
-        return PrecompileImplResult::failure();
-    }
+    assert_accelerator_ok(zkvm_blake2f(rounds, h, m, t, f));
 
     return {out.data(), 64};
 }
@@ -328,12 +333,10 @@ point_evaluation_impl(byte_string_view input, std::span<uint8_t, 64> const out)
 
     zkvm_bytes_32 commitment_versioned_hash{};
     constexpr uint8_t VERSION_HASH_VERSION_KZG = 1;
-    if (zkvm_sha256(
-            commitment->data,
-            sizeof(zkvm_kzg_commitment),
-            &commitment_versioned_hash) != ZKVM_EOK) {
-        return PrecompileImplResult::failure();
-    }
+    assert_accelerator_ok(zkvm_sha256(
+        commitment->data,
+        sizeof(zkvm_kzg_commitment),
+        &commitment_versioned_hash));
     commitment_versioned_hash.data[0] = VERSION_HASH_VERSION_KZG;
 
     if (!std::equal(
@@ -344,9 +347,7 @@ point_evaluation_impl(byte_string_view input, std::span<uint8_t, 64> const out)
     }
 
     bool ok{false};
-    if (zkvm_kzg_point_eval(commitment, z, y, proof, &ok) != ZKVM_EOK) {
-        return PrecompileImplResult::failure();
-    }
+    assert_accelerator_ok(zkvm_kzg_point_eval(commitment, z, y, proof, &ok));
     if (!ok) {
         return PrecompileImplResult::failure();
     }
@@ -569,9 +570,7 @@ p256_verify_impl(byte_string_view const input, std::span<uint8_t, 32> const out)
         reinterpret_cast<zkvm_secp256r1_pubkey const *>(aligned_input + 96);
 
     bool verified = false;
-    if (zkvm_secp256r1_verify(msg, sig, pubkey, &verified) != ZKVM_EOK) {
-        return PrecompileImplResult::failure();
-    }
+    assert_accelerator_ok(zkvm_secp256r1_verify(msg, sig, pubkey, &verified));
 
     if (!verified) {
         return PrecompileImplResult::failure();

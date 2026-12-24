@@ -93,6 +93,7 @@ namespace monad
         { T::eip_4895_active() } -> std::same_as<bool>;
         { T::eip_5656_active() } -> std::same_as<bool>;
         { T::eip_6780_active() } -> std::same_as<bool>;
+        { T::eip_7594_active() } -> std::same_as<bool>;
         { T::eip_7623_active() } -> std::same_as<bool>;
         { T::eip_7685_active() } -> std::same_as<bool>;
         { T::eip_7685_header_active() } -> std::same_as<bool>;
@@ -100,10 +101,12 @@ namespace monad
         { T::eip_7702_active() } -> std::same_as<bool>;
         { T::eip_7708_active() } -> std::same_as<bool>;
         { T::eip_7823_active() } -> std::same_as<bool>;
+        { T::eip_7825_active() } -> std::same_as<bool>;
         { T::eip_7843_active() } -> std::same_as<bool>;
         { T::eip_7883_active() } -> std::same_as<bool>;
         { T::eip_7918_active() } -> std::same_as<bool>;
         { T::eip_7928_active() } -> std::same_as<bool>;
+        { T::eip_7934_active() } -> std::same_as<bool>;
         { T::eip_7939_active() } -> std::same_as<bool>;
         { T::eip_7951_active() } -> std::same_as<bool>;
         { T::eip_7981_active() } -> std::same_as<bool>;
@@ -244,6 +247,11 @@ namespace monad
             return Rev >= EvmRevision::Cancun;
         }
 
+        static consteval bool eip_7594_active() noexcept
+        {
+            return Rev >= EvmRevision::Osaka;
+        }
+
         static consteval bool eip_7623_active() noexcept
         {
             return Rev >= EvmRevision::Prague;
@@ -279,6 +287,11 @@ namespace monad
             return Rev >= EvmRevision::Osaka;
         }
 
+        static consteval bool eip_7825_active() noexcept
+        {
+            return Rev >= EvmRevision::Osaka;
+        }
+
         static consteval bool eip_7843_active() noexcept
         {
             return Rev >= EvmRevision::Amsterdam;
@@ -297,6 +310,11 @@ namespace monad
         static consteval bool eip_7928_active() noexcept
         {
             return Rev >= EvmRevision::Amsterdam;
+        }
+
+        static consteval bool eip_7934_active() noexcept
+        {
+            return Rev >= EvmRevision::Osaka;
         }
 
         static consteval bool eip_7939_active() noexcept
@@ -544,6 +562,12 @@ namespace monad
             return evm_rev() >= EvmRevision::Cancun;
         }
 
+        static consteval bool eip_7594_active() noexcept
+        {
+            // Monad's blob transaction rules are unchanged.
+            return false;
+        }
+
         static consteval bool eip_7623_active() noexcept
         {
             return evm_rev() >= EvmRevision::Prague;
@@ -583,6 +607,12 @@ namespace monad
             return evm_rev() >= EvmRevision::Osaka;
         }
 
+        static consteval bool eip_7825_active() noexcept
+        {
+            // Monad's transaction gas limits are unchanged.
+            return false;
+        }
+
         static consteval bool eip_7843_active() noexcept
         {
             return evm_rev() >= EvmRevision::Amsterdam;
@@ -602,6 +632,12 @@ namespace monad
         {
             // Monad Amsterdam blocks carry an unused block_access_list_hash
             // field.
+            return false;
+        }
+
+        static consteval bool eip_7934_active() noexcept
+        {
+            // Monad's block size rules are unchanged.
             return false;
         }
 

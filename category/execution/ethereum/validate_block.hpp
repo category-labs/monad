@@ -30,6 +30,7 @@
     #include <boost/outcome/experimental/status-code/quick_status_code_from_enum.hpp>
 #endif
 
+#include <cstddef>
 #include <initializer_list>
 #include <vector>
 
@@ -57,7 +58,8 @@ enum class BlockError
     SystemCallMissingCode,
     SystemCallFailed,
     InvalidRequestsHash,
-    InvalidDepositLog
+    InvalidDepositLog,
+    BlockSizeAboveLimit
 };
 
 struct Chain;
@@ -77,6 +79,11 @@ Result<void> static_validate_block(Chain const &chain, Block const &);
 template <Traits traits>
 Result<void> static_validate_block_with_parent(
     Chain const &chain, Block const &, BlockHeader const &parent_header);
+
+// EIP-7934 bounds a block's RLP encoding; the caller measures the encoding
+// it decoded the block from.
+template <Traits traits>
+Result<void> static_validate_block_rlp_size(size_t block_rlp_size);
 
 Result<void>
 validate_output_header(BlockHeader const &input, BlockHeader const &output);

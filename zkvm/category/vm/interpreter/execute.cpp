@@ -48,7 +48,8 @@ namespace monad::vm::interpreter
                 stack_bottom,
                 stack_top,
                 gas_remaining,
-                instr_ptr MONAD_VM_TBL_ARG);
+                instr_ptr,
+                table_base);
         }
     }
 

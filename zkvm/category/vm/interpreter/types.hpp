@@ -16,7 +16,6 @@
 #pragma once
 
 #include <category/core/runtime/uint256.hpp>
-#include <category/vm/interpreter/handler_policy.hpp>
 #include <category/vm/interpreter/intercode.hpp>
 #include <category/vm/interpreter/stack_top.hpp>
 #include <category/vm/runtime/types.hpp>
@@ -70,11 +69,18 @@
 
 namespace monad::vm::interpreter
 {
-    // Use void const * to avoid a recursive InstrEval type; dispatch casts it
-    // back to a pointer to table entries.
+    // The last argument is the dispatch table's base, passed along so that each
+    // dispatch need not reload it. It is untyped because InstrEval cannot name
+    // itself.
     using InstrEval = void MONAD_VM_INSTRUCTION_CALL (*)(
         runtime::Context &, Intercode const &, uint256_t const *, StackTop,
-        int64_t, uint8_t const *MONAD_VM_TBL_TYPE);
+        int64_t, uint8_t const *, void const *);
 
     using InstrTable = std::array<InstrEval, 256>;
+
+    [[gnu::always_inline]] inline InstrEval
+    handler_at(void const *const table_base, uint8_t const opcode)
+    {
+        return static_cast<InstrEval const *>(table_base)[opcode];
+    }
 }

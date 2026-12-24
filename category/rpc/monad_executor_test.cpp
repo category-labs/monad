@@ -8834,6 +8834,113 @@ TEST_F(EthCallFixture, eth_simulate_v1_native_transfer_logs)
     monad_executor_destroy(executor);
 }
 
+TEST_F(EthCallFixture, eth_simulate_v1_log_index_across_calls)
+{
+    using namespace monad::vm::utils;
+
+    static constexpr Address sender =
+        0x00000000000000000000000000000000deadbeef_address;
+    static constexpr Address logger =
+        0x000000000000000000000000000000000f0a4d01_address;
+
+    auto const logger_eb = evm_as::latest().log0(0, 0).stop();
+    std::vector<uint8_t> logger_bytecode{};
+    ASSERT_TRUE(evm_as::validate(logger_eb));
+    evm_as::compile(logger_eb, logger_bytecode);
+    byte_string_view const logger_code{
+        logger_bytecode.data(), logger_bytecode.size()};
+    auto const logger_code_hash = to_bytes(keccak256(logger_code));
+    auto const logger_icode = vm::make_shared_intercode(logger_code);
+
+    commit_sequential(
+        tdb,
+        StateDeltas{
+            {sender,
+             StateDelta{
+                 .account =
+                     {std::nullopt,
+                      Account{.balance = 100_ether, .nonce = 0}}}},
+            {logger,
+             StateDelta{
+                 .account =
+                     {std::nullopt,
+                      Account{
+                          .balance = 0,
+                          .code_hash = logger_code_hash,
+                          .nonce = 0}}}}},
+        Code{{logger_code_hash, logger_icode}},
+        BlockHeader{.number = 0});
+
+    for (uint64_t i = 1; i < 256; ++i) {
+        commit_sequential(tdb, {}, {}, BlockHeader{.number = i});
+    }
+
+    auto *executor = create_executor(dbname.string());
+
+    Transaction const tx{
+        .gas_limit = 200'000'000,
+        .to = logger,
+    };
+
+    auto const enc_sender = rlp::encode_address(std::make_optional(sender));
+    auto const rlp_senders =
+        to_vec(rlp::encode_list2(rlp::encode_list2(enc_sender, enc_sender)));
+
+    auto const enc_tx = rlp::encode_string2(rlp::encode_transaction(tx));
+    auto const rlp_calls =
+        to_vec(rlp::encode_list2(rlp::encode_list2(enc_tx, enc_tx)));
+
+    BlockHeader const header{.number = 1, .gas_limit = 200'000'000};
+    auto const rlp_header = to_vec(rlp::encode_block_header(header));
+    auto const rlp_block_id = to_vec(rlp_finalized_id);
+
+    auto *const so = monad_state_override_vec_create(1);
+    auto *const bo = monad_block_override_vec_create(1);
+
+    struct callback_context ctx;
+    boost::fibers::future<void> f = ctx.promise.get_future();
+
+    auto const config = default_simulate_config(CHAIN_CONFIG_MONAD_DEVNET);
+    monad_executor_eth_simulate_submit(
+        executor,
+        &config,
+        to_byte_view(rlp_senders),
+        to_byte_view(rlp_calls),
+        1,
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_block_id),
+        to_byte_view(rlp_finalized_id),
+        so,
+        bo,
+        complete_callback,
+        (void *)&ctx);
+    f.get();
+
+    ASSERT_EQ(ctx.result->status_code, std::to_underlying(CallStatus::Success));
+    ASSERT_TRUE(ctx.result->encoded_trace_len > 0);
+
+    nlohmann::json output = nlohmann::json::from_cbor(
+        ctx.result->encoded_trace,
+        ctx.result->encoded_trace + ctx.result->encoded_trace_len);
+
+    ASSERT_EQ(output.size(), 1);
+    ASSERT_EQ(output[0]["calls"].size(), 2);
+    EXPECT_EQ(output[0]["calls"][0]["status"], "0x1");
+    EXPECT_EQ(output[0]["calls"][1]["status"], "0x1");
+
+    auto const &first_logs = output[0]["calls"][0]["logs"];
+    ASSERT_EQ(first_logs.size(), 1);
+    EXPECT_EQ(first_logs[0]["logIndex"], "0x0");
+
+    auto const &second_logs = output[0]["calls"][1]["logs"];
+    ASSERT_EQ(second_logs.size(), 1);
+    EXPECT_EQ(second_logs[0]["logIndex"], "0x1");
+
+    monad_block_override_vec_destroy(bo);
+    monad_state_override_vec_destroy(so);
+    monad_executor_destroy(executor);
+}
+
 TEST_F(EthCallFixture, eth_simulate_v1_trace_transfers_across_amsterdam)
 {
     if constexpr (!DevnetTraits::eip_7708_active()) {
@@ -14231,4 +14338,48 @@ TEST(EthCallFixtureNoDb, eth_simulate_v1_monad_withdrawals_root)
 
     monad_block_override_vec_destroy(bo);
     monad_state_override_vec_destroy(so);
+}
+
+TEST(EthCallFixtureNoDb, eth_simulate_v1_withdrawals_rejected_in_later_block)
+{
+    BlockHeader const header{.number = 1, .gas_limit = 200'000'000};
+    auto const rlp_header = to_vec(rlp::encode_block_header(header));
+    auto const rlp_block_id = to_vec(rlp_finalized_id);
+    auto const rlp_empty_blocks = to_vec(rlp::encode_list2(
+        rlp::encode_list2(byte_string{}), rlp::encode_list2(byte_string{})));
+
+    static constexpr Address recipient =
+        0x00000000000000000000000000000000feedface_address;
+    auto *const executor = create_executor_without_db();
+    auto *const so = monad_state_override_vec_create(2);
+    auto *const bo = monad_block_override_vec_create(2);
+    add_block_override_withdrawal_at(
+        bo, 1, 0, 0, 100, recipient.bytes, sizeof(recipient.bytes));
+
+    auto const config = default_simulate_config(CHAIN_CONFIG_MONAD_DEVNET);
+    struct callback_context ctx;
+    boost::fibers::future<void> f = ctx.promise.get_future();
+    monad_executor_eth_simulate_submit(
+        executor,
+        &config,
+        to_byte_view(rlp_empty_blocks),
+        to_byte_view(rlp_empty_blocks),
+        header.number,
+        to_byte_view(rlp_header),
+        to_byte_view(rlp_block_id),
+        to_byte_view(rlp_finalized_id),
+        so,
+        bo,
+        complete_callback,
+        (void *)&ctx);
+    f.get();
+
+    EXPECT_EQ(
+        ctx.result->status_code, std::to_underlying(CallStatus::InternalError));
+    ASSERT_NE(ctx.result->message, nullptr);
+    EXPECT_STREQ(ctx.result->message, "Withdrawals are not supported on Monad");
+
+    monad_block_override_vec_destroy(bo);
+    monad_state_override_vec_destroy(so);
+    monad_executor_destroy(executor);
 }

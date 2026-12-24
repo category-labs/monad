@@ -2493,16 +2493,8 @@ TEST_F(EthCallFixture, contract_deployment_success_with_state_trace)
             prestate_ctx.result->encoded_trace +
                 prestate_ctx.result->encoded_trace_len);
 
-        auto const *const expected = R"({
-            "0x0000000000000000000000000000000000000000": {
-                "balance": "0x0"
-            },
-            "0xbd770416a3345f91e4b34576cb804a576fa48eb1": {
-                "balance": "0x0"
-            }
-        })";
         EXPECT_EQ(
-            nlohmann::json::parse(expected),
+            nlohmann::json::object(),
             nlohmann::json::from_cbor(encoded_pre_state_trace));
     }
 
@@ -4807,9 +4799,6 @@ TEST_F(EthCallFixture, prestate_state_overrides)
                 "code": "0x0001020304",
                 "codeHash": "0xb76772ee47306482c3e219e9034bcf3f79a9bc88d6317735cd5a0e21d661acf6",
                 "nonce": 1024
-            },
-            "0x8f40531f4fd16955712e2a83bdc817515853b9ea": {
-                "balance": "0x0"
             }
         })";
         EXPECT_EQ(
@@ -5018,9 +5007,6 @@ TYPED_TEST(EthCallEncodingFixture, prestate_override_state)
                 ctx_state.result->encoded_trace_len);
 
         auto const *const expected_json = R"({
-            "0x0000000000000000000000000000000000000000": {
-                "balance": "0x0"
-            },
             "0xcccccccccccccccccccccccccccccccccccccccc": {
                 "balance": "0x0",
                 "code": "0x6001545f54015f5260205ff3",
@@ -5101,9 +5087,6 @@ TYPED_TEST(EthCallEncodingFixture, prestate_override_state)
                 ctx_statediff.result->encoded_trace_len);
 
         auto const *const expected_json = R"({
-            "0x0000000000000000000000000000000000000000": {
-                "balance": "0x0"
-            },
             "0xcccccccccccccccccccccccccccccccccccccccc": {
                 "balance": "0x0",
                 "code": "0x6001545f54015f5260205ff3",

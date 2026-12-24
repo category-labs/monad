@@ -2078,7 +2078,7 @@ struct monad_executor
                 rlp_call_frames.data(),
                 rlp_call_frames.size());
         }
-        else if (!state_trace.empty()) {
+        else if (state_trace.is_object() || !state_trace.empty()) {
             std::vector<uint8_t> cbor_state_trace =
                 nlohmann::json::to_cbor(state_trace);
             result->encoded_trace = new uint8_t[cbor_state_trace.size()];
@@ -2304,7 +2304,7 @@ struct monad_executor
                     }
 
                     nlohmann::json const &trace = res.assume_value();
-                    if (trace.empty()) {
+                    if (trace.is_null()) {
                         result->encoded_trace = nullptr;
                         result->encoded_trace_len = 0;
                     }

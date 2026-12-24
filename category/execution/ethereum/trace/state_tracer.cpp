@@ -83,18 +83,9 @@ namespace trace
         OriginalAccountState const &original_state = orig_it->second;
         AccountState const &current_state = curr_it->second.recent();
 
-        // If the original state has no account, then the beneficiary was
-        // created during the block and if the current state has an account,
-        // then it means that the account is still alive. Thus we must retain it
-        // in the prestate trace.
-        if (!original_state.has_account() && current_state.has_account()) {
-            return true;
-        }
-
-        // If neither the original state or the current state have an account,
-        // then the beneficiary was created and destroyed during the block,
-        // hence we omit it from the prestate trace.
-        if (!original_state.has_account() && !current_state.has_account()) {
+        // An absent original account was empty before execution and is omitted
+        // from the prestate trace.
+        if (!original_state.has_account()) {
             return false;
         }
 
@@ -435,6 +426,7 @@ namespace trace
         std::optional<Address> const &beneficiary, json &result,
         monad_prestate_tracer_config const config)
     {
+        result = json::object();
         for (auto const &[address, account_state] : trace) {
             // Skip beneficiary account, if present
             if (address == beneficiary) {
@@ -443,6 +435,15 @@ namespace trace
             // TODO: Because this address is "touched". Should we keep this for
             // monad?
             if (MONAD_UNLIKELY(address == monad::ripemd_address)) {
+                continue;
+            }
+            auto const &account = get_account_for_trace(account_state);
+            if (!account.has_value() ||
+                (is_empty(*account) &&
+                 std::ranges::none_of(
+                     account_state.storage_, [](auto const &entry) {
+                         return entry.second != bytes32_t{};
+                     }))) {
                 continue;
             }
             auto const key = bytes_to_hex(address.bytes);

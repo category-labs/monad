@@ -13,6 +13,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+#include <category/core/address.h>
 #include <category/core/address.hpp>
 #include <category/core/assert.h>
 #include <category/core/byte_string.hpp>
@@ -70,14 +71,36 @@ static std::optional<uint64_t> fmap_optional(byte_string_view const a)
     return f(a);
 }
 
+namespace
+{
+    // Precompile addresses have 18 leading zero bytes; matching the prefix
+    // only makes an address a candidate for the full resolver.
+    [[gnu::always_inline]] inline bool
+    may_be_precompile(monad_address const &address) noexcept
+    {
+        if (MONAD_LIKELY(load_le_unsafe<uint64_t>(address.bytes) != 0)) {
+            return false;
+        }
+        return (load_le_unsafe<uint64_t>(address.bytes + 8) |
+                load_le_unsafe<uint16_t>(address.bytes + 16)) == 0;
+    }
+}
+
 template <Traits traits>
 std::optional<PrecompiledContract> resolve_precompile(Address const &address)
 {
     static_assert(traits::evm_rev() >= EvmRevision::Istanbul);
 
+    if (MONAD_LIKELY(!may_be_precompile(address))) {
+        return std::nullopt;
+    }
+    // Decode the final two bytes as a big-endian id.
+    unsigned const id = (static_cast<unsigned>(address.bytes[18]) << 8) |
+                        static_cast<unsigned>(address.bytes[19]);
+
 #define CASE(addr, gas_cost, execute)                                          \
     do {                                                                       \
-        if (MONAD_UNLIKELY(Address{(addr)} == address)) {                      \
+        if (id == (addr)) {                                                    \
             return PrecompiledContract{fmap_optional<(gas_cost)>, (execute)};  \
         }                                                                      \
     }                                                                          \
@@ -88,18 +111,15 @@ std::optional<PrecompiledContract> resolve_precompile(Address const &address)
     CASE(0x02, sha256_gas_cost, sha256_execute);
     CASE(0x03, ripemd160_gas_cost, ripemd160_execute);
     CASE(0x04, identity_gas_cost, identity_execute);
-
     CASE(0x05, expmod_gas_cost<traits>, expmod_execute);
     CASE(0x06, ecadd_gas_cost<traits>, ecadd_execute);
     CASE(0x07, ecmul_gas_cost<traits>, ecmul_execute);
     CASE(0x08, snarkv_gas_cost<traits>, snarkv_execute);
-
     CASE(0x09, blake2bf_gas_cost<traits>, blake2bf_execute);
 
     if constexpr (traits::eip_4844_precompile_active()) {
         CASE(0x0A, point_evaluation_gas_cost<traits>, point_evaluation_execute);
     }
-
     if constexpr (traits::eip_2537_active()) {
         CASE(0x0B, bls12_g1_add_gas_cost, bls12_g1_add_execute);
         CASE(0x0C, bls12_g1_msm_gas_cost, bls12_g1_msm_execute);

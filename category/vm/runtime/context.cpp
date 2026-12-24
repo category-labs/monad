@@ -27,12 +27,15 @@
 #include <category/vm/evm/traits.hpp>
 #include <category/vm/host.hpp>
 #include <category/vm/runtime/bin.hpp>
+#include <category/vm/runtime/memory_buffer.hpp>
+#include <category/vm/runtime/output_buffer.hpp>
 #include <category/vm/runtime/transmute.hpp>
 #include <category/vm/runtime/types.hpp>
 
+#include <algorithm>
 #include <bit>
+#include <cstddef>
 #include <cstdint>
-#include <cstdlib>
 #include <cstring>
 #include <span>
 #include <type_traits>
@@ -62,8 +65,26 @@ extern "C" void monad_vm_runtime_increase_capacity(
 
     MONAD_DEBUG_ASSERT((*new_total_capacity & 31) == 0);
 
-    auto *const new_handle =
-        static_cast<uint8_t *>(std::aligned_alloc(32, *new_total_capacity));
+    // Only the bytes up to the frame's capacity are known to be zero: a
+    // returning child zeroes what it used, and a reused buffer is zeroed up to
+    // the capacity requested. When the buffer already holds the new total,
+    // extend the capacity in place and zero just the part it adds.
+    std::size_t const physical =
+        memory_buffer_capacity(ctx->memory.data_handle);
+    if (MONAD_UNLIKELY(physical >= *new_total_size)) {
+        std::size_t const zeroed_end =
+            *parent_total_size + ctx->memory.capacity;
+        std::size_t const new_end =
+            std::min<std::size_t>(physical, *new_total_capacity);
+        MONAD_DEBUG_ASSERT(zeroed_end < *new_total_size);
+        non_temporal_bzero(
+            ctx->memory.data_handle + zeroed_end, new_end - zeroed_end);
+        ctx->memory.capacity =
+            static_cast<uint32_t>(new_end - *parent_total_size);
+        return;
+    }
+
+    auto *const new_handle = allocate_memory_buffer(*new_total_capacity);
     MONAD_ASSERT(new_handle);
 
     non_temporal_memcpy(new_handle, ctx->memory.data_handle, *old_total_size);
@@ -179,8 +200,8 @@ namespace monad::vm::runtime
         // buffer (when the memory is already big enough, and when we've paid
         // the cost of a necessary expansion).
         uint8_t *output_buf = nullptr;
-        auto allocate_output_buf = [size] {
-            return reinterpret_cast<uint8_t *>(std::malloc(*size));
+        auto allocate_output_buf = [this, size] {
+            return allocate_call_output(*size, env.depth);
         };
 
         if (*memory_end <= memory.size) {

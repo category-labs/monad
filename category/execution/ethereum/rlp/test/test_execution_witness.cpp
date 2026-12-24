@@ -23,6 +23,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cstddef>
 #include <vector>
 
 using namespace monad;
@@ -46,7 +47,10 @@ TEST(ParseExecutionWitness, ValidMinimalWitness)
     ASSERT_FALSE(result.has_error());
     EXPECT_TRUE(result.value().block_rlp.empty());
     EXPECT_TRUE(result.value().encoded_nodes.empty());
-    EXPECT_TRUE(result.value().encoded_codes.empty());
+    // Field [2] holds its filler and no code.
+    auto const records = witness_code_records(result.value().encoded_codes);
+    ASSERT_FALSE(records.has_error());
+    EXPECT_TRUE(records.value().empty());
     EXPECT_TRUE(result.value().encoded_headers.empty());
     EXPECT_TRUE(result.value().encoded_parent_senders_and_authorities.empty());
     EXPECT_TRUE(
@@ -85,7 +89,8 @@ TEST(EncodeExecutionWitness, AllFieldsRoundtrip)
     // [1] payload is exactly the input bytes.
     byte_string const nodes{0xaa, 0xbb, 0xcc, 0xdd, 0xee};
 
-    // Codes and headers are each wrapped as RLP strings by the encoder.
+    // Codes are laid out for use in place; headers are wrapped as RLP
+    // strings.
     std::vector<byte_string> const codes{
         byte_string{0x60, 0x00, 0x60, 0x00}, byte_string{0x00}};
     std::vector<byte_string> const headers{
@@ -109,11 +114,19 @@ TEST(EncodeExecutionWitness, AllFieldsRoundtrip)
     // [1] nodes: the blob emitted raw.
     EXPECT_EQ(w.encoded_nodes, byte_string_view{nodes});
 
-    // [2] codes / [3] headers: each entry wrapped as an RLP string.
-    EXPECT_EQ(
-        w.encoded_codes,
-        byte_string_view{
-            rlp::encode_string2(codes[0]) + rlp::encode_string2(codes[1])});
+    // [2] codes: each back in order, at an offset of the witness that is a
+    // multiple of 8.
+    auto records = witness_code_records(w.encoded_codes);
+    ASSERT_FALSE(records.has_error());
+    for (auto const &c : codes) {
+        auto const code = next_witness_code(records.value());
+        ASSERT_FALSE(code.has_error());
+        EXPECT_EQ(code.value(), byte_string_view{c});
+        EXPECT_EQ((code.value().data() - encoded.data()) % 8, 0);
+    }
+    EXPECT_TRUE(records.value().empty());
+
+    // [3] headers: each entry wrapped as an RLP string.
     EXPECT_EQ(
         w.encoded_headers,
         byte_string_view{
@@ -134,4 +147,67 @@ TEST(EncodeExecutionWitness, AllFieldsRoundtrip)
         w.encoded_grandparent_senders_and_authorities,
         byte_string_view{
             rlp::encode_string2(to_byte_string_view(ADDR_Z.bytes))});
+}
+
+TEST(EncodeExecutionWitness, CodesAlignedAtAnyPrefixLength)
+{
+    // Block RLP of every length modulo 8 moves field [2]; each code still
+    // lands at a multiple of 8, followed by its zero padding.
+    std::vector<byte_string> const codes{
+        byte_string(1, 0x60), byte_string(31, 0x5b), byte_string(64, 0x01)};
+    for (size_t n = 0; n < 64; ++n) {
+        byte_string const block_rlp(n, 0x42);
+        byte_string const encoded =
+            encode_execution_witness(block_rlp, {}, codes, {});
+        auto const w = parse_execution_witness(encoded);
+        ASSERT_FALSE(w.has_error());
+        auto records = witness_code_records(w.value().encoded_codes);
+        ASSERT_FALSE(records.has_error());
+        for (auto const &c : codes) {
+            auto const code = next_witness_code(records.value());
+            ASSERT_FALSE(code.has_error());
+            EXPECT_EQ(code.value(), byte_string_view{c});
+            EXPECT_EQ((code.value().data() - encoded.data()) % 8, 0);
+            auto const *const end = code.value().data() + c.size();
+            EXPECT_TRUE(std::all_of(
+                end,
+                end + WITNESS_CODE_ZERO_PADDING,
+                [](unsigned char const b) { return b == 0; }));
+        }
+        EXPECT_TRUE(records.value().empty());
+    }
+}
+
+TEST(EncodeExecutionWitness, CodePaddingMustBeZero)
+{
+    std::vector<byte_string> const codes{byte_string{0x60, 0x01}};
+    byte_string encoded = encode_execution_witness({}, {}, codes, {});
+    auto const w = parse_execution_witness(encoded);
+    ASSERT_FALSE(w.has_error());
+    auto records = witness_code_records(w.value().encoded_codes);
+    ASSERT_FALSE(records.has_error());
+    // Set the last padding byte, which a truncated PUSH would read as code.
+    auto const offset =
+        static_cast<size_t>(records.value().data() - encoded.data()) + 8 +
+        witness_code_padded_size(2) - 1;
+    encoded[offset] = 0x01;
+    auto const bad = parse_execution_witness(encoded);
+    ASSERT_FALSE(bad.has_error());
+    auto bad_records = witness_code_records(bad.value().encoded_codes);
+    ASSERT_FALSE(bad_records.has_error());
+    EXPECT_TRUE(next_witness_code(bad_records.value()).has_error());
+}
+
+TEST(EncodeExecutionWitness, CodeLongerThanFieldIsRejected)
+{
+    std::vector<byte_string> const codes{byte_string(16, 0x5b)};
+    byte_string const encoded = encode_execution_witness({}, {}, codes, {});
+    auto const w = parse_execution_witness(encoded);
+    ASSERT_FALSE(w.has_error());
+    auto records = witness_code_records(w.value().encoded_codes);
+    ASSERT_FALSE(records.has_error());
+    // Drop the last byte of the padding.
+    byte_string_view truncated =
+        records.value().substr(0, records.value().size() - 1);
+    EXPECT_TRUE(next_witness_code(truncated).has_error());
 }

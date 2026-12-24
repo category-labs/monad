@@ -24,6 +24,17 @@
 
 namespace monad::vm::interpreter
 {
+    namespace
+    {
+        code_size_t checked_code_size(size_t const code_size)
+        {
+            MONAD_ASSERT_THROW(
+                code_size <= *code_size_t::max(),
+                "Code size exceeds maximum representable value");
+            return code_size_t::unsafe_from(static_cast<uint32_t>(code_size));
+        }
+    }
+
     Intercode::Intercode(std::span<uint8_t const> const code)
         : padded_code_(allocate_padded(code.size()))
         , code_size_(
@@ -32,9 +43,21 @@ namespace monad::vm::interpreter
     {
     }
 
+    Intercode::Intercode(Borrow, std::span<uint8_t const> const code)
+        : padded_code_(const_cast<uint8_t *>(code.data()))
+        , code_size_(checked_code_size(code.size()))
+        , jumpdest_map_(detail::jumpdest_word_count(code.size()), 0)
+        , owned_{false}
+    {
+        detail::find_jumpdests_scalar(
+            code.data(), code.size(), jumpdest_map_.data());
+    }
+
     Intercode::~Intercode()
     {
-        delete[] (padded_code_ - start_padding_size);
+        if (owned_) {
+            delete[] (padded_code_ - start_padding_size);
+        }
     }
 
     uint8_t *Intercode::allocate_padded(size_t const code_size)

@@ -167,3 +167,41 @@ python3 ../guest/test/run_uint256_zisk_test.py \
 
 The last three cases feed the guest a wrong division hint and pass only if it
 halts.
+
+## Testing reusable output buffers
+
+`monad-zkvm-output-buffer-test` exercises the guest allocation helpers on the
+host. The nested CALL/RETURNDATACOPY scenarios are also shared between
+`vm-unit-tests` (`ReturnData.*`) and a ZisK self-test. Use the normal guest
+build environment (toolchain and linker flags) and an emulator matching the
+locked ZisK runtime:
+
+```sh
+cd zkvm/zisk
+MONAD_ZKVM_OUTPUT_BUFFER_SELFTEST=ON cargo +zisk build --release --locked \
+    --target riscv64ima-zisk-zkvm-elf --target-dir target/output-selftest \
+    --bin monad-zkvm-zisk
+python3 ../guest/test/run_output_buffer_selftest.py \
+    target/output-selftest/riscv64ima-zisk-zkvm-elf/release/monad-zkvm-zisk \
+    --ziskemu "$HOME/.zisk-1.4/bin/ziskemu"
+```
+
+The ELF runs twenty-two case groups with the guest VM and its no-op `free`: nested
+IDENTITY and RETURN/REVERT, CREATE/CREATE2, sequential copies of results,
+output-buffer growth/zero fill, mixed producer size boundaries and invalid
+output requests. Heap checks verify that 4,096 warm producer alternations do
+not advance the bump allocator. The next four groups are block-scale attacks
+that would need more than the guest heap without reuse: 128 KiB IDENTITY
+outputs and 8 KiB RETURN outputs over 60 M gas, and 28 transactions that each
+grow a full 8 MiB transaction memory, by the same amount or by one more word
+each time. Calls go through the guest's precompile dispatch; after the first
+message the heap must not move. The last group holds 17.4 MiB in one
+transaction at EIP-7825's cap of 2^24 gas, in frames that shrink with depth;
+its second growth must stay within the buffer of its first. Every message is a
+transaction of one 60 M gas block: its limit is at most the cap and at most the
+gas the earlier ones left, counted on the gas they used. Two separate negative runs must halt on
+capacity overflow and on a request larger than the available heap. Shared
+buffer capacities retain less than twice their largest capacity (plus
+alignment); this does not bound the guest's other allocations. The test host models the CREATE boundary
+(copy deployed bytes, expose only revert data); it does not validate State's
+contract-deployment logic. Select only one guest self-test option at a time.

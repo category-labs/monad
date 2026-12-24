@@ -15,7 +15,7 @@
 
 #pragma once
 
-#include_next <category/core/assert.h>
+#include_next <category/core/assert.h> // IWYU pragma: export
 
 #include <zkvm/core/zkvm_halt.h>
 

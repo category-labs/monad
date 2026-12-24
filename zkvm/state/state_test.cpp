@@ -17,6 +17,7 @@
 // present, proves absent, or cannot prove.
 
 #include <zkvm/state/account_state.hpp>
+#include <zkvm/state/block_stack.hpp>
 #include <zkvm/state/slot_map.hpp>
 #include <zkvm/state/state.hpp>
 #include <zkvm/state/test_witness.hpp>
@@ -29,12 +30,14 @@
 #include <category/execution/ethereum/core/receipt.hpp>
 #include <category/vm/evm/access_status.hpp>
 #include <category/vm/evm/storage_status.hpp>
+#include <category/vm/interpreter/intercode.hpp>
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <optional>
@@ -69,7 +72,8 @@ TEST(ZkvmState, AbsentAccountReadsAsEmpty)
 TEST(ZkvmState, PresentAccountDecodesLeaf)
 {
     Account const acct{.balance = 1234, .code_hash = CODE_HASH, .nonce = 7};
-    Fixture f{account_blob(ADDR, acct), codes({{CODE_HASH, varcode(CODE)}})};
+    Fixture f{
+        account_blob(ADDR, acct), codes({{CODE_HASH, witness_code(CODE)}})};
     auto &s = f.state;
     EXPECT_TRUE(s.account_exists(ADDR));
     EXPECT_FALSE(s.account_is_dead(ADDR));
@@ -217,11 +221,63 @@ TEST(ZkvmStateDeathTest, UnprovenStorageAbortsOnRead)
 
 TEST(ZkvmState, CodeTableServesWitnessCode)
 {
-    Fixture f{empty_blob(), codes({{CODE_HASH, varcode(CODE)}})};
+    Fixture f{empty_blob(), codes({{CODE_HASH, witness_code(CODE)}})};
     auto &s = f.state;
     EXPECT_EQ(s.read_code(NULL_HASH)->intercode()->size(), 0);
     EXPECT_EQ(s.read_code(CODE_HASH)->intercode()->size(), CODE.size());
     EXPECT_EQ(s.read_code(CODE_HASH), s.read_code(CODE_HASH));
+}
+
+TEST(ZkvmState, WitnessCodesPastTheCopyBudgetAreReadInPlace)
+{
+    std::vector<uint8_t> const first{0x5b, 0x60, 0x5b, 0x5b, 0x00};
+    // A 0x5b in PUSH data, a JUMPDEST, then a truncated PUSH32.
+    std::vector<uint8_t> const second{0x60, 0x5b, 0x5b, 0x7f, 0x5b, 0x5b};
+    std::vector<uint8_t> const third{0x5b, 0x00};
+    std::vector<uint8_t> const fourth{0x00};
+    auto const hash = [](std::vector<uint8_t> const &code) {
+        return to_bytes(keccak256(byte_string_view{code.data(), code.size()}));
+    };
+    auto const entry_1 = witness_code(first);
+    auto const entry_2 = witness_code(second);
+    auto const entry_3 = witness_code(third);
+    auto const entry_4 = witness_code(fourth);
+    Fixture f{
+        empty_blob(),
+        codes(
+            {{hash(first), entry_1},
+             {hash(second), entry_2},
+             {hash(third), entry_3},
+             {hash(fourth), entry_4}}),
+        first.size() + third.size()};
+    auto &s = f.state;
+    auto const in_place = [&s, &hash](
+                              std::vector<uint8_t> const &code,
+                              zkvm::CodeEntry const &entry) {
+        return s.read_code(hash(code))->intercode()->code() ==
+               entry.bytes.data();
+    };
+    EXPECT_FALSE(in_place(first, entry_1));
+    // Does not fit what is left, and takes nothing from it: `third` still
+    // fits, exactly, and leaves no room for one more byte.
+    EXPECT_TRUE(in_place(second, entry_2));
+    EXPECT_FALSE(in_place(third, entry_3));
+    EXPECT_TRUE(in_place(fourth, entry_4));
+    // A code keeps the Varcode of its first read.
+    EXPECT_FALSE(in_place(first, entry_1));
+    EXPECT_EQ(s.read_code(hash(second)), s.read_code(hash(second)));
+
+    // Read in place or copied, the interpreter sees the same code.
+    vm::interpreter::Intercode const copy{second};
+    auto const code = s.read_code(hash(second));
+    auto const &borrowed = *code->intercode();
+    ASSERT_EQ(borrowed.size(), copy.size());
+    size_t const padded =
+        copy.size() + vm::interpreter::Intercode::borrowed_zero_padding;
+    EXPECT_TRUE(std::equal(copy.code(), copy.code() + padded, borrowed.code()));
+    for (size_t pc = 0; pc <= copy.size(); ++pc) {
+        EXPECT_EQ(borrowed.is_jumpdest(pc), copy.is_jumpdest(pc)) << pc;
+    }
 }
 
 TEST(ZkvmStateDeathTest, MissingCodeAborts)
@@ -240,7 +296,7 @@ TEST(ZkvmState, CodeAccessorsServeTheRow)
 {
     Fixture f{
         account_blob(ADDR, Account{.code_hash = CODE_HASH}),
-        codes({{CODE_HASH, varcode(CODE)}})};
+        codes({{CODE_HASH, witness_code(CODE)}})};
     auto &s = f.state;
     EXPECT_EQ(s.get_code_size(ADDR), CODE.size());
     EXPECT_EQ(s.get_code(ADDR), s.read_code(CODE_HASH));
@@ -259,7 +315,7 @@ TEST(ZkvmState, CodeCacheFollowsTheCodeHash)
     // rollback that restores the earlier hash, each re-resolve.
     Fixture f{
         account_blob(ADDR, Account{.nonce = 1}),
-        codes({{CODE_HASH, varcode(CODE)}})};
+        codes({{CODE_HASH, witness_code(CODE)}})};
     auto &s = f.state;
     EXPECT_EQ(s.get_code_size(ADDR), 0);
     s.set_code(ADDR, byte_string_view{CODE.data(), CODE.size()});
@@ -435,4 +491,74 @@ TEST(ZkvmState, RejectedRecreationRestoresSlots)
     // The original is still the witness value (zero), so this is a plain
     // assignment of an added slot.
     EXPECT_EQ(st.set_storage(ADDR, word(5), word(8)), StorageStatus::Assigned);
+}
+
+// ---------------------------------------------------------------------------
+// Journal blocks
+// ---------------------------------------------------------------------------
+
+TEST(ZkvmBlockStack, MatchesAVectorAcrossBlocks)
+{
+    zkvm::BlockStack<uint64_t, 4> stack;
+    std::vector<uint64_t> model;
+    uint64_t next = 0;
+    auto const check = [&] {
+        ASSERT_EQ(stack.size(), model.size());
+        if (!model.empty()) {
+            ASSERT_EQ(stack.back(), model.back());
+        }
+    };
+    // From every size to every smaller one, then growth over used blocks.
+    for (size_t from = 0; from <= 17; ++from) {
+        for (size_t to = 0; to <= from; ++to) {
+            while (model.size() < from) {
+                stack.push_back(next);
+                model.push_back(next++);
+                check();
+            }
+            stack.truncate(to);
+            model.resize(to);
+            check();
+        }
+    }
+    for (size_t i = 0; i < 17; ++i) {
+        stack.push_back(next);
+        model.push_back(next++);
+    }
+    while (!model.empty()) {
+        stack.pop_back();
+        model.pop_back();
+        check();
+    }
+}
+
+TEST(ZkvmState, RejectedFramesRestoreWritesAcrossJournalBlocks)
+{
+    Fixture f{account_blob(ADDR, Account{.nonce = 1})};
+    auto &st = f.state;
+    st.begin_transaction(0);
+    // Each frame's writes span several blocks of the journal.
+    constexpr unsigned WRITES = 700;
+    auto const write = [&](unsigned const base) {
+        for (unsigned i = 0; i < WRITES; ++i) {
+            auto const v = word(static_cast<uint8_t>((base + i) % 251 + 1));
+            st.set_transient_storage(ADDR, word(1), v);
+            st.set_storage(ADDR, word(2), v);
+        }
+    };
+    st.push();
+    write(0);
+    auto const transient = st.get_transient_storage(ADDR, word(1));
+    auto const stored = st.get_storage(ADDR, word(2));
+    for (unsigned round = 1; round <= 3; ++round) {
+        st.push();
+        write(round * 17);
+        EXPECT_NE(st.get_transient_storage(ADDR, word(1)), transient);
+        st.pop_reject();
+        EXPECT_EQ(st.get_transient_storage(ADDR, word(1)), transient);
+        EXPECT_EQ(st.get_storage(ADDR, word(2)), stored);
+    }
+    st.pop_reject();
+    EXPECT_EQ(st.get_transient_storage(ADDR, word(1)), bytes32_t{});
+    EXPECT_EQ(st.get_storage(ADDR, word(2)), bytes32_t{});
 }

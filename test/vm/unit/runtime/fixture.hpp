@@ -28,6 +28,9 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
+#include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <utility>
 
@@ -37,6 +40,43 @@ namespace monad::vm::test
 {
     using namespace runtime;
     using namespace monad::literals;
+
+    // Registers that `tests_call_with_registers` loads before its call and
+    // stores after it. `gpr` is indexed by x86 register number; rsp's slot is
+    // unused.
+    struct TestRegisters
+    {
+        enum Gpr : std::size_t
+        {
+            rax,
+            rcx,
+            rdx,
+            rbx,
+            rsp,
+            rbp,
+            rsi,
+            rdi,
+            r8,
+            r9,
+            r10,
+            r11,
+            r12,
+            r13,
+            r14,
+            r15
+        };
+
+        std::array<std::uint64_t, 16> gpr;
+        std::array<uint256_t, 16> ymm;
+    };
+
+    // fixture.S hard-codes this layout.
+    static_assert(offsetof(TestRegisters, gpr) == 0);
+    static_assert(offsetof(TestRegisters, ymm) == 128);
+    static_assert(sizeof(TestRegisters) == 640);
+
+    extern "C" void tests_call_with_registers(
+        void (*fn)(), TestRegisters const *in, TestRegisters *out);
 
     class RuntimeTestBase
     {

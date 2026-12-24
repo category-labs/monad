@@ -110,6 +110,21 @@ TEST(Rlp, EncodeList)
         monad::byte_string({0xc8, 0x83, 'c', 'a', 't', 0x83, 'd', 'o', 'g'}));
 }
 
+TEST(Rlp, EncodeListLengthBoundaries)
+{
+    auto const check = [](size_t const payload_size,
+                          byte_string const &prefix) {
+        SCOPED_TRACE(payload_size);
+        byte_string const payload(payload_size, 0x80);
+        EXPECT_EQ(encode_list2(payload), prefix + payload);
+    };
+
+    check(55, {0xf7});
+    check(56, {0xf8, 0x38});
+    check(255, {0xf8, 0xff});
+    check(256, {0xf9, 0x01, 0x00});
+}
+
 TEST(Rlp, EncodeListWithNullEmptyPayload)
 {
     // Lists accept already encoded payloads, including an empty byte view.

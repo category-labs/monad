@@ -87,7 +87,13 @@ inline byte_string encode_string2(byte_string_view const string_view)
     return result;
 }
 
-template <std::convertible_to<byte_string>... Args>
+template <typename T>
+concept encoded_list_payload = requires(T const &payload) {
+    { payload.data() } -> std::convertible_to<unsigned char const *>;
+    { payload.size() } -> std::convertible_to<size_t>;
+};
+
+template <encoded_list_payload... Args>
 byte_string encode_list2(Args const &...args)
 {
     size_t const payload = (args.size() + ... + size_t{0});

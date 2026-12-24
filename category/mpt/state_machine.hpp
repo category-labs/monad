@@ -60,6 +60,15 @@ struct StateMachine
     {
         return false;
     }
+
+    // False where the nodes below the current position stay out of the
+    // live-byte counters. Such a subtrie must only ever be replaced whole,
+    // and before compaction reaches it: compaction does not position the
+    // machine, so it counts the nodes it rewrites.
+    virtual bool counts_live_bytes_below() const
+    {
+        return true;
+    }
 };
 
 MONAD_MPT_NAMESPACE_END

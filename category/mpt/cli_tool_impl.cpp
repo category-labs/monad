@@ -1026,6 +1026,11 @@ public:
                         // at its zero-initialised value (op_kind NONE) so the
                         // restored DB starts quiescent and does not replay an
                         // in-flight op against freshly-restored ring data.
+
+                        // The destination's live-byte counters describe the
+                        // pool being replaced. Not recorded, they are counted
+                        // again by a walk at the first writable open.
+                        metadata->space_counters = {};
                     });
                     fast_list_base_insertion_count =
                         old_metadata->fast_list_begin()->insertion_count();

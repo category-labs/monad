@@ -21,6 +21,7 @@
 #include <category/execution/ethereum/core/contract/abi_signatures.hpp>
 #include <category/execution/ethereum/core/contract/big_endian.hpp>
 #include <category/execution/ethereum/core/contract/events.hpp>
+#include <category/execution/ethereum/core/receipt.hpp>
 #include <category/execution/ethereum/native_transfer_log.hpp>
 #include <category/execution/ethereum/state3/state.hpp>
 #include <category/execution/ethereum/trace/call_tracer.hpp>
@@ -29,23 +30,31 @@
 
 MONAD_NAMESPACE_BEGIN
 
+Receipt::Log make_native_transfer_log(
+    Address const &log_address, Address const &from, Address const &to,
+    uint256_t const &value)
+{
+    static constexpr bytes32_t signature =
+        abi_encode_event_signature("Transfer(address,address,uint256)");
+    static_assert(
+        signature ==
+        0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef_bytes32);
+
+    return EventBuilder(log_address, signature)
+        .add_topic(abi_encode_address(from))
+        .add_topic(abi_encode_address(to))
+        .add_data(abi_encode_uint(u256_be{value}))
+        .build();
+}
+
 namespace detail
 {
     void emit_native_transfer_log(
-        State &state, CallTracerBase &call_tracer, Address const &log_address,
-        Address const &from, Address const &to, uint256_t const &value)
+        State &state, CallTracerBase &call_tracer, Address const &from,
+        Address const &to, uint256_t const &value)
     {
-        static constexpr bytes32_t signature =
-            abi_encode_event_signature("Transfer(address,address,uint256)");
-        static_assert(
-            signature ==
-            0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef_bytes32);
-
-        auto event = EventBuilder(log_address, signature)
-                         .add_topic(abi_encode_address(from))
-                         .add_topic(abi_encode_address(to))
-                         .add_data(abi_encode_uint(u256_be{value}))
-                         .build();
+        auto event =
+            make_native_transfer_log(ETH_SYSTEM_ADDRESS, from, to, value);
 
         state.store_log(event);
         call_tracer.on_log(std::move(event));

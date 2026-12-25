@@ -20,8 +20,10 @@
 #include <category/core/monad_exception.hpp>
 #include <category/core/runtime/uint256.hpp>
 #include <category/execution/ethereum/core/block.hpp>
+#include <category/execution/ethereum/core/receipt.hpp>
 #include <category/execution/ethereum/core/withdrawal.hpp>
 #include <category/execution/ethereum/trace/call_frame.hpp>
+#include <category/rpc/simulate_call_tracer.hpp>
 #include <category/rpc/utils/response_size.hpp>
 #include <category/vm/evm/call_status.hpp>
 
@@ -138,6 +140,7 @@ namespace rpc::eth_simulateV1
 {
     size_t log_entry_size(
         Block const &block, std::vector<Receipt> const &receipts,
+        std::vector<TransferLogs> const &transfer_logs,
         std::span<std::vector<CallFrame> const> const call_frames,
         bytes32_t const &block_hash,
         std::span<bytes32_t const> const txn_hashes)
@@ -151,6 +154,7 @@ namespace rpc::eth_simulateV1
             sizeof(nlohmann::json::object_t) * block.transactions.size();
 
         // Calculate the size of the nested objects within the call array.
+        size_t log_index_cnt = 0;
         for (size_t tx_idx = 0; tx_idx < block.transactions.size(); ++tx_idx) {
             MONAD_ASSERT_THROW(
                 call_frames[tx_idx].size() > 0,
@@ -170,41 +174,44 @@ namespace rpc::eth_simulateV1
                      // bytes, either 0x0 or 0x1.
 
             // Calculate the size of each log entry
-            size_t log_index_cnt = 0;
             if (call_frames[tx_idx][0].status == CallStatus::Success) {
                 carried_size += eth_simulate_json::logs.size() +
                                 sizeof(nlohmann::json::array_t);
-                for (auto const &log : receipts[tx_idx].logs) {
-                    carried_size +=
-                        sizeof(nlohmann::json::object_t) +
-                        (eth_simulate_json::address.size() +
-                         sizeof(nlohmann::json::value_t) +
-                         value_size(log.address)) +
-                        (eth_simulate_json::topics.size() +
-                         sizeof(nlohmann::json::array_t) +
-                         ((sizeof(nlohmann::json::value_t) +
-                           sizeof(bytes32_t) * 2 + 2) *
-                          log.topics.size())) +
-                        (eth_simulate_json::data.size() +
-                         sizeof(nlohmann::json::value_t) +
-                         value_size(log.data)) +
-                        (eth_simulate_json::block_number.size() +
-                         sizeof(nlohmann::json::value_t) +
-                         value_size(block.header.number)) +
-                        (eth_simulate_json::transaction_hash.size() +
-                         sizeof(nlohmann::json::value_t) +
-                         value_size(txn_hashes[tx_idx])) +
-                        (eth_simulate_json::transaction_index.size() +
-                         sizeof(nlohmann::json::value_t) + value_size(tx_idx)) +
-                        (eth_simulate_json::block_hash.size() +
-                         sizeof(nlohmann::json::value_t) +
-                         value_size(block_hash)) +
-                        (eth_simulate_json::log_index.size() +
-                         sizeof(nlohmann::json::value_t) +
-                         value_size(log_index_cnt++)) +
-                        (eth_simulate_json::removed.size() +
-                         sizeof(nlohmann::json::value_t) + sizeof(bool));
-                }
+                for_each_simulate_log(
+                    receipts[tx_idx].logs,
+                    transfer_logs[tx_idx].logs,
+                    [&](Receipt::Log const &log) {
+                        carried_size +=
+                            sizeof(nlohmann::json::object_t) +
+                            (eth_simulate_json::address.size() +
+                             sizeof(nlohmann::json::value_t) +
+                             value_size(log.address)) +
+                            (eth_simulate_json::topics.size() +
+                             sizeof(nlohmann::json::array_t) +
+                             ((sizeof(nlohmann::json::value_t) +
+                               sizeof(bytes32_t) * 2 + 2) *
+                              log.topics.size())) +
+                            (eth_simulate_json::data.size() +
+                             sizeof(nlohmann::json::value_t) +
+                             value_size(log.data)) +
+                            (eth_simulate_json::block_number.size() +
+                             sizeof(nlohmann::json::value_t) +
+                             value_size(block.header.number)) +
+                            (eth_simulate_json::transaction_hash.size() +
+                             sizeof(nlohmann::json::value_t) +
+                             value_size(txn_hashes[tx_idx])) +
+                            (eth_simulate_json::transaction_index.size() +
+                             sizeof(nlohmann::json::value_t) +
+                             value_size(tx_idx)) +
+                            (eth_simulate_json::block_hash.size() +
+                             sizeof(nlohmann::json::value_t) +
+                             value_size(block_hash)) +
+                            (eth_simulate_json::log_index.size() +
+                             sizeof(nlohmann::json::value_t) +
+                             value_size(log_index_cnt++)) +
+                            (eth_simulate_json::removed.size() +
+                             sizeof(nlohmann::json::value_t) + sizeof(bool));
+                    });
             }
             else {
                 constexpr size_t error_term_size =

@@ -43,6 +43,11 @@ struct CallTracerBase
     virtual void on_self_destruct(
         Address const &from, Address const &to,
         uint256_t const &transferred_balance) = 0;
+    // A nonzero native transfer by CALL or CREATE value, SELFDESTRUCT or a
+    // staking payout, in every fork, self-transfers included. Gas fees,
+    // refunds, block rewards and EIP-4895 withdrawals are not reported.
+    virtual void on_native_transfer(
+        Address const &from, Address const &to, uint256_t const &value) = 0;
     virtual void on_finish(uint64_t const) = 0;
     virtual void reset() = 0;
     virtual std::span<CallFrame const> get_call_frames() const = 0;
@@ -54,6 +59,8 @@ struct NoopCallTracer final : public CallTracerBase
     virtual void on_exit(vm::Result const &) override;
     virtual void on_log(Receipt::Log) override;
     virtual void on_self_destruct(
+        Address const &, Address const &, uint256_t const &) override;
+    virtual void on_native_transfer(
         Address const &, Address const &, uint256_t const &) override;
     virtual void on_finish(uint64_t const) override;
     virtual void reset() override;
@@ -114,6 +121,8 @@ public:
     virtual void on_self_destruct(
         Address const &from, Address const &to,
         uint256_t const &transferred_balance) override;
+    virtual void on_native_transfer(
+        Address const &, Address const &, uint256_t const &) override;
     virtual void on_finish(uint64_t const) override;
     virtual void reset() override;
     virtual std::span<CallFrame const> get_call_frames() const override;

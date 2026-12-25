@@ -32,6 +32,6 @@ Result<Receipt> dispatch_transaction(
     BlockState &block_state, BlockMetrics &block_metrics,
     boost::fibers::future<void> &prev, CallTracerBase &call_tracer,
     trace::StateTracer &, ChainContext<traits> const &chain_ctx,
-    ExecutionEventRecorder *exec_recorder, bool trace_transfers);
+    ExecutionEventRecorder *exec_recorder);
 
 MONAD_NAMESPACE_END

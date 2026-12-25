@@ -19,57 +19,46 @@
 #include <category/core/config.hpp>
 #include <category/core/int.hpp>
 #include <category/core/likely.h>
+#include <category/execution/ethereum/core/receipt.hpp>
+#include <category/execution/ethereum/trace/call_tracer.hpp>
 #include <category/vm/evm/traits.hpp>
 
 MONAD_NAMESPACE_BEGIN
 
 class State;
-struct CallTracerBase;
 
 // Sender for the EIP-7002/EIP-7251 system calls; emitter for EIP-7708's logs.
 inline constexpr Address ETH_SYSTEM_ADDRESS =
     0xfffffffffffffffffffffffffffffffffffffffe_address;
 
-// ERC-7528
-inline constexpr Address SIMULATE_NATIVE_TOKEN_LOG_ADDRESS =
-    0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee_address;
+// An ERC-20 Transfer log.
+Receipt::Log make_native_transfer_log(
+    Address const &log_address, Address const &from, Address const &to,
+    uint256_t const &value);
 
 namespace detail
 {
     void emit_native_transfer_log(
-        State &, CallTracerBase &, Address const &log_address,
-        Address const &from, Address const &to, uint256_t const &value);
+        State &, CallTracerBase &, Address const &from, Address const &to,
+        uint256_t const &value);
 }
 
 template <Traits traits>
-void emit_native_transfer_logs(
+void report_native_transfer(
     State &state, CallTracerBase &call_tracer, Address const &from,
-    Address const &to, uint256_t const &value, bool const log_native_transfers)
+    Address const &to, uint256_t const &value)
 {
-    if constexpr (!traits::eip_7708_active()) {
-        if (MONAD_LIKELY(!log_native_transfers)) {
-            return;
-        }
-    }
-
-    if (MONAD_LIKELY(value == 0 || from == to)) {
+    if (MONAD_LIKELY(value == 0)) {
         return;
     }
 
-    // eth_simulate's traceTransfers adds nothing where EIP-7708 already logs
-    // the transfer.
+    call_tracer.on_native_transfer(from, to, value);
+
     if constexpr (traits::eip_7708_active()) {
-        detail::emit_native_transfer_log(
-            state, call_tracer, ETH_SYSTEM_ADDRESS, from, to, value);
-    }
-    else {
-        detail::emit_native_transfer_log(
-            state,
-            call_tracer,
-            SIMULATE_NATIVE_TOKEN_LOG_ADDRESS,
-            from,
-            to,
-            value);
+        if (from != to) {
+            detail::emit_native_transfer_log(
+                state, call_tracer, from, to, value);
+        }
     }
 }
 

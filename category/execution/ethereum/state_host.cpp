@@ -39,12 +39,11 @@ MONAD_NAMESPACE_BEGIN
 StateHostBase::StateHostBase(
     CallTracerBase &call_tracer, trace::StateTracer &state_tracer,
     vm::TxContext const &tx_context, BlockHashBuffer const &block_hash_buffer,
-    State &state, bool const log_native_transfers) noexcept
+    State &state) noexcept
     : block_hash_buffer_{block_hash_buffer}
     , tx_context_{tx_context}
     , state_{state}
     , call_tracer_{call_tracer}
-    , log_native_transfers_{log_native_transfers}
     , state_tracer_{state_tracer}
 {
 }

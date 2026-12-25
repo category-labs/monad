@@ -168,6 +168,15 @@ python3 ../guest/test/run_uint256_zisk_test.py \
 The last three cases feed the guest a wrong division hint and pass only if it
 halts.
 
+### Offset-trie cache memory
+
+The guest finds cached nodes through direct tables: about four bytes per blob
+byte, plus 16 MiB for two fresh-ID tables that limit a trie to `2^20` newly
+allocated IDs. The host uses hash maps, which grow with the nodes they hold and
+have no such limit. Both exclude hash entries and retained RLP windows.
+Storage-leaf hashes are cached, but their RLP scratch windows are reused rather
+than retained.
+
 ## Testing guest calldata counting
 
 `MONAD_ZKVM_CALLDATA_SELFTEST=ON` runs the production guest counter,

@@ -19,8 +19,12 @@
 #include <category/core/byte_string.hpp>
 #include <category/core/int.hpp>
 #include <category/core/rlp/config.hpp>
+#include <category/core/rlp/encode.hpp>
 
+#include <algorithm>
+#include <bit>
 #include <concepts>
+#include <cstddef>
 
 MONAD_RLP_NAMESPACE_BEGIN
 
@@ -43,46 +47,66 @@ inline byte_string to_big_compact(unsigned_integral auto n)
         zeroless_view({reinterpret_cast<unsigned char *>(&n), sizeof(n)}));
 }
 
+// Count leading zero bytes directly instead of scanning them.
+inline byte_string to_big_compact(uint64_t const value)
+{
+    uint64_t const big_endian = bswap(value);
+    unsigned const zero_bytes =
+        static_cast<unsigned>(std::countl_zero(value)) >> 3;
+    return byte_string{byte_string_view{
+        reinterpret_cast<unsigned char const *>(&big_endian) + zero_bytes,
+        8u - zero_bytes}};
+}
+
+// Byte-swap only the significant words, then keep the significant bytes.
+inline byte_string to_big_compact(uint256_t const &value)
+{
+    size_t const size = count_significant_bytes(value);
+    if (size == 0) {
+        return {}; // RLP of zero is the empty string
+    }
+    unsigned char big_endian[sizeof(uint256_t)];
+    for (size_t i = 0; i < (size + 7) / 8; ++i) {
+        store_be(big_endian + sizeof(big_endian) - 8 * (i + 1), value[i]);
+    }
+    return byte_string{big_endian + sizeof(big_endian) - size, size};
+}
+
+// Size the result up front and write it through the span encoders of
+// category/core/rlp/encode.hpp, so each encoding allocates once.
 inline byte_string encode_string2(byte_string_view const string_view)
 {
     byte_string result;
-    uint32_t const size = static_cast<uint32_t>(string_view.size());
-    if (size == 1 && string_view[0] <= 0x7f) {
-        result = string_view;
-    }
-    else if (size > 55) {
-        auto const size_str = to_big_compact(size);
-        MONAD_ASSERT(size_str.size() <= 8u);
-        result.push_back(0xb7 + static_cast<unsigned char>(size_str.size()));
-        result += size_str;
-        result += string_view;
-    }
-    else {
-        result.push_back(0x80 + static_cast<unsigned char>(size));
-        result += string_view;
-    }
+    result.resize_and_overwrite(
+        string_length(string_view),
+        [string_view](unsigned char *const buffer, size_t const size) {
+            auto const rest = encode_string({buffer, size}, string_view);
+            MONAD_ASSERT(rest.empty());
+            return size;
+        });
     return result;
 }
 
-template <std::convertible_to<byte_string>... Args>
+template <typename T>
+concept encoded_list_payload = requires(T const &payload) {
+    { payload.data() } -> std::convertible_to<unsigned char const *>;
+    { payload.size() } -> std::convertible_to<size_t>;
+};
+
+template <encoded_list_payload... Args>
 byte_string encode_list2(Args const &...args)
 {
-    size_t const size = (args.size() + ... + size_t{0});
+    size_t const payload = (args.size() + ... + size_t{0});
     byte_string result;
-    if (size > 55) {
-        auto const size_str = to_big_compact(size);
-        MONAD_ASSERT(size_str.size() <= 8u);
-        result +=
-            (static_cast<unsigned char>(0xf7) +
-             static_cast<unsigned char>(size_str.size()));
-        result += size_str;
-    }
-    else {
-        result +=
-            (static_cast<unsigned char>(0xc0) +
-             static_cast<unsigned char>(size));
-    }
-    ([&] { result += args; }(), ...);
+    result.resize_and_overwrite(
+        list_length(payload),
+        [&](unsigned char *const buffer, size_t const size) {
+            unsigned char *out =
+                encode_list_prefix({buffer, size}, payload).data();
+            ((out = std::copy_n(args.data(), args.size(), out)), ...);
+            MONAD_ASSERT(out == buffer + size);
+            return size;
+        });
     return result;
 }
 

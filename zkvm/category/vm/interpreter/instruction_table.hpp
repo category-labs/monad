@@ -22,6 +22,7 @@
 #include <category/vm/interpreter/call_runtime.hpp>
 #include <category/vm/interpreter/debug.hpp>
 #include <category/vm/interpreter/instructions_fwd.hpp>
+#include <category/vm/interpreter/intrinsics.hpp>
 #include <category/vm/interpreter/push.hpp>
 #include <category/vm/interpreter/stack.hpp>
 #include <category/vm/interpreter/stack_top.hpp>
@@ -1355,8 +1356,12 @@ namespace monad::vm::interpreter
                 ctx.exit(Error);
             }
 
+            // analysis.is_jumpdest(jd), testing the bit with bext.
             auto const jd = static_cast<size_t>(target);
-            if (MONAD_UNLIKELY(!analysis.is_jumpdest(jd))) {
+            if (MONAD_UNLIKELY(
+                    jd >= analysis.size() ||
+                    !MONAD_VM_TEST_BIT(
+                        analysis.jumpdest_words()[jd >> 6], jd))) {
                 ctx.exit(Error);
             }
 

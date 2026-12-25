@@ -18,6 +18,7 @@
 #include <category/core/assert.h>
 #include <category/core/config.hpp>
 #include <category/core/likely.h>
+#include <category/core/runtime/bit.hpp>
 #include <category/core/runtime/uint256/intrinsics.hpp>
 #include <category/core/runtime/uint256/operations.hpp>
 #include <category/core/runtime/uint256/portable.hpp>
@@ -26,6 +27,7 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 
 // ZisK guest version of the whole 256-bit operations.
 //
@@ -224,5 +226,57 @@ namespace monad::uint256::operations
         }
         return intrinsics::arith256_mod(
             u.data(), v.data(), intrinsics::zero_limbs, mod.data());
+    }
+
+    // The four words of the big-endian value in src.bytes, and back. Bytes is
+    // a type of 32 bytes that holds nothing but its array member bytes. GCC
+    // converts a whole 32-byte value through a stack temporary that it copies
+    // by DMA; one word at a time, each word goes straight to or from its
+    // register.
+    template <typename Bytes>
+    [[gnu::always_inline]] constexpr words_t<4>
+    load_be(Bytes const &src) noexcept
+    {
+        static_assert(sizeof(Bytes) == 32 && sizeof(src.bytes) == 32);
+        if consteval {
+            auto const x = std::bit_cast<words_t<4>>(src);
+            return {
+                bit::byteswap(x[3]),
+                bit::byteswap(x[2]),
+                bit::byteswap(x[1]),
+                bit::byteswap(x[0])};
+        }
+        // Word i is the big-endian word at byte 24 - 8i.
+        uint64_t w[4];
+        std::memcpy(&w[0], src.bytes + 24, sizeof(uint64_t));
+        std::memcpy(&w[1], src.bytes + 16, sizeof(uint64_t));
+        std::memcpy(&w[2], src.bytes + 8, sizeof(uint64_t));
+        std::memcpy(&w[3], src.bytes, sizeof(uint64_t));
+        return {
+            bit::byteswap(w[0]),
+            bit::byteswap(w[1]),
+            bit::byteswap(w[2]),
+            bit::byteswap(w[3])};
+    }
+
+    template <typename Bytes>
+    [[gnu::always_inline]] constexpr Bytes
+    store_be(words_t<4> const &x) noexcept
+    {
+        static_assert(sizeof(Bytes) == 32 && sizeof(Bytes::bytes) == 32);
+        words_t<4> const be{
+            bit::byteswap(x[3]),
+            bit::byteswap(x[2]),
+            bit::byteswap(x[1]),
+            bit::byteswap(x[0])};
+        if consteval {
+            return std::bit_cast<Bytes>(be);
+        }
+        Bytes r;
+        std::memcpy(r.bytes, &be[0], sizeof(uint64_t));
+        std::memcpy(r.bytes + 8, &be[1], sizeof(uint64_t));
+        std::memcpy(r.bytes + 16, &be[2], sizeof(uint64_t));
+        std::memcpy(r.bytes + 24, &be[3], sizeof(uint64_t));
+        return r;
     }
 }

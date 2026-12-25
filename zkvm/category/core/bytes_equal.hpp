@@ -1,0 +1,64 @@
+// Copyright (C) 2025-26 Category Labs, Inc.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+#pragma once
+
+// Guest shadow of category/core/bytes_equal.hpp: DMA comparisons (CSR 0x814)
+// in place of byte loops.
+
+#include <category/core/config.hpp>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+
+MONAD_NAMESPACE_BEGIN
+
+template <size_t N>
+[[gnu::always_inline]] constexpr bool
+bytes_equal(unsigned char const (&a)[N], unsigned char const (&b)[N]) noexcept
+{
+    if consteval {
+        return std::equal(a, a + N, b);
+    }
+    if constexpr (N == 32) {
+        // Test the last word first, where small big-endian integers differ;
+        // if it matches, compare the other 24 bytes by DMA.
+        uint64_t a3;
+        uint64_t b3;
+        std::memcpy(&a3, a + 24, sizeof(a3));
+        std::memcpy(&b3, b + 24, sizeof(b3));
+        if (a3 != b3) {
+            return false;
+        }
+        uint64_t differ;
+        // The transpiler reads the second pointer and the length, 24, from
+        // the instruction after the marker; it is not executed as an addition.
+        asm("csrrs %0, 0x814, %1\n\t"
+            "addi x0, %2, 24"
+            : "=&r"(differ)
+            : "r"(a),
+              "r"(b),
+              "m"(*reinterpret_cast<unsigned char const(*)[24]>(a)),
+              "m"(*reinterpret_cast<unsigned char const(*)[24]>(b)));
+        return differ == 0;
+    }
+    else {
+        return std::equal(a, a + N, b);
+    }
+}
+
+MONAD_NAMESPACE_END

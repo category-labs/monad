@@ -117,6 +117,7 @@ add_library(
   "byte_string.hpp"
   "bytes.hpp"
   "bytes32.h"
+  "bytes_equal.hpp"
   "bytes_hash_compare.hpp"
   "cases.hpp"
   "checked_math.cpp"

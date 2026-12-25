@@ -140,7 +140,12 @@ template <typename T, FixedBytes Src>
 template <typename T, FixedBytes Src>
 [[nodiscard, gnu::always_inline]] constexpr T load_be(Src const &src) noexcept
 {
-    return bswap(load_le<T>(src));
+    if constexpr (std::same_as<T, uint256_t>) {
+        return T{uint256::operations::load_be(src)};
+    }
+    else {
+        return bswap(load_le<T>(src));
+    }
 }
 
 // Load a little-endian encoded integer from a sized byte array.
@@ -190,7 +195,12 @@ store_be_as(SrcT const x) noexcept
 {
     static_assert(sizeof(DstT::bytes) == sizeof(SrcT));
     static_assert(std::is_trivially_copyable_v<DstT>);
-    return std::bit_cast<DstT>(bswap(x));
+    if constexpr (std::same_as<SrcT, uint256_t>) {
+        return uint256::operations::store_be<DstT>(x.as_words());
+    }
+    else {
+        return std::bit_cast<DstT>(bswap(x));
+    }
 }
 
 MONAD_NAMESPACE_END

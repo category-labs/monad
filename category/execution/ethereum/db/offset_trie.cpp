@@ -24,6 +24,7 @@
 #include <category/core/int.hpp>
 #include <category/core/likely.h>
 #include <category/core/rlp/encode.hpp>
+#include <category/core/zeroed_arena.hpp>
 #include <category/execution/ethereum/core/account.hpp>
 #include <category/execution/ethereum/core/rlp/bytes_rlp.hpp>
 #include <category/execution/ethereum/core/rlp/int_rlp.hpp>
@@ -39,7 +40,6 @@
 #include <optional>
 #include <span>
 #include <utility>
-#include <vector>
 
 MONAD_MPT_NAMESPACE_BEGIN
 
@@ -59,22 +59,6 @@ node_id_wire_t OffsetTrie::read_root(byte_string_view const blob)
     return read_node_id_wire(base + 4);
 }
 
-namespace
-{
-    // Set (val = true) or clear (val = false) the bit for byte offset `off`
-    template <bool val>
-    void set_offset_value(std::span<uint64_t> const offsets, uint64_t const off)
-    {
-        uint64_t const bit = uint64_t{1} << (off & 63);
-        if constexpr (val) {
-            offsets[off >> 6] |= bit;
-        }
-        else {
-            offsets[off >> 6] &= ~bit;
-        }
-    }
-}
-
 OffsetTrie::OffsetTrie(byte_string_view const blob)
     : blob_(blob)
 {
@@ -91,27 +75,63 @@ OffsetTrie::OffsetTrie(byte_string_view const blob)
     // encountering that tag in the blob data aborts as an invalid tag. However,
     // we have to check the very first node isn't EMPTY (provided it exists).
     MONAD_ASSERT(node.bytes() == region_end || node.tag() != EMPTY);
-    std::vector<uint64_t> node_offsets((blob_.size() + 63) / 64, 0);
+    // One byte per blob offset avoids bit extraction and read-modify-write
+    // updates. This uses more memory than a bitmap. The marks start at zero
+    // and are only used during priming.
+    ZeroedArena marks_arena;
+    std::span<unsigned char> const node_marks{
+        static_cast<unsigned char *>(marks_arena.allocate(blob_.size())),
+        blob_.size()};
+    claim_marks_ = node_marks.data();
+    // Follow the current node with a mark pointer. Digest nodes can advance
+    // it directly without recomputing their offset from the blob base.
+    unsigned char *current_node_mark = node_marks.data() + node_offset;
 
-    // A node's bit is set when the walk reaches it and cleared when a parent
+    // A node's byte is set when the walk reaches it and cleared when a parent
     // claims it as a child.
-    // A child whose bit is clear is either previously unseen/invalid or already
-    // claimed by a different parent.
+    // A child whose byte is clear is either previously unseen/invalid or
+    // already claimed by a different parent.
+    //
+    // Count unread bytes plus DIGEST_NODE_LEN per marked, unclaimed node.
+    // Reading a node replaces its encoded length with DIGEST_NODE_LEN;
+    // claiming it subtracts DIGEST_NODE_LEN. DIGEST nodes need no adjustment.
+    // Once the region is fully read and root claimed, zero means no orphan
+    // remains, without scanning the marks again.
+    size_t unclaimed_bytes = static_cast<size_t>(region_end - node.bytes());
+
+    // Cache the size so possible aliasing with mark stores does not
+    // force GCC to reload it for each child.
+    size_t const blob_size = blob_.size();
     // The one place a blob offset becomes an id, and only after this check.
-    auto const validate_node_id = [&](uint64_t const child_offset) -> NodeId {
+    auto const claim_child = [&](uint64_t const child_offset) -> NodeId {
         if (child_offset == 0) {
             return NULL_ID;
         }
-        MONAD_ASSERT(
-            child_offset < blob_.size() &&
-            (node_offsets[child_offset >> 6] &
-             (uint64_t{1} << (child_offset & 63))));
-        set_offset_value<false>(node_offsets, child_offset);
+        MONAD_ASSERT(child_offset < blob_size && node_marks[child_offset] != 0);
+        node_marks[child_offset] = 0;
+        unclaimed_bytes -= DIGEST_NODE_LEN;
         return NodeId{child_offset};
     };
     unsigned char rlp_buf[MAX_NODE_RLP];
 
     while (node.bytes() < region_end) {
+        // The carried mark pointer must track the node currently processed,
+        // including digest nodes, which do not update node_offset.
+        MONAD_DEBUG_ASSERT(
+            current_node_mark == node_marks.data() + (node.bytes() - base));
+        if (node.tag() == DIGEST) {
+            // Check the extent before advancing either pointer past the node.
+            MONAD_ASSERT(
+                static_cast<size_t>(region_end - node.bytes()) >=
+                DIGEST_NODE_LEN);
+            *current_node_mark = 1;
+            current_node_mark += DIGEST_NODE_LEN;
+            node = NodeViewBase{node.bytes() + DIGEST_NODE_LEN};
+            continue;
+        }
+        // Only nondigest nodes need their offset for hashing and marking.
+        node_offset = static_cast<uint64_t>(node.bytes() - base);
+
         // checked_end asserts that the current node does not reach past the end
         // of the region
         auto const next_offset =
@@ -121,26 +141,20 @@ OffsetTrie::OffsetTrie(byte_string_view const blob)
             node,
             Cases{
                 [&](BranchView b) {
-                    // Validate the 16 children two at a time: a uint64_t load
-                    // spans exactly one pair, low word first.
+                    // Copy the children once into an aligned array; the
+                    // priming encode validates and claims each child before
+                    // reading it.
                     static_assert(std::endian::native == std::endian::little);
-                    static_assert(
-                        sizeof(uint64_t) == 2 * sizeof(node_id_wire_t));
-                    unsigned char const *const p = b.payload();
-                    uint64_t pair;
-                    for (unsigned i = 0; i < 8; ++i) {
-                        std::memcpy(&pair, p + i * sizeof(pair), sizeof(pair));
-                        (void)validate_node_id(
-                            static_cast<node_id_wire_t>(pair));
-                        (void)validate_node_id(
-                            static_cast<node_id_wire_t>(pair >> 32));
-                    }
+                    std::memcpy(
+                        primed_slots_ + PRIMED_CHILDREN_OFFSET,
+                        b.payload(),
+                        BRANCH_CHILD_COUNT * sizeof(node_id_wire_t));
                 },
                 [&](ExtView e) {
-                    (void)validate_node_id(read_node_id_wire(e.payload()));
+                    (void)claim_child(read_node_id_wire(e.payload()));
                 },
                 [&](AccountLeafView a) {
-                    (void)validate_node_id(read_node_id_wire(a.payload()));
+                    (void)claim_child(read_node_id_wire(a.payload()));
                 },
                 [](auto) {}});
 
@@ -150,8 +164,14 @@ OffsetTrie::OffsetTrie(byte_string_view const blob)
                 [](NullView) {},
                 [](DigestView) {},
                 [&](auto) {
-                    node_rlp_span const rem = encode_rlp<true>(
-                        node, node_rlp_span{rlp_buf}); // priming pass
+                    node_rlp_span const rem =
+                        node.tag() == BRANCH
+                            ? encode_rlp<true, true>(
+                                  node,
+                                  node_rlp_span{rlp_buf},
+                                  primed_slots_ + PRIMED_CHILDREN_OFFSET)
+                            : encode_rlp<true>(
+                                  node, node_rlp_span{rlp_buf}); // priming pass
                     // Only hash-referenced nodes (canonical RLP >= 32 B)
                     // are cached; smaller nodes are inlined by their
                     // parent, so caching their hash would make child_ref
@@ -165,17 +185,19 @@ OffsetTrie::OffsetTrie(byte_string_view const blob)
                     }
                 }});
 
-        set_offset_value<true>(node_offsets, node_offset);
+        node_marks[node_offset] = 1;
+        unclaimed_bytes =
+            unclaimed_bytes + DIGEST_NODE_LEN - (next_offset - node_offset);
         node = NodeViewBase{base + next_offset};
-        node_offset = next_offset;
+        current_node_mark = node_marks.data() + next_offset;
     }
     MONAD_ASSERT(node.bytes() == region_end); // nodes tile exactly
-    root = validate_node_id(root_offset);
+    root = claim_child(root_offset);
+    unclaimed_bytes -= claimed_bytes_;
+    claim_marks_ = nullptr;
 
-    // Every node was claimed exactly once, a leftover bit is a node not
-    // reachable from root.
-    MONAD_ASSERT(std::ranges::all_of(
-        node_offsets, [](uint64_t const w) { return w == 0; }));
+    // Any remaining count indicates a node unreachable from root.
+    MONAD_ASSERT(unclaimed_bytes == 0);
 }
 
 NodeViewBase OffsetTrie::find_original(NodeId id, KeyCursor key) const
@@ -306,9 +328,8 @@ OffsetTrie::node_rlp_span OffsetTrie::child_ref_compute(
         std::memcpy(dest.last(child_rlp_len).data(), child_rlp, child_rlp_len);
         return dest.shrink(child_rlp_len);
     }
-    // A pre-state (blob) node this large is hash-referenced, so prime()
-    // cached it bottom-up before any parent could reference it. Reaching
-    // here on a cache miss means the parent held a forward/garbage offset.
+    // Priming caches hash-referenced children before their parents. A miss
+    // here indicates an invalid witness, not a reason to recurse.
     if constexpr (priming_pass) {
         MONAD_ABORT("offset trie: unprimed hash-referenced node (bad offset)");
     }
@@ -344,11 +365,19 @@ namespace
     }
 }
 
-template <bool priming_pass>
-OffsetTrie::node_rlp_span
-OffsetTrie::encode_rlp(NodeViewBase const node, OffsetTrie::node_rlp_span dest)
+template <bool priming_pass, bool claim_children>
+OffsetTrie::node_rlp_span OffsetTrie::encode_rlp(
+    NodeViewBase const node, OffsetTrie::node_rlp_span dest,
+    [[maybe_unused]] node_id_wire_t const *const supplied_children)
 {
     MONAD_DEBUG_ASSERT(node.tag() != EMPTY && node.tag() != DIGEST);
+    if constexpr (claim_children) {
+        // The constructor only enables claims for branches. Let the compiler
+        // remove the other node cases and their stack buffers.
+        if (node.tag() != BRANCH) {
+            std::unreachable();
+        }
+    }
     // Compact-encode `path` straight into d's tail as an RLP string; return
     // d shrunk. The compact form is clen = nibble_size/2 + 1 bytes (<= 33,
     // always a short string): write it directly, then prepend the
@@ -380,7 +409,13 @@ OffsetTrie::encode_rlp(NodeViewBase const node, OffsetTrie::node_rlp_span dest)
             [&, wrap](BranchView b) -> node_rlp_span {
                 dest.back() = 0x80; // empty branch value — last list element
                 dest = dest.shrink(1);
-                std::array<node_id_wire_t, 16> const children = b.children();
+                alignas(8) node_id_wire_t local_children[16];
+                node_id_wire_t const *children = supplied_children;
+                if (children == nullptr) {
+                    std::memcpy(
+                        local_children, b.payload(), sizeof(local_children));
+                    children = local_children;
+                }
 
                 // A digest is pre-state only, put_node never shadows a digest
                 // id and its original bytes are still its current bytes which
@@ -404,17 +439,32 @@ OffsetTrie::encode_rlp(NodeViewBase const node, OffsetTrie::node_rlp_span dest)
                     }
                 };
 
+                [[maybe_unused]] unsigned char *const unclaimed_node_marks =
+                    claim_marks_;
+                [[maybe_unused]] size_t const blob_size = blob_.size();
+                [[maybe_unused]] size_t claimed_node_bytes = 0;
+                static_assert(DIGEST_NODE_LEN == HASH_RLP_LEN);
                 // Walk backwards by pointer to avoid repeated index scaling.
                 // Test before decrementing to stay within the array and avoid
                 // GCC copying the pointer's old value for the comparison.
-                node_id_wire_t const *const children_begin = children.data();
-                for (node_id_wire_t const *child_cursor =
-                         children_begin + children.size();
+                node_id_wire_t const *const children_begin = children;
+                for (node_id_wire_t const *child_cursor = children_begin + 16;
                      child_cursor != children_begin;) {
                     // Make the load use the decremented pointer, avoiding an
                     // old/new pointer register copy on each iteration.
                     child_cursor = ::monad::force(child_cursor - 1);
                     uint64_t const child_offset = *child_cursor;
+                    if constexpr (claim_children) {
+                        // Before reading the child, require a previously seen
+                        // node that no other parent has claimed.
+                        if (child_offset != 0) {
+                            MONAD_ASSERT(
+                                child_offset < blob_size &&
+                                unclaimed_node_marks[child_offset] != 0);
+                            unclaimed_node_marks[child_offset] = 0;
+                            claimed_node_bytes += DIGEST_NODE_LEN;
+                        }
+                    }
                     if (!digest_at(child_offset)) {
                         dest =
                             child_ref<priming_pass>(NodeId{child_offset}, dest);
@@ -428,13 +478,36 @@ OffsetTrie::encode_rlp(NodeViewBase const node, OffsetTrie::node_rlp_span dest)
                     // at preceding_offset + HASH_RLP_LEN when the loop ends.
                     // A matching preceding offset cannot be an overlay ID.
                     // Disable unrolling to avoid extra GCC register moves.
+                    // During claims, a zero sentinel before the children ends
+                    // the run without a pointer-bound test. If the offset is
+                    // zero, the blob's magic byte is not a digest, so it still
+                    // stops.
                     uint64_t preceding_offset = child_offset - HASH_RLP_LEN;
 #pragma GCC unroll 1
-                    while (run_begin != children_begin) {
+                    while (claim_children || run_begin != children_begin) {
                         uint64_t const previous_child = run_begin[-1];
-                        if (previous_child != preceding_offset ||
-                            !blob_digest_at(previous_child)) {
+                        if (previous_child != preceding_offset) {
                             break;
+                        }
+                        if constexpr (priming_pass) {
+                            // Offset zero reads the validated header's EMPTY
+                            // tag, never DIGEST, so no separate null check is
+                            // needed.
+                            if (NodeViewBase{blob_.data() + previous_child}
+                                    .tag() != Tag::DIGEST) {
+                                break;
+                            }
+                        }
+                        else if (!blob_digest_at(previous_child)) {
+                            break;
+                        }
+                        if constexpr (claim_children) {
+                            // The matching predecessor lies below a validated
+                            // digest offset. Require that no other parent
+                            // claimed it.
+                            MONAD_ASSERT(
+                                unclaimed_node_marks[previous_child] != 0);
+                            unclaimed_node_marks[previous_child] = 0;
                         }
                         preceding_offset -= HASH_RLP_LEN;
                         --run_begin;
@@ -444,6 +517,11 @@ OffsetTrie::encode_rlp(NodeViewBase const node, OffsetTrie::node_rlp_span dest)
                     // Keep the computed run length in a register for the copy.
                     size_t const digests_length =
                         ::monad::force(child_offset - preceding_offset);
+                    if constexpr (claim_children) {
+                        // Count the rest of the run; its last digest was
+                        // counted above.
+                        claimed_node_bytes += digests_length - HASH_RLP_LEN;
+                    }
 
                     // A complete branch needs at most 532 bytes, within
                     // MAX_NODE_RLP, so this copy needs no extra room check.
@@ -452,6 +530,9 @@ OffsetTrie::encode_rlp(NodeViewBase const node, OffsetTrie::node_rlp_span dest)
                         digests_length);
                     // The next decrement skips the whole copied run.
                     child_cursor = run_begin;
+                }
+                if constexpr (claim_children) {
+                    claimed_bytes_ += claimed_node_bytes;
                 }
                 return wrap(dest);
             },

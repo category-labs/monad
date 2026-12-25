@@ -33,6 +33,7 @@
 #include <cstring>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 MONAD_NAMESPACE_BEGIN
@@ -373,6 +374,11 @@ namespace zkvm
         void store_log(Receipt::Log const &log)
         {
             logs_.push_back(log);
+        }
+
+        void store_log(Receipt::Log &&log)
+        {
+            logs_.push_back(std::move(log));
         }
 
         std::vector<Receipt::Log> take_logs()

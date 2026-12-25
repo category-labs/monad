@@ -17,6 +17,7 @@
 
 #include <category/core/address.h>
 #include <category/core/byte_string.hpp>
+#include <category/core/bytes_equal.hpp>
 #include <category/core/config.hpp>
 #include <category/core/hex.hpp>
 #include <category/core/seeded_fast_hash.hpp>
@@ -75,7 +76,7 @@ struct Address : monad_address
     friend constexpr bool
     operator==(Address const &a, Address const &b) noexcept
     {
-        return std::equal(a.bytes, a.bytes + 20, b.bytes);
+        return bytes_equal(a.bytes, b.bytes);
     }
 
     friend constexpr auto

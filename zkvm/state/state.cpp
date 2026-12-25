@@ -32,10 +32,14 @@
 #include <category/execution/ethereum/types/incarnation.hpp>
 #include <category/vm/code.hpp>
 #include <category/vm/evm/access_status.hpp>
+#include <category/vm/evm/delegation.hpp>
+#include <category/vm/evm/explicit_traits.hpp>
 #include <category/vm/evm/storage_status.hpp>
+#include <category/vm/evm/traits.hpp>
 #include <category/vm/vm.hpp>
 #include <zkvm/state/account_state.hpp>
 #include <zkvm/state/slot_map.hpp>
+#include <zkvm/state/sstore_status.hpp>
 
 #include <cstdint>
 #include <cstring>
@@ -643,13 +647,11 @@ namespace zkvm
         }
     }
 
-    StorageStatus State::set_storage(
-        Address const &address, bytes32_t const &key, bytes32_t const &value)
+    inline StorageStatus State::write_slot(
+        AccountState &account_state, SlotState &s, bytes32_t const &value)
     {
-        AccountState &account_state = account_state_for(address);
         auto const &acct = account_state.account();
         MONAD_ASSERT(acct.has_value());
-        SlotState &s = slot(account_state, key);
         // Copied: the write below changes what they refer to.
         bytes32_t const current = account_state.current_value(s, trie_);
         bytes32_t const original = account_state.tx_original_value(s, trie_);
@@ -675,6 +677,14 @@ namespace zkvm
         s.current = value;
         account_state.written = true;
         return status;
+    }
+
+    StorageStatus State::set_storage(
+        Address const &address, bytes32_t const &key, bytes32_t const &value)
+    {
+        AccountState &account_state = account_state_for(address);
+        MONAD_ASSERT(account_state.account().has_value());
+        return write_slot(account_state, slot(account_state, key), value);
     }
 
     bytes32_t
@@ -733,6 +743,61 @@ namespace zkvm
     template AccessStatus
     State::access_storage_impl<true>(Address const &, bytes32_t const &);
 
+    template <Traits traits>
+    AccessStatus State::sload_into(
+        Address const &address, bytes32_t const &key,
+        bool const can_pay_cold_access, uint256_t &out)
+    {
+        if constexpr (traits::mip_8_active()) {
+            MONAD_ABORT("zkvm State: MIP-8 page warmth is not supported");
+        }
+        else {
+            AccountState &account_state = account_state_for(address);
+            SlotState &s = slot(account_state, key);
+            AccessStatus status = AccessStatus::Warm;
+            if (!s.accessed) {
+                journal_.slot_warm(account_state, s);
+                s.accessed = true;
+                status = AccessStatus::Cold;
+            }
+            if (status == AccessStatus::Warm || can_pay_cold_access) {
+                out = account_state.account().has_value()
+                          ? load_be<uint256_t>(
+                                account_state.current_value(s, trie_))
+                          : uint256_t{};
+            }
+            return status;
+        }
+    }
+
+    EXPLICIT_TRAITS_MEMBER(State::sload_into);
+
+    template <Traits traits>
+    vm::runtime::SstoreStatus State::sstore_into(
+        Address const &address, bytes32_t const &key, bytes32_t const &value,
+        bool const can_pay_cold_access)
+    {
+        if constexpr (traits::mip_8_active()) {
+            MONAD_ABORT("zkvm State: MIP-8 page warmth is not supported");
+        }
+        else {
+            AccountState &account_state = account_state_for(address);
+            SlotState &s = slot(account_state, key);
+            AccessStatus access = AccessStatus::Warm;
+            if (!s.accessed) {
+                journal_.slot_warm(account_state, s);
+                s.accessed = true;
+                access = AccessStatus::Cold;
+            }
+            if (access == AccessStatus::Cold && !can_pay_cold_access) {
+                return {access, StorageStatus::Assigned};
+            }
+            return {access, write_slot(account_state, s, value)};
+        }
+    }
+
+    EXPLICIT_TRAITS_MEMBER(State::sstore_into);
+
     ////////////////////////////////////////
     // Code
 
@@ -778,6 +843,32 @@ namespace zkvm
             return 0;
         }
         return code_of(account_state, *acct)->intercode()->size();
+    }
+
+    bool State::has_code(Address const &address)
+    {
+        auto const &acct = account_state_for(address).account();
+        return acct.has_value() && acct->code_hash != NULL_HASH;
+    }
+
+    std::optional<Address> State::delegate_of(Address const &address)
+    {
+        AccountState &account_state = account_state_for(address);
+        auto const &acct = account_state.account();
+        if (MONAD_UNLIKELY(!acct.has_value())) {
+            return std::nullopt;
+        }
+        std::span<uint8_t const> const code =
+            code_of(account_state, *acct)->intercode()->code_span();
+        if (!vm::evm::is_delegated(code)) {
+            return std::nullopt;
+        }
+        Address delegate;
+        std::memcpy(
+            delegate.bytes,
+            code.data() + vm::evm::delegation_indicator_prefix_bytes.size(),
+            sizeof(delegate.bytes));
+        return delegate;
     }
 
     size_t State::copy_code(

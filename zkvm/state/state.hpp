@@ -34,10 +34,12 @@
 #include <category/vm/code.hpp>
 #include <category/vm/evm/access_status.hpp>
 #include <category/vm/evm/storage_status.hpp>
+#include <category/vm/evm/traits.hpp>
 #include <category/vm/vm.hpp>
 #include <zkvm/state/account_state.hpp>
 #include <zkvm/state/journal.hpp>
 #include <zkvm/state/slot_map.hpp>
+#include <zkvm/state/sstore_status.hpp>
 
 #include <ankerl/unordered_dense.h>
 
@@ -81,6 +83,9 @@ namespace zkvm
         AccountState &account_state_for(Address const &);
         void resolve_account(Address const &, AccountState &);
         SlotState &slot(AccountState &, bytes32_t const &key);
+        // Write a slot already located in its account.
+        [[gnu::always_inline]] inline StorageStatus
+        write_slot(AccountState &, SlotState &, bytes32_t const &value);
         void begin_epoch(AccountState &);
         // Creates the account if absent.
         Account &ensure_account(AccountState &);
@@ -170,6 +175,32 @@ namespace zkvm
         void destruct_touched_dead();
 
         bytes32_t get_storage(Address const &, bytes32_t const &key);
+
+        // Guest-only: warm a slot and return its previous access status, with
+        // one account and one slot lookup. Read the slot into out only if it
+        // was warm or can_pay_cold_access is true, decoded straight into the
+        // EVM stack word; the caller charges a cold access before using out.
+        template <Traits traits>
+        AccessStatus sload_into(
+            Address const &, bytes32_t const &key, bool can_pay_cold_access,
+            uint256_t &out);
+
+        // Guest-only: whether the account exists and has code, without
+        // warming it.
+        bool has_code(Address const &);
+
+        // Guest-only: the EIP-7702 delegate, read in place from the account's
+        // code: the result of vm::Host::resolve_delegation without copying the
+        // code's prefix.
+        std::optional<Address> delegate_of(Address const &);
+
+        // Guest-only: warm a slot and write it, with one account and one slot
+        // lookup. Skip the write if the slot was cold and can_pay_cold_access
+        // is false.
+        template <Traits traits>
+        vm::runtime::SstoreStatus sstore_into(
+            Address const &, bytes32_t const &key, bytes32_t const &value,
+            bool can_pay_cold_access);
 
         // Guest-only: get_storage that answers nullopt, rather than aborting,
         // when the witness does not prove the slot.

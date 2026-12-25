@@ -320,9 +320,14 @@ if(DEFINED MONAD_ZKVM_GUEST_TARGET)
     monad_zkvm_drop_sources(monad-vm-runtime
         "context.S" "exit.S" "math.S" "transmute.S")
     # jumpdest_scan.cpp is replaced by the inline ZisK precompile call in
-    # zkvm/category/vm/interpreter/jumpdest_scan.hpp.
+    # zkvm/category/vm/interpreter/jumpdest_scan.hpp, and execute.cpp by the
+    # guest interpreter under zkvm/category/vm/interpreter/.
     monad_zkvm_drop_sources(monad-vm-interpreter
-        "entry.S" "jumpdest_scan.cpp")
+        "entry.S" "jumpdest_scan.cpp" "execute.cpp")
+    # After the drop, which matches by basename. On this target, the guest's
+    # execute.cpp keeps the interpreter's compile options.
+    target_sources(monad-vm-interpreter PRIVATE
+        "${MONAD_ROOT}/zkvm/category/vm/interpreter/execute.cpp")
 
     foreach(tgt monad-vm-evm monad-vm-runtime monad-vm-interpreter)
         monad_riscv_compile_options(${tgt})

@@ -15,14 +15,19 @@
 
 #pragma once
 
-// Trailing platform-specific fields of Context. The host has none. The guest's
-// shadow of this header, zkvm/category/vm/runtime/context_platform.hpp, adds
-// its own; Context holds them [[no_unique_address]], so the host's layout is
-// unchanged.
+// Trailing platform-specific fields of Context, and spare EVM stack slots. The
+// host has neither. The guest's shadow of this header,
+// zkvm/category/vm/runtime/context_platform.hpp, adds its own; Context holds
+// them [[no_unique_address]], so the host's layout is unchanged.
+
+#include <cstddef>
 
 namespace monad::vm::runtime
 {
     struct ContextPlatformFields
     {
     };
+
+    // Stack slots allocated past the EVM's 1024-entry limit.
+    inline constexpr std::size_t evm_stack_spare_slots = 0;
 }

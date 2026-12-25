@@ -44,4 +44,8 @@ namespace monad::vm::runtime
         // after runtime calls, alongside stack_limit.
         uint256_t const *frame_stack_lower_bound = nullptr;
     };
+
+    // SWAP1 copies through the slot above the top, even on a full stack. The
+    // extra slot does not raise the EVM stack limit.
+    inline constexpr std::size_t evm_stack_spare_slots = 1;
 }

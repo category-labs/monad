@@ -504,6 +504,60 @@ TEST(OffsetTrie, FindOriginalThroughExtensions)
     }
 }
 
+// A whole key descends through pairs of branch nibbles before the general
+// lookup handles an extension, leaf, or missing child.
+TEST(OffsetTrie, FindOriginalWholeKeyBranchPairs)
+{
+    std::vector<uint8_t> const key(64, 1);
+    bytes32_t value{};
+    value.bytes[31] = 0x42;
+
+    for (unsigned const depth : {1u, 2u, 3u, 4u}) {
+        for (unsigned const extension_length : {0u, 1u, 2u}) {
+            SCOPED_TRACE(
+                testing::Message() << "depth=" << depth
+                                   << " extension_length=" << extension_length);
+            BlobBuilder bb;
+            std::vector<uint8_t> const leaf_path{
+                key.begin() + depth + extension_length, key.end()};
+            uint32_t root = bb.storage_leaf(leaf_path, value);
+            if (leaf_path.size() % 2 != 0) {
+                // The high nibble is padding for a right-aligned odd path.
+                bb.buf[root + 34] |= 0xf0;
+            }
+            if (extension_length != 0) {
+                root = bb.ext(
+                    {key.begin() + depth,
+                     key.begin() + depth + extension_length},
+                    root);
+            }
+            for (unsigned level = depth; level-- > 0;) {
+                std::array<uint32_t, 16> children{};
+                children[key[level]] = root;
+                root = bb.branch(children);
+            }
+            byte_string const blob = bb.finalize(root);
+            OffsetTrie const store{blob};
+
+            // Each changed nibble misses; the unchanged key reaches the leaf.
+            for (unsigned mismatch = 0; mismatch <= key.size(); ++mismatch) {
+                SCOPED_TRACE(mismatch);
+                std::vector<uint8_t> probe = key;
+                if (mismatch < key.size()) {
+                    probe[mismatch] = 2;
+                }
+                auto const actual = find_storage(store, probe, 0);
+                if (mismatch == key.size()) {
+                    EXPECT_EQ(actual, value);
+                }
+                else {
+                    EXPECT_EQ(actual, std::nullopt);
+                }
+            }
+        }
+    }
+}
+
 TEST(OffsetTrieDeathTest, OutOfRangeChildAborts)
 {
     BlobBuilder bb;
@@ -719,24 +773,41 @@ TEST(OffsetTrie, UpsertTwoAccountsThenErase)
 
     // oracle: a branch with the two accounts as children (each a leaf over the
     // remaining 63 nibbles), no branch value.
-    byte_string const arlp = rlp::encode_account(aa, NULL_ROOT);
     byte_string const brlp = rlp::encode_account(ab, NULL_ROOT);
-    byte_string body;
-    for (unsigned i = 0; i < 16; ++i) {
-        if (i == 0x0) {
-            body +=
-                oracle_ref(oracle_account_leaf(key_view(ka).substr(1), arlp));
+    auto const expected_root = [&] {
+        byte_string const arlp = rlp::encode_account(aa, NULL_ROOT);
+        byte_string body;
+        for (unsigned i = 0; i < 16; ++i) {
+            if (i == 0x0) {
+                body += oracle_ref(
+                    oracle_account_leaf(key_view(ka).substr(1), arlp));
+            }
+            else if (i == 0xb) {
+                body += oracle_ref(
+                    oracle_account_leaf(key_view(kb).substr(1), brlp));
+            }
+            else {
+                body += rlp::EMPTY_STRING;
+            }
         }
-        else if (i == 0xb) {
-            body +=
-                oracle_ref(oracle_account_leaf(key_view(kb).substr(1), brlp));
-        }
-        else {
-            body += rlp::EMPTY_STRING;
-        }
-    }
-    body += rlp::EMPTY_STRING; // empty branch value
-    EXPECT_EQ(store.state_root(), oracle_hash(rlp::encode_list2(body)));
+        body += rlp::EMPTY_STRING; // empty branch value
+        return oracle_hash(rlp::encode_list2(body));
+    };
+    EXPECT_EQ(store.state_root(), expected_root());
+
+    // Overwrite ka under the root branch: its odd-depth leaf and path must be
+    // reused, and the root, already hashed above, must follow the new balance.
+    NodeId const existing_leaf = match(
+        store.get_current(store.root),
+        Cases{
+            [](BranchView const branch) { return branch.child(0); },
+            [](auto) { return NULL_ID; }});
+    auto const [same_leaf, same_path] = upsert_account(store, key_view(ka));
+    EXPECT_EQ(same_leaf, existing_leaf);
+    EXPECT_EQ(mpt::NibblesView{same_path}, key_view(ka).substr(1));
+    aa.balance = 7;
+    store.put_acct(same_leaf, mpt::NibblesView{same_path}, aa, NULL_ID);
+    EXPECT_EQ(store.state_root(), expected_root());
 
     // erase ka -> the branch collapses back to a single leaf over the full kb
     store.erase_node(store.root, key_view(ka));

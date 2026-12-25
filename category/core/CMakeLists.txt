@@ -136,6 +136,7 @@ add_library(
   "int.hpp"
   "is_specialization_of.hpp"
   "keccak.hpp"
+  "keccak_once.hpp"
   "likely.h"
   "log.cpp"
   "log.hpp"

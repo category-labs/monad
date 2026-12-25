@@ -28,7 +28,9 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
+#include <initializer_list>
 #include <span>
 
 using namespace monad;
@@ -360,4 +362,42 @@ TEST(Rlp_Number, EncodeCombinations)
     auto const expected_list_encoding =
         monad::byte_string({0xf7 + 1, 58}) + fifty_six_char_string_encoding;
     EXPECT_EQ(encoded_comb2, expected_list_encoding);
+}
+
+TEST(Rlp_Number, DecodeUnsignedInto)
+{
+    // decode_unsigned_into accepts, decodes and consumes exactly what
+    // decode_unsigned does: every prefix byte, with payloads short, long or
+    // truncated, and with or without a leading zero.
+    auto const check = []<unsigned_integral T>(T) {
+        for (unsigned prefix = 0; prefix < 256; ++prefix) {
+            for (size_t len = 0; len <= 40; ++len) {
+                for (unsigned char const first :
+                     std::initializer_list<unsigned char>{
+                         0x00, 0x01, 0x7f, 0x80, 0xff}) {
+                    byte_string enc(len + 1, 0xab);
+                    enc[0] = static_cast<unsigned char>(prefix);
+                    if (len > 0) {
+                        enc[1] = first;
+                    }
+                    byte_string_view expected_rest{enc};
+                    byte_string_view rest{enc};
+                    auto const expected = decode_unsigned<T>(expected_rest);
+                    T out{};
+                    auto const result = decode_unsigned_into(rest, out);
+                    ASSERT_EQ(result.has_error(), expected.has_error());
+                    if (expected.has_error()) {
+                        EXPECT_EQ(result.error(), expected.error());
+                    }
+                    else {
+                        EXPECT_EQ(out, expected.value());
+                        EXPECT_EQ(rest.size(), expected_rest.size());
+                    }
+                }
+            }
+        }
+    };
+    check(uint8_t{});
+    check(uint64_t{});
+    check(uint256_t{});
 }

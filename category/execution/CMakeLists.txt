@@ -40,6 +40,7 @@ add_library(
   "ethereum/core/account.hpp"
   "ethereum/core/base_ctypes.h"
   "ethereum/core/block.hpp"
+  "ethereum/core/bloom_chunks.hpp"
   "ethereum/core/eth_ctypes.h"
   "ethereum/core/contract/abi_decode_error.cpp"
   "ethereum/core/contract/abi_decode_error.hpp"

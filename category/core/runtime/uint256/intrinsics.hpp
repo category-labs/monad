@@ -16,6 +16,7 @@
 #pragma once
 
 #include <category/core/config.hpp>
+#include <category/core/force.hpp>
 #include <category/core/runtime/uint256/portable.hpp>
 #include <category/core/runtime/uint256/types.hpp>
 
@@ -39,13 +40,7 @@ namespace monad::uint256::intrinsics
         }
     }
 
-    [[gnu::always_inline]] constexpr uint64_t force(uint64_t expr) noexcept
-    {
-        if !consteval {
-            asm("" : "+r"(expr));
-        }
-        return expr;
-    }
+    using ::monad::force;
 
     [[gnu::always_inline]]
     inline result_with_carry<uint64_t>

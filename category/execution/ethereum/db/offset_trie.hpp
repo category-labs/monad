@@ -88,6 +88,16 @@ struct node_rlp_span : private std::span<unsigned char>
         return std::span<unsigned char>::data() + size();
     }
 
+    // Prepend length bytes. The caller must ensure length <= size().
+    node_rlp_span prepend_unchecked(
+        unsigned char const *const source, size_t const length) const
+    {
+        MONAD_DEBUG_ASSERT(length <= size());
+        std::memcpy(
+            std::span<unsigned char>::data() + size() - length, source, length);
+        return node_rlp_span{std::span<unsigned char>::first(size() - length)};
+    }
+
     size_t rlp_size() const
     {
         return Capacity - size();
@@ -812,8 +822,8 @@ private:
             dest.back() = 0x80; // RLP empty string
             return dest.shrink(1);
         }
-        // Pre-state (priming) reads bound-check and resolve against the blob;
-        // current reads consult the overlay first.
+        // Priming resolves constructor-validated child offsets in the blob via
+        // unchecked get_original; current reads consult the overlay first.
         NodeViewBase const node = [&]() -> NodeViewBase {
             if constexpr (priming_pass) {
                 return get_original(id);

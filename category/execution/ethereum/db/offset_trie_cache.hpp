@@ -64,6 +64,17 @@ public:
         return find(nodes_, id);
     }
 
+    // Only for validated blob node ids.
+    Entry *blob_entry(uint64_t const id) const
+    {
+        return entry(id);
+    }
+
+    byte_string *blob_node(uint64_t const id) const
+    {
+        return node(id);
+    }
+
     // Null if new. The reference is valid until the next insertion.
     Entry *&entry_slot(uint64_t const id)
     {

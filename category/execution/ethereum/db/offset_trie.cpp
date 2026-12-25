@@ -183,13 +183,17 @@ OffsetTrie::OffsetTrie(byte_string_view const blob)
         // View the current window as a fixed-size array without copying it.
         auto &window =
             *reinterpret_cast<unsigned char(*)[MAX_NODE_RLP]>(walk_window);
+        // Keep non-branch encoding behind a call: LTO inlining enlarged the
+        // constructor and increased execution cost in the measured build.
         node_rlp_span const rem =
             tag == BRANCH
                 ? encode_rlp<true, true>(
                       node,
                       node_rlp_span{window},
                       primed_slots_ + PRIMED_CHILDREN_OFFSET)
-                : encode_rlp<true>(node, node_rlp_span{window}); // priming pass
+                : [&] [[gnu::noinline]] () {
+                      return encode_rlp<true>(node, node_rlp_span{window});
+                  }();
         // Only hash-referenced nodes (canonical RLP >= 32 B) are cached;
         // smaller nodes are inlined by their parent, so caching their hash
         // would make child_ref emit a 32-byte ref where the trie inlines it.
@@ -641,13 +645,26 @@ OffsetTrie::node_rlp_span OffsetTrie::encode_rlp(
         }
         return d;
     };
-    // Prepend the list header for payload [s.end(), dest.end()); return the
-    // final span.
-    auto const wrap = [](OffsetTrie::node_rlp_span const s) {
-        size_t const payload_len = s.rlp_size();
-        size_t const hdr_len = rlp::list_length(payload_len) - payload_len;
-        rlp::encode_list_prefix_compact(s.last(hdr_len), payload_len);
-        return s.shrink(hdr_len);
+    // Prepend the list prefix directly; node payloads need at most three bytes.
+    auto const wrap = [](OffsetTrie::node_rlp_span const payload) {
+        size_t const payload_len = payload.rlp_size();
+        if (payload_len <= 55) {
+            payload.back() = static_cast<unsigned char>(0xC0 + payload_len);
+            return payload.shrink(1);
+        }
+        if (payload_len <= 0xFF) {
+            auto const header = payload.last(2);
+            header[0] = static_cast<unsigned char>(0xF8);
+            header[1] = static_cast<unsigned char>(payload_len);
+            return payload.shrink(2);
+        }
+        // Ensure the payload length fits in the two-byte field below.
+        MONAD_ASSERT(payload_len <= 0xFFFF);
+        auto const header = payload.last(3);
+        header[0] = static_cast<unsigned char>(0xF9);
+        header[1] = static_cast<unsigned char>(payload_len >> 8);
+        header[2] = static_cast<unsigned char>(payload_len & 0xFF);
+        return payload.shrink(3);
     };
     return match(
         node,
@@ -700,16 +717,22 @@ OffsetTrie::node_rlp_span OffsetTrie::encode_rlp(
                     // old/new pointer register copy on each iteration.
                     child_cursor = ::monad::force(child_cursor - 1);
                     uint64_t const child_offset = *child_cursor;
+                    if (child_offset == 0) {
+                        // 0x80 encodes an empty child. The full branch fits
+                        // within MAX_NODE_RLP, so this byte always has room.
+                        static_assert(
+                            3 + 16 * HASH_RLP_LEN + 1 <= MAX_NODE_RLP);
+                        dest = dest.prepend_unchecked(0x80);
+                        continue;
+                    }
                     if constexpr (claim_children) {
                         // Before reading the child, require a previously seen
                         // node that no other parent has claimed.
-                        if (child_offset != 0) {
-                            MONAD_ASSERT(
-                                child_offset < blob_size &&
-                                unclaimed_node_marks[child_offset] != 0);
-                            unclaimed_node_marks[child_offset] = 0;
-                            claimed_node_bytes += DIGEST_NODE_LEN;
-                        }
+                        MONAD_ASSERT(
+                            child_offset < blob_size &&
+                            unclaimed_node_marks[child_offset] != 0);
+                        unclaimed_node_marks[child_offset] = 0;
+                        claimed_node_bytes += DIGEST_NODE_LEN;
                     }
                     if (!digest_at(child_offset)) {
                         dest =
@@ -721,12 +744,9 @@ OffsetTrie::node_rlp_span OffsetTrie::encode_rlp(
                             static_assert(
                                 MAX_NODE_RLP - (3 + 16 * HASH_RLP_LEN + 1) >=
                                 16 * sizeof(uintptr_t));
-                            if (child_offset != 0) {
-                                reinterpret_cast<uintptr_t *>(dest.base())
-                                    [child_cursor - children_begin] =
-                                        reinterpret_cast<uintptr_t>(
-                                            dest.rlp_data());
-                            }
+                            reinterpret_cast<uintptr_t *>(
+                                dest.base())[child_cursor - children_begin] =
+                                reinterpret_cast<uintptr_t>(dest.rlp_data());
                         }
                         continue;
                     }
@@ -1051,117 +1071,189 @@ void OffsetTrie::fold_ext_node_path_maybe(
         });
 }
 
-std::pair<NodeId, Nibbles>
-OffsetTrie::upsert_node(NodeId const id, KeyCursor const cursor)
+std::pair<NodeId, Nibbles> OffsetTrie::upsert_node(NodeId id, KeyCursor cursor)
 {
-    // dirtied along the descent
-    [[maybe_unused]] NodeCacheEntry *const cached_node = invalidate_hash(id);
-    // Leaf split/overwrite, shared by both leaf types. Only re-emitting if the
-    // displaced old leaf differs (`reput_old`): a storage leaf keeps its
-    // value, an account leaf its fields and storage edge. `reput_old` runs
-    // ahead of every other put_* here, which is what lets it still read the
-    // displaced leaf's bytes.
-    auto const split_leaf =
-        [&](NibblesView const path,
-            auto const &reput_old) -> std::pair<NodeId, Nibbles> {
-        NibblesView const key = cursor.rest();
-        if (path == key) { // exact match -> overwrite (reuse id + its path)
-            return {id, Nibbles{key}};
-        }
-        // old leaf + new key meet at a fresh branch, wrapped in an
-        // extension for their shared prefix.
-        unsigned const cp = common_prefix_length(path, key);
-        MONAD_ASSERT(cp < path.nibble_size() && cp < key.nibble_size());
-        std::array<node_id_wire_t, 16> children{};
-        children[path.get(cp)] =
-            to_node_id_wire_t(reput_old(path.substr(cp + 1)));
-        NodeId const leaf = fresh_id();
-        children[key.get(cp)] = to_node_id_wire_t(leaf);
-        if (cp > 0) {
-            NodeId const branch = put_branch(NULL_ID, children);
-            put_ext(id, key.substr(0, cp), branch);
-        }
-        else {
-            put_branch(id, children);
-        }
-        return {leaf, Nibbles{key.substr(cp + 1)}};
-    };
-
-    return match(
-        get_current(id),
-        Cases{
-            [&](NullView) -> std::pair<NodeId, Nibbles> {
-                // Empty slot (or an empty trie's root): a fresh leaf
-                // holding the whole remaining key, which the caller
-                // materialises.
-                return {fresh_id(), Nibbles{cursor.rest()}};
-            },
-            [&](StorageLeafView l) -> std::pair<NodeId, Nibbles> {
-                bytes32_t const v = l.value();
-                return split_leaf(l.path(), [&](NibblesView const np) {
-                    return put_storage(NULL_ID, np, v);
-                });
-            },
-            [&](AccountLeafView l) -> std::pair<NodeId, Nibbles> {
-                return split_leaf(l.path(), [&, l](NibblesView const np) {
-                    return clone_acct(NULL_ID, l, np);
-                });
-            },
-            [&](ExtView e) -> std::pair<NodeId, Nibbles> {
-                Nibbles const p{e.path()};
-                NibblesView const path{p};
-                NodeId child = e.child();
-                NibblesView const key = cursor.rest();
-                unsigned const cp = common_prefix_length(path, key);
-                if (cp == path.nibble_size()) { // full prefix -> descend
-                    mark_dirty(cached_node, 0);
-                    KeyCursor below = cursor;
-                    below.skip(cp);
-                    return upsert_node(child, below);
+    using Result = std::pair<NodeId, Nibbles>;
+    // Consume both nibbles of each key byte through unchanged branches.
+    // Stop at the first missing child or other node; the general loop resumes
+    // there with the remaining key.
+    if (cursor.position() == 0 && cursor.end() == MAX_PATH_NIBBLES) {
+        unsigned char const *const key_bytes = cursor.data();
+        // Invalidate the parent hash and mark the child we descend into dirty.
+        auto const invalidate_parent =
+            [this](uint64_t const node_id, unsigned const bit) {
+                if (NodeCacheEntry *const cached = cache_.blob_entry(node_id)) {
+                    cached->hash_stale = 1;
+                    cached->dirty_children |= uint64_t{1} << bit;
                 }
-                // diverge mid-extension
-                std::array<node_id_wire_t, 16> children{};
-                if (cp + 1 < path.nibble_size()) {
-                    child = put_ext(NULL_ID, path.substr(cp + 1), child);
-                }
-                children[path.get(cp)] = to_node_id_wire_t(child);
+            };
+        // Check entry bounds once. Later IDs are nonnull children of original
+        // branches, already validated by the constructor. Keep checking the
+        // overlay: rewritten nodes must fall back to the general loop.
+        unsigned char const *const blob = blob_.data();
+        uint64_t const blob_span = blob_.size() - HEADER_LEN;
+        auto const child_branch =
+            [&](NodeId const child_id) -> unsigned char const * {
+            uint64_t const node_id = static_cast<uint64_t>(child_id);
+            if (cache_.blob_node(node_id) != nullptr) {
+                return nullptr;
+            }
+            return blob[node_id] == BRANCH ? blob + node_id : nullptr;
+        };
+        unsigned char const *key_cursor = key_bytes;
+        unsigned consumed_high_nibble = 0;
+        unsigned char const *high_nibble_branch =
+            static_cast<uint64_t>(id) - HEADER_LEN < blob_span
+                ? child_branch(id)
+                : nullptr;
+        while (high_nibble_branch != nullptr) {
+            unsigned const key_byte = *key_cursor;
+            NodeId const high_child =
+                BranchView{NodeViewBase{high_nibble_branch}}.child(
+                    key_byte >> 4);
+            if (high_child == NULL_ID) {
+                break;
+            }
+            invalidate_parent(static_cast<uint64_t>(id), key_byte >> 4);
+            id = high_child;
+            consumed_high_nibble = 1;
+            unsigned char const *const low_nibble_branch = child_branch(id);
+            if (low_nibble_branch == nullptr) {
+                break;
+            }
+            NodeId const low_child =
+                BranchView{NodeViewBase{low_nibble_branch}}.child(
+                    key_byte & 0xf);
+            if (low_child == NULL_ID) {
+                break;
+            }
+            invalidate_parent(static_cast<uint64_t>(id), key_byte & 0xf);
+            id = low_child;
+            consumed_high_nibble = 0;
+            ++key_cursor;
+            if (key_cursor == key_bytes + MAX_PATH_NIBBLES / 2) {
+                break;
+            }
+            high_nibble_branch = child_branch(id);
+        }
+        // Account for a high nibble consumed without its low nibble.
+        cursor.skip(
+            2 * static_cast<unsigned>(key_cursor - key_bytes) +
+            consumed_high_nibble);
+    }
+    // Descend to existing children by advancing id/cursor instead of
+    // recursing. A result finishes the upsert; nullopt continues at the next
+    // node.
+    for (;;) {
+        // dirtied along the descent
+        [[maybe_unused]] NodeCacheEntry *const cached_node =
+            invalidate_hash(id);
+        // Leaf split/overwrite, shared by both leaf types. Only re-emitting if
+        // the displaced old leaf differs (`reput_old`): a storage leaf keeps
+        // its value, an account leaf its fields and storage edge. `reput_old`
+        // runs ahead of every other put_* here, which is what lets it still
+        // read the displaced leaf's bytes.
+        auto const split_leaf = [&](NibblesView const path,
+                                    auto const &reput_old) -> Result {
+            NibblesView const key = cursor.rest();
+            if (path == key) { // exact match -> overwrite (reuse id + its path)
+                return {id, Nibbles{key}};
+            }
+            // old leaf + new key meet at a fresh branch, wrapped in an
+            // extension for their shared prefix.
+            unsigned const cp = common_prefix_length(path, key);
+            MONAD_ASSERT(cp < path.nibble_size() && cp < key.nibble_size());
+            std::array<node_id_wire_t, 16> children{};
+            children[path.get(cp)] =
+                to_node_id_wire_t(reput_old(path.substr(cp + 1)));
+            NodeId const leaf = fresh_id();
+            children[key.get(cp)] = to_node_id_wire_t(leaf);
+            if (cp > 0) {
+                NodeId const branch = put_branch(NULL_ID, children);
+                put_ext(id, key.substr(0, cp), branch);
+            }
+            else {
+                put_branch(id, children);
+            }
+            return {leaf, Nibbles{key.substr(cp + 1)}};
+        };
 
-                NodeId const leaf = fresh_id();
-                children[key.get(cp)] = to_node_id_wire_t(leaf);
+        std::optional<Result> result = match(
+            get_current(id),
+            Cases{
+                [&](NullView) -> std::optional<Result> {
+                    // Empty slot (or an empty trie's root): a fresh leaf
+                    // holding the whole remaining key, which the caller
+                    // materialises.
+                    return Result{fresh_id(), Nibbles{cursor.rest()}};
+                },
+                [&](StorageLeafView l) -> std::optional<Result> {
+                    bytes32_t const v = l.value();
+                    return split_leaf(l.path(), [&](NibblesView const np) {
+                        return put_storage(NULL_ID, np, v);
+                    });
+                },
+                [&](AccountLeafView l) -> std::optional<Result> {
+                    return split_leaf(l.path(), [&, l](NibblesView const np) {
+                        return clone_acct(NULL_ID, l, np);
+                    });
+                },
+                [&](ExtView e) -> std::optional<Result> {
+                    Nibbles const p{e.path()};
+                    NibblesView const path{p};
+                    NodeId child = e.child();
+                    NibblesView const key = cursor.rest();
+                    unsigned const cp = common_prefix_length(path, key);
+                    if (cp == path.nibble_size()) { // full prefix -> descend
+                        mark_dirty(cached_node, 0);
+                        cursor.skip(cp);
+                        id = child;
+                        return std::nullopt;
+                    }
+                    // diverge mid-extension
+                    std::array<node_id_wire_t, 16> children{};
+                    if (cp + 1 < path.nibble_size()) {
+                        child = put_ext(NULL_ID, path.substr(cp + 1), child);
+                    }
+                    children[path.get(cp)] = to_node_id_wire_t(child);
 
-                if (cp > 0) {
-                    NodeId const branch = put_branch(NULL_ID, children);
-                    put_ext(id, key.substr(0, cp), branch);
-                }
-                else {
+                    NodeId const leaf = fresh_id();
+                    children[key.get(cp)] = to_node_id_wire_t(leaf);
+
+                    if (cp > 0) {
+                        NodeId const branch = put_branch(NULL_ID, children);
+                        put_ext(id, key.substr(0, cp), branch);
+                    }
+                    else {
+                        put_branch(id, children);
+                    }
+                    return Result{leaf, Nibbles{key.substr(cp + 1)}};
+                },
+                [&](BranchView b) -> std::optional<Result> {
+                    // never ends at branch
+                    MONAD_ASSERT(cursor.remaining() > 0);
+                    unsigned const nib = cursor.next();
+                    std::array<node_id_wire_t, 16> children = b.children();
+                    NodeId const child = NodeId{children[nib]};
+                    if (child != NULL_ID) {
+                        mark_dirty(cached_node, nib);
+                        id = child;
+                        return std::nullopt;
+                    }
+                    // Filling an empty slot rewrites the saved branch.
+                    Result filled = upsert_node(NULL_ID, cursor);
+                    children[nib] = to_node_id_wire_t(filled.first);
                     put_branch(id, children);
-                }
-                return {leaf, Nibbles{key.substr(cp + 1)}};
-            },
-            [&](BranchView b) -> std::pair<NodeId, Nibbles> {
-                MONAD_ASSERT(cursor.remaining() > 0); // never ends at branch
-                KeyCursor below = cursor;
-                unsigned const nib = below.next();
-                std::array<node_id_wire_t, 16> children = b.children();
-                NodeId const child = NodeId{children[nib]};
-                if (child != NULL_ID) {
-                    mark_dirty(cached_node, nib);
-                }
-                // Recurse into the slot: a NULL_ID child lets upsert_node
-                // allocate the leaf; an existing child keeps its stable id.
-                // Only rewrite the branch when a previously-empty slot
-                // fills.
-                auto const result = upsert_node(child, below);
-                if (child == NULL_ID) {
-                    children[nib] = to_node_id_wire_t(result.first);
-                    put_branch(id, children);
-                }
-                return result;
-            },
-            [&](DigestView) -> std::pair<NodeId, Nibbles> {
-                MONAD_ABORT("incomplete witness: upsert hit a Digest");
-            },
-        });
+                    return filled;
+                },
+                [&](DigestView) -> std::optional<Result> {
+                    MONAD_ABORT("incomplete witness: upsert hit a Digest");
+                },
+            });
+        if (result.has_value()) {
+            return std::move(*result);
+        }
+    }
 }
 
 OffsetTrie::EraseResult

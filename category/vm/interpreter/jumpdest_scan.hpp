@@ -20,6 +20,11 @@
 
 namespace monad::vm::interpreter::detail
 {
+    // Least number of words in a JUMPDEST bitmap. The guest's shadow of this
+    // header, zkvm/category/vm/interpreter/jumpdest_scan.hpp, raises it so
+    // that the bitmap covers every PUSH2 destination.
+    inline constexpr size_t jumpdest_min_words = 0;
+
     // Used on targets without AVX2, including the RISC-V zkVM guest. ORs a
     // bit into `bits` for each JUMPDEST, so `bits` must start zeroed.
     void find_jumpdests_scalar(

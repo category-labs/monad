@@ -199,3 +199,22 @@ python3 ../guest/test/run_calldata_tokens_zisk_test.py \
 The runner requires a completion marker, zero failures and the expected
 comparison count for each of three input seeds. This mode is mutually
 exclusive with `MONAD_ZKVM_UINT256_SELFTEST`.
+
+## Testing deferred gas checks
+
+The guest's interpreter charges each opcode's gas as it runs but tests it only
+at checkpoints (`should_check_gas` in
+[`interpreter/stack.hpp`](category/vm/interpreter/stack.hpp)): jumps, `GAS`,
+opcodes with dynamic gas or host access, and the end of a frame. Setting
+`MONAD_ZKVM_GAS_SELFTEST=ON` builds a guest ELF whose entry point runs its
+boundary cases instead; with `MONAD_ZKVM_GAS_CHECK_EVERY_OPCODE=ON` as well, it
+builds the eager reference, which must pass them too:
+
+```sh
+cd zkvm/zisk
+MONAD_ZKVM_GAS_SELFTEST=ON cargo build --release --locked \
+    --target riscv64ima-zisk-zkvm-elf --target-dir target/gas-selftest \
+    --bin monad-zkvm-zisk
+python3 ../guest/test/run_deferred_gas_zisk_test.py \
+    target/gas-selftest/riscv64ima-zisk-zkvm-elf/release/monad-zkvm-zisk
+```

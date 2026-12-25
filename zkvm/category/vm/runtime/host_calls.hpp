@@ -38,7 +38,8 @@
 // Guest shadow of category/vm/runtime/host_calls.hpp. The witness always runs
 // StateHost<traits>: the guest_* functions, defined next to it in
 // zkvm/guest/host_calls.cpp, call it without virtual dispatch, so the compiler
-// can inline its methods.
+// can inline its methods. The gas self-test runs the interpreter against
+// other hosts, so its build takes the host's calls instead.
 
 namespace monad::vm::runtime
 {
@@ -86,6 +87,11 @@ namespace monad::vm::runtime
     guest_delegate_of(Host const &, Address const &) noexcept;
 }
 
+#if defined(MONAD_ZKVM_GAS_SELFTEST)
+    // zkvm/guest/test/deferred_gas_test.cpp: calls through the vm::Host
+    // virtuals.
+    #include_next <category/vm/runtime/host_calls.hpp>
+#else
 namespace monad::vm::runtime::host_calls
 {
     struct CallOutcome
@@ -205,3 +211,4 @@ namespace monad::vm::runtime::host_calls
             *ctx.host, ctx.env.recipient, data, data_size, topics, num_topics);
     }
 }
+#endif

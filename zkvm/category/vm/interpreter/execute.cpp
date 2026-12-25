@@ -39,8 +39,8 @@ namespace monad::vm::interpreter
     extern "C" [[gnu::section(".monad_vm_slot." #NAME "." #OP)]] void          \
         monad_vm_slot_##NAME##_##OP(                                           \
             runtime::Context &ctx,                                             \
-            Intercode const &analysis,                                         \
-            uint256_t const *const stack_bottom,                               \
+            MONAD_VM_DISPATCH_STATE_PARAM,                                     \
+            uint256_t const *const stack_lower_bound,                          \
             StackTop const stack_top,                                          \
             int64_t const gas_remaining,                                       \
             uint8_t const *const instr_ptr,                                    \
@@ -50,8 +50,8 @@ namespace monad::vm::interpreter
             instruction_table<EvmTraits<REV>>[0x##OP];                         \
         __attribute__((musttail)) return handler(                              \
             ctx,                                                               \
-            analysis,                                                          \
-            stack_bottom,                                                      \
+            MONAD_VM_DISPATCH_STATE_ARG,                                       \
+            stack_lower_bound,                                                 \
             stack_top,                                                         \
             gas_remaining,                                                     \
             instr_ptr,                                                         \
@@ -115,7 +115,9 @@ namespace monad::vm::interpreter
             uint256_t *stack_ptr, void *)
         {
             StackTop const stack_top{stack_ptr};
-            auto const *const stack_bottom = stack_ptr;
+            auto const *const stack_lower_bound =
+                stack_ptr + MONAD_VM_STACK_LOWER_BOUND_BIAS;
+            ctx->platform.frame_stack_lower_bound = stack_lower_bound;
             auto const *const instr_ptr = analysis->code();
             auto const gas_remaining = ctx->gas_remaining;
 
@@ -137,8 +139,8 @@ namespace monad::vm::interpreter
                 dispatch_table<traits>(table_base)[*instr_ptr];
             first(
                 *ctx,
-                *analysis,
-                stack_bottom,
+                ctx->platform.stack_limit,
+                stack_lower_bound,
                 stack_top,
                 gas_remaining,
                 instr_ptr,
@@ -151,6 +153,15 @@ namespace monad::vm::interpreter
         runtime::Context &ctx, Intercode const &analysis,
         uint256_t *const stack_ptr)
     {
+        // Cache the one-past stack limit for comparisons with
+        // StackTop::next_slot().
+        ctx.platform.stack_limit =
+            stack_ptr + runtime::EvmStackAllocatorMeta::size;
+
+        // Keep code metadata in ctx; handlers pass the stack limit instead.
+        ctx.platform.landing_base = analysis.code() + 1;
+        ctx.platform.code_bound = analysis.size();
+        ctx.platform.jumpdest_words = analysis.jumpdest_words();
         trampoline<core_loop<traits>>(ctx, analysis, stack_ptr);
     }
 

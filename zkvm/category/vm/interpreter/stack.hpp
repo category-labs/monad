@@ -29,6 +29,13 @@ namespace monad::vm::interpreter
 {
     using enum runtime::StatusCode;
 
+    // stack_top + (-delta), for the fused handlers.
+    constexpr StackTop
+    operator-(StackTop const stack_top, std::ptrdiff_t const delta)
+    {
+        return stack_top + (-delta);
+    }
+
     // Charges Instr's static gas; false if there is not enough.
     template <uint8_t Instr, Traits traits>
     [[gnu::always_inline]] inline bool charge_gas(int64_t &gas_remaining)
@@ -42,8 +49,9 @@ namespace monad::vm::interpreter
         return true;
     }
 
-    // False if Instr would underflow or overflow the stack.
-    template <uint8_t Instr, Traits traits>
+    // False if Instr would underflow or overflow the stack. Shift is the net
+    // stack change from earlier fused opcodes.
+    template <uint8_t Instr, Traits traits, ptrdiff_t Shift>
     [[gnu::always_inline]] inline bool
     has_stack(uint256_t const *const stack_bottom, StackTop const stack_top)
     {
@@ -54,7 +62,7 @@ namespace monad::vm::interpreter
             return true;
         }
 
-        auto const stack_size = stack_top.next_slot() - stack_bottom;
+        auto const stack_size = stack_top.next_slot() + Shift - stack_bottom;
         MONAD_DEBUG_ASSERT(stack_size <= 1024);
 
         if constexpr (info.min_stack > 0) {

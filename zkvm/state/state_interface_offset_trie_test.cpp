@@ -57,7 +57,7 @@ namespace
     {
         bytes32_t hash;
         Account account;
-        mpt::NodeId storage;
+        mpt::node_id_wire_t storage;
     };
 
     template <class Entry>
@@ -74,12 +74,12 @@ namespace
     // The canonical trie over `entries`, sorted by hash, from nibble `depth`
     // down.
     template <class Entry, class Leaf>
-    mpt::NodeId build(
+    mpt::node_id_wire_t build(
         byte_string &blob, std::span<Entry const> const entries,
         unsigned const depth, Leaf const &leaf)
     {
         if (entries.empty()) {
-            return mpt::NULL_ID;
+            return 0;
         }
         if (entries.size() == 1) {
             return leaf(
@@ -100,7 +100,7 @@ namespace
             mpt::append_ext(blob, first.substr(depth, shared), child);
             return id;
         }
-        std::array<mpt::NodeId, 16> children{};
+        std::array<mpt::node_id_wire_t, 16> children{};
         for (size_t i = 0; i < entries.size();) {
             unsigned const nibble = zkvm::key_path(entries[i].hash).get(depth);
             size_t j = i;

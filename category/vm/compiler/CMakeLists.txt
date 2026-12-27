@@ -46,4 +46,12 @@ target_link_libraries(monad-vm-compiler
     PUBLIC quill::quill
 )
 
+if(MONAD_COMPILER_TESTING)
+    target_sources(monad-vm-compiler PRIVATE
+        "ir/x86/verifier.cpp"
+        "ir/x86/verifier.hpp"
+    )
+    target_link_libraries(monad-vm-compiler PRIVATE Zydis)
+endif()
+
 add_library(monad-vm::monad-vm-compiler ALIAS monad-vm-compiler)

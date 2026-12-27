@@ -775,6 +775,7 @@ namespace monad::vm::compiler::native
             std::tuple<LiveSet...> const &);
 
         void call_runtime_impl(RuntimeImpl &rt);
+        void call_runtime_entry(asmjit::Imm const &entry);
 
         void status_code(runtime::StatusCode);
         void error_block(asmjit::Label &, runtime::StatusCode);
@@ -1087,6 +1088,7 @@ namespace monad::vm::compiler::native
         std::unique_ptr<int32_t[]> final_stack_dep_counts_;
 #ifdef MONAD_COMPILER_TESTING
         std::vector<VerifierBlock> verifier_blocks_;
+        std::vector<VerifierCall> verifier_calls_;
         uint32_t verifier_blocks_end_{0};
         uint32_t verifier_code_end_{0};
 #endif

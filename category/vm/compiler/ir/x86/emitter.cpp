@@ -58,6 +58,7 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -529,7 +530,7 @@ namespace monad::vm::compiler::native
         if (spill_avx_) {
             em_->as_.vzeroupper();
         }
-        em_->as_.call(asmjit::imm(runtime_fun_));
+        em_->call_runtime_entry(asmjit::imm(runtime_fun_));
     }
 
     size_t Emitter::RuntimeImpl::implicit_arg_count()
@@ -677,7 +678,7 @@ namespace monad::vm::compiler::native
         }
         for (auto const &[lbl, fn, back] : load_bounded_le_handlers_) {
             as_.bind(lbl);
-            as_.call(fn);
+            call_runtime_entry(fn);
             as_.jmp(back);
         }
 
@@ -764,12 +765,22 @@ namespace monad::vm::compiler::native
         MONAD_ASSERT(code_holder_.text_section()->offset() == 0);
         MONAD_ASSERT(
             verifier_code_end_ <= code_holder_.text_section()->real_size());
+        std::span<uint64_t const> address_table;
+        if (auto const *const addrtab = code_holder_.address_table_section()) {
+            MONAD_ASSERT(addrtab->offset() % sizeof(uint64_t) == 0);
+            address_table = {
+                std::bit_cast<uint64_t const *>(contract_main) +
+                    addrtab->offset() / sizeof(uint64_t),
+                addrtab->buffer_size() / sizeof(uint64_t)};
+        }
         verify_native_code(
             {.code =
                  {std::bit_cast<uint8_t const *>(contract_main),
                   verifier_code_end_},
              .blocks = verifier_blocks_,
-             .blocks_end = verifier_blocks_end_});
+             .blocks_end = verifier_blocks_end_,
+             .calls = verifier_calls_,
+             .address_table = address_table});
 #endif
 
         return contract_main;
@@ -839,7 +850,7 @@ namespace monad::vm::compiler::native
         as_.lea(x86::rdi, x86::qword_ptr(msg_lbl));
         as_.mov(x86::rsi, reg_context);
         as_.vzeroupper();
-        as_.call(asmjit::imm(runtime_print_gas_remaining_impl));
+        call_runtime_entry(asmjit::imm(runtime_print_gas_remaining_impl));
     }
 
     void Emitter::runtime_print_input_stack(std::string const &msg)
@@ -853,7 +864,7 @@ namespace monad::vm::compiler::native
         as_.mov(x86::rsi, reg_stack);
         as_.mov(x86::rdx, x86::qword_ptr(x86::rsp, sp_offset_stack_size));
         as_.vzeroupper();
-        as_.call(asmjit::imm(runtime_print_input_stack_impl));
+        call_runtime_entry(asmjit::imm(runtime_print_input_stack_impl));
     }
 
     /**
@@ -895,7 +906,7 @@ namespace monad::vm::compiler::native
         as_.mov(x86::rcx, 0);
         as_.mov(x86::r8, base_offset);
         as_.vzeroupper();
-        as_.call(asmjit::imm(runtime_store_input_stack_impl));
+        call_runtime_entry(asmjit::imm(runtime_store_input_stack_impl));
 
         as_.add(x86::rsp, current_stack_size * 32);
 
@@ -913,7 +924,7 @@ namespace monad::vm::compiler::native
         as_.mov(x86::rcx, current_stack_size);
         as_.mov(x86::r8, base_offset);
 
-        as_.call(asmjit::imm(runtime_store_input_stack_impl));
+        call_runtime_entry(asmjit::imm(runtime_store_input_stack_impl));
 
         as_.bind(skip_lbl);
     }
@@ -951,7 +962,7 @@ namespace monad::vm::compiler::native
             as_.lea(x86::rdx, m);
         }
         as_.vzeroupper();
-        as_.call(asmjit::imm(runtime_print_top2_impl));
+        call_runtime_entry(asmjit::imm(runtime_print_top2_impl));
     }
 
     void Emitter::runtime_print_top1(std::string const &msg)
@@ -976,7 +987,7 @@ namespace monad::vm::compiler::native
             as_.lea(x86::rsi, m);
         }
         as_.vzeroupper();
-        as_.call(asmjit::imm(runtime_print_top1_impl));
+        call_runtime_entry(asmjit::imm(runtime_print_top1_impl));
     }
 
     void Emitter::breakpoint()
@@ -3514,6 +3525,16 @@ namespace monad::vm::compiler::native
             rt.pass(stack_.pop());
         }
         rt.call_impl();
+    }
+
+    void Emitter::call_runtime_entry(asmjit::Imm const &entry)
+    {
+#ifdef MONAD_COMPILER_TESTING
+        verifier_calls_.push_back(
+            {.native_offset = static_cast<uint32_t>(as_.offset()),
+             .target = entry.value_as<uint64_t>()});
+#endif
+        as_.call(entry);
     }
 
     // Discharge
@@ -6398,7 +6419,7 @@ namespace monad::vm::compiler::native
             as_.jae(after_increase_label);
         }
 
-        as_.call(asmjit::imm(
+        call_runtime_entry(asmjit::imm(
             memory_version == runtime::Memory::Version::V1
                 ? monad_vm_runtime_increase_memory_raw_v1
                 : monad_vm_runtime_increase_memory_raw_mip3));

@@ -26,6 +26,12 @@ namespace monad::vm::compiler::native
         uint32_t evm_offset;
     };
 
+    struct VerifierCall
+    {
+        uint32_t native_offset;
+        uint64_t target;
+    };
+
     struct VerifierInput
     {
         // Finalized instructions, from the entry point up to the jump table.
@@ -33,9 +39,14 @@ namespace monad::vm::compiler::native
         // Sorted by native offset. The last block ends at `blocks_end`.
         std::span<VerifierBlock const> blocks;
         uint32_t blocks_end;
+        // Every call the emitter emitted, sorted by native offset.
+        std::span<VerifierCall const> calls{};
+        // asmjit's table of call targets out of rel32 reach.
+        std::span<uint64_t const> address_table{};
     };
 
     // Decodes every instruction in `input.code` and aborts with a report on
-    // the first one that fails a check.
+    // the first one that fails a check. Calls must match the records in
+    // `input.calls` one for one.
     void verify_native_code(VerifierInput const &input);
 }

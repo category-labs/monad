@@ -16,6 +16,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <span>
 
 namespace monad::vm::compiler::native
@@ -24,12 +25,22 @@ namespace monad::vm::compiler::native
     {
         uint32_t native_offset;
         uint32_t evm_offset;
+        bool is_jump_dest{false};
     };
 
     struct VerifierCall
     {
         uint32_t native_offset;
         uint64_t target;
+    };
+
+    // Out-of-line code that a block jumps to and that jumps back into the
+    // same block: `jump` is the offset of the `jmp` back, `resume` its target.
+    struct VerifierHandler
+    {
+        uint32_t entry;
+        uint32_t jump;
+        uint32_t resume;
     };
 
     struct VerifierInput
@@ -43,10 +54,16 @@ namespace monad::vm::compiler::native
         std::span<VerifierCall const> calls{};
         // asmjit's table of call targets out of rel32 reach.
         std::span<uint64_t const> address_table{};
+        // Exits that any branch may target.
+        std::optional<uint32_t> error_label{};
+        std::optional<uint32_t> epilogue{};
+        // In code order, not overlapping.
+        std::span<VerifierHandler const> handlers{};
     };
 
     // Decodes every instruction in `input.code` and aborts with a report on
-    // the first one that fails a check. Calls must match the records in
-    // `input.calls` one for one.
+    // the first one that fails a check. Calls and handler jumps must match
+    // their records one for one, and direct branches may enter a block only at
+    // its start.
     void verify_native_code(VerifierInput const &input);
 }

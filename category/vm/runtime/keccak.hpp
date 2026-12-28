@@ -21,6 +21,7 @@
 #include <category/vm/evm/traits.hpp>
 #include <category/vm/runtime/bin.hpp>
 #include <category/vm/runtime/inline_policy.hpp>
+#include <category/vm/runtime/keccak/intrinsics.hpp>
 #include <category/vm/runtime/types.hpp>
 
 namespace monad::vm::runtime
@@ -42,7 +43,6 @@ namespace monad::vm::runtime
             ctx->deduct_gas(word_size * bin<6>);
         }
 
-        auto const hash = keccak256({ctx->memory.data + *offset, *size});
-        *result_ptr = load_be<uint256_t>(hash);
+        *result_ptr = sha3_word(ctx->memory.data + *offset, *size);
     }
 }

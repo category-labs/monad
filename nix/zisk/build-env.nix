@@ -81,7 +81,7 @@ assert lib.assertMsg (toolchainMajor == zisk.toolchainMajor) ''
   cargoDeps = rustPlatform.importCargoLock {
     inherit lockFile;
     outputHashes = {
-      "ziskos-1.4.0-alpha" = "sha256-oC7uNR5QQN1V8recpGKJVOXU/atfqHVgZjrQwxigheg=";
+      "ziskos-1.5.0-alpha" = "sha256-nzogK6FDk6/AEvI8bVRJcVNqL1KU42Sxq4QXkPyvox0=";
       "kzg-rs-0.2.8" = "sha256-YFkDQ9lKREHr+nzk3FuMtZrgpWDTEkqNe8KoA2kQFCg=";
     };
   };

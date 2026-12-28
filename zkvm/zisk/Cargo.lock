@@ -266,7 +266,7 @@ dependencies = [
  "bitflags",
  "cexpr",
  "clang-sys",
- "itertools 0.12.1",
+ "itertools 0.13.0",
  "log",
  "prettyplease",
  "proc-macro2",
@@ -1302,9 +1302,9 @@ dependencies = [
 
 [[package]]
 name = "proofman-fields"
-version = "1.4.0-alpha"
+version = "1.5.0-alpha"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5437c76a4057e306207e86b3b541fe22b4bc09b38d1f31d476a6a71fb7c210fd"
+checksum = "dd5e7dd5495c5f18ef1f61b91e1b22d34b03cebd84786cd2ad28b969b7038e04"
 dependencies = [
  "blake3",
  "cfg-if",
@@ -1315,9 +1315,9 @@ dependencies = [
 
 [[package]]
 name = "proofman-verifier"
-version = "1.4.0-alpha"
+version = "1.5.0-alpha"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e010f8abe6954a7abebebbeae918684cdf602027983c549f594d34b72a317b4b"
+checksum = "1ad5bd1811ea78e27e503049b0cdbed0ae8336c57825ecd4e3e61010792d5d51"
 dependencies = [
  "num-traits",
  "proofman-fields",
@@ -2017,23 +2017,23 @@ dependencies = [
 
 [[package]]
 name = "zisk-circuit"
-version = "1.4.0-alpha"
-source = "git+https://github.com/0xPolygonHermez/zisk.git?tag=v1.4.0-alpha#64a1f1664184e76053686745d50c6b9aaa51b034"
+version = "1.5.0-alpha"
+source = "git+https://github.com/0xPolygonHermez/zisk.git?tag=v1.5.0-alpha#0df6719f9911e017bccda474dfec327accba687a"
 
 [[package]]
 name = "zisk-definitions"
-version = "1.4.0-alpha"
-source = "git+https://github.com/0xPolygonHermez/zisk.git?tag=v1.4.0-alpha#64a1f1664184e76053686745d50c6b9aaa51b034"
+version = "1.5.0-alpha"
+source = "git+https://github.com/0xPolygonHermez/zisk.git?tag=v1.5.0-alpha#0df6719f9911e017bccda474dfec327accba687a"
 
 [[package]]
 name = "zisk-lib-c"
-version = "1.4.0-alpha"
-source = "git+https://github.com/0xPolygonHermez/zisk.git?tag=v1.4.0-alpha#64a1f1664184e76053686745d50c6b9aaa51b034"
+version = "1.5.0-alpha"
+source = "git+https://github.com/0xPolygonHermez/zisk.git?tag=v1.5.0-alpha#0df6719f9911e017bccda474dfec327accba687a"
 
 [[package]]
 name = "zisk-precomp-helpers"
-version = "1.4.0-alpha"
-source = "git+https://github.com/0xPolygonHermez/zisk.git?tag=v1.4.0-alpha#64a1f1664184e76053686745d50c6b9aaa51b034"
+version = "1.5.0-alpha"
+source = "git+https://github.com/0xPolygonHermez/zisk.git?tag=v1.5.0-alpha#0df6719f9911e017bccda474dfec327accba687a"
 dependencies = [
  "ark-bls12-381",
  "ark-bn254",
@@ -2044,14 +2044,15 @@ dependencies = [
  "crunchy",
  "num-bigint 0.4.6",
  "num-traits",
+ "proofman-fields",
  "zisk-circuit",
  "zisk-lib-c",
 ]
 
 [[package]]
 name = "zisk-stream"
-version = "1.4.0-alpha"
-source = "git+https://github.com/0xPolygonHermez/zisk.git?tag=v1.4.0-alpha#64a1f1664184e76053686745d50c6b9aaa51b034"
+version = "1.5.0-alpha"
+source = "git+https://github.com/0xPolygonHermez/zisk.git?tag=v1.5.0-alpha#0df6719f9911e017bccda474dfec327accba687a"
 dependencies = [
  "libc",
  "thiserror",
@@ -2060,8 +2061,8 @@ dependencies = [
 
 [[package]]
 name = "zisk-verifier"
-version = "1.4.0-alpha"
-source = "git+https://github.com/0xPolygonHermez/zisk.git?tag=v1.4.0-alpha#64a1f1664184e76053686745d50c6b9aaa51b034"
+version = "1.5.0-alpha"
+source = "git+https://github.com/0xPolygonHermez/zisk.git?tag=v1.5.0-alpha#0df6719f9911e017bccda474dfec327accba687a"
 dependencies = [
  "proofman-fields",
  "proofman-verifier",
@@ -2069,16 +2070,16 @@ dependencies = [
 
 [[package]]
 name = "zisk-zkvm-interface"
-version = "1.4.0-alpha"
-source = "git+https://github.com/0xPolygonHermez/zisk.git?tag=v1.4.0-alpha#64a1f1664184e76053686745d50c6b9aaa51b034"
+version = "1.5.0-alpha"
+source = "git+https://github.com/0xPolygonHermez/zisk.git?tag=v1.5.0-alpha#0df6719f9911e017bccda474dfec327accba687a"
 dependencies = [
  "bindgen",
 ]
 
 [[package]]
 name = "ziskos"
-version = "1.4.0-alpha"
-source = "git+https://github.com/0xPolygonHermez/zisk.git?tag=v1.4.0-alpha#64a1f1664184e76053686745d50c6b9aaa51b034"
+version = "1.5.0-alpha"
+source = "git+https://github.com/0xPolygonHermez/zisk.git?tag=v1.5.0-alpha#0df6719f9911e017bccda474dfec327accba687a"
 dependencies = [
  "anyhow",
  "ark-bn254",

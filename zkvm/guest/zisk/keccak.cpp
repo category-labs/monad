@@ -33,41 +33,16 @@ struct ZiskKeccakBackend
     {
         asm volatile("csrs 0x800, %0" : : "r"(state) : "memory");
     }
-
-    // Fcalls push a value via 0x8F0 or a 25-word state via 0x8F8, invoke
-    // through 0x8C0, and read the result at 0xFFE. The "r" constraint keeps
-    // even zero values out of x0, which ZisK treats as a no-op instead of a
-    // push.
-
-    [[gnu::always_inline]] static uint64_t
-    get_index(uint64_t const state[25]) noexcept
-    {
-        uint64_t index;
-        asm volatile("csrs 0x8F8, %[state]\n\t" // one parameter: 25 words
-                     "csrwi 0x8C0, 25\n\t" // FCALL_GET_KECCAKF_CACHE_INDEX_ID
-                     "csrr %[index], 0xFFE"
-                     : [index] "=&r"(index)
-                     : [state] "r"(state)
-                     : "memory");
-        return index;
-    }
-
-    [[gnu::always_inline]] static void set_index(uint64_t const index) noexcept
-    {
-        asm volatile("csrs 0x8F0, %0\n\t" // one parameter, by value
-                     "csrwi 0x8C0, 24" // FCALL_SET_KECCAKF_CACHE_INDEX_ID
-                     :
-                     : "r"(index)
-                     : "memory");
-    }
 };
 
 MONAD_ANONYMOUS_NAMESPACE_END
 
+// ZisK deduplicates Keccak-f permutations itself, so the guest keeps no memo
+// table.
 void monad_keccak256(
     void const *const input, size_t const input_length, uint8_t output[32])
 {
-    monad::keccak256_memo<monad::ZiskKeccakBackend>(
+    monad::keccak256_nomemo<monad::ZiskKeccakBackend>(
         input, input_length, output);
 }
 

@@ -24,9 +24,9 @@
 }:
 
 let
-  version = "1.4.0-alpha";
+  version = "1.5.0-alpha";
   tag = "v${version}";
-  rev = "64a1f1664184e76053686745d50c6b9aaa51b034";
+  rev = "0df6719f9911e017bccda474dfec327accba687a";
   owner = "0xPolygonHermez";
   repo = "zisk";
   # Compatibility requirement for this release; update with the ZisK pin.
@@ -34,7 +34,7 @@ let
 
   src = fetchFromGitHub {
     inherit owner repo rev;
-    hash = "sha256-oC7uNR5QQN1V8recpGKJVOXU/atfqHVgZjrQwxigheg=";
+    hash = "sha256-nzogK6FDk6/AEvI8bVRJcVNqL1KU42Sxq4QXkPyvox0=";
   };
 
   ziskos =
@@ -60,7 +60,7 @@ stdenv.mkDerivation {
   '';
 
   setupHook = writeText "zisk-linker-script-setup-hook" ''
-    # Match cargo-zisk 1.4 default Rust code generation.
+    # Match cargo-zisk 1.5 default Rust code generation.
     export CARGO_TARGET_RISCV64IMA_ZISK_ZKVM_ELF_RUSTFLAGS="-C target-feature=+unaligned-scalar-mem,+zba --cfg zisk_guest -C link-arg=-T@out@/lib/zisk_linker_script.ld"
   '';
 

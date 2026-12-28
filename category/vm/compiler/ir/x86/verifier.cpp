@@ -33,9 +33,11 @@
 #include <cstdint>
 #include <format>
 #include <iterator>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace monad::vm::compiler::native
 {
@@ -71,11 +73,12 @@ namespace monad::vm::compiler::native
                 out.operands.data());
         }
 
-        std::string
-        describe_location(VerifierInput const &input, size_t const offset)
+        // The block that `offset` is in, if any.
+        std::optional<size_t>
+        block_index(VerifierInput const &input, size_t const offset)
         {
             if (offset >= input.blocks_end) {
-                return "after the last block";
+                return std::nullopt;
             }
             auto const block = std::upper_bound(
                 input.blocks.begin(),
@@ -85,10 +88,32 @@ namespace monad::vm::compiler::native
                     return off < b.native_offset;
                 });
             if (block == input.blocks.begin()) {
+                return std::nullopt;
+            }
+            return static_cast<size_t>(std::prev(block) - input.blocks.begin());
+        }
+
+        size_t block_end(VerifierInput const &input, size_t const index)
+        {
+            if (index + 1 < input.blocks.size()) {
+                return std::min<size_t>(
+                    input.blocks[index + 1].native_offset, input.blocks_end);
+            }
+            return input.blocks_end;
+        }
+
+        std::string
+        describe_location(VerifierInput const &input, size_t const offset)
+        {
+            if (offset >= input.blocks_end) {
+                return "after the last block";
+            }
+            auto const block = block_index(input, offset);
+            if (!block) {
                 return "before the first block";
             }
             return std::format(
-                "EVM block 0x{:x}", std::prev(block)->evm_offset);
+                "EVM block 0x{:x}", input.blocks[*block].evm_offset);
         }
 
         // Appends one line of the disassembly window.
@@ -239,13 +264,142 @@ namespace monad::vm::compiler::native
                         call.target));
             }
         }
+
+        bool is_jcc(ZydisMnemonic const mnemonic)
+        {
+            switch (mnemonic) {
+            case ZYDIS_MNEMONIC_JB:
+            case ZYDIS_MNEMONIC_JBE:
+            case ZYDIS_MNEMONIC_JL:
+            case ZYDIS_MNEMONIC_JLE:
+            case ZYDIS_MNEMONIC_JNB:
+            case ZYDIS_MNEMONIC_JNBE:
+            case ZYDIS_MNEMONIC_JNL:
+            case ZYDIS_MNEMONIC_JNLE:
+            case ZYDIS_MNEMONIC_JNO:
+            case ZYDIS_MNEMONIC_JNP:
+            case ZYDIS_MNEMONIC_JNS:
+            case ZYDIS_MNEMONIC_JNZ:
+            case ZYDIS_MNEMONIC_JO:
+            case ZYDIS_MNEMONIC_JP:
+            case ZYDIS_MNEMONIC_JS:
+            case ZYDIS_MNEMONIC_JZ:
+                return true;
+            default:
+                return false;
+            }
+        }
+
+        // The offset in the code that the branch at `offset` targets.
+        size_t branch_target(
+            VerifierInput const &input, size_t const offset, Decoded const &d)
+        {
+            bool const is_jmp = d.instruction.mnemonic == ZYDIS_MNEMONIC_JMP;
+            if (!(is_jmp || is_jcc(d.instruction.mnemonic)) ||
+                (d.instruction.meta.branch_type != ZYDIS_BRANCH_TYPE_SHORT &&
+                 d.instruction.meta.branch_type != ZYDIS_BRANCH_TYPE_NEAR) ||
+                (d.instruction.attributes & ZYDIS_ATTRIB_HAS_OPERANDSIZE) !=
+                    0) {
+                fail(
+                    input,
+                    offset,
+                    "branch is not `jmp` or `jcc` with a rel8 or rel32 target");
+            }
+
+            ZyanU64 address = 0;
+            ZyanStatus const status = ZydisCalcAbsoluteAddress(
+                &d.instruction,
+                d.operands.data(),
+                std::bit_cast<uint64_t>(input.code.data() + offset),
+                &address);
+            MONAD_ASSERT(ZYAN_SUCCESS(status));
+
+            uint64_t const base = std::bit_cast<uint64_t>(input.code.data());
+            uint64_t const target = address - base;
+            if (address < base || target >= input.code.size()) {
+                fail(
+                    input,
+                    offset,
+                    std::format("branch to 0x{:x}, outside the code", address));
+            }
+            return static_cast<size_t>(target);
+        }
+
+        // Whether a branch at `offset` may go to `target`.
+        bool is_allowed_target(
+            VerifierInput const &input, size_t const offset,
+            size_t const target)
+        {
+            if (target == input.error_label || target == input.epilogue) {
+                return true;
+            }
+            if (target < input.blocks_end) {
+                for (auto block = std::lower_bound(
+                         input.blocks.begin(),
+                         input.blocks.end(),
+                         target,
+                         [](VerifierBlock const &b, size_t const off) {
+                             return b.native_offset < off;
+                         });
+                     block != input.blocks.end() &&
+                     block->native_offset == target;
+                     ++block) {
+                    if (block->is_jump_dest) {
+                        return true;
+                    }
+                }
+            }
+
+            auto const block = block_index(input, offset);
+            if (!block) {
+                return false;
+            }
+            size_t const end = block_end(input, *block);
+            if (target > offset && target < end) {
+                return true;
+            }
+            if (target == end && end < input.blocks_end) {
+                return true;
+            }
+            auto const handler = std::lower_bound(
+                input.handlers.begin(),
+                input.handlers.end(),
+                target,
+                [](VerifierHandler const &h, size_t const off) {
+                    return h.entry < off;
+                });
+            return handler != input.handlers.end() &&
+                   handler->entry == target && handler->resume > offset &&
+                   handler->resume < end;
+        }
     }
 
     void verify_native_code(VerifierInput const &input)
     {
+        struct Branch
+        {
+            size_t offset;
+            size_t target;
+            bool is_handler_jump;
+        };
+
+        MONAD_ASSERT_PRINTF(
+            input.blocks_end <= input.code.size(),
+            "end of the last block recorded at 0x%x, past the end of the code",
+            input.blocks_end);
+        MONAD_ASSERT_PRINTF(
+            std::ranges::is_sorted(
+                input.blocks, {}, &VerifierBlock::native_offset),
+            "block starts recorded out of order");
+
         ZydisDecoder const decoder = make_decoder();
         Decoded d;
+        std::vector<bool> is_start(input.code.size());
+        std::vector<Branch> branches;
         size_t next_call = 0;
+        size_t next_handler = 0;
+        bool falls_through = false;
+        size_t last = 0;
         for (size_t offset = 0; offset < input.code.size();
              offset += d.instruction.length) {
             ZyanStatus const status = decode(decoder, input.code, offset, d);
@@ -255,6 +409,21 @@ namespace monad::vm::compiler::native
                     offset,
                     std::format(
                         "undecodable bytes (Zydis status 0x{:x})", status));
+            }
+            is_start[offset] = true;
+            last = offset;
+
+            if (falls_through) {
+                if (offset == input.error_label) {
+                    fail(
+                        input,
+                        offset,
+                        "error block reached by falling through");
+                }
+                if (next_handler < input.handlers.size() &&
+                    input.handlers[next_handler].entry == offset) {
+                    fail(input, offset, "handler reached by falling through");
+                }
             }
 
             bool const recorded =
@@ -281,10 +450,177 @@ namespace monad::vm::compiler::native
                         "instruction",
                         input.calls[next_call].native_offset));
             }
+
+            std::optional<size_t> target;
+            if (d.instruction.mnemonic != ZYDIS_MNEMONIC_CALL &&
+                d.instruction.operand_count_visible > 0 &&
+                d.operands[0].type == ZYDIS_OPERAND_TYPE_IMMEDIATE &&
+                d.operands[0].imm.is_relative) {
+                target = branch_target(input, offset, d);
+            }
+            bool const is_handler_jump =
+                next_handler < input.handlers.size() &&
+                input.handlers[next_handler].jump == offset;
+            if (is_handler_jump) {
+                uint32_t const resume = input.handlers[next_handler].resume;
+                if (!target || d.instruction.mnemonic != ZYDIS_MNEMONIC_JMP ||
+                    *target != resume) {
+                    fail(
+                        input,
+                        offset,
+                        std::format(
+                            "recorded handler jump is not `jmp` to 0x{:x}",
+                            resume));
+                }
+                ++next_handler;
+            }
+            if (next_handler < input.handlers.size() &&
+                input.handlers[next_handler].jump <
+                    offset + d.instruction.length) {
+                fail(
+                    input,
+                    offset,
+                    std::format(
+                        "emitter recorded a handler jump at 0x{:x}, inside "
+                        "this instruction",
+                        input.handlers[next_handler].jump));
+            }
+            if (target) {
+                branches.push_back(
+                    {.offset = offset,
+                     .target = *target,
+                     .is_handler_jump = is_handler_jump});
+            }
+
+            // Alignment padding in the tail after a `jmp` or `ret` is
+            // unreachable, except at an exit label.
+            if (d.instruction.mnemonic != ZYDIS_MNEMONIC_NOP ||
+                offset < input.blocks_end || offset == input.error_label ||
+                offset == input.epilogue) {
+                falls_through = d.instruction.mnemonic != ZYDIS_MNEMONIC_JMP &&
+                                d.instruction.mnemonic != ZYDIS_MNEMONIC_RET;
+            }
+        }
+        if (falls_through) {
+            fail(input, last, "falls through off the end of the code");
         }
         MONAD_ASSERT_PRINTF(
             next_call == input.calls.size(),
             "emitter recorded a call at 0x%x, past the end of the code",
             input.calls[next_call].native_offset);
+        MONAD_ASSERT_PRINTF(
+            next_handler == input.handlers.size(),
+            "emitter recorded a handler jump at 0x%x, past the end of the code",
+            input.handlers[next_handler].jump);
+
+        for (VerifierBlock const &block : input.blocks) {
+            if (block.native_offset < input.code.size() &&
+                !is_start[block.native_offset]) {
+                fail(
+                    input,
+                    block.native_offset,
+                    "block start recorded inside an instruction");
+            }
+        }
+        if (input.blocks_end < input.code.size() &&
+            !is_start[input.blocks_end]) {
+            fail(
+                input,
+                input.blocks_end,
+                "end of the last block recorded inside an instruction");
+        }
+        auto const check_exit = [&](std::optional<uint32_t> const recorded,
+                                    char const *const name) {
+            if (!recorded) {
+                return;
+            }
+            uint32_t const label = *recorded;
+            MONAD_ASSERT_PRINTF(
+                label < input.code.size(),
+                "emitter recorded the %s at 0x%x, past the end of the code",
+                name,
+                label);
+            if (label < input.blocks_end) {
+                fail(
+                    input,
+                    label,
+                    std::format(
+                        "{} recorded before the end of the last block", name));
+            }
+            if (!is_start[label]) {
+                fail(
+                    input,
+                    label,
+                    std::format("{} recorded inside an instruction", name));
+            }
+            for (VerifierHandler const &handler : input.handlers) {
+                if (label >= handler.entry && label <= handler.jump) {
+                    fail(
+                        input,
+                        label,
+                        std::format(
+                            "{} recorded inside the handler at 0x{:x}",
+                            name,
+                            handler.entry));
+                }
+            }
+        };
+        check_exit(input.error_label, "error label");
+        check_exit(input.epilogue, "epilogue");
+        size_t handlers_start = input.blocks_end;
+        for (VerifierHandler const &handler : input.handlers) {
+            if (handler.jump <= handler.entry) {
+                fail(
+                    input,
+                    handler.jump,
+                    std::format(
+                        "handler jump recorded at or before its entry 0x{:x}",
+                        handler.entry));
+            }
+            if (handler.entry < handlers_start) {
+                fail(
+                    input,
+                    handler.entry,
+                    "handler entry recorded before the end of the last block "
+                    "or of the previous handler");
+            }
+            if (!is_start[handler.entry]) {
+                fail(
+                    input,
+                    handler.entry,
+                    "handler entry recorded inside an instruction");
+            }
+            if (!block_index(input, handler.resume)) {
+                fail(
+                    input,
+                    handler.jump,
+                    std::format(
+                        "handler resumes at 0x{:x}, {}",
+                        handler.resume,
+                        describe_location(input, handler.resume)));
+            }
+            handlers_start = handler.jump + 1;
+        }
+
+        for (Branch const &branch : branches) {
+            if (!is_start[branch.target]) {
+                fail(
+                    input,
+                    branch.offset,
+                    std::format(
+                        "branch to 0x{:x}, inside an instruction",
+                        branch.target));
+            }
+            if (!branch.is_handler_jump &&
+                !is_allowed_target(input, branch.offset, branch.target)) {
+                fail(
+                    input,
+                    branch.offset,
+                    std::format(
+                        "branch to 0x{:x} ({}) is not an allowed target",
+                        branch.target,
+                        describe_location(input, branch.target)));
+            }
+        }
     }
 }

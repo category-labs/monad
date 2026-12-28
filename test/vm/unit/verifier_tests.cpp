@@ -436,3 +436,815 @@ TEST(VerifierDeathTest, rejects_record_past_end_of_code)
             {.code = code, .blocks = blocks, .blocks_end = 2, .calls = calls}),
         "emitter recorded a call at 0x2, past the end of the code");
 }
+
+TEST(Verifier, accepts_branches_to_jump_dest)
+{
+    // jmp to block 1; ret; block 1: nop, jnz back to its start; ret
+    std::array<uint8_t, 7> const code{0xeb, 0x01, 0xc3, 0x90, 0x75, 0xfd, 0xc3};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 3, .evm_offset = 1, .is_jump_dest = true}}};
+    verify_native_code({.code = code, .blocks = blocks, .blocks_end = 7});
+}
+
+TEST(Verifier, accepts_branch_to_jump_dest_sharing_offset)
+{
+    // ret; ret; jmp back to the second ret, where an empty block and a
+    // JUMPDEST block start
+    std::array<uint8_t, 4> const code{0xc3, 0xc3, 0xeb, 0xfd};
+    std::array<VerifierBlock, 4> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 1, .evm_offset = 1},
+         {.native_offset = 1, .evm_offset = 2, .is_jump_dest = true},
+         {.native_offset = 2, .evm_offset = 3}}};
+    verify_native_code({.code = code, .blocks = blocks, .blocks_end = 4});
+}
+
+TEST(Verifier, accepts_branch_to_next_block)
+{
+    // jz to block 1, which follows; nop; block 1: ret
+    std::array<uint8_t, 4> const code{0x74, 0x01, 0x90, 0xc3};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 3, .evm_offset = 1}}};
+    verify_native_code({.code = code, .blocks = blocks, .blocks_end = 4});
+}
+
+TEST(Verifier, accepts_forward_branch_in_block)
+{
+    // jz over the nop; nop; ret
+    std::array<uint8_t, 4> const code{0x74, 0x01, 0x90, 0xc3};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0}}};
+    verify_native_code({.code = code, .blocks = blocks, .blocks_end = 4});
+}
+
+TEST(Verifier, accepts_branches_to_exits)
+{
+    // jz to the error label; jmp to the epilogue; ret; ret
+    std::array<uint8_t, 6> const code{0x74, 0x02, 0xeb, 0x01, 0xc3, 0xc3};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0}}};
+    verify_native_code(
+        {.code = code,
+         .blocks = blocks,
+         .blocks_end = 4,
+         .error_label = 4,
+         .epilogue = 5});
+}
+
+TEST(Verifier, accepts_handler_round_trip)
+{
+    // jl to the handler; nop; ret; handler: nop, jmp back to the first nop
+    std::array<uint8_t, 7> const code{0x7c, 0x02, 0x90, 0xc3, 0x90, 0xeb, 0xfb};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0}}};
+    std::array<VerifierHandler, 1> const handlers{
+        {{.entry = 4, .jump = 5, .resume = 2}}};
+    verify_native_code(
+        {.code = code,
+         .blocks = blocks,
+         .blocks_end = 4,
+         .handlers = handlers});
+}
+
+TEST(Verifier, accepts_near_branches)
+{
+    // jmp rel32 over the nop; nop; jz rel32 to the ret; ret
+    std::array<uint8_t, 13> const code{
+        0xe9,
+        0x01,
+        0x00,
+        0x00,
+        0x00,
+        0x90,
+        0x0f,
+        0x84,
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+        0xc3};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0}}};
+    verify_native_code({.code = code, .blocks = blocks, .blocks_end = 13});
+}
+
+TEST(Verifier, accepts_last_block_falling_into_epilogue)
+{
+    // mov rax, rbx, falling into the epilogue; ret
+    std::array<uint8_t, 4> const code{0x48, 0x89, 0xd8, 0xc3};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0}}};
+    verify_native_code(
+        {.code = code, .blocks = blocks, .blocks_end = 3, .epilogue = 3});
+}
+
+TEST(Verifier, accepts_padding_before_error_block)
+{
+    // ret; nop; error block: ret
+    std::array<uint8_t, 3> const code{0xc3, 0x90, 0xc3};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0}}};
+    verify_native_code(
+        {.code = code, .blocks = blocks, .blocks_end = 1, .error_label = 2});
+}
+
+TEST(VerifierDeathTest, rejects_branch_into_another_block)
+{
+    // jmp into the middle of block 1; ret; block 1: nop; ret
+    std::array<uint8_t, 5> const code{0xeb, 0x02, 0xc3, 0x90, 0xc3};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 3, .evm_offset = 1, .is_jump_dest = true}}};
+    EXPECT_DEATH(
+        verify_native_code({.code = code, .blocks = blocks, .blocks_end = 5}),
+        "native offset 0x0, EVM block 0x0: branch to 0x4 \\(EVM block 0x1\\) "
+        "is not an allowed target");
+}
+
+TEST(VerifierDeathTest, rejects_branch_into_block_before_jump_dest)
+{
+    // jmp into the middle of block 1; ret; block 1: nop; ret; block 2: ret
+    std::array<uint8_t, 6> const code{0xeb, 0x02, 0xc3, 0x90, 0xc3, 0xc3};
+    std::array<VerifierBlock, 3> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 3, .evm_offset = 1},
+         {.native_offset = 5, .evm_offset = 2, .is_jump_dest = true}}};
+    EXPECT_DEATH(
+        verify_native_code({.code = code, .blocks = blocks, .blocks_end = 6}),
+        "native offset 0x0, EVM block 0x0: branch to 0x4 \\(EVM block 0x1\\) "
+        "is not an allowed target");
+}
+
+TEST(VerifierDeathTest, rejects_branch_to_block_that_does_not_follow)
+{
+    // jmp to block 2, which doesn't follow block 0; ret; ret; ret
+    std::array<uint8_t, 5> const code{0xeb, 0x02, 0xc3, 0xc3, 0xc3};
+    std::array<VerifierBlock, 3> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 3, .evm_offset = 1},
+         {.native_offset = 4, .evm_offset = 2}}};
+    EXPECT_DEATH(
+        verify_native_code({.code = code, .blocks = blocks, .blocks_end = 5}),
+        "native offset 0x0, EVM block 0x0: branch to 0x4 \\(EVM block 0x2\\) "
+        "is not an allowed target");
+}
+
+TEST(VerifierDeathTest, rejects_backward_branch_in_block)
+{
+    // nop; nop; jnz back to the second nop; ret
+    std::array<uint8_t, 5> const code{0x90, 0x90, 0x75, 0xfd, 0xc3};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0}}};
+    EXPECT_DEATH(
+        verify_native_code({.code = code, .blocks = blocks, .blocks_end = 5}),
+        "native offset 0x2, EVM block 0x0: branch to 0x1 \\(EVM block 0x0\\) "
+        "is not an allowed target");
+}
+
+TEST(VerifierDeathTest, rejects_branch_to_itself)
+{
+    // nop; jmp to itself
+    std::array<uint8_t, 3> const code{0x90, 0xeb, 0xfe};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0}}};
+    EXPECT_DEATH(
+        verify_native_code({.code = code, .blocks = blocks, .blocks_end = 3}),
+        "native offset 0x1, EVM block 0x0: branch to 0x1 \\(EVM block 0x0\\) "
+        "is not an allowed target");
+}
+
+TEST(VerifierDeathTest, rejects_branch_from_before_first_block)
+{
+    // jz into the first block; nop; block 0: nop; ret
+    std::array<uint8_t, 5> const code{0x74, 0x01, 0x90, 0x90, 0xc3};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 2, .evm_offset = 0}}};
+    EXPECT_DEATH(
+        verify_native_code({.code = code, .blocks = blocks, .blocks_end = 5}),
+        "native offset 0x0, before the first block: branch to 0x3 \\(EVM "
+        "block 0x0\\) is not an allowed target");
+}
+
+TEST(VerifierDeathTest, rejects_branch_inside_instruction)
+{
+    // jz into the middle of the mov; mov rax, rbx; ret
+    std::array<uint8_t, 6> const code{0x74, 0x01, 0x48, 0x89, 0xd8, 0xc3};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0}}};
+    EXPECT_DEATH(
+        verify_native_code({.code = code, .blocks = blocks, .blocks_end = 6}),
+        "native offset 0x0, EVM block 0x0: branch to 0x3, inside an "
+        "instruction");
+}
+
+TEST(VerifierDeathTest, rejects_block_start_inside_instruction)
+{
+    // mov rax, rbx; ret
+    std::array<uint8_t, 4> const code{0x48, 0x89, 0xd8, 0xc3};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 1, .evm_offset = 1}}};
+    EXPECT_DEATH(
+        verify_native_code({.code = code, .blocks = blocks, .blocks_end = 4}),
+        "native offset 0x1, EVM block 0x1: block start recorded inside an "
+        "instruction");
+}
+
+TEST(VerifierDeathTest, rejects_block_end_inside_instruction)
+{
+    // mov rax, rbx; ret
+    std::array<uint8_t, 4> const code{0x48, 0x89, 0xd8, 0xc3};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0}}};
+    EXPECT_DEATH(
+        verify_native_code({.code = code, .blocks = blocks, .blocks_end = 1}),
+        "native offset 0x1, after the last block: end of the last block "
+        "recorded inside an instruction");
+}
+
+TEST(VerifierDeathTest, rejects_branch_into_tail)
+{
+    // jmp into the tail; ret; nop; ret
+    std::array<uint8_t, 5> const code{0xeb, 0x01, 0xc3, 0x90, 0xc3};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code, .blocks = blocks, .blocks_end = 3, .epilogue = 4}),
+        "native offset 0x0, EVM block 0x0: branch to 0x3 \\(after the last "
+        "block\\) is not an allowed target");
+}
+
+TEST(VerifierDeathTest, rejects_branch_to_jump_dest_at_end_of_blocks)
+{
+    // jmp to the empty block at the end of the blocks; ret; ret
+    std::array<uint8_t, 4> const code{0xeb, 0x01, 0xc3, 0xc3};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 3, .evm_offset = 1, .is_jump_dest = true}}};
+    EXPECT_DEATH(
+        verify_native_code({.code = code, .blocks = blocks, .blocks_end = 3}),
+        "native offset 0x0, EVM block 0x0: branch to 0x3 \\(after the last "
+        "block\\) is not an allowed target");
+}
+
+TEST(VerifierDeathTest, rejects_forward_branch_in_tail)
+{
+    // ret; jmp forward inside the tail; ret
+    std::array<uint8_t, 4> const code{0xc3, 0xeb, 0x00, 0xc3};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0}}};
+    EXPECT_DEATH(
+        verify_native_code({.code = code, .blocks = blocks, .blocks_end = 1}),
+        "native offset 0x1, after the last block: branch to 0x3 \\(after the "
+        "last block\\) is not an allowed target");
+}
+
+TEST(VerifierDeathTest, rejects_branch_outside_code)
+{
+    // jmp to the end of the code; ret
+    std::array<uint8_t, 3> const code{0xeb, 0x01, 0xc3};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0}}};
+    EXPECT_DEATH(
+        verify_native_code({.code = code, .blocks = blocks, .blocks_end = 3}),
+        "native offset 0x0, EVM block 0x0: branch to 0x[0-9a-f]+, outside the "
+        "code");
+}
+
+TEST(VerifierDeathTest, rejects_operand_size_prefix_branch)
+{
+    // jnz rel8 with a 66 prefix, which AMD truncates to a 16-bit target; ret
+    std::array<uint8_t, 4> const code{0x66, 0x75, 0x00, 0xc3};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0}}};
+    EXPECT_DEATH(
+        verify_native_code({.code = code, .blocks = blocks, .blocks_end = 4}),
+        "native offset 0x0, EVM block 0x0: branch is not `jmp` or `jcc` with "
+        "a rel8 or rel32 target");
+}
+
+TEST(VerifierDeathTest, rejects_loop)
+{
+    // loop; ret
+    std::array<uint8_t, 3> const code{0xe2, 0x00, 0xc3};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0}}};
+    EXPECT_DEATH(
+        verify_native_code({.code = code, .blocks = blocks, .blocks_end = 3}),
+        "native offset 0x0, EVM block 0x0: branch is not `jmp` or `jcc` with "
+        "a rel8 or rel32 target");
+}
+
+TEST(VerifierDeathTest, rejects_handler_from_another_block)
+{
+    // jl to the handler; block 1: nop; ret; handler: nop, jmp back to block 1
+    std::array<uint8_t, 7> const code{0x7c, 0x02, 0x90, 0xc3, 0x90, 0xeb, 0xfb};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 2, .evm_offset = 1}}};
+    std::array<VerifierHandler, 1> const handlers{
+        {{.entry = 4, .jump = 5, .resume = 2}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code,
+             .blocks = blocks,
+             .blocks_end = 4,
+             .handlers = handlers}),
+        "native offset 0x0, EVM block 0x0: branch to 0x4 \\(after the last "
+        "block\\) is not an allowed target");
+}
+
+TEST(VerifierDeathTest, rejects_handler_resuming_before_branch)
+{
+    // nop; jl to the handler; ret; handler: nop, jmp back to the first nop
+    std::array<uint8_t, 7> const code{0x90, 0x7c, 0x01, 0xc3, 0x90, 0xeb, 0xf9};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0}}};
+    std::array<VerifierHandler, 1> const handlers{
+        {{.entry = 4, .jump = 5, .resume = 0}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code,
+             .blocks = blocks,
+             .blocks_end = 4,
+             .handlers = handlers}),
+        "native offset 0x1, EVM block 0x0: branch to 0x4 \\(after the last "
+        "block\\) is not an allowed target");
+}
+
+TEST(VerifierDeathTest, rejects_handler_resuming_at_branch)
+{
+    // jl to the handler; nop; ret; handler: nop, jmp back to the jl
+    std::array<uint8_t, 7> const code{0x7c, 0x02, 0x90, 0xc3, 0x90, 0xeb, 0xf9};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0}}};
+    std::array<VerifierHandler, 1> const handlers{
+        {{.entry = 4, .jump = 5, .resume = 0}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code,
+             .blocks = blocks,
+             .blocks_end = 4,
+             .handlers = handlers}),
+        "native offset 0x0, EVM block 0x0: branch to 0x4 \\(after the last "
+        "block\\) is not an allowed target");
+}
+
+TEST(VerifierDeathTest, rejects_branch_into_tail_before_handler)
+{
+    // jl into the tail just before the handler; nop; ret; nop; handler: nop,
+    // jmp back to the first nop
+    std::array<uint8_t, 8> const code{
+        0x7c, 0x02, 0x90, 0xc3, 0x90, 0x90, 0xeb, 0xfa};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0}}};
+    std::array<VerifierHandler, 1> const handlers{
+        {{.entry = 5, .jump = 6, .resume = 2}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code,
+             .blocks = blocks,
+             .blocks_end = 4,
+             .handlers = handlers}),
+        "native offset 0x0, EVM block 0x0: branch to 0x4 \\(after the last "
+        "block\\) is not an allowed target");
+}
+
+TEST(VerifierDeathTest, rejects_handler_jump_that_is_jcc)
+{
+    // jl to the handler; nop; ret; handler: nop, jnz back to the first nop; ret
+    std::array<uint8_t, 8> const code{
+        0x7c, 0x02, 0x90, 0xc3, 0x90, 0x75, 0xfb, 0xc3};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0}}};
+    std::array<VerifierHandler, 1> const handlers{
+        {{.entry = 4, .jump = 5, .resume = 2}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code,
+             .blocks = blocks,
+             .blocks_end = 4,
+             .handlers = handlers}),
+        "native offset 0x5, after the last block: recorded handler jump is "
+        "not `jmp` to 0x2");
+}
+
+TEST(VerifierDeathTest, rejects_handler_jump_to_wrong_place)
+{
+    // jl to the handler; nop; ret; handler: nop, jmp back to the ret
+    std::array<uint8_t, 7> const code{0x7c, 0x02, 0x90, 0xc3, 0x90, 0xeb, 0xfc};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0}}};
+    std::array<VerifierHandler, 1> const handlers{
+        {{.entry = 4, .jump = 5, .resume = 2}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code,
+             .blocks = blocks,
+             .blocks_end = 4,
+             .handlers = handlers}),
+        "native offset 0x5, after the last block: recorded handler jump is "
+        "not `jmp` to 0x2");
+}
+
+TEST(VerifierDeathTest, rejects_handler_jump_on_other_instruction)
+{
+    // jl to the handler; nop; ret; handler: nop, nop, jmp back to the first nop
+    std::array<uint8_t, 8> const code{
+        0x7c, 0x02, 0x90, 0xc3, 0x90, 0x90, 0xeb, 0xfa};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0}}};
+    std::array<VerifierHandler, 1> const handlers{
+        {{.entry = 4, .jump = 5, .resume = 2}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code,
+             .blocks = blocks,
+             .blocks_end = 4,
+             .handlers = handlers}),
+        "native offset 0x5, after the last block: recorded handler jump is "
+        "not `jmp` to 0x2");
+}
+
+TEST(VerifierDeathTest, rejects_handler_jump_that_is_indirect)
+{
+    // jl to the handler; nop; ret; handler: nop, jmp rax
+    std::array<uint8_t, 7> const code{0x7c, 0x02, 0x90, 0xc3, 0x90, 0xff, 0xe0};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0}}};
+    std::array<VerifierHandler, 1> const handlers{
+        {{.entry = 4, .jump = 5, .resume = 2}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code,
+             .blocks = blocks,
+             .blocks_end = 4,
+             .handlers = handlers}),
+        "native offset 0x5, after the last block: recorded handler jump is "
+        "not `jmp` to 0x2");
+}
+
+TEST(VerifierDeathTest, rejects_handler_jump_inside_instruction)
+{
+    // jl to the handler; nop; ret; handler: jmp back to the nop
+    std::array<uint8_t, 6> const code{0x7c, 0x02, 0x90, 0xc3, 0xeb, 0xfc};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0}}};
+    std::array<VerifierHandler, 1> const handlers{
+        {{.entry = 4, .jump = 5, .resume = 2}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code,
+             .blocks = blocks,
+             .blocks_end = 4,
+             .handlers = handlers}),
+        "native offset 0x4, after the last block: emitter recorded a handler "
+        "jump at 0x5, inside this instruction");
+}
+
+TEST(VerifierDeathTest, rejects_handler_jump_past_end_of_code)
+{
+    // jl to the handler; nop; ret; handler: nop, jmp back to the first nop
+    std::array<uint8_t, 7> const code{0x7c, 0x02, 0x90, 0xc3, 0x90, 0xeb, 0xfb};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0}}};
+    std::array<VerifierHandler, 1> const handlers{
+        {{.entry = 4, .jump = 7, .resume = 2}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code,
+             .blocks = blocks,
+             .blocks_end = 4,
+             .handlers = handlers}),
+        "emitter recorded a handler jump at 0x7, past the end of the code");
+}
+
+TEST(VerifierDeathTest, rejects_falling_into_handler)
+{
+    // ret; mov rax, rbx; handler: nop, jmp back to the ret
+    std::array<uint8_t, 7> const code{0xc3, 0x48, 0x89, 0xd8, 0x90, 0xeb, 0xf9};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0}}};
+    std::array<VerifierHandler, 1> const handlers{
+        {{.entry = 4, .jump = 5, .resume = 0}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code,
+             .blocks = blocks,
+             .blocks_end = 1,
+             .handlers = handlers}),
+        "native offset 0x4, after the last block: handler reached by falling "
+        "through");
+}
+
+TEST(VerifierDeathTest, rejects_falling_from_block_into_handler)
+{
+    // nop; ret; block 1: nop, falling into the handler; handler: nop, jmp
+    // back to the ret
+    std::array<uint8_t, 6> const code{0x90, 0xc3, 0x90, 0x90, 0xeb, 0xfb};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 2, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierHandler, 1> const handlers{
+        {{.entry = 3, .jump = 4, .resume = 1}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code,
+             .blocks = blocks,
+             .blocks_end = 3,
+             .handlers = handlers}),
+        "native offset 0x3, after the last block: handler reached by falling "
+        "through");
+}
+
+TEST(VerifierDeathTest, rejects_falling_into_error_block)
+{
+    // ret; jz to the error block, falling into it when not taken; error block:
+    // ret
+    std::array<uint8_t, 4> const code{0xc3, 0x74, 0x00, 0xc3};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code,
+             .blocks = blocks,
+             .blocks_end = 1,
+             .error_label = 3}),
+        "native offset 0x3, after the last block: error block reached by "
+        "falling through");
+}
+
+TEST(VerifierDeathTest, rejects_falling_through_padding_into_error_block)
+{
+    // mov rax, rbx; nop; error block: ret
+    std::array<uint8_t, 5> const code{0x48, 0x89, 0xd8, 0x90, 0xc3};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code,
+             .blocks = blocks,
+             .blocks_end = 3,
+             .error_label = 4}),
+        "native offset 0x4, after the last block: error block reached by "
+        "falling through");
+}
+
+TEST(VerifierDeathTest, rejects_falling_from_exit_into_handler)
+{
+    // jl to the handler; nop; ret; error block: nop; handler: nop, jmp back to
+    // the first nop
+    std::array<uint8_t, 8> const code{
+        0x7c, 0x03, 0x90, 0xc3, 0x90, 0x90, 0xeb, 0xfa};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0}}};
+    std::array<VerifierHandler, 1> const handlers{
+        {{.entry = 5, .jump = 6, .resume = 2}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code,
+             .blocks = blocks,
+             .blocks_end = 4,
+             .error_label = 4,
+             .handlers = handlers}),
+        "native offset 0x5, after the last block: handler reached by falling "
+        "through");
+}
+
+TEST(VerifierDeathTest, rejects_falling_off_end_of_code)
+{
+    // mov rax, rbx
+    std::array<uint8_t, 3> const code{0x48, 0x89, 0xd8};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0}}};
+    EXPECT_DEATH(
+        verify_native_code({.code = code, .blocks = blocks, .blocks_end = 3}),
+        "native offset 0x0, EVM block 0x0: falls through off the end of the "
+        "code");
+}
+
+TEST(VerifierDeathTest, rejects_error_label_inside_block)
+{
+    // ret; ret
+    std::array<uint8_t, 2> const code{0xc3, 0xc3};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code,
+             .blocks = blocks,
+             .blocks_end = 1,
+             .error_label = 0}),
+        "native offset 0x0, EVM block 0x0: error label recorded before the end "
+        "of the last block");
+}
+
+TEST(VerifierDeathTest, rejects_handler_entry_inside_block)
+{
+    // ret; jmp back to the ret
+    std::array<uint8_t, 3> const code{0xc3, 0xeb, 0xfd};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0}}};
+    std::array<VerifierHandler, 1> const handlers{
+        {{.entry = 0, .jump = 1, .resume = 0}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code,
+             .blocks = blocks,
+             .blocks_end = 1,
+             .handlers = handlers}),
+        "native offset 0x0, EVM block 0x0: handler entry recorded before the "
+        "end of the last block or of the previous handler");
+}
+
+TEST(VerifierDeathTest, rejects_overlapping_handlers)
+{
+    // ret; two handlers from the same nop: nop, jmp back to the ret; jmp back
+    // to the ret
+    std::array<uint8_t, 6> const code{0xc3, 0x90, 0xeb, 0xfc, 0xeb, 0xfa};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0}}};
+    std::array<VerifierHandler, 2> const handlers{
+        {{.entry = 1, .jump = 2, .resume = 0},
+         {.entry = 1, .jump = 4, .resume = 0}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code,
+             .blocks = blocks,
+             .blocks_end = 1,
+             .handlers = handlers}),
+        "native offset 0x1, after the last block: handler entry recorded "
+        "before the end of the last block or of the previous handler");
+}
+
+TEST(VerifierDeathTest, rejects_handler_entry_at_previous_jump)
+{
+    // jl to the second handler; nop; ret; block 1: nop; nop; ret; first
+    // handler: nop, jmp back to block 1's second nop; second handler, starting
+    // at that jmp: jmp back to block 0's nop
+    std::array<uint8_t, 12> const code{
+        0x7c, 0x06, 0x90, 0xc3, 0x90, 0x90, 0xc3, 0x90, 0xeb, 0xfb, 0xeb, 0xf6};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 4, .evm_offset = 1}}};
+    std::array<VerifierHandler, 2> const handlers{
+        {{.entry = 7, .jump = 8, .resume = 5},
+         {.entry = 8, .jump = 10, .resume = 2}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code,
+             .blocks = blocks,
+             .blocks_end = 7,
+             .handlers = handlers}),
+        "native offset 0x8, after the last block: handler entry recorded "
+        "before the end of the last block or of the previous handler");
+}
+
+TEST(VerifierDeathTest, rejects_handler_jump_before_entry)
+{
+    // ret; jmp back to the first ret; ret
+    std::array<uint8_t, 4> const code{0xc3, 0xeb, 0xfd, 0xc3};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0}}};
+    std::array<VerifierHandler, 1> const handlers{
+        {{.entry = 3, .jump = 1, .resume = 0}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code,
+             .blocks = blocks,
+             .blocks_end = 1,
+             .handlers = handlers}),
+        "native offset 0x1, after the last block: handler jump recorded at or "
+        "before its entry 0x3");
+}
+
+TEST(VerifierDeathTest, rejects_handler_entry_inside_instruction)
+{
+    // ret; mov rax, rbx; jmp back to the ret
+    std::array<uint8_t, 6> const code{0xc3, 0x48, 0x89, 0xd8, 0xeb, 0xfa};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0}}};
+    std::array<VerifierHandler, 1> const handlers{
+        {{.entry = 2, .jump = 4, .resume = 0}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code,
+             .blocks = blocks,
+             .blocks_end = 1,
+             .handlers = handlers}),
+        "native offset 0x2, after the last block: handler entry recorded "
+        "inside an instruction");
+}
+
+TEST(VerifierDeathTest, rejects_handler_resuming_outside_blocks)
+{
+    // ret; handler: nop, jmp back to the nop
+    std::array<uint8_t, 4> const code{0xc3, 0x90, 0xeb, 0xfd};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0}}};
+    std::array<VerifierHandler, 1> const handlers{
+        {{.entry = 1, .jump = 2, .resume = 1}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code,
+             .blocks = blocks,
+             .blocks_end = 1,
+             .handlers = handlers}),
+        "native offset 0x2, after the last block: handler resumes at 0x1, "
+        "after the last block");
+}
+
+TEST(VerifierDeathTest, rejects_exit_inside_instruction)
+{
+    // ret; mov rax, rbx; ret
+    std::array<uint8_t, 5> const code{0xc3, 0x48, 0x89, 0xd8, 0xc3};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code, .blocks = blocks, .blocks_end = 1, .epilogue = 2}),
+        "native offset 0x2, after the last block: epilogue recorded inside an "
+        "instruction");
+}
+
+TEST(VerifierDeathTest, rejects_exit_inside_handler)
+{
+    // jl to the handler; nop; ret; handler: nop, jmp back to the first nop
+    std::array<uint8_t, 7> const code{0x7c, 0x02, 0x90, 0xc3, 0x90, 0xeb, 0xfb};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0}}};
+    std::array<VerifierHandler, 1> const handlers{
+        {{.entry = 4, .jump = 5, .resume = 2}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code,
+             .blocks = blocks,
+             .blocks_end = 4,
+             .epilogue = 5,
+             .handlers = handlers}),
+        "native offset 0x5, after the last block: epilogue recorded inside the "
+        "handler at 0x4");
+}
+
+TEST(VerifierDeathTest, rejects_exit_at_handler_entry)
+{
+    // jz to the error label; ret; block 1: jl to the handler; nop; ret;
+    // handler and error label: nop, jmp back to block 1's nop
+    std::array<uint8_t, 10> const code{
+        0x74, 0x05, 0xc3, 0x7c, 0x02, 0x90, 0xc3, 0x90, 0xeb, 0xfb};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 3, .evm_offset = 1}}};
+    std::array<VerifierHandler, 1> const handlers{
+        {{.entry = 7, .jump = 8, .resume = 5}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code,
+             .blocks = blocks,
+             .blocks_end = 7,
+             .error_label = 7,
+             .handlers = handlers}),
+        "native offset 0x7, after the last block: error label recorded inside "
+        "the handler at 0x7");
+}
+
+TEST(VerifierDeathTest, rejects_exit_past_end_of_code)
+{
+    // ret
+    std::array<uint8_t, 1> const code{0xc3};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code,
+             .blocks = blocks,
+             .blocks_end = 1,
+             .error_label = 1}),
+        "emitter recorded the error label at 0x1, past the end of the code");
+}
+
+TEST(VerifierDeathTest, rejects_block_end_past_end_of_code)
+{
+    // ret
+    std::array<uint8_t, 1> const code{0xc3};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0}}};
+    EXPECT_DEATH(
+        verify_native_code({.code = code, .blocks = blocks, .blocks_end = 2}),
+        "end of the last block recorded at 0x2, past the end of the code");
+}
+
+TEST(VerifierDeathTest, rejects_blocks_out_of_order)
+{
+    // ret; ret, with the blocks recorded in reverse order
+    std::array<uint8_t, 2> const code{0xc3, 0xc3};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 1, .evm_offset = 1},
+         {.native_offset = 0, .evm_offset = 0}}};
+    EXPECT_DEATH(
+        verify_native_code({.code = code, .blocks = blocks, .blocks_end = 2}),
+        "block starts recorded out of order");
+}

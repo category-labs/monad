@@ -676,9 +676,20 @@ namespace monad::vm::compiler::native
         if (!load_bounded_le_handlers_.empty()) {
             checked_debug_comment("calldataload bounded loads");
         }
+#ifdef MONAD_COMPILER_TESTING
+        std::vector<VerifierHandler> verifier_handlers;
+        verifier_handlers.reserve(load_bounded_le_handlers_.size());
+#endif
         for (auto const &[lbl, fn, back] : load_bounded_le_handlers_) {
             as_.bind(lbl);
             call_runtime_entry(fn);
+#ifdef MONAD_COMPILER_TESTING
+            verifier_handlers.push_back(
+                {.entry = static_cast<uint32_t>(code_holder_.label_offset(lbl)),
+                 .jump = static_cast<uint32_t>(as_.offset()),
+                 .resume =
+                     static_cast<uint32_t>(code_holder_.label_offset(back))});
+#endif
             as_.jmp(back);
         }
 
@@ -780,7 +791,12 @@ namespace monad::vm::compiler::native
              .blocks = verifier_blocks_,
              .blocks_end = verifier_blocks_end_,
              .calls = verifier_calls_,
-             .address_table = address_table});
+             .address_table = address_table,
+             .error_label =
+                 static_cast<uint32_t>(code_holder_.label_offset(error_label_)),
+             .epilogue = static_cast<uint32_t>(
+                 code_holder_.label_offset(epilogue_label_)),
+             .handlers = verifier_handlers});
 #endif
 
         return contract_main;
@@ -1072,7 +1088,9 @@ namespace monad::vm::compiler::native
 #ifdef MONAD_COMPILER_TESTING
         verifier_blocks_.push_back(
             {.native_offset = static_cast<uint32_t>(as_.offset()),
-             .evm_offset = static_cast<uint32_t>(b.offset)});
+             .evm_offset = static_cast<uint32_t>(b.offset),
+             .is_jump_dest =
+                 jump_dests_.contains(static_cast<byte_offset>(b.offset))});
 #endif
         checked_debug_comment("  0x{:02x}:", b.offset);
         if (keep_stack_in_next_block_) {

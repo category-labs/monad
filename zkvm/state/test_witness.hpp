@@ -32,7 +32,9 @@
 #include <category/vm/vm.hpp>
 #include <zkvm/state/state.hpp>
 
+#include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <initializer_list>
@@ -210,6 +212,12 @@ namespace monad::zkvm::test
         return std::make_shared<vm::Varcode>(vm::make_shared_intercode(code));
     }
 
+    // `code` must outlive the State, which keeps a view of it.
+    inline CodeEntry witness_code(std::vector<uint8_t> const &code)
+    {
+        return CodeEntry{{}, byte_string_view{code.data(), code.size()}};
+    }
+
     using CodeTable = State::CodeTable;
 
     inline CodeTable
@@ -225,9 +233,16 @@ namespace monad::zkvm::test
         vm::VM vm;
         State state;
 
-        explicit Fixture(byte_string bytes, CodeTable table = codes())
+        explicit Fixture(
+            byte_string bytes, CodeTable table = codes(),
+            size_t const code_copy_budget = State::DEFAULT_CODE_COPY_BUDGET)
             : blob{std::move(bytes)}
-            , state{mpt::OffsetTrie{blob}, std::move(table), vm, BLOCK}
+            , state{
+                  mpt::OffsetTrie{blob},
+                  std::move(table),
+                  vm,
+                  BLOCK,
+                  code_copy_budget}
         {
         }
     };

@@ -27,12 +27,13 @@
 #include <category/vm/evm/traits.hpp>
 #include <category/vm/host.hpp>
 #include <category/vm/runtime/bin.hpp>
+#include <category/vm/runtime/memory_buffer.hpp>
+#include <category/vm/runtime/output_buffer.hpp>
 #include <category/vm/runtime/transmute.hpp>
 #include <category/vm/runtime/types.hpp>
 
 #include <bit>
 #include <cstdint>
-#include <cstdlib>
 #include <cstring>
 #include <span>
 #include <type_traits>
@@ -62,8 +63,16 @@ extern "C" void monad_vm_runtime_increase_capacity(
 
     MONAD_DEBUG_ASSERT((*new_total_capacity & 31) == 0);
 
-    auto *const new_handle =
-        static_cast<uint8_t *>(std::aligned_alloc(32, *new_total_capacity));
+    if (MONAD_UNLIKELY(try_grow_memory_buffer_in_place(
+            ctx->memory.data_handle,
+            *parent_total_size,
+            ctx->memory.capacity,
+            *new_total_size,
+            *new_total_capacity))) {
+        return;
+    }
+
+    auto *const new_handle = allocate_memory_buffer(*new_total_capacity);
     MONAD_ASSERT(new_handle);
 
     non_temporal_memcpy(new_handle, ctx->memory.data_handle, *old_total_size);
@@ -180,7 +189,7 @@ namespace monad::vm::runtime
         // the cost of a necessary expansion).
         uint8_t *output_buf = nullptr;
         auto allocate_output_buf = [size] {
-            return reinterpret_cast<uint8_t *>(std::malloc(*size));
+            return allocate_output_buffer(*size);
         };
 
         if (*memory_end <= memory.size) {

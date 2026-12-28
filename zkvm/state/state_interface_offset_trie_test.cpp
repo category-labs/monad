@@ -175,7 +175,10 @@ namespace
             for (auto const &bytes : pre.codes) {
                 table.try_emplace(
                     to_bytes(keccak256(bytes)),
-                    varcode(std::vector<uint8_t>(bytes.begin(), bytes.end())));
+                    monad::zkvm::CodeEntry{
+                        varcode(
+                            std::vector<uint8_t>(bytes.begin(), bytes.end())),
+                        {}});
             }
             st.emplace(mpt::OffsetTrie{blob}, std::move(table), vm, BLOCK);
             st->begin_transaction(tx);

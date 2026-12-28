@@ -34,7 +34,7 @@ namespace monad::vm::interpreter::detail
     // Intercode's buffers always qualify: the guest allocator aligns to 16
     // bytes, the code starts 32 bytes into its allocation and is followed by
     // more than seven bytes of padding, and the bitmap is a vector of
-    // uint64_t.
+    // uint64_t. So does a borrowed witness code: see BorrowedIntercode.
     [[gnu::always_inline]] inline void find_jumpdests_scalar(
         uint8_t const *const code, size_t const code_size, uint64_t *const bits)
     {

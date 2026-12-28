@@ -43,6 +43,7 @@ namespace monad::vm::interpreter
 
     class Intercode
     {
+    protected:
         // PUSHN needs at least 30 leading bytes for a single 32-byte read
         // before the instruction pointer, masking out unrelated bytes.
         // Round up to 32 to preserve 8-byte alignment for guest Keccak loads
@@ -106,11 +107,14 @@ namespace monad::vm::interpreter
             return n;
         }
 
-    private:
+    protected:
+        // The zkVM guest derives an Intercode that reads its code in place. It
+        // must restore padded_code_ before this class's destructor runs.
         uint8_t *padded_code_;
         code_size_t code_size_;
         JumpdestMap jumpdest_map_;
 
+    private:
         // Allocates the code buffer with its padding zeroed and the code bytes
         // uninitialized; returns a pointer to the first code byte.
         static uint8_t *allocate_padded(size_t code_size);

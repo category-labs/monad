@@ -30,8 +30,8 @@ namespace monad::vm::interpreter
     // each dispatch need not reload it. It is untyped because InstrEval cannot
     // name itself.
     using InstrEval = void MONAD_VM_POINTER_CALL (*)(
-        runtime::Context &, Intercode const &, uint256_t const *, StackTop,
-        int64_t, uint8_t const *, void const *);
+        runtime::Context &, MONAD_VM_DISPATCH_STATE_TYPE, uint256_t const *,
+        StackTop, int64_t, uint8_t const *, void const *);
 
     using InstrTable = std::array<InstrEval, 256>;
 }

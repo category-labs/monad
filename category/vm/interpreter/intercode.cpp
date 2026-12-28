@@ -58,8 +58,11 @@ namespace monad::vm::interpreter
         -> JumpdestMap
     {
         static_assert(end_padding_size >= detail::avx2_scan_padding);
-        auto jumpdests =
-            JumpdestMap(detail::jumpdest_word_count(code.size()), 0);
+        auto jumpdests = JumpdestMap(
+            std::max(
+                detail::jumpdest_word_count(code.size()),
+                detail::jumpdest_min_words),
+            0);
 #if defined(__AVX2__)
         detail::copy_and_find_jumpdests_avx2(
             code.data(), padded, code.size(), jumpdests.data());

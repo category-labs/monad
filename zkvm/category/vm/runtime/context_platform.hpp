@@ -19,6 +19,9 @@
 
 #include <category/core/runtime/uint256.hpp>
 
+#include <cstddef>
+#include <cstdint>
+
 namespace monad::vm::runtime
 {
     struct ContextPlatformFields
@@ -26,5 +29,19 @@ namespace monad::vm::runtime
         // Shared temporary for SWAP1-16: no nested SWAP runs between saving
         // and restoring it.
         uint256_t swap_scratch;
+
+        // One-past stack limit, cached by interpreter::execute.
+        uint256_t const *stack_limit = nullptr;
+
+        // interpreter::execute initializes code metadata here; handlers pass
+        // the stack limit. Bias the code pointer by one so jumps can skip
+        // JUMPDEST with one add.
+        uint8_t const *landing_base = nullptr;
+        size_t code_bound = 0;
+        uint64_t const *jumpdest_words = nullptr;
+
+        // Saved by core_loop so handlers can reload their biased lower bound
+        // after runtime calls, alongside stack_limit.
+        uint256_t const *frame_stack_lower_bound = nullptr;
     };
 }

@@ -15,6 +15,7 @@
 
 #include <category/core/assert.h>
 #include <category/vm/compiler/ir/x86/verifier.hpp>
+#include <category/vm/runtime/types.hpp>
 
 #include <Zycore/Status.h>
 #include <Zycore/Types.h>
@@ -33,6 +34,7 @@
 #include <cstdint>
 #include <format>
 #include <iterator>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string>
@@ -372,6 +374,107 @@ namespace monad::vm::compiler::native
                    handler->entry == target && handler->resume > offset &&
                    handler->resume < end;
         }
+
+        // Whether the instruction at `offset` is `mnemonic` to the error label.
+        bool branches_to_error(
+            VerifierInput const &input, size_t const offset, Decoded const &d,
+            ZydisMnemonic const mnemonic)
+        {
+            return d.instruction.mnemonic == mnemonic &&
+                   d.operands[0].type == ZYDIS_OPERAND_TYPE_IMMEDIATE &&
+                   d.operands[0].imm.is_relative &&
+                   branch_target(input, offset, d) == input.error_label;
+        }
+
+        // Whether `d` is `sub qword ptr [rbx + gas_remaining], gas`.
+        bool is_gas_charge(Decoded const &d, int64_t const gas)
+        {
+            ZydisDecodedOperand const &dst = d.operands[0];
+            ZydisDecodedOperand const &src = d.operands[1];
+            return d.instruction.mnemonic == ZYDIS_MNEMONIC_SUB &&
+                   dst.type == ZYDIS_OPERAND_TYPE_MEMORY && dst.size == 64 &&
+                   dst.mem.base == ZYDIS_REGISTER_RBX &&
+                   dst.mem.index == ZYDIS_REGISTER_NONE &&
+                   dst.mem.segment == ZYDIS_REGISTER_DS &&
+                   dst.mem.disp.value ==
+                       int64_t{runtime::context_offset_gas_remaining} &&
+                   src.type == ZYDIS_OPERAND_TYPE_IMMEDIATE &&
+                   src.imm.value.s == gas;
+        }
+
+        void check_gas(
+            VerifierInput const &input, ZydisDecoder const &decoder,
+            size_t const index)
+        {
+            VerifierBlock const &block = input.blocks[index];
+            size_t const end = block_end(input, index);
+            size_t offset = block.native_offset;
+            size_t next = offset;
+            Decoded d;
+            auto const advance = [&] {
+                if (next >= end) {
+                    fail(
+                        input,
+                        offset,
+                        std::format(
+                            "block 0x{:x} ends before its gas check",
+                            block.evm_offset));
+                }
+                offset = next;
+                MONAD_ASSERT(
+                    ZYAN_SUCCESS(decode(decoder, input.code, offset, d)));
+                next = offset + d.instruction.length;
+            };
+
+            if (!block.static_gas) {
+                advance();
+                if (!branches_to_error(input, offset, d, ZYDIS_MNEMONIC_JMP)) {
+                    fail(
+                        input,
+                        offset,
+                        "block with no recorded gas does not start with `jmp` "
+                        "to the error label");
+                }
+                return;
+            }
+            int64_t const gas = *block.static_gas;
+            if (gas == 0) {
+                return;
+            }
+
+            advance();
+            while (d.instruction.mnemonic == ZYDIS_MNEMONIC_CMP &&
+                   d.operands[0].type == ZYDIS_OPERAND_TYPE_MEMORY &&
+                   d.operands[0].mem.base == ZYDIS_REGISTER_RSP) {
+                advance();
+                if (!branches_to_error(input, offset, d, ZYDIS_MNEMONIC_JB) &&
+                    !branches_to_error(input, offset, d, ZYDIS_MNEMONIC_JNBE)) {
+                    fail(
+                        input,
+                        offset,
+                        "stack bound check is not followed by `jb` or `ja` to "
+                        "the error label");
+                }
+                advance();
+            }
+            if (gas > std::numeric_limits<int32_t>::max() &&
+                branches_to_error(input, offset, d, ZYDIS_MNEMONIC_JMP)) {
+                return;
+            }
+            if (!is_gas_charge(d, gas)) {
+                fail(
+                    input,
+                    offset,
+                    std::format("expected the block's gas charge of {}", gas));
+            }
+            advance();
+            if (!branches_to_error(input, offset, d, ZYDIS_MNEMONIC_JL)) {
+                fail(
+                    input,
+                    offset,
+                    "gas charge is not followed by `jl` to the error label");
+            }
+        }
     }
 
     void verify_native_code(VerifierInput const &input)
@@ -620,6 +723,14 @@ namespace monad::vm::compiler::native
                         "branch to 0x{:x} ({}) is not an allowed target",
                         branch.target,
                         describe_location(input, branch.target)));
+            }
+        }
+
+        if (std::ranges::any_of(input.blocks, [](VerifierBlock const &b) {
+                return b.static_gas.has_value();
+            })) {
+            for (size_t i = 0; i < input.blocks.size(); ++i) {
+                check_gas(input, decoder, i);
             }
         }
     }

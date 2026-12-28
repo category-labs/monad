@@ -1109,6 +1109,12 @@ namespace monad::vm::compiler::native
 
     void Emitter::gas_decrement_and_check(int64_t const gas)
     {
+#ifdef MONAD_COMPILER_TESTING
+        // Tracing calls the runtime before the charge.
+        if (!runtime_debug_trace_ && !verifier_blocks_.empty()) {
+            verifier_blocks_.back().static_gas = gas;
+        }
+#endif
         if (gas) {
             gas_decrement_no_check(gas);
             as_.jl(error_label_);
@@ -1389,10 +1395,6 @@ namespace monad::vm::compiler::native
         if (stack_.did_max_delta_increase()) {
             as_.cmp(size_mem, 1024 - max_delta);
             as_.ja(error_label_);
-        }
-
-        if (it != jump_dests_.end()) {
-            runtime_store_input_stack(b.offset);
         }
 
         return true;

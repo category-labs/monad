@@ -26,6 +26,9 @@ namespace monad::vm::compiler::native
         uint32_t native_offset;
         uint32_t evm_offset;
         bool is_jump_dest{false};
+        // The charge at the start of the block, unset if the block can't be
+        // entered. If no block has it set, the gas check is skipped.
+        std::optional<int64_t> static_gas{};
     };
 
     struct VerifierCall
@@ -63,7 +66,7 @@ namespace monad::vm::compiler::native
 
     // Decodes every instruction in `input.code` and aborts with a report on
     // the first one that fails a check. Calls and handler jumps must match
-    // their records one for one, and direct branches may enter a block only at
-    // its start.
+    // their records one for one, direct branches may enter a block only at its
+    // start, and only stack bound checks may come before a block's gas check.
     void verify_native_code(VerifierInput const &input);
 }

@@ -13,15 +13,29 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+#include <category/vm/compiler/ir/basic_blocks.hpp>
+#include <category/vm/compiler/ir/x86.hpp>
+#include <category/vm/compiler/ir/x86/types.hpp>
 #include <category/vm/compiler/ir/x86/verifier.hpp>
+#include <category/vm/evm/opcodes.hpp>
+#include <category/vm/evm/revision.hpp>
+#include <category/vm/evm/traits.hpp>
+#include <category/vm/utils/debug.hpp>
+
+#include <asmjit/core/jit_runtime.h>
 
 #include <gtest/gtest.h>
 
 #include <array>
 #include <bit>
 #include <cstdint>
+#include <limits>
+#include <memory>
 #include <span>
+#include <utility>
 
+using namespace monad;
+using namespace monad::vm::compiler;
 using namespace monad::vm::compiler::native;
 
 TEST(Verifier, accepts_decodable_code)
@@ -1247,4 +1261,608 @@ TEST(VerifierDeathTest, rejects_blocks_out_of_order)
     EXPECT_DEATH(
         verify_native_code({.code = code, .blocks = blocks, .blocks_end = 2}),
         "block starts recorded out of order");
+}
+
+TEST(Verifier, accepts_gas_check)
+{
+    // sub [rbx+8], 5; jl to the error label; ret; error label: ret
+    std::array<uint8_t, 9> const code{
+        0x48, 0x83, 0x6b, 0x08, 0x05, 0x7c, 0x01, 0xc3, 0xc3};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0, .static_gas = 5}}};
+    verify_native_code(
+        {.code = code, .blocks = blocks, .blocks_end = 8, .error_label = 8});
+}
+
+TEST(Verifier, accepts_largest_imm32_gas_charge)
+{
+    // sub [rbx+8], INT32_MAX; jl to the error label; ret; error label: ret
+    std::array<uint8_t, 12> const code{
+        0x48, 0x81, 0x6b, 0x08, 0xff, 0xff, 0xff, 0x7f, 0x7c, 0x01, 0xc3, 0xc3};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0,
+          .evm_offset = 0,
+          .static_gas = std::numeric_limits<int32_t>::max()}}};
+    verify_native_code(
+        {.code = code, .blocks = blocks, .blocks_end = 11, .error_label = 11});
+}
+
+TEST(Verifier, accepts_stack_bound_checks_before_gas_check)
+{
+    // cmp [rsp+48], 2; jb to the error label; cmp [rsp+48], 127; ja to the
+    // error label; sub [rbx+8], 5; jl to the error label; ret; error label: ret
+    std::array<uint8_t, 25> const code{0x48, 0x83, 0x7c, 0x24, 0x30, 0x02, 0x72,
+                                       0x10, 0x48, 0x83, 0x7c, 0x24, 0x30, 0x7f,
+                                       0x77, 0x08, 0x48, 0x83, 0x6b, 0x08, 0x05,
+                                       0x7c, 0x01, 0xc3, 0xc3};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0, .static_gas = 5}}};
+    verify_native_code(
+        {.code = code, .blocks = blocks, .blocks_end = 24, .error_label = 24});
+}
+
+TEST(Verifier, accepts_error_jump_for_gas_over_int32_max)
+{
+    // jmp to the error label; ret; error label: ret
+    std::array<uint8_t, 4> const code{0xeb, 0x01, 0xc3, 0xc3};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0,
+          .evm_offset = 0,
+          .static_gas = int64_t{std::numeric_limits<int32_t>::max()} + 1}}};
+    verify_native_code(
+        {.code = code, .blocks = blocks, .blocks_end = 3, .error_label = 3});
+}
+
+TEST(Verifier, accepts_block_with_zero_gas)
+{
+    // ret
+    std::array<uint8_t, 1> const code{0xc3};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0, .static_gas = 0}}};
+    verify_native_code({.code = code, .blocks = blocks, .blocks_end = 1});
+}
+
+TEST(Verifier, accepts_block_that_cannot_be_entered)
+{
+    // jmp to the error label; block 1: ret; error label: ret
+    std::array<uint8_t, 4> const code{0xeb, 0x01, 0xc3, 0xc3};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 2, .evm_offset = 1, .static_gas = 0}}};
+    verify_native_code(
+        {.code = code, .blocks = blocks, .blocks_end = 3, .error_label = 3});
+}
+
+TEST(VerifierDeathTest, rejects_call_before_gas_check)
+{
+    // call rel32; sub [rbx+8], 5; jl to the error label; ret; error label: ret
+    std::array<uint8_t, 15> const code{
+        0x40,
+        0xe8,
+        0x00,
+        0x10,
+        0x00,
+        0x00,
+        0x48,
+        0x83,
+        0x6b,
+        0x08,
+        0x05,
+        0x7c,
+        0x01,
+        0xc3,
+        0xc3};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0, .static_gas = 5}}};
+    std::array<VerifierCall, 1> const calls{
+        {{.native_offset = 0,
+          .target = std::bit_cast<uint64_t>(code.data()) + 6 + 0x1000}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code,
+             .blocks = blocks,
+             .blocks_end = 14,
+             .calls = calls,
+             .error_label = 14}),
+        "native offset 0x0, EVM block 0x0: expected the block's gas charge of "
+        "5");
+}
+
+TEST(VerifierDeathTest, rejects_store_before_gas_check)
+{
+    // mov qword [rsp+48], 0; jb to the error label; sub [rbx+8], 5; jl to the
+    // error label; ret; error label: ret
+    std::array<uint8_t, 20> const code{0x48, 0xc7, 0x44, 0x24, 0x30, 0x00, 0x00,
+                                       0x00, 0x00, 0x72, 0x08, 0x48, 0x83, 0x6b,
+                                       0x08, 0x05, 0x7c, 0x01, 0xc3, 0xc3};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0, .static_gas = 5}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code,
+             .blocks = blocks,
+             .blocks_end = 19,
+             .error_label = 19}),
+        "native offset 0x0, EVM block 0x0: expected the block's gas charge of "
+        "5");
+}
+
+TEST(VerifierDeathTest, rejects_jump_over_gas_check)
+{
+    // jmp to the first ret; sub [rbx+8], 5; jl to the error label; ret; error
+    // label: ret
+    std::array<uint8_t, 11> const code{
+        0xeb, 0x07, 0x48, 0x83, 0x6b, 0x08, 0x05, 0x7c, 0x01, 0xc3, 0xc3};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0, .static_gas = 5}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code,
+             .blocks = blocks,
+             .blocks_end = 10,
+             .error_label = 10}),
+        "native offset 0x0, EVM block 0x0: expected the block's gas charge of "
+        "5");
+}
+
+TEST(VerifierDeathTest, rejects_wrong_gas_amount)
+{
+    // sub [rbx+8], 5; jl to the error label; ret; error label: ret
+    std::array<uint8_t, 9> const code{
+        0x48, 0x83, 0x6b, 0x08, 0x05, 0x7c, 0x01, 0xc3, 0xc3};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0, .static_gas = 6}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code,
+             .blocks = blocks,
+             .blocks_end = 8,
+             .error_label = 8}),
+        "native offset 0x0, EVM block 0x0: expected the block's gas charge of "
+        "6");
+}
+
+TEST(VerifierDeathTest, rejects_gas_charge_at_other_offset)
+{
+    // sub [rbx+16], 5; jl to the error label; ret; error label: ret
+    std::array<uint8_t, 9> const code{
+        0x48, 0x83, 0x6b, 0x10, 0x05, 0x7c, 0x01, 0xc3, 0xc3};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0, .static_gas = 5}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code,
+             .blocks = blocks,
+             .blocks_end = 8,
+             .error_label = 8}),
+        "native offset 0x0, EVM block 0x0: expected the block's gas charge of "
+        "5");
+}
+
+TEST(VerifierDeathTest, rejects_gas_charge_on_other_base)
+{
+    // sub [rax+8], 5; jl to the error label; ret; error label: ret
+    std::array<uint8_t, 9> const code{
+        0x48, 0x83, 0x68, 0x08, 0x05, 0x7c, 0x01, 0xc3, 0xc3};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0, .static_gas = 5}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code,
+             .blocks = blocks,
+             .blocks_end = 8,
+             .error_label = 8}),
+        "native offset 0x0, EVM block 0x0: expected the block's gas charge of "
+        "5");
+}
+
+TEST(VerifierDeathTest, rejects_gas_charge_with_index)
+{
+    // sub [rbx+rcx+8], 5; jl to the error label; ret; error label: ret
+    std::array<uint8_t, 10> const code{
+        0x48, 0x83, 0x6c, 0x0b, 0x08, 0x05, 0x7c, 0x01, 0xc3, 0xc3};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0, .static_gas = 5}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code,
+             .blocks = blocks,
+             .blocks_end = 9,
+             .error_label = 9}),
+        "native offset 0x0, EVM block 0x0: expected the block's gas charge of "
+        "5");
+}
+
+TEST(VerifierDeathTest, rejects_gas_charge_with_segment)
+{
+    // sub fs:[rbx+8], 5; jl to the error label; ret; error label: ret
+    std::array<uint8_t, 10> const code{
+        0x64, 0x48, 0x83, 0x6b, 0x08, 0x05, 0x7c, 0x01, 0xc3, 0xc3};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0, .static_gas = 5}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code,
+             .blocks = blocks,
+             .blocks_end = 9,
+             .error_label = 9}),
+        "native offset 0x0, EVM block 0x0: expected the block's gas charge of "
+        "5");
+}
+
+TEST(VerifierDeathTest, rejects_32_bit_gas_charge)
+{
+    // sub dword [rbx+8], 5; jl to the error label; ret; error label: ret
+    std::array<uint8_t, 8> const code{
+        0x83, 0x6b, 0x08, 0x05, 0x7c, 0x01, 0xc3, 0xc3};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0, .static_gas = 5}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code,
+             .blocks = blocks,
+             .blocks_end = 7,
+             .error_label = 7}),
+        "native offset 0x0, EVM block 0x0: expected the block's gas charge of "
+        "5");
+}
+
+TEST(VerifierDeathTest, rejects_gas_charge_from_register)
+{
+    // sub [rbx+8], rax; jl to the error label; ret; error label: ret
+    std::array<uint8_t, 8> const code{
+        0x48, 0x29, 0x43, 0x08, 0x7c, 0x01, 0xc3, 0xc3};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0, .static_gas = 5}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code,
+             .blocks = blocks,
+             .blocks_end = 7,
+             .error_label = 7}),
+        "native offset 0x0, EVM block 0x0: expected the block's gas charge of "
+        "5");
+}
+
+TEST(VerifierDeathTest, rejects_add_instead_of_gas_charge)
+{
+    // add [rbx+8], 5; jl to the error label; ret; error label: ret
+    std::array<uint8_t, 9> const code{
+        0x48, 0x83, 0x43, 0x08, 0x05, 0x7c, 0x01, 0xc3, 0xc3};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0, .static_gas = 5}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code,
+             .blocks = blocks,
+             .blocks_end = 8,
+             .error_label = 8}),
+        "native offset 0x0, EVM block 0x0: expected the block's gas charge of "
+        "5");
+}
+
+TEST(VerifierDeathTest, rejects_gas_charge_without_branch)
+{
+    // sub [rbx+8], 5; ret; error label: ret
+    std::array<uint8_t, 7> const code{0x48, 0x83, 0x6b, 0x08, 0x05, 0xc3, 0xc3};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0, .static_gas = 5}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code,
+             .blocks = blocks,
+             .blocks_end = 6,
+             .error_label = 6}),
+        "native offset 0x5, EVM block 0x0: gas charge is not followed by `jl` "
+        "to the error label");
+}
+
+TEST(VerifierDeathTest, rejects_gas_charge_with_other_condition)
+{
+    // sub [rbx+8], 5; js to the error label; ret; error label: ret
+    std::array<uint8_t, 9> const code{
+        0x48, 0x83, 0x6b, 0x08, 0x05, 0x78, 0x01, 0xc3, 0xc3};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0, .static_gas = 5}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code,
+             .blocks = blocks,
+             .blocks_end = 8,
+             .error_label = 8}),
+        "native offset 0x5, EVM block 0x0: gas charge is not followed by `jl` "
+        "to the error label");
+}
+
+TEST(VerifierDeathTest, rejects_gas_check_branching_to_epilogue)
+{
+    // sub [rbx+8], 5; jl to the epilogue; ret; error label: ret; epilogue: ret
+    std::array<uint8_t, 10> const code{
+        0x48, 0x83, 0x6b, 0x08, 0x05, 0x7c, 0x02, 0xc3, 0xc3, 0xc3};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0, .static_gas = 5}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code,
+             .blocks = blocks,
+             .blocks_end = 8,
+             .error_label = 8,
+             .epilogue = 9}),
+        "native offset 0x5, EVM block 0x0: gas charge is not followed by `jl` "
+        "to the error label");
+}
+
+TEST(VerifierDeathTest, rejects_stack_bound_check_branching_to_epilogue)
+{
+    // cmp [rsp+48], 2; jb to the epilogue; sub [rbx+8], 5; jl to the error
+    // label; ret; error label: ret; epilogue: ret
+    std::array<uint8_t, 18> const code{
+        0x48,
+        0x83,
+        0x7c,
+        0x24,
+        0x30,
+        0x02,
+        0x72,
+        0x09,
+        0x48,
+        0x83,
+        0x6b,
+        0x08,
+        0x05,
+        0x7c,
+        0x01,
+        0xc3,
+        0xc3,
+        0xc3};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0, .static_gas = 5}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code,
+             .blocks = blocks,
+             .blocks_end = 16,
+             .error_label = 16,
+             .epilogue = 17}),
+        "native offset 0x6, EVM block 0x0: stack bound check is not followed "
+        "by `jb` or `ja` to the error label");
+}
+
+TEST(VerifierDeathTest, rejects_stack_bound_check_with_other_condition)
+{
+    // cmp [rsp+48], 2; jz to the error label; sub [rbx+8], 5; jl to the error
+    // label; ret; error label: ret
+    std::array<uint8_t, 17> const code{
+        0x48,
+        0x83,
+        0x7c,
+        0x24,
+        0x30,
+        0x02,
+        0x74,
+        0x08,
+        0x48,
+        0x83,
+        0x6b,
+        0x08,
+        0x05,
+        0x7c,
+        0x01,
+        0xc3,
+        0xc3};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0, .static_gas = 5}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code,
+             .blocks = blocks,
+             .blocks_end = 16,
+             .error_label = 16}),
+        "native offset 0x6, EVM block 0x0: stack bound check is not followed "
+        "by `jb` or `ja` to the error label");
+}
+
+TEST(VerifierDeathTest, rejects_other_compare_before_gas_check)
+{
+    // cmp [rax+48], 2; jb to the error label; sub [rbx+8], 5; jl to the error
+    // label; ret; error label: ret
+    std::array<uint8_t, 16> const code{
+        0x48,
+        0x83,
+        0x78,
+        0x30,
+        0x02,
+        0x72,
+        0x08,
+        0x48,
+        0x83,
+        0x6b,
+        0x08,
+        0x05,
+        0x7c,
+        0x01,
+        0xc3,
+        0xc3};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0, .static_gas = 5}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code,
+             .blocks = blocks,
+             .blocks_end = 15,
+             .error_label = 15}),
+        "native offset 0x0, EVM block 0x0: expected the block's gas charge of "
+        "5");
+}
+
+TEST(VerifierDeathTest, rejects_error_jump_for_gas_that_fits_int32)
+{
+    // jmp to the error label; ret; error label: ret
+    std::array<uint8_t, 4> const code{0xeb, 0x01, 0xc3, 0xc3};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0,
+          .evm_offset = 0,
+          .static_gas = std::numeric_limits<int32_t>::max()}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code,
+             .blocks = blocks,
+             .blocks_end = 3,
+             .error_label = 3}),
+        "native offset 0x0, EVM block 0x0: expected the block's gas charge of "
+        "2147483647");
+}
+
+TEST(VerifierDeathTest, rejects_jl_for_gas_over_int32_max)
+{
+    // jl to the error label; ret; error label: ret
+    std::array<uint8_t, 4> const code{0x7c, 0x01, 0xc3, 0xc3};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0,
+          .evm_offset = 0,
+          .static_gas = int64_t{std::numeric_limits<int32_t>::max()} + 1}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code,
+             .blocks = blocks,
+             .blocks_end = 3,
+             .error_label = 3}),
+        "native offset 0x0, EVM block 0x0: expected the block's gas charge of "
+        "2147483648");
+}
+
+TEST(VerifierDeathTest, rejects_block_ending_before_gas_charge)
+{
+    // cmp [rsp+48], 2; jb to the error label; block 1: ret; error label: ret
+    std::array<uint8_t, 10> const code{
+        0x48, 0x83, 0x7c, 0x24, 0x30, 0x02, 0x72, 0x01, 0xc3, 0xc3};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0, .static_gas = 5},
+         {.native_offset = 8, .evm_offset = 1, .static_gas = 0}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code,
+             .blocks = blocks,
+             .blocks_end = 9,
+             .error_label = 9}),
+        "native offset 0x6, EVM block 0x0: block 0x0 ends before its gas "
+        "check");
+}
+
+TEST(VerifierDeathTest, rejects_gas_check_split_across_blocks)
+{
+    // sub [rbx+8], 5; block 1: jl to the error label; ret; error label: ret
+    std::array<uint8_t, 9> const code{
+        0x48, 0x83, 0x6b, 0x08, 0x05, 0x7c, 0x01, 0xc3, 0xc3};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0, .static_gas = 5},
+         {.native_offset = 5, .evm_offset = 1, .static_gas = 0}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code,
+             .blocks = blocks,
+             .blocks_end = 8,
+             .error_label = 8}),
+        "native offset 0x0, EVM block 0x0: block 0x0 ends before its gas "
+        "check");
+}
+
+TEST(VerifierDeathTest, rejects_empty_block_with_gas)
+{
+    // blocks 0 and 1: sub [rbx+8], 5; jl to the error label; ret; error label:
+    // ret
+    std::array<uint8_t, 9> const code{
+        0x48, 0x83, 0x6b, 0x08, 0x05, 0x7c, 0x01, 0xc3, 0xc3};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0, .static_gas = 5},
+         {.native_offset = 0, .evm_offset = 1, .static_gas = 5}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code,
+             .blocks = blocks,
+             .blocks_end = 8,
+             .error_label = 8}),
+        "native offset 0x0, EVM block 0x1: block 0x0 ends before its gas "
+        "check");
+}
+
+TEST(VerifierDeathTest, rejects_later_block_without_gas_check)
+{
+    // sub [rbx+8], 5; jl to the error label; block 1: ret; error label: ret
+    std::array<uint8_t, 9> const code{
+        0x48, 0x83, 0x6b, 0x08, 0x05, 0x7c, 0x01, 0xc3, 0xc3};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0, .static_gas = 5},
+         {.native_offset = 7, .evm_offset = 1, .static_gas = 5}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code,
+             .blocks = blocks,
+             .blocks_end = 8,
+             .error_label = 8}),
+        "native offset 0x7, EVM block 0x1: expected the block's gas charge of "
+        "5");
+}
+
+TEST(VerifierDeathTest, rejects_enterable_block_with_no_recorded_gas)
+{
+    // sub [rbx+8], 5; jl to the error label; block 1: ret; error label: ret
+    std::array<uint8_t, 9> const code{
+        0x48, 0x83, 0x6b, 0x08, 0x05, 0x7c, 0x01, 0xc3, 0xc3};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0, .static_gas = 5},
+         {.native_offset = 7, .evm_offset = 1}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code,
+             .blocks = blocks,
+             .blocks_end = 8,
+             .error_label = 8}),
+        "native offset 0x7, EVM block 0x1: block with no recorded gas does not "
+        "start with `jmp` to the error label");
+}
+
+TEST(VerifierDeathTest, rejects_jl_in_block_with_no_recorded_gas)
+{
+    // ret; block 1: jl to the error label; ret; error label: ret
+    std::array<uint8_t, 5> const code{0xc3, 0x7c, 0x01, 0xc3, 0xc3};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0, .static_gas = 0},
+         {.native_offset = 1, .evm_offset = 1}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code,
+             .blocks = blocks,
+             .blocks_end = 4,
+             .error_label = 4}),
+        "native offset 0x1, EVM block 0x1: block with no recorded gas does not "
+        "start with `jmp` to the error label");
+}
+
+TEST(Verifier, accepts_compiled_input_stack_store)
+{
+    // The first block has no body, so the store's `jz` lands on the next
+    // block's start, which the branch rules must accept.
+    auto const ir =
+        basic_blocks::BasicBlocksIR::unsafe_from({JUMPDEST, JUMPDEST, STOP});
+    bool const was_fuzzing =
+        std::exchange(vm::utils::is_fuzzing_monad_vm, true);
+    auto const native =
+        compile_basic_blocks<EvmTraits<EvmRevision::LatestStable>>(
+            std::make_shared<asmjit::JitRuntime>(), ir);
+    vm::utils::is_fuzzing_monad_vm = was_fuzzing;
+    EXPECT_NE(native->entrypoint(), nullptr);
+}
+
+TEST(Verifier, accepts_compiled_runtime_debug_trace)
+{
+    // The literal keeps the read-only data non-empty, which tracing relies on.
+    auto const ir = basic_blocks::BasicBlocksIR::unsafe_from(
+        {JUMPDEST, PUSH1, 1, JUMPDEST, STOP});
+    CompilerConfig config{};
+    config.runtime_debug_trace = true;
+    auto const native =
+        compile_basic_blocks<EvmTraits<EvmRevision::LatestStable>>(
+            std::make_shared<asmjit::JitRuntime>(), ir, config);
+    EXPECT_NE(native->entrypoint(), nullptr);
 }

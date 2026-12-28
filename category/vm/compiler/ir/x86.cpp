@@ -482,6 +482,9 @@ namespace monad::vm::compiler::native
             if (can_enter_block) {
                 int64_t const base_gas = block_base_gas(block);
                 emit_gas_decrement(emit, ir, block, base_gas);
+                if (ir.jump_dests().contains(block.offset)) {
+                    emit.runtime_store_input_stack(block.offset);
+                }
                 emit_instrs<traits>(
                     emit, block, base_gas, max_native_size, config);
                 emit_terminator<traits>(emit, ir, block);

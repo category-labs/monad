@@ -50,7 +50,7 @@ ZisK enters through a Rust guest backed by `ziskos`.
   Cargo reads this configuration when invoked from a backend directory.
 - For ZisK, install `cargo-zisk` and `ziskemu` using
   [ziskup](https://github.com/0xPolygonHermez/zisk). The guest pins `ziskos`
-  to **v1.4.0-alpha** in [Cargo.toml](zisk/Cargo.toml); use matching tools.
+  to **v1.5.0-alpha** in [Cargo.toml](zisk/Cargo.toml); use matching tools.
 
 Start each section's commands from the repository root unless stated otherwise.
 

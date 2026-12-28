@@ -27,7 +27,7 @@
 #include <cstring>
 
 // Each backend's keccak.cpp defines the guest's two digests from the
-// templates below: monad_keccak256 (category/crypto/keccak.h), which reuses
+// templates below: monad_keccak256 (category/crypto/keccak.h), which may reuse
 // Keccak-f results across digests, and this one, which makes no table lookups
 // or inserts. Used for bytecode.
 void monad_keccak256_nomemo(
@@ -64,7 +64,8 @@ static_assert(
 
 constexpr size_t KECCAKF_MEMO_ENTRIES = size_t{1} << 18;
 
-// A backend supplies the permutation and its executor's side of the memo:
+// A backend supplies the permutation and, for KeccakMemo only, its executor's
+// side of the memo:
 //
 //   static void keccakf(uint64_t state[25]);
 //     Keccak-f[1600] on `state`, in place.

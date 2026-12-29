@@ -28,6 +28,7 @@
 
 #include <array>
 #include <bit>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <memory>
@@ -37,6 +38,18 @@
 using namespace monad;
 using namespace monad::vm::compiler;
 using namespace monad::vm::compiler::native;
+
+namespace
+{
+    // Code followed by its jump table. Tests pad `code` with `nop`s to a
+    // multiple of 4, so the table starts right after it.
+    template <size_t N, size_t M>
+    struct CodeWithTable
+    {
+        std::array<uint8_t, N> code;
+        std::array<int32_t, M> table;
+    };
+}
 
 TEST(Verifier, accepts_decodable_code)
 {
@@ -1864,5 +1877,2657 @@ TEST(Verifier, accepts_compiled_runtime_debug_trace)
     auto const native =
         compile_basic_blocks<EvmTraits<EvmRevision::LatestStable>>(
             std::make_shared<asmjit::JitRuntime>(), ir, config);
+    EXPECT_NE(native->entrypoint(), nullptr);
+}
+
+TEST(Verifier, accepts_register_form_jump)
+{
+    // cmp r12, 2; jnb error; or r13, r14; or r13, r15; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<32, 2> const image{
+        {0x49, 0x83, 0xfc, 0x02, 0x73, 0x19, 0x4d, 0x09, 0xf5, 0x4d, 0x09,
+         0xfd, 0x75, 0x11, 0x48, 0x8d, 0x05, 0x0b, 0x00, 0x00, 0x00, 0x4a,
+         0x63, 0x0c, 0xa0, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3},
+        {-1, -2}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 30, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 28}}};
+    verify_native_code(
+        {.code = image.code,
+         .blocks = blocks,
+         .blocks_end = 31,
+         .error_label = 31,
+         .indirect_jumps = jumps,
+         .jump_table = image.table});
+}
+
+TEST(Verifier, accepts_register_form_jump_with_rdx_index)
+{
+    // cmp rdx, 2; jnb error; or rcx, rsi; or rcx, rdi; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rax + rdx*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<32, 2> const image{
+        {0x48, 0x83, 0xfa, 0x02, 0x73, 0x19, 0x48, 0x09, 0xf1, 0x48, 0x09,
+         0xf9, 0x75, 0x11, 0x48, 0x8d, 0x05, 0x0b, 0x00, 0x00, 0x00, 0x48,
+         0x63, 0x0c, 0x90, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3},
+        {-1, -2}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 30, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 28}}};
+    verify_native_code(
+        {.code = image.code,
+         .blocks = blocks,
+         .blocks_end = 31,
+         .error_label = 31,
+         .indirect_jumps = jumps,
+         .jump_table = image.table});
+}
+
+TEST(Verifier, accepts_jump_table_with_imm32_size)
+{
+    // cmp r12, 128; jnb error; or r13, r14; or r13, r15; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<36, 128> image{
+        {0x49, 0x81, 0xfc, 0x80, 0x00, 0x00, 0x00, 0x73, 0x19,
+         0x4d, 0x09, 0xf5, 0x4d, 0x09, 0xfd, 0x75, 0x11, 0x48,
+         0x8d, 0x05, 0x0c, 0x00, 0x00, 0x00, 0x4a, 0x63, 0x0c,
+         0xa0, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3, 0x90},
+        {}};
+    image.table.fill(-2);
+    image.table[1] = -3;
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 33, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 31}}};
+    verify_native_code(
+        {.code = image.code,
+         .blocks = blocks,
+         .blocks_end = 34,
+         .error_label = 34,
+         .indirect_jumps = jumps,
+         .jump_table = image.table});
+}
+
+TEST(Verifier, accepts_memory_form_jump)
+{
+    // mov rcx, qword ptr [rbp + 0x10]; cmp rcx, 2; jnb error;
+    // mov rdx, qword ptr [rbp + 0x18]; or rdx, qword ptr [rbp + 0x20];
+    // or rdx, qword ptr [rbp + 0x28]; jnz error; lea rax, [rip + table];
+    // movsxd rcx, dword ptr [rax + rcx*4]; add rax, rcx; jmp rax;
+    // jumpdest: ret; error: ret
+    CodeWithTable<44, 2> const image{
+        {0x48, 0x8b, 0x4d, 0x10, 0x48, 0x83, 0xf9, 0x02, 0x73, 0x1f, 0x48,
+         0x8b, 0x55, 0x18, 0x48, 0x0b, 0x55, 0x20, 0x48, 0x0b, 0x55, 0x28,
+         0x75, 0x11, 0x48, 0x8d, 0x05, 0x0d, 0x00, 0x00, 0x00, 0x48, 0x63,
+         0x0c, 0x88, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3, 0x66, 0x90},
+        {-3, -4}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 40, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 38}}};
+    verify_native_code(
+        {.code = image.code,
+         .blocks = blocks,
+         .blocks_end = 41,
+         .error_label = 41,
+         .indirect_jumps = jumps,
+         .jump_table = image.table});
+}
+
+TEST(Verifier, accepts_memory_form_jump_from_rsp)
+{
+    // mov rcx, qword ptr [rsp + 0x10]; cmp rcx, 2; jnb error;
+    // mov rdx, qword ptr [rsp + 0x18]; or rdx, qword ptr [rsp + 0x20];
+    // or rdx, qword ptr [rsp + 0x28]; jnz error; lea rax, [rip + table];
+    // movsxd rcx, dword ptr [rax + rcx*4]; add rax, rcx; jmp rax;
+    // jumpdest: ret; error: ret
+    CodeWithTable<48, 2> const image{
+        {0x48, 0x8b, 0x4c, 0x24, 0x10, 0x48, 0x83, 0xf9, 0x02, 0x73,
+         0x22, 0x48, 0x8b, 0x54, 0x24, 0x18, 0x48, 0x0b, 0x54, 0x24,
+         0x20, 0x48, 0x0b, 0x54, 0x24, 0x28, 0x75, 0x11, 0x48, 0x8d,
+         0x05, 0x0d, 0x00, 0x00, 0x00, 0x48, 0x63, 0x0c, 0x88, 0x48,
+         0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3, 0x66, 0x90},
+        {-3, -4}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 44, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 42}}};
+    verify_native_code(
+        {.code = image.code,
+         .blocks = blocks,
+         .blocks_end = 45,
+         .error_label = 45,
+         .indirect_jumps = jumps,
+         .jump_table = image.table});
+}
+
+TEST(Verifier, accepts_two_jumps_sharing_table)
+{
+    // cmp r12, 3; jnb error; or r13, r14; or r13, r15; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; cmp r8, 3; jnb error; or r9, r10; or r9, r11;
+    // jnz error; lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r8*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<64, 3> const image{
+        {0x49, 0x83, 0xfc, 0x03, 0x73, 0x37, 0x4d, 0x09, 0xf5, 0x4d, 0x09,
+         0xfd, 0x75, 0x2f, 0x48, 0x8d, 0x05, 0x2b, 0x00, 0x00, 0x00, 0x4a,
+         0x63, 0x0c, 0xa0, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0x49, 0x83, 0xf8,
+         0x03, 0x73, 0x19, 0x4d, 0x09, 0xd1, 0x4d, 0x09, 0xd9, 0x75, 0x11,
+         0x48, 0x8d, 0x05, 0x0d, 0x00, 0x00, 0x00, 0x4a, 0x63, 0x0c, 0x80,
+         0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3, 0x66, 0x90},
+        {-3, -3, -4}};
+    std::array<VerifierBlock, 3> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 30, .evm_offset = 1},
+         {.native_offset = 60, .evm_offset = 2, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 2> const jumps{
+        {{.start = 0, .jump = 28}, {.start = 30, .jump = 58}}};
+    verify_native_code(
+        {.code = image.code,
+         .blocks = blocks,
+         .blocks_end = 61,
+         .error_label = 61,
+         .indirect_jumps = jumps,
+         .jump_table = image.table});
+}
+
+TEST(Verifier, accepts_branch_to_jump_table_sequence_start)
+{
+    // jz to the sequence; cmp r12, 2; jnb error; or r13, r14; or r13, r15;
+    // jnz error; lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<36, 2> const image{
+        {0x74, 0x00, 0x49, 0x83, 0xfc, 0x02, 0x73, 0x19, 0x4d,
+         0x09, 0xf5, 0x4d, 0x09, 0xfd, 0x75, 0x11, 0x48, 0x8d,
+         0x05, 0x0d, 0x00, 0x00, 0x00, 0x4a, 0x63, 0x0c, 0xa0,
+         0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3, 0x66, 0x90},
+        {-3, -4}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 32, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 2, .jump = 30}}};
+    verify_native_code(
+        {.code = image.code,
+         .blocks = blocks,
+         .blocks_end = 33,
+         .error_label = 33,
+         .indirect_jumps = jumps,
+         .jump_table = image.table});
+}
+
+TEST(Verifier, accepts_branch_past_indirect_jump)
+{
+    // jz past the jmp; cmp r12, 2; jnb error; or r13, r14; or r13, r15;
+    // jnz error; lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; after: ret; jumpdest: ret; error: ret
+    CodeWithTable<36, 2> const image{
+        {0x74, 0x1e, 0x49, 0x83, 0xfc, 0x02, 0x73, 0x1a, 0x4d,
+         0x09, 0xf5, 0x4d, 0x09, 0xfd, 0x75, 0x12, 0x48, 0x8d,
+         0x05, 0x0d, 0x00, 0x00, 0x00, 0x4a, 0x63, 0x0c, 0xa0,
+         0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3, 0xc3, 0x90},
+        {-2, -3}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 33, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 2, .jump = 30}}};
+    verify_native_code(
+        {.code = image.code,
+         .blocks = blocks,
+         .blocks_end = 34,
+         .error_label = 34,
+         .indirect_jumps = jumps,
+         .jump_table = image.table});
+}
+
+TEST(VerifierDeathTest, rejects_unrecorded_indirect_jump)
+{
+    // jmp rax
+    std::array<uint8_t, 2> const code{0xff, 0xe0};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0}}};
+    EXPECT_DEATH(
+        verify_native_code({.code = code, .blocks = blocks, .blocks_end = 2}),
+        "native offset 0x0, EVM block 0x0: indirect jump the emitter did not "
+        "record");
+}
+
+TEST(VerifierDeathTest, rejects_unrecorded_memory_jump)
+{
+    // jmp qword ptr [rip]
+    std::array<uint8_t, 6> const code{0xff, 0x25, 0x00, 0x00, 0x00, 0x00};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0}}};
+    EXPECT_DEATH(
+        verify_native_code({.code = code, .blocks = blocks, .blocks_end = 6}),
+        "native offset 0x0, EVM block 0x0: indirect jump the emitter did not "
+        "record");
+}
+
+TEST(VerifierDeathTest, rejects_unrecorded_far_jump)
+{
+    // jmp far [rip]
+    std::array<uint8_t, 7> const code{0x48, 0xff, 0x2d, 0x00, 0x00, 0x00, 0x00};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0}}};
+    EXPECT_DEATH(
+        verify_native_code({.code = code, .blocks = blocks, .blocks_end = 7}),
+        "native offset 0x0, EVM block 0x0: indirect jump the emitter did not "
+        "record");
+}
+
+TEST(VerifierDeathTest, rejects_record_without_indirect_jump)
+{
+    // nop; nop; ret
+    std::array<uint8_t, 3> const code{0x90, 0x90, 0xc3};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 1}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code,
+             .blocks = blocks,
+             .blocks_end = 3,
+             .indirect_jumps = jumps}),
+        "native offset 0x1, EVM block 0x0: emitter recorded an indirect jump "
+        "here");
+}
+
+TEST(VerifierDeathTest, rejects_indirect_jump_record_inside_instruction)
+{
+    // mov eax, 1; ret
+    std::array<uint8_t, 6> const code{0xb8, 0x01, 0x00, 0x00, 0x00, 0xc3};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 1}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code,
+             .blocks = blocks,
+             .blocks_end = 6,
+             .indirect_jumps = jumps}),
+        "native offset 0x0, EVM block 0x0: emitter recorded an indirect jump "
+        "at 0x1, inside this instruction");
+}
+
+TEST(VerifierDeathTest, rejects_indirect_jump_record_past_end_of_code)
+{
+    // ret
+    std::array<uint8_t, 1> const code{0xc3};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 1}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code,
+             .blocks = blocks,
+             .blocks_end = 1,
+             .indirect_jumps = jumps}),
+        "emitter recorded an indirect jump at 0x1, past the end of the code");
+}
+
+TEST(VerifierDeathTest, rejects_sequence_start_inside_instruction)
+{
+    // cmp r12, 2; jnb error; or r13, r14; or r13, r15; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<32, 2> const image{
+        {0x49, 0x83, 0xfc, 0x02, 0x73, 0x19, 0x4d, 0x09, 0xf5, 0x4d, 0x09,
+         0xfd, 0x75, 0x11, 0x48, 0x8d, 0x05, 0x0b, 0x00, 0x00, 0x00, 0x4a,
+         0x63, 0x0c, 0xa0, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3},
+        {-1, -2}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 30, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 1, .jump = 28}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 31,
+             .error_label = 31,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x1c, EVM block 0x0: jump table sequence recorded at "
+        "0x1, inside an instruction");
+}
+
+TEST(VerifierDeathTest, rejects_sequence_start_at_its_jump)
+{
+    // cmp r12, 2; jnb error; or r13, r14; or r13, r15; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<32, 2> const image{
+        {0x49, 0x83, 0xfc, 0x02, 0x73, 0x19, 0x4d, 0x09, 0xf5, 0x4d, 0x09,
+         0xfd, 0x75, 0x11, 0x48, 0x8d, 0x05, 0x0b, 0x00, 0x00, 0x00, 0x4a,
+         0x63, 0x0c, 0xa0, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3},
+        {-1, -2}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 30, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{
+        {{.start = 28, .jump = 28}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 31,
+             .error_label = 31,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x1c, EVM block 0x0: jump table sequence recorded at "
+        "0x1c, not before its jump");
+}
+
+TEST(VerifierDeathTest, rejects_extra_instruction_at_sequence_start)
+{
+    // nop; cmp r12, 2; jnb error; or r13, r14; or r13, r15; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<36, 2> const image{
+        {0x90, 0x49, 0x83, 0xfc, 0x02, 0x73, 0x19, 0x4d, 0x09,
+         0xf5, 0x4d, 0x09, 0xfd, 0x75, 0x11, 0x48, 0x8d, 0x05,
+         0x0e, 0x00, 0x00, 0x00, 0x4a, 0x63, 0x0c, 0xa0, 0x48,
+         0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3, 0x0f, 0x1f, 0x00},
+        {-4, -5}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 31, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 29}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 32,
+             .error_label = 32,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x0, EVM block 0x0: jump table sequence: expected `cmp` "
+        "of a 64-bit index register with 2, the table size");
+}
+
+TEST(VerifierDeathTest, rejects_overlapping_sequences)
+{
+    // cmp r12, 3; jnb error; or r13, r14; or r13, r15; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; cmp r8, 3; jnb error; or r9, r10; or r9, r11;
+    // jnz error; lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r8*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<64, 3> const image{
+        {0x49, 0x83, 0xfc, 0x03, 0x73, 0x37, 0x4d, 0x09, 0xf5, 0x4d, 0x09,
+         0xfd, 0x75, 0x2f, 0x48, 0x8d, 0x05, 0x2b, 0x00, 0x00, 0x00, 0x4a,
+         0x63, 0x0c, 0xa0, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0x49, 0x83, 0xf8,
+         0x03, 0x73, 0x19, 0x4d, 0x09, 0xd1, 0x4d, 0x09, 0xd9, 0x75, 0x11,
+         0x48, 0x8d, 0x05, 0x0d, 0x00, 0x00, 0x00, 0x4a, 0x63, 0x0c, 0x80,
+         0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3, 0x66, 0x90},
+        {-3, -3, -4}};
+    std::array<VerifierBlock, 3> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 30, .evm_offset = 1},
+         {.native_offset = 60, .evm_offset = 2, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 2> const jumps{
+        {{.start = 0, .jump = 28}, {.start = 28, .jump = 58}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 61,
+             .error_label = 61,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x3a, EVM block 0x1: jump table sequence recorded at "
+        "0x1c, before the previous indirect jump");
+}
+
+TEST(VerifierDeathTest, rejects_sequence_crossing_block_start)
+{
+    // cmp r12, 2; jnb error; or r13, r14; or r13, r15; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<32, 2> const image{
+        {0x49, 0x83, 0xfc, 0x02, 0x73, 0x19, 0x4d, 0x09, 0xf5, 0x4d, 0x09,
+         0xfd, 0x75, 0x11, 0x48, 0x8d, 0x05, 0x0b, 0x00, 0x00, 0x00, 0x4a,
+         0x63, 0x0c, 0xa0, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3},
+        {-1, -2}};
+    std::array<VerifierBlock, 3> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 14, .evm_offset = 2},
+         {.native_offset = 30, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 28}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 31,
+             .error_label = 31,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x1c, EVM block 0x2: jump table sequence from 0x0 is "
+        "not inside one block");
+}
+
+TEST(VerifierDeathTest, rejects_block_starting_at_indirect_jump)
+{
+    // cmp r12, 2; jnb error; or r13, r14; or r13, r15; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<32, 2> const image{
+        {0x49, 0x83, 0xfc, 0x02, 0x73, 0x19, 0x4d, 0x09, 0xf5, 0x4d, 0x09,
+         0xfd, 0x75, 0x11, 0x48, 0x8d, 0x05, 0x0b, 0x00, 0x00, 0x00, 0x4a,
+         0x63, 0x0c, 0xa0, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3},
+        {-1, -2}};
+    std::array<VerifierBlock, 3> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 28, .evm_offset = 2},
+         {.native_offset = 30, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 28}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 31,
+             .error_label = 31,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x1c, EVM block 0x2: jump table sequence from 0x0 is "
+        "not inside one block");
+}
+
+TEST(VerifierDeathTest, rejects_sequence_before_first_block)
+{
+    // cmp r12, 2; jnb error; or r13, r14; or r13, r15; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<32, 2> const image{
+        {0x49, 0x83, 0xfc, 0x02, 0x73, 0x19, 0x4d, 0x09, 0xf5, 0x4d, 0x09,
+         0xfd, 0x75, 0x11, 0x48, 0x8d, 0x05, 0x0b, 0x00, 0x00, 0x00, 0x4a,
+         0x63, 0x0c, 0xa0, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3},
+        {-1, -2}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 14, .evm_offset = 0},
+         {.native_offset = 30, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 28}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 31,
+             .error_label = 31,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x1c, EVM block 0x0: jump table sequence from 0x0 is "
+        "not inside one block");
+}
+
+TEST(VerifierDeathTest, rejects_indirect_jump_without_table)
+{
+    // cmp r12, 2; jnb error; or r13, r14; or r13, r15; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret
+    std::array<uint8_t, 32> const code{
+        0x49, 0x83, 0xfc, 0x02, 0x73, 0x19, 0x4d, 0x09, 0xf5, 0x4d, 0x09,
+        0xfd, 0x75, 0x11, 0x48, 0x8d, 0x05, 0x0b, 0x00, 0x00, 0x00, 0x4a,
+        0x63, 0x0c, 0xa0, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 30, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 28}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = code,
+             .blocks = blocks,
+             .blocks_end = 31,
+             .error_label = 31,
+             .indirect_jumps = jumps}),
+        "native offset 0x1c, EVM block 0x0: indirect jump with no jump table");
+}
+
+TEST(VerifierDeathTest, rejects_jump_table_without_indirect_jumps)
+{
+    // ret
+    CodeWithTable<4, 1> const image{{0xc3, 0x0f, 0x1f, 0x00}, {0}};
+    std::array<VerifierBlock, 1> const blocks{
+        {{.native_offset = 0, .evm_offset = 0}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 1,
+             .jump_table = image.table}),
+        "jump table recorded with no indirect jumps");
+}
+
+TEST(VerifierDeathTest, rejects_jump_table_bound_too_large)
+{
+    // cmp r12, 3; jnb error; or r13, r14; or r13, r15; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<32, 2> const image{
+        {0x49, 0x83, 0xfc, 0x03, 0x73, 0x19, 0x4d, 0x09, 0xf5, 0x4d, 0x09,
+         0xfd, 0x75, 0x11, 0x48, 0x8d, 0x05, 0x0b, 0x00, 0x00, 0x00, 0x4a,
+         0x63, 0x0c, 0xa0, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3},
+        {-1, -2}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 30, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 28}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 31,
+             .error_label = 31,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x0, EVM block 0x0: jump table sequence: expected `cmp` "
+        "of a 64-bit index register with 2, the table size");
+}
+
+TEST(VerifierDeathTest, rejects_bound_too_large_in_second_of_two_sequences)
+{
+    // cmp r12, 3; jnb error; or r13, r14; or r13, r15; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; cmp r8, 4; jnb error; or r9, r10; or r9, r11;
+    // jnz error; lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r8*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<64, 3> const image{
+        {0x49, 0x83, 0xfc, 0x03, 0x73, 0x37, 0x4d, 0x09, 0xf5, 0x4d, 0x09,
+         0xfd, 0x75, 0x2f, 0x48, 0x8d, 0x05, 0x2b, 0x00, 0x00, 0x00, 0x4a,
+         0x63, 0x0c, 0xa0, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0x49, 0x83, 0xf8,
+         0x04, 0x73, 0x19, 0x4d, 0x09, 0xd1, 0x4d, 0x09, 0xd9, 0x75, 0x11,
+         0x48, 0x8d, 0x05, 0x0d, 0x00, 0x00, 0x00, 0x4a, 0x63, 0x0c, 0x80,
+         0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3, 0x66, 0x90},
+        {-3, -3, -4}};
+    std::array<VerifierBlock, 3> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 30, .evm_offset = 1},
+         {.native_offset = 60, .evm_offset = 2, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 2> const jumps{
+        {{.start = 0, .jump = 28}, {.start = 30, .jump = 58}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 61,
+             .error_label = 61,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x1e, EVM block 0x1: jump table sequence: expected "
+        "`cmp` of a 64-bit index register with 3, the table size");
+}
+
+TEST(VerifierDeathTest, rejects_jump_table_bound_too_small)
+{
+    // cmp r12, 1; jnb error; or r13, r14; or r13, r15; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<32, 2> const image{
+        {0x49, 0x83, 0xfc, 0x01, 0x73, 0x19, 0x4d, 0x09, 0xf5, 0x4d, 0x09,
+         0xfd, 0x75, 0x11, 0x48, 0x8d, 0x05, 0x0b, 0x00, 0x00, 0x00, 0x4a,
+         0x63, 0x0c, 0xa0, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3},
+        {-1, -2}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 30, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 28}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 31,
+             .error_label = 31,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x0, EVM block 0x0: jump table sequence: expected `cmp` "
+        "of a 64-bit index register with 2, the table size");
+}
+
+TEST(VerifierDeathTest, rejects_32_bit_jump_table_bound)
+{
+    // cmp r12d, 2; jnb error; or r13, r14; or r13, r15; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<32, 2> const image{
+        {0x41, 0x83, 0xfc, 0x02, 0x73, 0x19, 0x4d, 0x09, 0xf5, 0x4d, 0x09,
+         0xfd, 0x75, 0x11, 0x48, 0x8d, 0x05, 0x0b, 0x00, 0x00, 0x00, 0x4a,
+         0x63, 0x0c, 0xa0, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3},
+        {-1, -2}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 30, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 28}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 31,
+             .error_label = 31,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x0, EVM block 0x0: jump table sequence: expected `cmp` "
+        "of a 64-bit index register with 2, the table size");
+}
+
+TEST(VerifierDeathTest, rejects_jump_table_bound_against_memory)
+{
+    // 58 entries: Zydis reads the base, rbp (58), as an immediate value
+    // cmp r12, qword ptr [rbp + 0x10]; jnb error; or r13, r14; or r13, r15;
+    // jnz error; lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<32, 58> image{
+        {0x4c, 0x3b, 0x65, 0x10, 0x73, 0x19, 0x4d, 0x09, 0xf5, 0x4d, 0x09,
+         0xfd, 0x75, 0x11, 0x48, 0x8d, 0x05, 0x0b, 0x00, 0x00, 0x00, 0x4a,
+         0x63, 0x0c, 0xa0, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3},
+        {}};
+    image.table.fill(-1);
+    image.table[1] = -2;
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 30, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 28}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 31,
+             .error_label = 31,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x0, EVM block 0x0: jump table sequence: expected `cmp` "
+        "of a 64-bit index register with 58, the table size");
+}
+
+TEST(VerifierDeathTest, rejects_sub_in_place_of_jump_table_bound)
+{
+    // sub r12, 2; jnb error; or r13, r14; or r13, r15; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<32, 2> const image{
+        {0x49, 0x83, 0xec, 0x02, 0x73, 0x19, 0x4d, 0x09, 0xf5, 0x4d, 0x09,
+         0xfd, 0x75, 0x11, 0x48, 0x8d, 0x05, 0x0b, 0x00, 0x00, 0x00, 0x4a,
+         0x63, 0x0c, 0xa0, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3},
+        {-1, -2}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 30, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 28}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 31,
+             .error_label = 31,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x0, EVM block 0x0: jump table sequence: expected `cmp` "
+        "of a 64-bit index register with 2, the table size");
+}
+
+TEST(VerifierDeathTest, rejects_rax_as_jump_table_index)
+{
+    // cmp rax, 2; jnb error; or r13, r14; or r13, r15; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rax + rax*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<32, 2> const image{
+        {0x48, 0x83, 0xf8, 0x02, 0x73, 0x19, 0x4d, 0x09, 0xf5, 0x4d, 0x09,
+         0xfd, 0x75, 0x11, 0x48, 0x8d, 0x05, 0x0b, 0x00, 0x00, 0x00, 0x48,
+         0x63, 0x0c, 0x80, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3},
+        {-1, -2}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 30, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 28}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 31,
+             .error_label = 31,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x0, EVM block 0x0: jump table sequence: expected `cmp` "
+        "of a 64-bit index register with 2, the table size");
+}
+
+TEST(VerifierDeathTest, rejects_memory_form_bound_on_other_register)
+{
+    // mov rcx, qword ptr [rbp + 0x10]; cmp rdx, 2; jnb error;
+    // mov rdx, qword ptr [rbp + 0x18]; or rdx, qword ptr [rbp + 0x20];
+    // or rdx, qword ptr [rbp + 0x28]; jnz error; lea rax, [rip + table];
+    // movsxd rcx, dword ptr [rax + rcx*4]; add rax, rcx; jmp rax;
+    // jumpdest: ret; error: ret
+    CodeWithTable<44, 2> const image{
+        {0x48, 0x8b, 0x4d, 0x10, 0x48, 0x83, 0xfa, 0x02, 0x73, 0x1f, 0x48,
+         0x8b, 0x55, 0x18, 0x48, 0x0b, 0x55, 0x20, 0x48, 0x0b, 0x55, 0x28,
+         0x75, 0x11, 0x48, 0x8d, 0x05, 0x0d, 0x00, 0x00, 0x00, 0x48, 0x63,
+         0x0c, 0x88, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3, 0x66, 0x90},
+        {-3, -4}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 40, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 38}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 41,
+             .error_label = 41,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x4, EVM block 0x0: jump table sequence: expected `cmp "
+        "rcx` with 2, the table size");
+}
+
+TEST(VerifierDeathTest, rejects_ja_in_place_of_jnb)
+{
+    // cmp r12, 2; ja error; or r13, r14; or r13, r15; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<32, 2> const image{
+        {0x49, 0x83, 0xfc, 0x02, 0x77, 0x19, 0x4d, 0x09, 0xf5, 0x4d, 0x09,
+         0xfd, 0x75, 0x11, 0x48, 0x8d, 0x05, 0x0b, 0x00, 0x00, 0x00, 0x4a,
+         0x63, 0x0c, 0xa0, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3},
+        {-1, -2}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 30, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 28}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 31,
+             .error_label = 31,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x4, EVM block 0x0: jump table sequence: expected `jnb` "
+        "to the error label");
+}
+
+TEST(VerifierDeathTest, rejects_jnl_in_place_of_jnb)
+{
+    // cmp r12, 2; jnl error; or r13, r14; or r13, r15; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<32, 2> const image{
+        {0x49, 0x83, 0xfc, 0x02, 0x7d, 0x19, 0x4d, 0x09, 0xf5, 0x4d, 0x09,
+         0xfd, 0x75, 0x11, 0x48, 0x8d, 0x05, 0x0b, 0x00, 0x00, 0x00, 0x4a,
+         0x63, 0x0c, 0xa0, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3},
+        {-1, -2}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 30, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 28}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 31,
+             .error_label = 31,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x4, EVM block 0x0: jump table sequence: expected `jnb` "
+        "to the error label");
+}
+
+TEST(VerifierDeathTest, rejects_missing_jnb)
+{
+    // cmp r12, 2; or r13, r14; or r13, r15; jnz error; lea rax, [rip + table];
+    // movsxd rcx, dword ptr [rax + r12*4]; add rax, rcx; jmp rax;
+    // jumpdest: ret; error: ret
+    CodeWithTable<32, 2> const image{
+        {0x49, 0x83, 0xfc, 0x02, 0x4d, 0x09, 0xf5, 0x4d, 0x09, 0xfd, 0x75,
+         0x11, 0x48, 0x8d, 0x05, 0x0d, 0x00, 0x00, 0x00, 0x4a, 0x63, 0x0c,
+         0xa0, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3, 0x66, 0x90},
+        {-3, -4}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 28, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 26}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 29,
+             .error_label = 29,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x4, EVM block 0x0: jump table sequence: expected `jnb` "
+        "to the error label");
+}
+
+TEST(VerifierDeathTest, rejects_jnb_to_epilogue)
+{
+    // cmp r12, 2; jnb epilogue; or r13, r14; or r13, r15; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret; epilogue: ret
+    CodeWithTable<36, 2> const image{
+        {0x49, 0x83, 0xfc, 0x02, 0x73, 0x1a, 0x4d, 0x09, 0xf5,
+         0x4d, 0x09, 0xfd, 0x75, 0x11, 0x48, 0x8d, 0x05, 0x0f,
+         0x00, 0x00, 0x00, 0x4a, 0x63, 0x0c, 0xa0, 0x48, 0x01,
+         0xc8, 0xff, 0xe0, 0xc3, 0xc3, 0xc3, 0x0f, 0x1f, 0x00},
+        {-5, -6}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 30, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 28}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 31,
+             .error_label = 31,
+             .epilogue = 32,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x4, EVM block 0x0: jump table sequence: expected `jnb` "
+        "to the error label");
+}
+
+TEST(VerifierDeathTest, rejects_limb_or_writing_index)
+{
+    // cmp r12, 2; jnb error; or r12, r14; or r12, r15; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<32, 2> const image{
+        {0x49, 0x83, 0xfc, 0x02, 0x73, 0x19, 0x4d, 0x09, 0xf4, 0x4d, 0x09,
+         0xfc, 0x75, 0x11, 0x48, 0x8d, 0x05, 0x0b, 0x00, 0x00, 0x00, 0x4a,
+         0x63, 0x0c, 0xa0, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3},
+        {-1, -2}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 30, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 28}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 31,
+             .error_label = 31,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x6, EVM block 0x0: jump table sequence: expected `or` "
+        "of two other 64-bit registers");
+}
+
+TEST(VerifierDeathTest, rejects_limb_or_of_one_register)
+{
+    // cmp r12, 2; jnb error; or r13, r13; or r13, r15; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<32, 2> const image{
+        {0x49, 0x83, 0xfc, 0x02, 0x73, 0x19, 0x4d, 0x09, 0xed, 0x4d, 0x09,
+         0xfd, 0x75, 0x11, 0x48, 0x8d, 0x05, 0x0b, 0x00, 0x00, 0x00, 0x4a,
+         0x63, 0x0c, 0xa0, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3},
+        {-1, -2}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 30, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 28}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 31,
+             .error_label = 31,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x6, EVM block 0x0: jump table sequence: expected `or` "
+        "of two other 64-bit registers");
+}
+
+TEST(VerifierDeathTest, rejects_repeated_limb_register)
+{
+    // cmp r12, 2; jnb error; or r13, r14; or r13, r14; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<32, 2> const image{
+        {0x49, 0x83, 0xfc, 0x02, 0x73, 0x19, 0x4d, 0x09, 0xf5, 0x4d, 0x09,
+         0xf5, 0x75, 0x11, 0x48, 0x8d, 0x05, 0x0b, 0x00, 0x00, 0x00, 0x4a,
+         0x63, 0x0c, 0xa0, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3},
+        {-1, -2}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 30, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 28}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 31,
+             .error_label = 31,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x9, EVM block 0x0: jump table sequence: expected `or "
+        "r13` with a third 64-bit register");
+}
+
+TEST(VerifierDeathTest, rejects_missing_limb_check)
+{
+    // cmp r12, 2; jnb error; jnz error; lea rax, [rip + table];
+    // movsxd rcx, dword ptr [rax + r12*4]; add rax, rcx; jmp rax;
+    // jumpdest: ret; error: ret
+    CodeWithTable<28, 2> const image{
+        {0x49, 0x83, 0xfc, 0x02, 0x73, 0x13, 0x75, 0x11, 0x48, 0x8d,
+         0x05, 0x0d, 0x00, 0x00, 0x00, 0x4a, 0x63, 0x0c, 0xa0, 0x48,
+         0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3, 0x66, 0x90},
+        {-3, -4}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 24, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 22}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 25,
+             .error_label = 25,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x6, EVM block 0x0: jump table sequence: expected `or` "
+        "of two other 64-bit registers");
+}
+
+TEST(VerifierDeathTest, rejects_and_in_place_of_limb_or)
+{
+    // cmp r12, 2; jnb error; and r13, r14; or r13, r15; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<32, 2> const image{
+        {0x49, 0x83, 0xfc, 0x02, 0x73, 0x19, 0x4d, 0x21, 0xf5, 0x4d, 0x09,
+         0xfd, 0x75, 0x11, 0x48, 0x8d, 0x05, 0x0b, 0x00, 0x00, 0x00, 0x4a,
+         0x63, 0x0c, 0xa0, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3},
+        {-1, -2}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 30, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 28}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 31,
+             .error_label = 31,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x6, EVM block 0x0: jump table sequence: expected `or` "
+        "of two other 64-bit registers");
+}
+
+TEST(VerifierDeathTest, rejects_limb_or_reading_index)
+{
+    // cmp r12, 2; jnb error; or r13, r12; or r13, r15; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<32, 2> const image{
+        {0x49, 0x83, 0xfc, 0x02, 0x73, 0x19, 0x4d, 0x09, 0xe5, 0x4d, 0x09,
+         0xfd, 0x75, 0x11, 0x48, 0x8d, 0x05, 0x0b, 0x00, 0x00, 0x00, 0x4a,
+         0x63, 0x0c, 0xa0, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3},
+        {-1, -2}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 30, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 28}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 31,
+             .error_label = 31,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x6, EVM block 0x0: jump table sequence: expected `or` "
+        "of two other 64-bit registers");
+}
+
+TEST(VerifierDeathTest, rejects_limb_or_reading_rax)
+{
+    // cmp r12, 2; jnb error; or r13, rax; or r13, r15; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<32, 2> const image{
+        {0x49, 0x83, 0xfc, 0x02, 0x73, 0x19, 0x49, 0x09, 0xc5, 0x4d, 0x09,
+         0xfd, 0x75, 0x11, 0x48, 0x8d, 0x05, 0x0b, 0x00, 0x00, 0x00, 0x4a,
+         0x63, 0x0c, 0xa0, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3},
+        {-1, -2}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 30, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 28}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 31,
+             .error_label = 31,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x6, EVM block 0x0: jump table sequence: expected `or` "
+        "of two other 64-bit registers");
+}
+
+TEST(VerifierDeathTest, rejects_limb_or_reading_rsp)
+{
+    // cmp r12, 2; jnb error; or r13, rsp; or r13, r15; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<32, 2> const image{
+        {0x49, 0x83, 0xfc, 0x02, 0x73, 0x19, 0x49, 0x09, 0xe5, 0x4d, 0x09,
+         0xfd, 0x75, 0x11, 0x48, 0x8d, 0x05, 0x0b, 0x00, 0x00, 0x00, 0x4a,
+         0x63, 0x0c, 0xa0, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3},
+        {-1, -2}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 30, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 28}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 31,
+             .error_label = 31,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x6, EVM block 0x0: jump table sequence: expected `or` "
+        "of two other 64-bit registers");
+}
+
+TEST(VerifierDeathTest, rejects_limb_or_reading_rbp)
+{
+    // cmp r12, 2; jnb error; or r13, rbp; or r13, r15; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<32, 2> const image{
+        {0x49, 0x83, 0xfc, 0x02, 0x73, 0x19, 0x49, 0x09, 0xed, 0x4d, 0x09,
+         0xfd, 0x75, 0x11, 0x48, 0x8d, 0x05, 0x0b, 0x00, 0x00, 0x00, 0x4a,
+         0x63, 0x0c, 0xa0, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3},
+        {-1, -2}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 30, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 28}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 31,
+             .error_label = 31,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x6, EVM block 0x0: jump table sequence: expected `or` "
+        "of two other 64-bit registers");
+}
+
+TEST(VerifierDeathTest, rejects_and_in_place_of_second_limb_or)
+{
+    // cmp r12, 2; jnb error; or r13, r14; and r13, r15; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<32, 2> const image{
+        {0x49, 0x83, 0xfc, 0x02, 0x73, 0x19, 0x4d, 0x09, 0xf5, 0x4d, 0x21,
+         0xfd, 0x75, 0x11, 0x48, 0x8d, 0x05, 0x0b, 0x00, 0x00, 0x00, 0x4a,
+         0x63, 0x0c, 0xa0, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3},
+        {-1, -2}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 30, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 28}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 31,
+             .error_label = 31,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x9, EVM block 0x0: jump table sequence: expected `or "
+        "r13` with a third 64-bit register");
+}
+
+TEST(VerifierDeathTest, rejects_second_limb_or_into_other_register)
+{
+    // cmp r12, 2; jnb error; or r13, r14; or r14, r15; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<32, 2> const image{
+        {0x49, 0x83, 0xfc, 0x02, 0x73, 0x19, 0x4d, 0x09, 0xf5, 0x4d, 0x09,
+         0xfe, 0x75, 0x11, 0x48, 0x8d, 0x05, 0x0b, 0x00, 0x00, 0x00, 0x4a,
+         0x63, 0x0c, 0xa0, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3},
+        {-1, -2}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 30, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 28}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 31,
+             .error_label = 31,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x9, EVM block 0x0: jump table sequence: expected `or "
+        "r13` with a third 64-bit register");
+}
+
+TEST(VerifierDeathTest, rejects_second_limb_or_repeating_first)
+{
+    // cmp r12, 2; jnb error; or r13, r14; or r13, r13; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<32, 2> const image{
+        {0x49, 0x83, 0xfc, 0x02, 0x73, 0x19, 0x4d, 0x09, 0xf5, 0x4d, 0x09,
+         0xed, 0x75, 0x11, 0x48, 0x8d, 0x05, 0x0b, 0x00, 0x00, 0x00, 0x4a,
+         0x63, 0x0c, 0xa0, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3},
+        {-1, -2}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 30, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 28}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 31,
+             .error_label = 31,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x9, EVM block 0x0: jump table sequence: expected `or "
+        "r13` with a third 64-bit register");
+}
+
+TEST(VerifierDeathTest, rejects_second_limb_or_reading_index)
+{
+    // cmp r12, 2; jnb error; or r13, r14; or r13, r12; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<32, 2> const image{
+        {0x49, 0x83, 0xfc, 0x02, 0x73, 0x19, 0x4d, 0x09, 0xf5, 0x4d, 0x09,
+         0xe5, 0x75, 0x11, 0x48, 0x8d, 0x05, 0x0b, 0x00, 0x00, 0x00, 0x4a,
+         0x63, 0x0c, 0xa0, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3},
+        {-1, -2}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 30, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 28}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 31,
+             .error_label = 31,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x9, EVM block 0x0: jump table sequence: expected `or "
+        "r13` with a third 64-bit register");
+}
+
+TEST(VerifierDeathTest, rejects_jnz_to_epilogue)
+{
+    // cmp r12, 2; jnb error; or r13, r14; or r13, r15; jnz epilogue;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret; epilogue: ret
+    CodeWithTable<36, 2> const image{
+        {0x49, 0x83, 0xfc, 0x02, 0x73, 0x19, 0x4d, 0x09, 0xf5,
+         0x4d, 0x09, 0xfd, 0x75, 0x12, 0x48, 0x8d, 0x05, 0x0f,
+         0x00, 0x00, 0x00, 0x4a, 0x63, 0x0c, 0xa0, 0x48, 0x01,
+         0xc8, 0xff, 0xe0, 0xc3, 0xc3, 0xc3, 0x0f, 0x1f, 0x00},
+        {-5, -6}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 30, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 28}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 31,
+             .error_label = 31,
+             .epilogue = 32,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0xc, EVM block 0x0: jump table sequence: expected `jnz` "
+        "to the error label");
+}
+
+TEST(VerifierDeathTest, rejects_limb_loaded_into_index)
+{
+    // mov rcx, qword ptr [rbp + 0x10]; cmp rcx, 2; jnb error;
+    // mov rcx, qword ptr [rbp + 0x18]; or rcx, qword ptr [rbp + 0x20];
+    // or rcx, qword ptr [rbp + 0x28]; jnz error; lea rax, [rip + table];
+    // movsxd rcx, dword ptr [rax + rcx*4]; add rax, rcx; jmp rax;
+    // jumpdest: ret; error: ret
+    CodeWithTable<44, 2> const image{
+        {0x48, 0x8b, 0x4d, 0x10, 0x48, 0x83, 0xf9, 0x02, 0x73, 0x1f, 0x48,
+         0x8b, 0x4d, 0x18, 0x48, 0x0b, 0x4d, 0x20, 0x48, 0x0b, 0x4d, 0x28,
+         0x75, 0x11, 0x48, 0x8d, 0x05, 0x0d, 0x00, 0x00, 0x00, 0x48, 0x63,
+         0x0c, 0x88, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3, 0x66, 0x90},
+        {-3, -4}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 40, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 38}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 41,
+             .error_label = 41,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0xa, EVM block 0x0: jump table sequence: expected `mov` "
+        "of limb 1 of the word into a free 64-bit register");
+}
+
+TEST(VerifierDeathTest, rejects_limb_register_as_word_base)
+{
+    // mov rcx, qword ptr [rbp + 0x10]; cmp rcx, 2; jnb error;
+    // mov rbp, qword ptr [rbp + 0x18]; or rbp, qword ptr [rbp + 0x20];
+    // or rbp, qword ptr [rbp + 0x28]; jnz error; lea rax, [rip + table];
+    // movsxd rcx, dword ptr [rax + rcx*4]; add rax, rcx; jmp rax;
+    // jumpdest: ret; error: ret
+    CodeWithTable<44, 2> const image{
+        {0x48, 0x8b, 0x4d, 0x10, 0x48, 0x83, 0xf9, 0x02, 0x73, 0x1f, 0x48,
+         0x8b, 0x6d, 0x18, 0x48, 0x0b, 0x6d, 0x20, 0x48, 0x0b, 0x6d, 0x28,
+         0x75, 0x11, 0x48, 0x8d, 0x05, 0x0d, 0x00, 0x00, 0x00, 0x48, 0x63,
+         0x0c, 0x88, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3, 0x66, 0x90},
+        {-3, -4}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 40, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 38}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 41,
+             .error_label = 41,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0xa, EVM block 0x0: jump table sequence: expected `mov` "
+        "of limb 1 of the word into a free 64-bit register");
+}
+
+TEST(VerifierDeathTest, rejects_wrong_limb_displacement)
+{
+    // mov rcx, qword ptr [rbp + 0x10]; cmp rcx, 2; jnb error;
+    // mov rdx, qword ptr [rbp + 0x18]; or rdx, qword ptr [rbp + 0x28];
+    // or rdx, qword ptr [rbp + 0x20]; jnz error; lea rax, [rip + table];
+    // movsxd rcx, dword ptr [rax + rcx*4]; add rax, rcx; jmp rax;
+    // jumpdest: ret; error: ret
+    CodeWithTable<44, 2> const image{
+        {0x48, 0x8b, 0x4d, 0x10, 0x48, 0x83, 0xf9, 0x02, 0x73, 0x1f, 0x48,
+         0x8b, 0x55, 0x18, 0x48, 0x0b, 0x55, 0x28, 0x48, 0x0b, 0x55, 0x20,
+         0x75, 0x11, 0x48, 0x8d, 0x05, 0x0d, 0x00, 0x00, 0x00, 0x48, 0x63,
+         0x0c, 0x88, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3, 0x66, 0x90},
+        {-3, -4}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 40, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 38}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 41,
+             .error_label = 41,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0xe, EVM block 0x0: jump table sequence: expected `or "
+        "rdx` with limb 2 of the word");
+}
+
+TEST(VerifierDeathTest, rejects_word_with_other_base)
+{
+    // mov rcx, qword ptr [ebp + 0x10]; cmp rcx, 2; jnb error;
+    // mov rdx, qword ptr [rbp + 0x18]; or rdx, qword ptr [rbp + 0x20];
+    // or rdx, qword ptr [rbp + 0x28]; jnz error; lea rax, [rip + table];
+    // movsxd rcx, dword ptr [rax + rcx*4]; add rax, rcx; jmp rax;
+    // jumpdest: ret; error: ret
+    CodeWithTable<44, 2> const image{
+        {0x67, 0x48, 0x8b, 0x4d, 0x10, 0x48, 0x83, 0xf9, 0x02, 0x73, 0x1f,
+         0x48, 0x8b, 0x55, 0x18, 0x48, 0x0b, 0x55, 0x20, 0x48, 0x0b, 0x55,
+         0x28, 0x75, 0x11, 0x48, 0x8d, 0x05, 0x0c, 0x00, 0x00, 0x00, 0x48,
+         0x63, 0x0c, 0x88, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3, 0x90},
+        {-2, -3}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 41, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 39}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 42,
+             .error_label = 42,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x0, EVM block 0x0: jump table sequence: expected `mov "
+        "rcx, qword ptr \\[rbp \\+ d\\]` or `\\[rsp \\+ d\\]`");
+}
+
+TEST(VerifierDeathTest, rejects_word_loaded_into_other_register)
+{
+    // mov rdx, qword ptr [rbp + 0x10]; cmp rcx, 2; jnb error;
+    // mov rdx, qword ptr [rbp + 0x18]; or rdx, qword ptr [rbp + 0x20];
+    // or rdx, qword ptr [rbp + 0x28]; jnz error; lea rax, [rip + table];
+    // movsxd rcx, dword ptr [rax + rcx*4]; add rax, rcx; jmp rax;
+    // jumpdest: ret; error: ret
+    CodeWithTable<44, 2> const image{
+        {0x48, 0x8b, 0x55, 0x10, 0x48, 0x83, 0xf9, 0x02, 0x73, 0x1f, 0x48,
+         0x8b, 0x55, 0x18, 0x48, 0x0b, 0x55, 0x20, 0x48, 0x0b, 0x55, 0x28,
+         0x75, 0x11, 0x48, 0x8d, 0x05, 0x0d, 0x00, 0x00, 0x00, 0x48, 0x63,
+         0x0c, 0x88, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3, 0x66, 0x90},
+        {-3, -4}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 40, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 38}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 41,
+             .error_label = 41,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x0, EVM block 0x0: jump table sequence: expected `mov "
+        "rcx, qword ptr \\[rbp \\+ d\\]` or `\\[rsp \\+ d\\]`");
+}
+
+TEST(VerifierDeathTest, rejects_and_in_place_of_limb_load)
+{
+    // mov rcx, qword ptr [rbp + 0x10]; cmp rcx, 2; jnb error;
+    // and rdx, qword ptr [rbp + 0x18]; or rdx, qword ptr [rbp + 0x20];
+    // or rdx, qword ptr [rbp + 0x28]; jnz error; lea rax, [rip + table];
+    // movsxd rcx, dword ptr [rax + rcx*4]; add rax, rcx; jmp rax;
+    // jumpdest: ret; error: ret
+    CodeWithTable<44, 2> const image{
+        {0x48, 0x8b, 0x4d, 0x10, 0x48, 0x83, 0xf9, 0x02, 0x73, 0x1f, 0x48,
+         0x23, 0x55, 0x18, 0x48, 0x0b, 0x55, 0x20, 0x48, 0x0b, 0x55, 0x28,
+         0x75, 0x11, 0x48, 0x8d, 0x05, 0x0d, 0x00, 0x00, 0x00, 0x48, 0x63,
+         0x0c, 0x88, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3, 0x66, 0x90},
+        {-3, -4}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 40, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 38}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 41,
+             .error_label = 41,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0xa, EVM block 0x0: jump table sequence: expected `mov` "
+        "of limb 1 of the word into a free 64-bit register");
+}
+
+TEST(VerifierDeathTest, rejects_wrong_first_limb_displacement)
+{
+    // mov rcx, qword ptr [rbp + 0x10]; cmp rcx, 2; jnb error;
+    // mov rdx, qword ptr [rbp + 0x20]; or rdx, qword ptr [rbp + 0x20];
+    // or rdx, qword ptr [rbp + 0x28]; jnz error; lea rax, [rip + table];
+    // movsxd rcx, dword ptr [rax + rcx*4]; add rax, rcx; jmp rax;
+    // jumpdest: ret; error: ret
+    CodeWithTable<44, 2> const image{
+        {0x48, 0x8b, 0x4d, 0x10, 0x48, 0x83, 0xf9, 0x02, 0x73, 0x1f, 0x48,
+         0x8b, 0x55, 0x20, 0x48, 0x0b, 0x55, 0x20, 0x48, 0x0b, 0x55, 0x28,
+         0x75, 0x11, 0x48, 0x8d, 0x05, 0x0d, 0x00, 0x00, 0x00, 0x48, 0x63,
+         0x0c, 0x88, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3, 0x66, 0x90},
+        {-3, -4}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 40, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 38}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 41,
+             .error_label = 41,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0xa, EVM block 0x0: jump table sequence: expected `mov` "
+        "of limb 1 of the word into a free 64-bit register");
+}
+
+TEST(VerifierDeathTest, rejects_limb_from_other_base)
+{
+    // mov rcx, qword ptr [rbp + 0x10]; cmp rcx, 2; jnb error;
+    // mov rdx, qword ptr [rsp + 0x18]; or rdx, qword ptr [rsp + 0x20];
+    // or rdx, qword ptr [rsp + 0x28]; jnz error; lea rax, [rip + table];
+    // movsxd rcx, dword ptr [rax + rcx*4]; add rax, rcx; jmp rax;
+    // jumpdest: ret; error: ret
+    CodeWithTable<48, 2> const image{
+        {0x48, 0x8b, 0x4d, 0x10, 0x48, 0x83, 0xf9, 0x02, 0x73, 0x22,
+         0x48, 0x8b, 0x54, 0x24, 0x18, 0x48, 0x0b, 0x54, 0x24, 0x20,
+         0x48, 0x0b, 0x54, 0x24, 0x28, 0x75, 0x11, 0x48, 0x8d, 0x05,
+         0x0e, 0x00, 0x00, 0x00, 0x48, 0x63, 0x0c, 0x88, 0x48, 0x01,
+         0xc8, 0xff, 0xe0, 0xc3, 0xc3, 0x0f, 0x1f, 0x00},
+        {-4, -5}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 43, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 41}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 44,
+             .error_label = 44,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0xa, EVM block 0x0: jump table sequence: expected `mov` "
+        "of limb 1 of the word into a free 64-bit register");
+}
+
+TEST(VerifierDeathTest, rejects_limb_loaded_into_rax)
+{
+    // mov rcx, qword ptr [rbp + 0x10]; cmp rcx, 2; jnb error;
+    // mov rax, qword ptr [rbp + 0x18]; or rax, qword ptr [rbp + 0x20];
+    // or rax, qword ptr [rbp + 0x28]; jnz error; lea rax, [rip + table];
+    // movsxd rcx, dword ptr [rax + rcx*4]; add rax, rcx; jmp rax;
+    // jumpdest: ret; error: ret
+    CodeWithTable<44, 2> const image{
+        {0x48, 0x8b, 0x4d, 0x10, 0x48, 0x83, 0xf9, 0x02, 0x73, 0x1f, 0x48,
+         0x8b, 0x45, 0x18, 0x48, 0x0b, 0x45, 0x20, 0x48, 0x0b, 0x45, 0x28,
+         0x75, 0x11, 0x48, 0x8d, 0x05, 0x0d, 0x00, 0x00, 0x00, 0x48, 0x63,
+         0x0c, 0x88, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3, 0x66, 0x90},
+        {-3, -4}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 40, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 38}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 41,
+             .error_label = 41,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0xa, EVM block 0x0: jump table sequence: expected `mov` "
+        "of limb 1 of the word into a free 64-bit register");
+}
+
+TEST(VerifierDeathTest, rejects_limb_loaded_into_rsp)
+{
+    // mov rcx, qword ptr [rbp + 0x10]; cmp rcx, 2; jnb error;
+    // mov rsp, qword ptr [rbp + 0x18]; or rsp, qword ptr [rbp + 0x20];
+    // or rsp, qword ptr [rbp + 0x28]; jnz error; lea rax, [rip + table];
+    // movsxd rcx, dword ptr [rax + rcx*4]; add rax, rcx; jmp rax;
+    // jumpdest: ret; error: ret
+    CodeWithTable<44, 2> const image{
+        {0x48, 0x8b, 0x4d, 0x10, 0x48, 0x83, 0xf9, 0x02, 0x73, 0x1f, 0x48,
+         0x8b, 0x65, 0x18, 0x48, 0x0b, 0x65, 0x20, 0x48, 0x0b, 0x65, 0x28,
+         0x75, 0x11, 0x48, 0x8d, 0x05, 0x0d, 0x00, 0x00, 0x00, 0x48, 0x63,
+         0x0c, 0x88, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3, 0x66, 0x90},
+        {-3, -4}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 40, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 38}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 41,
+             .error_label = 41,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0xa, EVM block 0x0: jump table sequence: expected `mov` "
+        "of limb 1 of the word into a free 64-bit register");
+}
+
+TEST(VerifierDeathTest, rejects_and_in_place_of_memory_limb_or)
+{
+    // mov rcx, qword ptr [rbp + 0x10]; cmp rcx, 2; jnb error;
+    // mov rdx, qword ptr [rbp + 0x18]; and rdx, qword ptr [rbp + 0x20];
+    // or rdx, qword ptr [rbp + 0x28]; jnz error; lea rax, [rip + table];
+    // movsxd rcx, dword ptr [rax + rcx*4]; add rax, rcx; jmp rax;
+    // jumpdest: ret; error: ret
+    CodeWithTable<44, 2> const image{
+        {0x48, 0x8b, 0x4d, 0x10, 0x48, 0x83, 0xf9, 0x02, 0x73, 0x1f, 0x48,
+         0x8b, 0x55, 0x18, 0x48, 0x23, 0x55, 0x20, 0x48, 0x0b, 0x55, 0x28,
+         0x75, 0x11, 0x48, 0x8d, 0x05, 0x0d, 0x00, 0x00, 0x00, 0x48, 0x63,
+         0x0c, 0x88, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3, 0x66, 0x90},
+        {-3, -4}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 40, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 38}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 41,
+             .error_label = 41,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0xe, EVM block 0x0: jump table sequence: expected `or "
+        "rdx` with limb 2 of the word");
+}
+
+TEST(VerifierDeathTest, rejects_memory_limb_or_into_other_register)
+{
+    // mov rcx, qword ptr [rbp + 0x10]; cmp rcx, 2; jnb error;
+    // mov rdx, qword ptr [rbp + 0x18]; or rsi, qword ptr [rbp + 0x20];
+    // or rdx, qword ptr [rbp + 0x28]; jnz error; lea rax, [rip + table];
+    // movsxd rcx, dword ptr [rax + rcx*4]; add rax, rcx; jmp rax;
+    // jumpdest: ret; error: ret
+    CodeWithTable<44, 2> const image{
+        {0x48, 0x8b, 0x4d, 0x10, 0x48, 0x83, 0xf9, 0x02, 0x73, 0x1f, 0x48,
+         0x8b, 0x55, 0x18, 0x48, 0x0b, 0x75, 0x20, 0x48, 0x0b, 0x55, 0x28,
+         0x75, 0x11, 0x48, 0x8d, 0x05, 0x0d, 0x00, 0x00, 0x00, 0x48, 0x63,
+         0x0c, 0x88, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3, 0x66, 0x90},
+        {-3, -4}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 40, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 38}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 41,
+             .error_label = 41,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0xe, EVM block 0x0: jump table sequence: expected `or "
+        "rdx` with limb 2 of the word");
+}
+
+TEST(VerifierDeathTest, rejects_word_with_index)
+{
+    // mov rcx, qword ptr [rbp + rbx + 0x10]; cmp rcx, 2; jnb error;
+    // mov rdx, qword ptr [rbp + 0x18]; or rdx, qword ptr [rbp + 0x20];
+    // or rdx, qword ptr [rbp + 0x28]; jnz error; lea rax, [rip + table];
+    // movsxd rcx, dword ptr [rax + rcx*4]; add rax, rcx; jmp rax;
+    // jumpdest: ret; error: ret
+    CodeWithTable<44, 2> const image{
+        {0x48, 0x8b, 0x4c, 0x1d, 0x10, 0x48, 0x83, 0xf9, 0x02, 0x73, 0x1f,
+         0x48, 0x8b, 0x55, 0x18, 0x48, 0x0b, 0x55, 0x20, 0x48, 0x0b, 0x55,
+         0x28, 0x75, 0x11, 0x48, 0x8d, 0x05, 0x0c, 0x00, 0x00, 0x00, 0x48,
+         0x63, 0x0c, 0x88, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3, 0x90},
+        {-2, -3}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 41, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 39}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 42,
+             .error_label = 42,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x0, EVM block 0x0: jump table sequence: expected `mov "
+        "rcx, qword ptr \\[rbp \\+ d\\]` or `\\[rsp \\+ d\\]`");
+}
+
+TEST(VerifierDeathTest, rejects_word_with_fs_segment)
+{
+    // mov rcx, qword ptr fs:[rbp + 0x10]; cmp rcx, 2; jnb error;
+    // mov rdx, qword ptr [rbp + 0x18]; or rdx, qword ptr [rbp + 0x20];
+    // or rdx, qword ptr [rbp + 0x28]; jnz error; lea rax, [rip + table];
+    // movsxd rcx, dword ptr [rax + rcx*4]; add rax, rcx; jmp rax;
+    // jumpdest: ret; error: ret
+    CodeWithTable<44, 2> const image{
+        {0x64, 0x48, 0x8b, 0x4d, 0x10, 0x48, 0x83, 0xf9, 0x02, 0x73, 0x1f,
+         0x48, 0x8b, 0x55, 0x18, 0x48, 0x0b, 0x55, 0x20, 0x48, 0x0b, 0x55,
+         0x28, 0x75, 0x11, 0x48, 0x8d, 0x05, 0x0c, 0x00, 0x00, 0x00, 0x48,
+         0x63, 0x0c, 0x88, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3, 0x90},
+        {-2, -3}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 41, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 39}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 42,
+             .error_label = 42,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x0, EVM block 0x0: jump table sequence: expected `mov "
+        "rcx, qword ptr \\[rbp \\+ d\\]` or `\\[rsp \\+ d\\]`");
+}
+
+TEST(VerifierDeathTest, rejects_lea_not_to_jump_table)
+{
+    // cmp r12, 2; jnb error; or r13, r14; or r13, r15; jnz error;
+    // lea rax, [rip + table + 4]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<32, 2> const image{
+        {0x49, 0x83, 0xfc, 0x02, 0x73, 0x19, 0x4d, 0x09, 0xf5, 0x4d, 0x09,
+         0xfd, 0x75, 0x11, 0x48, 0x8d, 0x05, 0x0f, 0x00, 0x00, 0x00, 0x4a,
+         0x63, 0x0c, 0xa0, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3},
+        {-1, -2}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 30, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 28}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 31,
+             .error_label = 31,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0xe, EVM block 0x0: jump table sequence: expected `lea "
+        "rax` of the jump table's address");
+}
+
+TEST(VerifierDeathTest, rejects_32_bit_lea)
+{
+    // cmp r12, 2; jnb error; or r13, r14; or r13, r15; jnz error;
+    // lea eax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<32, 2> const image{
+        {0x49, 0x83, 0xfc, 0x02, 0x73, 0x18, 0x4d, 0x09, 0xf5, 0x4d, 0x09,
+         0xfd, 0x75, 0x10, 0x8d, 0x05, 0x0c, 0x00, 0x00, 0x00, 0x4a, 0x63,
+         0x0c, 0xa0, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3, 0x90},
+        {-2, -3}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 29, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 27}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 30,
+             .error_label = 30,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0xe, EVM block 0x0: jump table sequence: expected `lea "
+        "rax` of the jump table's address");
+}
+
+TEST(VerifierDeathTest, rejects_mov_in_place_of_lea)
+{
+    // cmp r12, 2; jnb error; or r13, r14; or r13, r15; jnz error;
+    // mov rax, qword ptr [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<32, 2> const image{
+        {0x49, 0x83, 0xfc, 0x02, 0x73, 0x19, 0x4d, 0x09, 0xf5, 0x4d, 0x09,
+         0xfd, 0x75, 0x11, 0x48, 0x8b, 0x05, 0x0b, 0x00, 0x00, 0x00, 0x4a,
+         0x63, 0x0c, 0xa0, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3},
+        {-1, -2}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 30, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 28}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 31,
+             .error_label = 31,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0xe, EVM block 0x0: jump table sequence: expected `lea "
+        "rax` of the jump table's address");
+}
+
+TEST(VerifierDeathTest, rejects_lea_from_register_base)
+{
+    // cmp r12, 2; jnb error; or r13, r14; or r13, r15; jnz error;
+    // lea rax, [rbx + 0x10]; movsxd rcx, dword ptr [rax + r12*4]; add rax, rcx;
+    // jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<32, 2> const image{
+        {0x49, 0x83, 0xfc, 0x02, 0x73, 0x16, 0x4d, 0x09, 0xf5, 0x4d, 0x09,
+         0xfd, 0x75, 0x0e, 0x48, 0x8d, 0x43, 0x10, 0x4a, 0x63, 0x0c, 0xa0,
+         0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3, 0x0f, 0x1f, 0x00},
+        {-4, -5}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 27, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 25}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 28,
+             .error_label = 28,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0xe, EVM block 0x0: jump table sequence: expected `lea "
+        "rax` of the jump table's address");
+}
+
+TEST(VerifierDeathTest, rejects_lea_with_address_size_prefix)
+{
+    // cmp r12, 2; jnb error; or r13, r14; or r13, r15; jnz error;
+    // lea rax, [eip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<36, 2> const image{
+        {0x49, 0x83, 0xfc, 0x02, 0x73, 0x1a, 0x4d, 0x09, 0xf5,
+         0x4d, 0x09, 0xfd, 0x75, 0x12, 0x67, 0x48, 0x8d, 0x05,
+         0x0e, 0x00, 0x00, 0x00, 0x4a, 0x63, 0x0c, 0xa0, 0x48,
+         0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3, 0x0f, 0x1f, 0x00},
+        {-4, -5}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 31, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 29}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 32,
+             .error_label = 32,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0xe, EVM block 0x0: jump table sequence: expected `lea "
+        "rax` of the jump table's address");
+}
+
+TEST(VerifierDeathTest, rejects_entry_load_into_other_register)
+{
+    // cmp r12, 2; jnb error; or r13, r14; or r13, r15; jnz error;
+    // lea rax, [rip + table]; movsxd rdx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<32, 2> const image{
+        {0x49, 0x83, 0xfc, 0x02, 0x73, 0x19, 0x4d, 0x09, 0xf5, 0x4d, 0x09,
+         0xfd, 0x75, 0x11, 0x48, 0x8d, 0x05, 0x0b, 0x00, 0x00, 0x00, 0x4a,
+         0x63, 0x14, 0xa0, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3},
+        {-1, -2}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 30, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 28}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 31,
+             .error_label = 31,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x15, EVM block 0x0: jump table sequence: expected "
+        "`movsxd rcx` of the entry at index r12");
+}
+
+TEST(VerifierDeathTest, rejects_entry_load_with_other_index)
+{
+    // cmp r12, 2; jnb error; or r13, r14; or r13, r15; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r13*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<32, 2> const image{
+        {0x49, 0x83, 0xfc, 0x02, 0x73, 0x19, 0x4d, 0x09, 0xf5, 0x4d, 0x09,
+         0xfd, 0x75, 0x11, 0x48, 0x8d, 0x05, 0x0b, 0x00, 0x00, 0x00, 0x4a,
+         0x63, 0x0c, 0xa8, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3},
+        {-1, -2}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 30, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 28}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 31,
+             .error_label = 31,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x15, EVM block 0x0: jump table sequence: expected "
+        "`movsxd rcx` of the entry at index r12");
+}
+
+TEST(VerifierDeathTest, rejects_entry_load_with_scale_8)
+{
+    // cmp r12, 2; jnb error; or r13, r14; or r13, r15; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*8];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<32, 2> const image{
+        {0x49, 0x83, 0xfc, 0x02, 0x73, 0x19, 0x4d, 0x09, 0xf5, 0x4d, 0x09,
+         0xfd, 0x75, 0x11, 0x48, 0x8d, 0x05, 0x0b, 0x00, 0x00, 0x00, 0x4a,
+         0x63, 0x0c, 0xe0, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3},
+        {-1, -2}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 30, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 28}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 31,
+             .error_label = 31,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x15, EVM block 0x0: jump table sequence: expected "
+        "`movsxd rcx` of the entry at index r12");
+}
+
+TEST(VerifierDeathTest, rejects_entry_load_from_other_base)
+{
+    // cmp r12, 2; jnb error; or r13, r14; or r13, r15; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rdx + r12*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<32, 2> const image{
+        {0x49, 0x83, 0xfc, 0x02, 0x73, 0x19, 0x4d, 0x09, 0xf5, 0x4d, 0x09,
+         0xfd, 0x75, 0x11, 0x48, 0x8d, 0x05, 0x0b, 0x00, 0x00, 0x00, 0x4a,
+         0x63, 0x0c, 0xa2, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3},
+        {-1, -2}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 30, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 28}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 31,
+             .error_label = 31,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x15, EVM block 0x0: jump table sequence: expected "
+        "`movsxd rcx` of the entry at index r12");
+}
+
+TEST(VerifierDeathTest, rejects_entry_load_with_displacement)
+{
+    // cmp r12, 2; jnb error; or r13, r14; or r13, r15; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4 + 4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<36, 2> const image{
+        {0x49, 0x83, 0xfc, 0x02, 0x73, 0x1a, 0x4d, 0x09, 0xf5,
+         0x4d, 0x09, 0xfd, 0x75, 0x12, 0x48, 0x8d, 0x05, 0x0f,
+         0x00, 0x00, 0x00, 0x4a, 0x63, 0x4c, 0xa0, 0x04, 0x48,
+         0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3, 0x0f, 0x1f, 0x00},
+        {-4, -5}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 31, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 29}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 32,
+             .error_label = 32,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x15, EVM block 0x0: jump table sequence: expected "
+        "`movsxd rcx` of the entry at index r12");
+}
+
+TEST(VerifierDeathTest, rejects_entry_load_with_fs_segment)
+{
+    // cmp r12, 2; jnb error; or r13, r14; or r13, r15; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr fs:[rax + r12*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<36, 2> const image{
+        {0x49, 0x83, 0xfc, 0x02, 0x73, 0x1a, 0x4d, 0x09, 0xf5,
+         0x4d, 0x09, 0xfd, 0x75, 0x12, 0x48, 0x8d, 0x05, 0x0f,
+         0x00, 0x00, 0x00, 0x64, 0x4a, 0x63, 0x0c, 0xa0, 0x48,
+         0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3, 0x0f, 0x1f, 0x00},
+        {-4, -5}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 31, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 29}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 32,
+             .error_label = 32,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x15, EVM block 0x0: jump table sequence: expected "
+        "`movsxd rcx` of the entry at index r12");
+}
+
+TEST(VerifierDeathTest, rejects_entry_load_with_address_size_prefix)
+{
+    // cmp r12, 2; jnb error; or r13, r14; or r13, r15; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [eax + r12d*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<36, 2> const image{
+        {0x49, 0x83, 0xfc, 0x02, 0x73, 0x1a, 0x4d, 0x09, 0xf5,
+         0x4d, 0x09, 0xfd, 0x75, 0x12, 0x48, 0x8d, 0x05, 0x0f,
+         0x00, 0x00, 0x00, 0x67, 0x4a, 0x63, 0x0c, 0xa0, 0x48,
+         0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3, 0x0f, 0x1f, 0x00},
+        {-4, -5}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 31, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 29}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 32,
+             .error_label = 32,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x15, EVM block 0x0: jump table sequence: expected "
+        "`movsxd rcx` of the entry at index r12");
+}
+
+TEST(VerifierDeathTest, rejects_float_conversion_in_place_of_entry_load)
+{
+    // cmp r12, 2; jnb error; or r13, r14; or r13, r15; jnz error;
+    // lea rax, [rip + table]; cvttss2si rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<36, 2> const image{
+        {0x49, 0x83, 0xfc, 0x02, 0x73, 0x1b, 0x4d, 0x09, 0xf5,
+         0x4d, 0x09, 0xfd, 0x75, 0x13, 0x48, 0x8d, 0x05, 0x0f,
+         0x00, 0x00, 0x00, 0xf3, 0x4a, 0x0f, 0x2c, 0x0c, 0xa0,
+         0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3, 0x66, 0x90},
+        {-3, -4}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 32, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 30}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 33,
+             .error_label = 33,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x15, EVM block 0x0: jump table sequence: expected "
+        "`movsxd rcx` of the entry at index r12");
+}
+
+TEST(VerifierDeathTest, rejects_zero_extending_entry_load)
+{
+    // cmp r12, 2; jnb error; or r13, r14; or r13, r15; jnz error;
+    // lea rax, [rip + table]; mov ecx, dword ptr [rax + r12*4]; add rax, rcx;
+    // jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<32, 2> const image{
+        {0x49, 0x83, 0xfc, 0x02, 0x73, 0x19, 0x4d, 0x09, 0xf5, 0x4d, 0x09,
+         0xfd, 0x75, 0x11, 0x48, 0x8d, 0x05, 0x0b, 0x00, 0x00, 0x00, 0x42,
+         0x8b, 0x0c, 0xa0, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3},
+        {-1, -2}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 30, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 28}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 31,
+             .error_label = 31,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x15, EVM block 0x0: jump table sequence: expected "
+        "`movsxd rcx` of the entry at index r12");
+}
+
+TEST(VerifierDeathTest, rejects_32_bit_entry_add)
+{
+    // cmp r12, 2; jnb error; or r13, r14; or r13, r15; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add eax, ecx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<32, 2> const image{
+        {0x49, 0x83, 0xfc, 0x02, 0x73, 0x18, 0x4d, 0x09, 0xf5, 0x4d, 0x09,
+         0xfd, 0x75, 0x10, 0x48, 0x8d, 0x05, 0x0b, 0x00, 0x00, 0x00, 0x4a,
+         0x63, 0x0c, 0xa0, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3, 0x90},
+        {-2, -3}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 29, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 27}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 30,
+             .error_label = 30,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x19, EVM block 0x0: jump table sequence: expected `add "
+        "rax, rcx`");
+}
+
+TEST(VerifierDeathTest, rejects_add_of_other_register)
+{
+    // cmp r12, 2; jnb error; or r13, r14; or r13, r15; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rdx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<32, 2> const image{
+        {0x49, 0x83, 0xfc, 0x02, 0x73, 0x19, 0x4d, 0x09, 0xf5, 0x4d, 0x09,
+         0xfd, 0x75, 0x11, 0x48, 0x8d, 0x05, 0x0b, 0x00, 0x00, 0x00, 0x4a,
+         0x63, 0x0c, 0xa0, 0x48, 0x01, 0xd0, 0xff, 0xe0, 0xc3, 0xc3},
+        {-1, -2}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 30, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 28}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 31,
+             .error_label = 31,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x19, EVM block 0x0: jump table sequence: expected `add "
+        "rax, rcx`");
+}
+
+TEST(VerifierDeathTest, rejects_entry_add_into_other_register)
+{
+    // cmp r12, 2; jnb error; or r13, r14; or r13, r15; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rdx, rcx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<32, 2> const image{
+        {0x49, 0x83, 0xfc, 0x02, 0x73, 0x19, 0x4d, 0x09, 0xf5, 0x4d, 0x09,
+         0xfd, 0x75, 0x11, 0x48, 0x8d, 0x05, 0x0b, 0x00, 0x00, 0x00, 0x4a,
+         0x63, 0x0c, 0xa0, 0x48, 0x01, 0xca, 0xff, 0xe0, 0xc3, 0xc3},
+        {-1, -2}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 30, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 28}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 31,
+             .error_label = 31,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x19, EVM block 0x0: jump table sequence: expected `add "
+        "rax, rcx`");
+}
+
+TEST(VerifierDeathTest, rejects_sub_in_place_of_entry_add)
+{
+    // cmp r12, 2; jnb error; or r13, r14; or r13, r15; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // sub rax, rcx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<32, 2> const image{
+        {0x49, 0x83, 0xfc, 0x02, 0x73, 0x19, 0x4d, 0x09, 0xf5, 0x4d, 0x09,
+         0xfd, 0x75, 0x11, 0x48, 0x8d, 0x05, 0x0b, 0x00, 0x00, 0x00, 0x4a,
+         0x63, 0x0c, 0xa0, 0x48, 0x29, 0xc8, 0xff, 0xe0, 0xc3, 0xc3},
+        {-1, -2}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 30, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 28}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 31,
+             .error_label = 31,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x19, EVM block 0x0: jump table sequence: expected `add "
+        "rax, rcx`");
+}
+
+TEST(VerifierDeathTest, rejects_indirect_jump_through_rcx)
+{
+    // cmp r12, 2; jnb error; or r13, r14; or r13, r15; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rcx; jumpdest: ret; error: ret
+    CodeWithTable<32, 2> const image{
+        {0x49, 0x83, 0xfc, 0x02, 0x73, 0x19, 0x4d, 0x09, 0xf5, 0x4d, 0x09,
+         0xfd, 0x75, 0x11, 0x48, 0x8d, 0x05, 0x0b, 0x00, 0x00, 0x00, 0x4a,
+         0x63, 0x0c, 0xa0, 0x48, 0x01, 0xc8, 0xff, 0xe1, 0xc3, 0xc3},
+        {-1, -2}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 30, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 28}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 31,
+             .error_label = 31,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x1c, EVM block 0x0: jump table sequence: expected `jmp "
+        "rax` at the recorded indirect jump");
+}
+
+TEST(VerifierDeathTest, rejects_indirect_jump_through_r8)
+{
+    // cmp r12, 2; jnb error; or r13, r14; or r13, r15; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp r8; jumpdest: ret; error: ret
+    CodeWithTable<36, 2> const image{
+        {0x49, 0x83, 0xfc, 0x02, 0x73, 0x1a, 0x4d, 0x09, 0xf5,
+         0x4d, 0x09, 0xfd, 0x75, 0x12, 0x48, 0x8d, 0x05, 0x0f,
+         0x00, 0x00, 0x00, 0x4a, 0x63, 0x0c, 0xa0, 0x48, 0x01,
+         0xc8, 0x41, 0xff, 0xe0, 0xc3, 0xc3, 0x0f, 0x1f, 0x00},
+        {-4, -5}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 31, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 28}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 32,
+             .error_label = 32,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x1c, EVM block 0x0: jump table sequence: expected `jmp "
+        "rax` at the recorded indirect jump");
+}
+
+TEST(VerifierDeathTest, rejects_operand_size_prefix_indirect_jump)
+{
+    // cmp r12, 2; jnb error; or r13, r14; or r13, r15; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp ax; jumpdest: ret; error: ret
+    CodeWithTable<36, 2> const image{
+        {0x49, 0x83, 0xfc, 0x02, 0x73, 0x1a, 0x4d, 0x09, 0xf5,
+         0x4d, 0x09, 0xfd, 0x75, 0x12, 0x48, 0x8d, 0x05, 0x0f,
+         0x00, 0x00, 0x00, 0x4a, 0x63, 0x0c, 0xa0, 0x48, 0x01,
+         0xc8, 0x66, 0xff, 0xe0, 0xc3, 0xc3, 0x0f, 0x1f, 0x00},
+        {-4, -5}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 31, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 28}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 32,
+             .error_label = 32,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x1c, EVM block 0x0: jump table sequence: expected `jmp "
+        "rax` at the recorded indirect jump");
+}
+
+TEST(VerifierDeathTest, rejects_branch_into_jump_table_sequence)
+{
+    // jz to the jnb; cmp r12, 2; jnb error; or r13, r14; or r13, r15;
+    // jnz error; lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<36, 2> const image{
+        {0x74, 0x04, 0x49, 0x83, 0xfc, 0x02, 0x73, 0x19, 0x4d,
+         0x09, 0xf5, 0x4d, 0x09, 0xfd, 0x75, 0x11, 0x48, 0x8d,
+         0x05, 0x0d, 0x00, 0x00, 0x00, 0x4a, 0x63, 0x0c, 0xa0,
+         0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3, 0x66, 0x90},
+        {-3, -4}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 32, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 2, .jump = 30}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 33,
+             .error_label = 33,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x0, EVM block 0x0: branch to 0x6, inside the jump "
+        "table sequence at 0x2");
+}
+
+TEST(VerifierDeathTest, rejects_branch_to_jump_table_lea)
+{
+    // jz to the lea; cmp r12, 2; jnb error; or r13, r14; or r13, r15;
+    // jnz error; lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<36, 2> const image{
+        {0x74, 0x0e, 0x49, 0x83, 0xfc, 0x02, 0x73, 0x19, 0x4d,
+         0x09, 0xf5, 0x4d, 0x09, 0xfd, 0x75, 0x11, 0x48, 0x8d,
+         0x05, 0x0d, 0x00, 0x00, 0x00, 0x4a, 0x63, 0x0c, 0xa0,
+         0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3, 0x66, 0x90},
+        {-3, -4}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 32, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 2, .jump = 30}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 33,
+             .error_label = 33,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x0, EVM block 0x0: branch to 0x10, inside the jump "
+        "table sequence at 0x2");
+}
+
+TEST(VerifierDeathTest, rejects_branch_to_jump_table_entry_load)
+{
+    // jz to the movsxd; cmp r12, 2; jnb error; or r13, r14; or r13, r15;
+    // jnz error; lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<36, 2> const image{
+        {0x74, 0x15, 0x49, 0x83, 0xfc, 0x02, 0x73, 0x19, 0x4d,
+         0x09, 0xf5, 0x4d, 0x09, 0xfd, 0x75, 0x11, 0x48, 0x8d,
+         0x05, 0x0d, 0x00, 0x00, 0x00, 0x4a, 0x63, 0x0c, 0xa0,
+         0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3, 0x66, 0x90},
+        {-3, -4}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 32, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 2, .jump = 30}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 33,
+             .error_label = 33,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x0, EVM block 0x0: branch to 0x17, inside the jump "
+        "table sequence at 0x2");
+}
+
+TEST(VerifierDeathTest, rejects_branch_to_indirect_jump)
+{
+    // jz to the jmp; cmp r12, 2; jnb error; or r13, r14; or r13, r15;
+    // jnz error; lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<36, 2> const image{
+        {0x74, 0x1c, 0x49, 0x83, 0xfc, 0x02, 0x73, 0x19, 0x4d,
+         0x09, 0xf5, 0x4d, 0x09, 0xfd, 0x75, 0x11, 0x48, 0x8d,
+         0x05, 0x0d, 0x00, 0x00, 0x00, 0x4a, 0x63, 0x0c, 0xa0,
+         0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3, 0x66, 0x90},
+        {-3, -4}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 32, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 2, .jump = 30}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 33,
+             .error_label = 33,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x0, EVM block 0x0: branch to 0x1e, inside the jump "
+        "table sequence at 0x2");
+}
+
+TEST(VerifierDeathTest, rejects_branch_into_second_of_two_jump_table_sequences)
+{
+    // cmp r12, 3; jnb error; or r13, r14; or r13, r15; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; jz to the second lea; cmp r8, 3; jnb error;
+    // or r9, r10; or r9, r11; jnz error; lea rax, [rip + table];
+    // movsxd rcx, dword ptr [rax + r8*4]; add rax, rcx; jmp rax; jumpdest: ret;
+    // error: ret
+    CodeWithTable<64, 3> const image{
+        {0x49, 0x83, 0xfc, 0x03, 0x73, 0x39, 0x4d, 0x09, 0xf5, 0x4d, 0x09,
+         0xfd, 0x75, 0x31, 0x48, 0x8d, 0x05, 0x2b, 0x00, 0x00, 0x00, 0x4a,
+         0x63, 0x0c, 0xa0, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0x74, 0x0e, 0x49,
+         0x83, 0xf8, 0x03, 0x73, 0x19, 0x4d, 0x09, 0xd1, 0x4d, 0x09, 0xd9,
+         0x75, 0x11, 0x48, 0x8d, 0x05, 0x0b, 0x00, 0x00, 0x00, 0x4a, 0x63,
+         0x0c, 0x80, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3},
+        {-1, -1, -2}};
+    std::array<VerifierBlock, 3> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 30, .evm_offset = 1},
+         {.native_offset = 62, .evm_offset = 2, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 2> const jumps{
+        {{.start = 0, .jump = 28}, {.start = 32, .jump = 60}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 63,
+             .error_label = 63,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x1e, EVM block 0x1: branch to 0x2e, inside the jump "
+        "table sequence at 0x20");
+}
+
+TEST(VerifierDeathTest, rejects_handler_resuming_inside_jump_table_sequence)
+{
+    // jl to the handler; cmp r12, 2; jnb error; or r13, r14; or r13, r15;
+    // jnz error; lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret; handler: nop;
+    // jmp back to the lea
+    CodeWithTable<40, 2> const image{
+        {0x7c, 0x20, 0x49, 0x83, 0xfc, 0x02, 0x73, 0x19, 0x4d, 0x09,
+         0xf5, 0x4d, 0x09, 0xfd, 0x75, 0x11, 0x48, 0x8d, 0x05, 0x11,
+         0x00, 0x00, 0x00, 0x4a, 0x63, 0x0c, 0xa0, 0x48, 0x01, 0xc8,
+         0xff, 0xe0, 0xc3, 0xc3, 0x90, 0xeb, 0xeb, 0x0f, 0x1f, 0x00},
+        {-7, -8}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 32, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierHandler, 1> const handlers{
+        {{.entry = 34, .jump = 35, .resume = 16}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 2, .jump = 30}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 33,
+             .error_label = 33,
+             .handlers = handlers,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0x23, after the last block: branch to 0x10, inside the "
+        "jump table sequence at 0x2");
+}
+
+TEST(VerifierDeathTest, rejects_jump_dest_entry_to_error_label)
+{
+    // cmp r12, 2; jnb error; or r13, r14; or r13, r15; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<32, 2> const image{
+        {0x49, 0x83, 0xfc, 0x02, 0x73, 0x19, 0x4d, 0x09, 0xf5, 0x4d, 0x09,
+         0xfd, 0x75, 0x11, 0x48, 0x8d, 0x05, 0x0b, 0x00, 0x00, 0x00, 0x4a,
+         0x63, 0x0c, 0xa0, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3},
+        {-1, -1}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 30, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 28}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 31,
+             .error_label = 31,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0xe, EVM block 0x0: jump table entry 0x1 targets 0x1f, "
+        "expected 0x1e");
+}
+
+TEST(VerifierDeathTest, rejects_entry_to_non_jump_dest_block)
+{
+    // cmp r12, 2; jnb error; or r13, r14; or r13, r15; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; plain: ret; error: ret
+    CodeWithTable<36, 2> const image{
+        {0x49, 0x83, 0xfc, 0x02, 0x73, 0x1a, 0x4d, 0x09, 0xf5,
+         0x4d, 0x09, 0xfd, 0x75, 0x12, 0x48, 0x8d, 0x05, 0x0f,
+         0x00, 0x00, 0x00, 0x4a, 0x63, 0x0c, 0xa0, 0x48, 0x01,
+         0xc8, 0xff, 0xe0, 0xc3, 0xc3, 0xc3, 0x0f, 0x1f, 0x00},
+        {-4, -5}};
+    std::array<VerifierBlock, 3> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 30, .evm_offset = 1, .is_jump_dest = true},
+         {.native_offset = 31, .evm_offset = 2}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 28}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 32,
+             .error_label = 32,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0xe, EVM block 0x0: jump table entry 0x1 targets 0x1f, "
+        "expected 0x1e");
+}
+
+TEST(VerifierDeathTest, rejects_shifted_jump_table)
+{
+    // cmp r12, 3; jnb error; or r13, r14; or r13, r15; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; jd_a: ret; jd_b: ret; error: ret
+    CodeWithTable<36, 3> const image{
+        {0x49, 0x83, 0xfc, 0x03, 0x73, 0x1a, 0x4d, 0x09, 0xf5,
+         0x4d, 0x09, 0xfd, 0x75, 0x12, 0x48, 0x8d, 0x05, 0x0f,
+         0x00, 0x00, 0x00, 0x4a, 0x63, 0x0c, 0xa0, 0x48, 0x01,
+         0xc8, 0xff, 0xe0, 0xc3, 0xc3, 0xc3, 0x0f, 0x1f, 0x00},
+        {-6, -5, -4}};
+    std::array<VerifierBlock, 3> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 30, .evm_offset = 1, .is_jump_dest = true},
+         {.native_offset = 31, .evm_offset = 2, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 28}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 32,
+             .error_label = 32,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0xe, EVM block 0x0: jump table entry 0x0 targets 0x1e, "
+        "expected 0x20");
+}
+
+TEST(VerifierDeathTest, rejects_jump_table_entry_inside_block)
+{
+    // cmp r12, 2; jnb error; or r13, r14; or r13, r15; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<32, 2> const image{
+        {0x49, 0x83, 0xfc, 0x02, 0x73, 0x19, 0x4d, 0x09, 0xf5, 0x4d, 0x09,
+         0xfd, 0x75, 0x11, 0x48, 0x8d, 0x05, 0x0b, 0x00, 0x00, 0x00, 0x4a,
+         0x63, 0x0c, 0xa0, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3},
+        {-1, -18}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 30, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 28}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 31,
+             .error_label = 31,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0xe, EVM block 0x0: jump table entry 0x1 targets 0xe, "
+        "expected 0x1e");
+}
+
+TEST(VerifierDeathTest, rejects_jump_table_entry_to_epilogue)
+{
+    // cmp r12, 2; jnb error; or r13, r14; or r13, r15; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret; epilogue: ret
+    CodeWithTable<36, 2> const image{
+        {0x49, 0x83, 0xfc, 0x02, 0x73, 0x19, 0x4d, 0x09, 0xf5,
+         0x4d, 0x09, 0xfd, 0x75, 0x11, 0x48, 0x8d, 0x05, 0x0f,
+         0x00, 0x00, 0x00, 0x4a, 0x63, 0x0c, 0xa0, 0x48, 0x01,
+         0xc8, 0xff, 0xe0, 0xc3, 0xc3, 0xc3, 0x0f, 0x1f, 0x00},
+        {-5, -4}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 30, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 28}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 31,
+             .error_label = 31,
+             .epilogue = 32,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0xe, EVM block 0x0: jump table entry 0x1 targets 0x20, "
+        "expected 0x1e");
+}
+
+TEST(VerifierDeathTest, rejects_non_jump_dest_entry_not_to_error_label)
+{
+    // cmp r12, 2; jnb error; or r13, r14; or r13, r15; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<32, 2> const image{
+        {0x49, 0x83, 0xfc, 0x02, 0x73, 0x19, 0x4d, 0x09, 0xf5, 0x4d, 0x09,
+         0xfd, 0x75, 0x11, 0x48, 0x8d, 0x05, 0x0b, 0x00, 0x00, 0x00, 0x4a,
+         0x63, 0x0c, 0xa0, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3},
+        {-2, -2}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 30, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 28}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 31,
+             .error_label = 31,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0xe, EVM block 0x0: jump table entry 0x0 targets 0x1e, "
+        "expected 0x1f");
+}
+
+TEST(VerifierDeathTest, rejects_jump_table_before_code)
+{
+    // cmp r12, 2; jnb error; or r13, r14; or r13, r15; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret
+    struct
+    {
+        std::array<int32_t, 2> table;
+        std::array<uint8_t, 32> code;
+    } const image{{39, 38}, {0x49, 0x83, 0xfc, 0x02, 0x73, 0x19, 0x4d, 0x09,
+                             0xf5, 0x4d, 0x09, 0xfd, 0x75, 0x11, 0x48, 0x8d,
+                             0x05, 0xe3, 0xff, 0xff, 0xff, 0x4a, 0x63, 0x0c,
+                             0xa0, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3}};
+
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 30, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 28}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 31,
+             .error_label = 31,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0xe, EVM block 0x0: jump table at 0x[0-9a-f]+ is not "
+        "after the code");
+}
+
+TEST(VerifierDeathTest, rejects_jump_dest_block_past_jump_table)
+{
+    // cmp r12, 2; jnb error; or r13, r14; or r13, r15; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; error: ret
+    CodeWithTable<32, 2> const image{
+        {0x49, 0x83, 0xfc, 0x02, 0x73, 0x19, 0x4d, 0x09, 0xf5, 0x4d, 0x09,
+         0xfd, 0x75, 0x11, 0x48, 0x8d, 0x05, 0x0b, 0x00, 0x00, 0x00, 0x4a,
+         0x63, 0x0c, 0xa0, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3},
+        {-1, -1}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 30, .evm_offset = 2, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 28}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 31,
+             .error_label = 31,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0xe, EVM block 0x0: JUMPDEST block 0x2 is past the end "
+        "of the jump table");
+}
+
+TEST(VerifierDeathTest, rejects_jump_dest_block_after_last_block)
+{
+    // cmp r12, 2; jnb error; or r13, r14; or r13, r15; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; epilogue: ret; error: ret
+    CodeWithTable<32, 2> const image{
+        {0x49, 0x83, 0xfc, 0x02, 0x73, 0x19, 0x4d, 0x09, 0xf5, 0x4d, 0x09,
+         0xfd, 0x75, 0x11, 0x48, 0x8d, 0x05, 0x0b, 0x00, 0x00, 0x00, 0x4a,
+         0x63, 0x0c, 0xa0, 0x48, 0x01, 0xc8, 0xff, 0xe0, 0xc3, 0xc3},
+        {-1, -2}};
+    std::array<VerifierBlock, 2> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 30, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 28}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 30,
+             .error_label = 31,
+             .epilogue = 30,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "native offset 0xe, EVM block 0x0: JUMPDEST block 0x1 recorded at "
+        "0x1e, after the last block");
+}
+
+TEST(VerifierDeathTest, rejects_jump_dest_recorded_twice)
+{
+    // cmp r12, 2; jnb error; or r13, r14; or r13, r15; jnz error;
+    // lea rax, [rip + table]; movsxd rcx, dword ptr [rax + r12*4];
+    // add rax, rcx; jmp rax; jumpdest: ret; jd_b: ret; error: ret
+    CodeWithTable<36, 2> const image{
+        {0x49, 0x83, 0xfc, 0x02, 0x73, 0x1a, 0x4d, 0x09, 0xf5,
+         0x4d, 0x09, 0xfd, 0x75, 0x12, 0x48, 0x8d, 0x05, 0x0f,
+         0x00, 0x00, 0x00, 0x4a, 0x63, 0x0c, 0xa0, 0x48, 0x01,
+         0xc8, 0xff, 0xe0, 0xc3, 0xc3, 0xc3, 0x0f, 0x1f, 0x00},
+        {-4, -6}};
+    std::array<VerifierBlock, 3> const blocks{
+        {{.native_offset = 0, .evm_offset = 0},
+         {.native_offset = 30, .evm_offset = 1, .is_jump_dest = true},
+         {.native_offset = 31, .evm_offset = 1, .is_jump_dest = true}}};
+    std::array<VerifierIndirectJump, 1> const jumps{{{.start = 0, .jump = 28}}};
+    EXPECT_DEATH(
+        verify_native_code(
+            {.code = image.code,
+             .blocks = blocks,
+             .blocks_end = 32,
+             .error_label = 32,
+             .indirect_jumps = jumps,
+             .jump_table = image.table}),
+        "JUMPDEST block 0x1 recorded twice");
+}
+
+TEST(Verifier, accepts_compiled_jump_from_stack)
+{
+    // The destination is an input stack word, so the jump reads it from memory.
+    auto const ir =
+        basic_blocks::BasicBlocksIR::unsafe_from({JUMP, JUMPDEST, STOP});
+    auto const native =
+        compile_basic_blocks<EvmTraits<EvmRevision::LatestStable>>(
+            std::make_shared<asmjit::JitRuntime>(), ir);
+    EXPECT_NE(native->entrypoint(), nullptr);
+}
+
+TEST(Verifier, accepts_compiled_jump_from_register)
+{
+    // The destination is computed, so the jump reads it from registers.
+    auto const ir = basic_blocks::BasicBlocksIR::unsafe_from(
+        {PUSH1, 0, CALLDATALOAD, PUSH1, 1, ADD, JUMP, JUMPDEST, STOP});
+    auto const native =
+        compile_basic_blocks<EvmTraits<EvmRevision::LatestStable>>(
+            std::make_shared<asmjit::JitRuntime>(), ir);
+    EXPECT_NE(native->entrypoint(), nullptr);
+}
+
+TEST(Verifier, accepts_compiled_jumpi)
+{
+    // The condition isn't a literal, so the JUMPI's negated branch lands after
+    // `jmp rax`.
+    auto const ir = basic_blocks::BasicBlocksIR::unsafe_from(
+        {CALLDATASIZE, PUSH0, CALLDATALOAD, JUMPI, JUMPDEST, STOP});
+    auto const native =
+        compile_basic_blocks<EvmTraits<EvmRevision::LatestStable>>(
+            std::make_shared<asmjit::JitRuntime>(), ir);
     EXPECT_NE(native->entrypoint(), nullptr);
 }

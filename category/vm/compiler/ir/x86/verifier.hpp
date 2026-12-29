@@ -46,6 +46,14 @@ namespace monad::vm::compiler::native
         uint32_t resume;
     };
 
+    // An indirect jump through the jump table: `start` is the offset of the
+    // sequence's first instruction, `jump` the offset of its `jmp rax`.
+    struct VerifierIndirectJump
+    {
+        uint32_t start;
+        uint32_t jump;
+    };
+
     struct VerifierInput
     {
         // Finalized instructions, from the entry point up to the jump table.
@@ -62,11 +70,18 @@ namespace monad::vm::compiler::native
         std::optional<uint32_t> epilogue{};
         // In code order, not overlapping.
         std::span<VerifierHandler const> handlers{};
+        // In code order, not overlapping.
+        std::span<VerifierIndirectJump const> indirect_jumps{};
+        // Entry `b` is the target of a jump to bytecode offset `b`, relative to
+        // the table's own address.
+        std::span<int32_t const> jump_table{};
     };
 
     // Decodes every instruction in `input.code` and aborts with a report on
-    // the first one that fails a check. Calls and handler jumps must match
-    // their records one for one, direct branches may enter a block only at its
-    // start, and only stack bound checks may come before a block's gas check.
+    // the first one that fails a check:
+    // - calls, handler jumps and indirect jumps match their records one for one
+    // - direct branches enter a block only at its start
+    // - only stack bound checks come before a block's gas check
+    // - indirect jumps go through the jump table
     void verify_native_code(VerifierInput const &input);
 }

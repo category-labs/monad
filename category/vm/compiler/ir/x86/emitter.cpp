@@ -784,6 +784,18 @@ namespace monad::vm::compiler::native
                     addrtab->offset() / sizeof(uint64_t),
                 addrtab->buffer_size() / sizeof(uint64_t)};
         }
+        std::span<int32_t const> jump_table;
+        if (jump_table_label_) {
+            size_t const offset = code_holder_.label_offset(*jump_table_label_);
+            MONAD_ASSERT(offset % sizeof(int32_t) == 0);
+            MONAD_ASSERT(
+                offset + *bytecode_size_ * sizeof(int32_t) <=
+                code_holder_.text_section()->real_size());
+            jump_table = {
+                std::bit_cast<int32_t const *>(contract_main) +
+                    offset / sizeof(int32_t),
+                *bytecode_size_};
+        }
         verify_native_code(
             {.code =
                  {std::bit_cast<uint8_t const *>(contract_main),
@@ -796,7 +808,9 @@ namespace monad::vm::compiler::native
                  static_cast<uint32_t>(code_holder_.label_offset(error_label_)),
              .epilogue = static_cast<uint32_t>(
                  code_holder_.label_offset(epilogue_label_)),
-             .handlers = verifier_handlers});
+             .handlers = verifier_handlers,
+             .indirect_jumps = verifier_indirect_jumps_,
+             .jump_table = jump_table});
 #endif
 
         return contract_main;
@@ -3761,6 +3775,10 @@ namespace monad::vm::compiler::native
                                 ? jump_table_label_
                                 : as_.new_named_label("JumpTable");
         checked_debug_comment("jump table lookup");
+#ifdef MONAD_COMPILER_TESTING
+        auto const start = static_cast<uint32_t>(as_.offset());
+#endif
+        x86::Gp index;
         if (std::holds_alternative<Gpq256>(dest_op)) {
             Gpq256 const &gpq = std::get<Gpq256>(dest_op);
             as_.cmp(gpq[0], *bytecode_size_);
@@ -3768,11 +3786,7 @@ namespace monad::vm::compiler::native
             as_.or_(gpq[1], gpq[2]);
             as_.or_(gpq[1], gpq[3]);
             as_.jnz(error_label_);
-
-            as_.lea(x86::rax, x86::ptr(jump_table_label_.value()));
-            as_.movsxd(x86::rcx, x86::dword_ptr(x86::rax, gpq[0], 2));
-            as_.add(x86::rax, x86::rcx);
-            as_.jmp(x86::rax);
+            index = gpq[0];
         }
         else {
             MONAD_DEBUG_ASSERT(std::holds_alternative<x86::Mem>(dest_op));
@@ -3794,12 +3808,17 @@ namespace monad::vm::compiler::native
             m.add_offset(8);
             as_.or_(x86::rdx, m);
             as_.jnz(error_label_);
-
-            as_.lea(x86::rax, x86::ptr(jump_table_label_.value()));
-            as_.movsxd(x86::rcx, x86::dword_ptr(x86::rax, x86::rcx, 2));
-            as_.add(x86::rax, x86::rcx);
-            as_.jmp(x86::rax);
+            index = x86::rcx;
         }
+
+        as_.lea(x86::rax, x86::ptr(jump_table_label_.value()));
+        as_.movsxd(x86::rcx, x86::dword_ptr(x86::rax, index, 2));
+        as_.add(x86::rax, x86::rcx);
+#ifdef MONAD_COMPILER_TESTING
+        verifier_indirect_jumps_.push_back(
+            {.start = start, .jump = static_cast<uint32_t>(as_.offset())});
+#endif
+        as_.jmp(x86::rax);
     }
 
     void

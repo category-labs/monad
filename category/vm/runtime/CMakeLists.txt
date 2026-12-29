@@ -20,6 +20,7 @@ add_library(monad-vm-runtime OBJECT)
 target_sources(monad-vm-runtime PRIVATE
     "allocator.hpp"
     "allocator.cpp"
+    "asm_helpers.hpp"
     "cached_allocator.hpp"
     "bin.hpp"
     "call.hpp"

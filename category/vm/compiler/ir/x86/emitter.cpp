@@ -25,6 +25,7 @@
 #include <category/vm/compiler/types.hpp>
 #include <category/vm/evm/tx_context.hpp>
 #include <category/vm/interpreter/intercode.hpp>
+#include <category/vm/runtime/asm_helpers.hpp>
 #include <category/vm/runtime/math.hpp>
 #include <category/vm/runtime/math/intrinsics.hpp>
 #include <category/vm/runtime/storage.hpp>
@@ -96,6 +97,110 @@ namespace
     constexpr GeneralReg rsi_general_reg{volatile_general_reg};
     constexpr GeneralReg rcx_general_reg{volatile_general_reg};
     constexpr GeneralReg rdx_general_reg{volatile_general_reg};
+
+    constexpr std::array<Emitter::Gpq256, GENERAL_REG_COUNT>
+        initial_gpq256_regs{
+            Emitter::Gpq256{x86::r12, x86::r13, x86::r14, x86::r15},
+            Emitter::Gpq256{x86::r8, x86::r9, x86::r10, x86::r11},
+            Emitter::Gpq256{x86::rcx, x86::rsi, x86::rdx, x86::rdi}};
+
+    using runtime::asm_helper_regs;
+    using runtime::asm_helpers;
+    using runtime::AsmHelper;
+    using runtime::RegMask;
+    using runtime::reg_mask::ymm_from;
+
+    template <typename Reg>
+    constexpr RegMask mask_of(Reg const &reg)
+    {
+        return static_cast<RegMask>(1u << reg.id());
+    }
+
+    constexpr RegMask mask_of(Emitter::Gpq256 const &gpq)
+    {
+        RegMask mask = 0;
+        for (auto const &reg : gpq) {
+            mask |= mask_of(reg);
+        }
+        return mask;
+    }
+
+    consteval uint8_t first_scratch_ymm(AsmHelper const helper)
+    {
+        return static_cast<uint8_t>(
+            std::countr_zero(asm_helper_regs(helper).scratch_vec));
+    }
+
+    consteval bool has_scratch_ymm(AsmHelper const helper)
+    {
+        return asm_helper_regs(helper).scratch_vec != 0;
+    }
+
+    // `spill_avx_reg_range` can only spill a range that ends at `ymm15`.
+    static_assert(std::ranges::all_of(asm_helpers, [](auto helper) {
+        return asm_helper_regs(helper).scratch_vec ==
+               ymm_from(first_scratch_ymm(helper));
+    }));
+
+    static_assert(std::ranges::none_of(asm_helpers, [](auto helper) {
+        return (asm_helper_regs(helper).scratch_gp &
+                (mask_of(reg_context) | mask_of(reg_stack) |
+                 mask_of(x86::rsp))) != 0;
+    }));
+
+    constexpr RegMask volatile_regs =
+        mask_of(initial_gpq256_regs[volatile_general_reg.reg]);
+
+    // Releasing the volatile general register frees what a raw helper
+    // changes, and the registers it takes its arguments in.
+    static_assert(std::ranges::all_of(
+        std::array{
+            AsmHelper::IncreaseMemoryRawV1,
+            AsmHelper::IncreaseMemoryRawMIP3,
+            AsmHelper::LoadBoundedLeRaw},
+        [](auto helper) {
+            auto const regs = asm_helper_regs(helper);
+            auto const args = regs.args & ~mask_of(reg_context);
+            return ((regs.scratch_gp | args) & ~volatile_regs) == 0;
+        }));
+
+    // `touch_memory` passes the size in `rdi` and keeps the offset in `rax`.
+    static_assert(std::ranges::all_of(
+        std::array{
+            AsmHelper::IncreaseMemoryRawV1, AsmHelper::IncreaseMemoryRawMIP3},
+        [](auto helper) {
+            auto const regs = asm_helper_regs(helper);
+            return regs.args == (mask_of(reg_context) | mask_of(x86::rdi)) &&
+                   (regs.scratch_gp & mask_of(x86::rax)) == 0;
+        }));
+
+    // `calldataload` passes `rdi` and `rsi`, and reads the word from `ymm15` on
+    // both paths.
+    static_assert(
+        asm_helper_regs(AsmHelper::LoadBoundedLeRaw).args ==
+        (mask_of(x86::rdi) | mask_of(x86::rsi)));
+    static_assert(
+        asm_helper_regs(AsmHelper::LoadBoundedLeRaw).result_vec ==
+        mask_of(x86::ymm15));
+
+    // `mul_mod2` spills once, for `mul`, and then calls `mul` or `mul_192`, so
+    // the asserts on `mul` cover both.
+    static_assert(
+        asm_helper_regs(AsmHelper::Mul) == asm_helper_regs(AsmHelper::Mul192));
+
+    // With a scratch vector register, every call to a multiply helper would
+    // spill all vector registers.
+    static_assert(!has_scratch_ymm(AsmHelper::Mul));
+
+    // `spill_caller_save_regs` leaves general register 0 live, and
+    // `RuntimeImpl::mov_arg` passes the first three arguments in `rdi`,
+    // `rsi` and `rdx`.
+    static_assert(
+        (asm_helper_regs(AsmHelper::Mul).scratch_gp &
+         mask_of(initial_gpq256_regs[CALLEE_SAVE_GENERAL_REG_ID])) == 0);
+    static_assert(
+        asm_helper_regs(AsmHelper::Mul).args ==
+        (mask_of(x86::rdi) | mask_of(x86::rsi) | mask_of(x86::rdx)));
 
     Emitter::Imm256 literal_to_imm256(Literal const &lit)
     {
@@ -630,7 +735,7 @@ namespace monad::vm::compiler::native
         , error_label_{as_.new_named_label("Error")}
         , jump_table_label_{std::nullopt}
         , keep_stack_in_next_block_{}
-        , gpq256_regs_{Gpq256{x86::r12, x86::r13, x86::r14, x86::r15}, Gpq256{x86::r8, x86::r9, x86::r10, x86::r11}, Gpq256{x86::rcx, x86::rsi, x86::rdx, x86::rdi}}
+        , gpq256_regs_{initial_gpq256_regs}
         , bytecode_size_{codesize}
         , rodata_{as_.new_named_label("ROD")}
         , exponential_constant_fold_counter_{0}
@@ -3243,7 +3348,7 @@ namespace monad::vm::compiler::native
             RegReserv const offset_reserv{stack_.get(stack_.top_index())};
             discharge_deferred_comparison();
         }
-        spill_avx_reg_range(14);
+        spill_avx_reg_range(first_scratch_ymm(AsmHelper::LoadBoundedLeRaw));
 
         auto *const volatile_elem =
             stack_.general_reg_stack_elem(volatile_general_reg);
@@ -3424,7 +3529,8 @@ namespace monad::vm::compiler::native
         if (mul_optimized()) {
             return;
         }
-        call_runtime(remaining_base_gas, false, runtime::mul);
+        call_runtime(
+            remaining_base_gas, has_scratch_ymm(AsmHelper::Mul), runtime::mul);
     }
 
     void Emitter::udiv(int64_t const remaining_base_gas)
@@ -6328,6 +6434,10 @@ namespace monad::vm::compiler::native
             return std::nullopt;
         }
 
+        constexpr auto helper = memory_version == runtime::Memory::Version::V1
+                                    ? AsmHelper::IncreaseMemoryRawV1
+                                    : AsmHelper::IncreaseMemoryRawMIP3;
+
         checked_debug_comment("memory expansion check");
         if (std::holds_alternative<uint64_t>(offset_op)) {
             auto const lit = std::get<uint64_t>(offset_op);
@@ -6342,7 +6452,7 @@ namespace monad::vm::compiler::native
             touched_memory_end_ = read_end;
 
             release_volatile_general_reg(live);
-            spill_avx_reg_range(5);
+            spill_avx_reg_range(first_scratch_ymm(helper));
 
             static_assert(sizeof(runtime::Memory::size) == sizeof(uint32_t));
             as_.cmp(
@@ -6359,7 +6469,7 @@ namespace monad::vm::compiler::native
                 as_.mov(x86::rax, r);
             }
             release_volatile_general_reg(live);
-            spill_avx_reg_range(5);
+            spill_avx_reg_range(first_scratch_ymm(helper));
 
             as_.lea(x86::rdi, x86::byte_ptr(x86::rax, read_size));
             static_assert(sizeof(runtime::Memory::size) == sizeof(uint32_t));
@@ -8244,7 +8354,7 @@ namespace monad::vm::compiler::native
         }
 
         MONAD_DEBUG_ASSERT(exp > 128);
-        spill_caller_save_regs(false);
+        spill_caller_save_regs(has_scratch_ymm(AsmHelper::Mul));
 
         auto call_runtime_mul = [&](RuntimeImpl &&rt) {
             rt.pass(std::move(a_elem));
@@ -8254,12 +8364,14 @@ namespace monad::vm::compiler::native
         if (exp <= 192) {
             call_runtime_mul(
                 Runtime<uint256_t *, uint256_t const *, uint256_t const *>(
-                    this, false, monad_vm_runtime_mul_192));
+                    this,
+                    has_scratch_ymm(AsmHelper::Mul192),
+                    monad_vm_runtime_mul_192));
         }
         else {
             call_runtime_mul(
                 Runtime<uint256_t *, uint256_t const *, uint256_t const *>(
-                    this, false, runtime::mul));
+                    this, has_scratch_ymm(AsmHelper::Mul), runtime::mul));
         }
 
         MONAD_DEBUG_ASSERT(stack_.top()->stack_offset().has_value());

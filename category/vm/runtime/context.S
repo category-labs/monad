@@ -39,6 +39,7 @@
 .type monad_vm_runtime_increase_memory_raw_v1, @function
 .align 16
 monad_vm_runtime_increase_memory_raw_v1:
+// Mirrored in asm_helpers.hpp; change both.
 // Arguments:
 //  rbx: Context *ctx
 //  edi: Bin<29> min_size
@@ -94,6 +95,7 @@ monad_vm_runtime_increase_memory_raw_v1:
 .type monad_vm_runtime_increase_memory_raw_mip3, @function
 .align 16
 monad_vm_runtime_increase_memory_raw_mip3:
+// Mirrored in asm_helpers.hpp; change both.
 // Arguments:
 //  rbx: Context *ctx
 //  edi: Bin<29> min_size

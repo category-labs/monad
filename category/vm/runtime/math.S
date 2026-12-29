@@ -13,6 +13,11 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+// These helpers follow the C calling convention for general registers, but
+// must not change any vector register: JIT code keeps values in vector
+// registers across the call.
+// Mirrored in asm_helpers.hpp; change both.
+
 .text
 .intel_syntax noprefix
 .globl monad_vm_runtime_mul

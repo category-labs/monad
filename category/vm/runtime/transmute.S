@@ -20,6 +20,7 @@
 .type monad_vm_runtime_load_bounded_le_raw, @function
 .align 16
 monad_vm_runtime_load_bounded_le_raw:
+// Mirrored in asm_helpers.hpp; change both.
 // Arguments:
 //  rdi: uint8_t const *src_buffer
 //  rsi: int64_t load_size

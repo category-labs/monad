@@ -39,6 +39,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace monad::vm::compiler::native
@@ -475,6 +476,279 @@ namespace monad::vm::compiler::native
                     "gas charge is not followed by `jl` to the error label");
             }
         }
+
+        bool is_register(ZydisDecodedOperand const &op, ZydisRegister const reg)
+        {
+            return op.type == ZYDIS_OPERAND_TYPE_REGISTER &&
+                   op.reg.value == reg;
+        }
+
+        std::optional<ZydisRegister> gpr64(ZydisDecodedOperand const &op)
+        {
+            if (op.type != ZYDIS_OPERAND_TYPE_REGISTER ||
+                ZydisRegisterGetClass(op.reg.value) != ZYDIS_REGCLASS_GPR64) {
+                return std::nullopt;
+            }
+            return op.reg.value;
+        }
+
+        // Whether `op` is `qword ptr [rbp + disp]` or `qword ptr [rsp + disp]`.
+        bool is_stack_qword(ZydisDecodedOperand const &op)
+        {
+            return op.type == ZYDIS_OPERAND_TYPE_MEMORY && op.size == 64 &&
+                   op.mem.type == ZYDIS_MEMOP_TYPE_MEM &&
+                   (op.mem.base == ZYDIS_REGISTER_RBP ||
+                    op.mem.base == ZYDIS_REGISTER_RSP) &&
+                   op.mem.index == ZYDIS_REGISTER_NONE &&
+                   op.mem.segment == ZYDIS_REGISTER_SS;
+        }
+
+        bool is_limb(
+            ZydisDecodedOperand const &op, ZydisDecodedOperand const &word,
+            int64_t const limb)
+        {
+            return is_stack_qword(op) && op.mem.base == word.mem.base &&
+                   op.mem.disp.value == word.mem.disp.value + limb * 8;
+        }
+
+        // Returns the offset of the sequence's `lea`, where table errors are
+        // reported.
+        size_t check_indirect_jump(
+            VerifierInput const &input, ZydisDecoder const &decoder,
+            VerifierIndirectJump const &jump)
+        {
+            size_t offset = jump.start;
+            size_t next = offset;
+            Decoded d;
+            auto const advance = [&] {
+                MONAD_ASSERT(next <= jump.jump);
+                offset = next;
+                MONAD_ASSERT(
+                    ZYAN_SUCCESS(decode(decoder, input.code, offset, d)));
+                next = offset + d.instruction.length;
+            };
+            auto const expect = [&](bool const ok,
+                                    std::string_view const what) {
+                if (!ok) {
+                    fail(
+                        input,
+                        offset,
+                        std::format("jump table sequence: expected {}", what));
+                }
+            };
+            size_t const size = input.jump_table.size();
+
+            advance();
+            bool const is_memory_form =
+                d.instruction.mnemonic == ZYDIS_MNEMONIC_MOV;
+            ZydisDecodedOperand word{};
+            if (is_memory_form) {
+                expect(
+                    is_register(d.operands[0], ZYDIS_REGISTER_RCX) &&
+                        is_stack_qword(d.operands[1]),
+                    "`mov rcx, qword ptr [rbp + d]` or `[rsp + d]`");
+                word = d.operands[1];
+                advance();
+            }
+            std::optional<ZydisRegister> const index = gpr64(d.operands[0]);
+            // `lea` overwrites `rax`, and `rsp` can't be an index.
+            bool const is_index = is_memory_form
+                                      ? index == ZYDIS_REGISTER_RCX
+                                      : index && *index != ZYDIS_REGISTER_RAX &&
+                                            *index != ZYDIS_REGISTER_RSP;
+            expect(
+                d.instruction.mnemonic == ZYDIS_MNEMONIC_CMP && is_index &&
+                    d.operands[1].type == ZYDIS_OPERAND_TYPE_IMMEDIATE &&
+                    std::cmp_equal(d.operands[1].imm.value.s, size),
+                std::format(
+                    "{} with {}, the table size",
+                    is_memory_form ? "`cmp rcx`"
+                                   : "`cmp` of a 64-bit index register",
+                    size));
+            ZydisRegister const idx = *index;
+
+            advance();
+            expect(
+                branches_to_error(input, offset, d, ZYDIS_MNEMONIC_JNB),
+                "`jnb` to the error label");
+
+            advance();
+            if (is_memory_form) {
+                std::optional<ZydisRegister> const limb = gpr64(d.operands[0]);
+                expect(
+                    d.instruction.mnemonic == ZYDIS_MNEMONIC_MOV && limb &&
+                        *limb != ZYDIS_REGISTER_RAX &&
+                        *limb != ZYDIS_REGISTER_RCX &&
+                        *limb != ZYDIS_REGISTER_RSP &&
+                        *limb != ZYDIS_REGISTER_RBP &&
+                        is_limb(d.operands[1], word, 1),
+                    "`mov` of limb 1 of the word into a free 64-bit register");
+                for (int64_t i = 2; i <= 3; ++i) {
+                    advance();
+                    expect(
+                        d.instruction.mnemonic == ZYDIS_MNEMONIC_OR &&
+                            is_register(d.operands[0], *limb) &&
+                            is_limb(d.operands[1], word, i),
+                        std::format(
+                            "`or {}` with limb {} of the word",
+                            ZydisRegisterGetString(*limb),
+                            i));
+                }
+            }
+            else {
+                std::optional<ZydisRegister> const a = gpr64(d.operands[0]);
+                std::optional<ZydisRegister> const b = gpr64(d.operands[1]);
+                auto const is_limb_register = [&](ZydisRegister const r) {
+                    return r != idx && r != ZYDIS_REGISTER_RAX &&
+                           r != ZYDIS_REGISTER_RSP && r != ZYDIS_REGISTER_RBP;
+                };
+                expect(
+                    d.instruction.mnemonic == ZYDIS_MNEMONIC_OR && a && b &&
+                        *a != *b && is_limb_register(*a) &&
+                        is_limb_register(*b),
+                    "`or` of two other 64-bit registers");
+                advance();
+                std::optional<ZydisRegister> const c = gpr64(d.operands[1]);
+                expect(
+                    d.instruction.mnemonic == ZYDIS_MNEMONIC_OR &&
+                        is_register(d.operands[0], *a) && c && *c != *a &&
+                        *c != *b && is_limb_register(*c),
+                    std::format(
+                        "`or {}` with a third 64-bit register",
+                        ZydisRegisterGetString(*a)));
+            }
+
+            advance();
+            expect(
+                branches_to_error(input, offset, d, ZYDIS_MNEMONIC_JNZ),
+                "`jnz` to the error label");
+
+            advance();
+            size_t const lea = offset;
+            auto const is_table_address = [&] {
+                ZydisDecodedOperand const &op = d.operands[1];
+                if (op.type != ZYDIS_OPERAND_TYPE_MEMORY ||
+                    op.mem.base != ZYDIS_REGISTER_RIP ||
+                    op.mem.index != ZYDIS_REGISTER_NONE) {
+                    return false;
+                }
+                ZyanU64 address = 0;
+                ZyanStatus const status = ZydisCalcAbsoluteAddress(
+                    &d.instruction,
+                    &op,
+                    std::bit_cast<uint64_t>(input.code.data() + offset),
+                    &address);
+                MONAD_ASSERT(ZYAN_SUCCESS(status));
+                return address ==
+                       std::bit_cast<uint64_t>(input.jump_table.data());
+            };
+            expect(
+                d.instruction.mnemonic == ZYDIS_MNEMONIC_LEA &&
+                    is_register(d.operands[0], ZYDIS_REGISTER_RAX) &&
+                    is_table_address(),
+                "`lea rax` of the jump table's address");
+
+            advance();
+            ZydisDecodedOperand const &entry = d.operands[1];
+            expect(
+                d.instruction.mnemonic == ZYDIS_MNEMONIC_MOVSXD &&
+                    is_register(d.operands[0], ZYDIS_REGISTER_RCX) &&
+                    entry.type == ZYDIS_OPERAND_TYPE_MEMORY &&
+                    entry.size == 32 &&
+                    entry.mem.type == ZYDIS_MEMOP_TYPE_MEM &&
+                    entry.mem.base == ZYDIS_REGISTER_RAX &&
+                    entry.mem.index == idx && entry.mem.scale == 4 &&
+                    entry.mem.disp.value == 0 &&
+                    entry.mem.segment == ZYDIS_REGISTER_DS,
+                std::format(
+                    "`movsxd rcx` of the entry at index {}",
+                    ZydisRegisterGetString(idx)));
+
+            advance();
+            expect(
+                d.instruction.mnemonic == ZYDIS_MNEMONIC_ADD &&
+                    is_register(d.operands[0], ZYDIS_REGISTER_RAX) &&
+                    is_register(d.operands[1], ZYDIS_REGISTER_RCX),
+                "`add rax, rcx`");
+
+            advance();
+            expect(
+                offset == jump.jump &&
+                    d.instruction.mnemonic == ZYDIS_MNEMONIC_JMP &&
+                    d.instruction.meta.branch_type == ZYDIS_BRANCH_TYPE_NEAR &&
+                    (d.instruction.attributes & ZYDIS_ATTRIB_HAS_OPERANDSIZE) ==
+                        0 &&
+                    is_register(d.operands[0], ZYDIS_REGISTER_RAX),
+                "`jmp rax` at the recorded indirect jump");
+            return lea;
+        }
+
+        // `lea` is only where errors are reported.
+        void check_jump_table(VerifierInput const &input, size_t const lea)
+        {
+            std::span<int32_t const> const table = input.jump_table;
+            MONAD_ASSERT(table.size() <= std::numeric_limits<int32_t>::max());
+            MONAD_ASSERT(input.error_label);
+            uint64_t const code = std::bit_cast<uint64_t>(input.code.data());
+            uint64_t const address = std::bit_cast<uint64_t>(table.data());
+            if (address < code + input.code.size()) {
+                fail(
+                    input,
+                    lea,
+                    std::format(
+                        "jump table at 0x{:x} is not after the code", address));
+            }
+            uint64_t const table_offset = address - code;
+            MONAD_ASSERT(table_offset <= std::numeric_limits<uint32_t>::max());
+
+            std::vector<std::optional<uint32_t>> jump_dests(table.size());
+            for (VerifierBlock const &block : input.blocks) {
+                if (!block.is_jump_dest) {
+                    continue;
+                }
+                if (block.evm_offset >= table.size()) {
+                    fail(
+                        input,
+                        lea,
+                        std::format(
+                            "JUMPDEST block 0x{:x} is past the end of the jump "
+                            "table",
+                            block.evm_offset));
+                }
+                if (block.native_offset >= input.blocks_end) {
+                    fail(
+                        input,
+                        lea,
+                        std::format(
+                            "JUMPDEST block 0x{:x} recorded at 0x{:x}, after "
+                            "the last block",
+                            block.evm_offset,
+                            block.native_offset));
+                }
+                MONAD_ASSERT_PRINTF(
+                    !jump_dests[block.evm_offset],
+                    "JUMPDEST block 0x%x recorded twice",
+                    block.evm_offset);
+                jump_dests[block.evm_offset] = block.native_offset;
+            }
+            for (size_t b = 0; b < table.size(); ++b) {
+                int64_t const target =
+                    static_cast<int64_t>(table_offset) + table[b];
+                uint32_t const expected =
+                    jump_dests[b].value_or(*input.error_label);
+                if (target != expected) {
+                    fail(
+                        input,
+                        lea,
+                        std::format(
+                            "jump table entry 0x{:x} targets {:#x}, expected "
+                            "0x{:x}",
+                            b,
+                            target,
+                            expected));
+                }
+            }
+        }
     }
 
     void verify_native_code(VerifierInput const &input)
@@ -501,6 +775,7 @@ namespace monad::vm::compiler::native
         std::vector<Branch> branches;
         size_t next_call = 0;
         size_t next_handler = 0;
+        size_t next_indirect = 0;
         bool falls_through = false;
         size_t last = 0;
         for (size_t offset = 0; offset < input.code.size();
@@ -588,6 +863,32 @@ namespace monad::vm::compiler::native
                         "this instruction",
                         input.handlers[next_handler].jump));
             }
+            bool const indirect_recorded =
+                next_indirect < input.indirect_jumps.size() &&
+                input.indirect_jumps[next_indirect].jump == offset;
+            if (d.instruction.mnemonic == ZYDIS_MNEMONIC_JMP && !target) {
+                if (!indirect_recorded) {
+                    fail(
+                        input,
+                        offset,
+                        "indirect jump the emitter did not record");
+                }
+                ++next_indirect;
+            }
+            else if (indirect_recorded) {
+                fail(input, offset, "emitter recorded an indirect jump here");
+            }
+            if (next_indirect < input.indirect_jumps.size() &&
+                input.indirect_jumps[next_indirect].jump <
+                    offset + d.instruction.length) {
+                fail(
+                    input,
+                    offset,
+                    std::format(
+                        "emitter recorded an indirect jump at 0x{:x}, inside "
+                        "this instruction",
+                        input.indirect_jumps[next_indirect].jump));
+            }
             if (target) {
                 branches.push_back(
                     {.offset = offset,
@@ -615,6 +916,11 @@ namespace monad::vm::compiler::native
             next_handler == input.handlers.size(),
             "emitter recorded a handler jump at 0x%x, past the end of the code",
             input.handlers[next_handler].jump);
+        MONAD_ASSERT_PRINTF(
+            next_indirect == input.indirect_jumps.size(),
+            "emitter recorded an indirect jump at 0x%x, past the end of the "
+            "code",
+            input.indirect_jumps[next_indirect].jump);
 
         for (VerifierBlock const &block : input.blocks) {
             if (block.native_offset < input.code.size() &&
@@ -704,6 +1010,55 @@ namespace monad::vm::compiler::native
             }
             handlers_start = handler.jump + 1;
         }
+        for (size_t i = 0; i < input.indirect_jumps.size(); ++i) {
+            VerifierIndirectJump const &jump = input.indirect_jumps[i];
+            if (jump.start >= jump.jump) {
+                fail(
+                    input,
+                    jump.jump,
+                    std::format(
+                        "jump table sequence recorded at 0x{:x}, not before "
+                        "its jump",
+                        jump.start));
+            }
+            if (!is_start[jump.start]) {
+                fail(
+                    input,
+                    jump.jump,
+                    std::format(
+                        "jump table sequence recorded at 0x{:x}, inside an "
+                        "instruction",
+                        jump.start));
+            }
+            if (i > 0 && jump.start <= input.indirect_jumps[i - 1].jump) {
+                fail(
+                    input,
+                    jump.jump,
+                    std::format(
+                        "jump table sequence recorded at 0x{:x}, before the "
+                        "previous indirect jump",
+                        jump.start));
+            }
+            auto const block = block_index(input, jump.start);
+            if (!block || block_end(input, *block) <= jump.jump) {
+                fail(
+                    input,
+                    jump.jump,
+                    std::format(
+                        "jump table sequence from 0x{:x} is not inside one "
+                        "block",
+                        jump.start));
+            }
+        }
+        if (!input.indirect_jumps.empty() && input.jump_table.empty()) {
+            fail(
+                input,
+                input.indirect_jumps.front().jump,
+                "indirect jump with no jump table");
+        }
+        MONAD_ASSERT_PRINTF(
+            input.jump_table.empty() || !input.indirect_jumps.empty(),
+            "jump table recorded with no indirect jumps");
 
         for (Branch const &branch : branches) {
             if (!is_start[branch.target]) {
@@ -724,6 +1079,33 @@ namespace monad::vm::compiler::native
                         branch.target,
                         describe_location(input, branch.target)));
             }
+            auto const jump = std::lower_bound(
+                input.indirect_jumps.begin(),
+                input.indirect_jumps.end(),
+                branch.target,
+                [](VerifierIndirectJump const &j, size_t const off) {
+                    return j.start < off;
+                });
+            if (jump != input.indirect_jumps.begin() &&
+                branch.target <= std::prev(jump)->jump) {
+                fail(
+                    input,
+                    branch.offset,
+                    std::format(
+                        "branch to 0x{:x}, inside the jump table sequence at "
+                        "0x{:x}",
+                        branch.target,
+                        std::prev(jump)->start));
+            }
+        }
+
+        std::optional<size_t> first_lea;
+        for (VerifierIndirectJump const &jump : input.indirect_jumps) {
+            size_t const lea = check_indirect_jump(input, decoder, jump);
+            first_lea = first_lea.value_or(lea);
+        }
+        if (first_lea) {
+            check_jump_table(input, *first_lea);
         }
 
         if (std::ranges::any_of(input.blocks, [](VerifierBlock const &b) {

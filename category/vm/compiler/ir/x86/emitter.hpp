@@ -1089,6 +1089,7 @@ namespace monad::vm::compiler::native
 #ifdef MONAD_COMPILER_TESTING
         std::vector<VerifierBlock> verifier_blocks_;
         std::vector<VerifierCall> verifier_calls_;
+        std::vector<VerifierIndirectJump> verifier_indirect_jumps_;
         uint32_t verifier_blocks_end_{0};
         uint32_t verifier_code_end_{0};
 #endif

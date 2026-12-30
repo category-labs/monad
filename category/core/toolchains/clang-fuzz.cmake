@@ -19,4 +19,13 @@ string(APPEND CMAKE_C_FLAGS_INIT " -fsanitize=address -fsanitize=undefined -fno-
 string(APPEND CMAKE_CXX_FLAGS_INIT " -fsanitize=address -fsanitize=undefined -fno-sanitize-recover=undefined -fsanitize-address-use-after-scope -fno-omit-frame-pointer -g -DFUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION -UNDEBUG -fsanitize-coverage=inline-8bit-counters -fsanitize-coverage=trace-cmp -fsanitize-coverage=pc-table")
 #set(CMAKE_EXE_LINKER_FLAGS_INIT "-fuse-ld=lld")
 
+# The build type's flags come after these on the command line, so the
+# -DNDEBUG in Release and RelWithDebInfo would override -UNDEBUG and compile
+# assert and MONAD_DEBUG_ASSERT out of the fuzzers. Keep their optimisation
+# without it.
+set(CMAKE_C_FLAGS_RELEASE "-O3" CACHE STRING "")
+set(CMAKE_CXX_FLAGS_RELEASE "-O3" CACHE STRING "")
+set(CMAKE_C_FLAGS_RELWITHDEBINFO "-O2 -g" CACHE STRING "")
+set(CMAKE_CXX_FLAGS_RELWITHDEBINFO "-O2 -g" CACHE STRING "")
+
 set(MONAD_HARDENING OFF CACHE BOOL "")

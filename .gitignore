@@ -169,6 +169,9 @@ vcpkg_installed/
 fuzzer-log/
 tmux-fuzzer-log/
 
+# Corpus kept by scripts/run-fuzzers.sh
+fuzz-corpus/
+
 # Claude Code — ignore everything except shared commands
 .claude/*
 !.claude/commands/

@@ -262,6 +262,23 @@ ARG FUZZER_COMPILER_SESSIONS=26
 ARG FUZZER_INTERPRETER_SESSIONS=5
 RUN cd src && ./scripts/vm/fuzz.sh -c "${FUZZER_COMPILER_SESSIONS}" -i "${FUZZER_INTERPRETER_SESSIONS}" -s "${FUZZER_BASE_SEED:-143}" -t "${FUZZER_SECONDS:-420}"
 
+# The libFuzzer targets and the staking contract fuzzer, built with the
+# clang-fuzz toolchain (ASan, UBSan and coverage instrumentation across the
+# whole tree), but not run: run scripts/run-fuzzers.sh in a container from
+# this stage, with a corpus directory mounted to keep between runs. The
+# on-disk trie fuzzers use io_uring, so the container needs a seccomp profile
+# that allows it, and memlock=-1.
+FROM base AS fuzz
+
+ARG LLVM_VERSION
+ENV CC=clang-${LLVM_VERSION} CXX=clang++-${LLVM_VERSION}
+
+COPY . src
+
+RUN cd src && CMAKE_BUILD_TYPE=RelWithDebInfo CMAKE_TOOLCHAIN_FILE=category/core/toolchains/clang-fuzz.cmake ./scripts/configure.sh
+
+RUN cd src && cmake --build build --target $(./scripts/run-fuzzers.sh -l)
+
 FROM base AS runner
 COPY --from=build /src/build/category/mpt/monad-mpt /usr/local/bin/
 COPY --from=build /src/build/cmd/monad-cli /usr/local/bin/

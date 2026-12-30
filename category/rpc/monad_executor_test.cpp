@@ -12074,6 +12074,117 @@ TEST(EthCallFixtureNoDb, private_domain_call_is_checked_by_the_spoke)
     }
 }
 
+// Under a self-call-only spoke, private-domain eth_call admits
+// allowed_sender, denies other_sender, and reverts on a direct canCall.
+TEST(EthCallFixtureNoDb, private_domain_call_checks_spoke_as_self_call)
+{
+    static constexpr Address allowed_sender =
+        0x00000000000000000000000000000000deadbeef_address;
+    static constexpr Address other_sender =
+        0x00000000000000000000000000000000cafebabe_address;
+    static constexpr Address contract =
+        0xcccccccccccccccccccccccccccccccccccccccc_address;
+
+    // Reverts unless CALLER == ADDRESS; returns (calldataload(4) ==
+    // allowed_sender).
+    std::vector<uint8_t> self_only_spoke{
+        0x33,
+        0x30,
+        0x14,
+        0x60,
+        0x09,
+        0x57,
+        0x5f,
+        0x5f,
+        0xfd,
+        0x5b,
+        0x60,
+        0x04,
+        0x35,
+        0x73};
+    self_only_spoke.insert(
+        self_only_spoke.end(),
+        allowed_sender.bytes,
+        allowed_sender.bytes + sizeof(allowed_sender.bytes));
+    self_only_spoke.insert(
+        self_only_spoke.end(), {0x14, 0x5f, 0x52, 0x60, 0x20, 0x5f, 0xf3});
+
+    auto *const executor = create_executor_without_db(PRIVATE_DOMAIN);
+    auto *const state_override = monad_state_override_create();
+    add_chain_id_contract(state_override, contract);
+    add_override_address(
+        state_override, DOMAIN_SPOKE.bytes, sizeof(DOMAIN_SPOKE.bytes));
+    set_override_code(
+        state_override,
+        DOMAIN_SPOKE.bytes,
+        sizeof(DOMAIN_SPOKE.bytes),
+        self_only_spoke.data(),
+        self_only_spoke.size());
+
+    callback_context allowed_ctx;
+    run_eth_call(
+        executor,
+        Transaction{.gas_limit = 100'000, .to = contract},
+        BlockHeader{.number = 1000},
+        allowed_sender,
+        state_override,
+        allowed_ctx);
+
+    callback_context other_ctx;
+    run_eth_call(
+        executor,
+        Transaction{.gas_limit = 100'000, .to = contract},
+        BlockHeader{.number = 1000},
+        other_sender,
+        state_override,
+        other_ctx);
+
+    constexpr uint32_t can_call_selector =
+        abi_encode_selector("canCall(address,address,bytes)");
+    byte_string direct_calldata{
+        static_cast<uint8_t>(can_call_selector >> 24),
+        static_cast<uint8_t>(can_call_selector >> 16),
+        static_cast<uint8_t>(can_call_selector >> 8),
+        static_cast<uint8_t>(can_call_selector)};
+    AbiEncoder can_call_encoder;
+    can_call_encoder.add_address(allowed_sender);
+    can_call_encoder.add_address(contract);
+    can_call_encoder.add_bytes({});
+    direct_calldata += can_call_encoder.encode_final();
+    callback_context direct_ctx;
+    run_eth_call(
+        executor,
+        Transaction{
+            .gas_limit = 100'000,
+            .to = DOMAIN_SPOKE,
+            .data = std::move(direct_calldata)},
+        BlockHeader{.number = 1000},
+        allowed_sender,
+        state_override,
+        direct_ctx);
+
+    monad_executor_destroy(executor);
+    monad_state_override_destroy(state_override);
+
+    ASSERT_EQ(
+        allowed_ctx.result->status_code,
+        std::to_underlying(CallStatus::Success));
+    ASSERT_EQ(allowed_ctx.result->output_data_len, sizeof(bytes32_t));
+    bytes32_t const expected =
+        store_be_as<bytes32_t>(uint256_t{PRIVATE_DOMAIN});
+    EXPECT_EQ(
+        std::memcmp(
+            allowed_ctx.result->output_data,
+            expected.bytes,
+            sizeof(expected.bytes)),
+        0);
+
+    EXPECT_EQ(
+        other_ctx.result->status_code, std::to_underlying(CallStatus::Revert));
+    EXPECT_EQ(
+        direct_ctx.result->status_code, std::to_underlying(CallStatus::Revert));
+}
+
 TEST(EthCallFixtureNoDb, private_domain_rejects_an_ethereum_chain_config)
 {
     static constexpr Address sender =

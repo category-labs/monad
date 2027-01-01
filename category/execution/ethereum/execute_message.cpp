@@ -109,7 +109,10 @@ namespace
             .depth = msg.depth + 1,
             .gas = DOMAIN_ACCESS_CHECK_GAS,
             .recipient = spoke,
-            .sender = msg.sender,
+            // Synthetic self-call so DomainSpoke.canCall can enforce
+            // msg.sender == address(this) and reject direct external calls;
+            // the outer frame's caller (msg.sender) is encoded in calldata.
+            .sender = spoke,
             .input_data = calldata.data(),
             .input_size = calldata.size(),
             .value = {},
